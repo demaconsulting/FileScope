@@ -79,6 +79,7 @@ reviews:
       - "docs/design/introduction.md"                                       # design introduction
       - "docs/design/file-scope.md"                           # system design
       - "docs/design/file-scope/**/*.md"                      # all system design documents
+      - "docs/design/threat-model.md"                                       # threat model
       - "docs/design/ots.md"                                                # OTS overview
 
   # FileScope-Verification Review (one per system)

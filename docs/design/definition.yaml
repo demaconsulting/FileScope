@@ -8,6 +8,7 @@ embed-resources: true
 input-files:
   - docs/design/title.txt
   - docs/design/introduction.md
+  - docs/design/threat-model.md
   - docs/design/file-scope.md
   - docs/design/file-scope/demo.md
   - docs/design/ots.md

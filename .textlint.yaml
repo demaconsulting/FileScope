@@ -47,6 +47,18 @@ files:
 words:
   - Allman
   - DEMA
+  - fcntl
+  - fdopendir
+  - fstatfs
+  - getattrlistbulk
+  - getdents
+  - GETPATH
+  - hardlinks
+  - MAGICLINKS
+  - openat
+  - renameat
+  - seccomp
+  - unlinkat
   - demaconsulting
   - distinguishability
   - gmock
