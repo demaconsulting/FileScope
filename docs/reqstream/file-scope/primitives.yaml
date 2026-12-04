@@ -1,0 +1,77 @@
+---
+# Subsystem Requirements for Primitives
+#
+# The Primitives subsystem is the operating-system layer: the handle-based operations that make
+# the contained modes safe against concurrent file-system changes. Requirements state what each
+# operation guarantees; the design states which system calls provide it on each platform.
+#
+# STATUS: proposed; tests are linked when the subsystem is implemented. The TOCTOU spike
+# (branch spike/toctou-primitives) proves the platform calls.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        requirements:
+          - id: FileScope-Primitives-OpenNoFollow
+            title: >-
+              The Primitives subsystem shall open a named entry relative to an open folder without following a link
+              in that name, and report the entry as a link when it is one.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads; every race-safe operation starts from a
+              no-follow open.
+
+          - id: FileScope-Primitives-FinalPath
+            title: >-
+              The Primitives subsystem shall report the real path of an open file or folder handle.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads: decisions are made on what was opened.
+
+          - id: FileScope-Primitives-FileFacts
+            title: >-
+              The Primitives subsystem shall report for an open handle its kind (regular file, folder, link, or
+              other), its hard-link count, its file-system identity, and whether it is on a network share.
+            justification: |
+              Decomposes FileScope-System-HardLinks; identity also serves cycle detection.
+
+          - id: FileScope-Primitives-BeneathWalk
+            title: >-
+              The Primitives subsystem shall open a relative path beneath an open folder one segment at a time, or
+              in one operation where the platform guarantees the same result, refusing a '..' segment and refusing
+              or reporting each link according to the caller's choice.
+            justification: |
+              Decomposes FileScope-System-RaceSafeWrites.
+
+          - id: FileScope-Primitives-CreateBeneath
+            title: >-
+              The Primitives subsystem shall create a file that must not exist, or a folder, by name beneath an open
+              folder without following links, giving new temporary files owner-only permissions on Linux and macOS.
+            justification: |
+              Decomposes FileScope-System-RaceSafeWrites.
+
+          - id: FileScope-Primitives-RenameBeneath
+            title: >-
+              The Primitives subsystem shall replace a name in an open folder with another entry of the same folder
+              in one step, replacing a link or hard link at the destination name rather than its target.
+            justification: |
+              Decomposes FileScope-System-AtomicOutputs.
+
+          - id: FileScope-Primitives-DeleteBeneath
+            title: >-
+              The Primitives subsystem shall remove a named entry beneath an open folder, removing a link itself and
+              never its target.
+            justification: |
+              Decomposes FileScope-System-DeleteTree.
+
+          - id: FileScope-Primitives-Enumerate
+            title: >-
+              The Primitives subsystem shall list the entries of an open folder with the kind of each entry,
+              without following links.
+            justification: |
+              Decomposes FileScope-System-ContainedListing.
+
+          - id: FileScope-Primitives-Capabilities
+            title: >-
+              The Primitives subsystem shall report which race-safe operations the current platform provides.
+            justification: |
+              Decomposes FileScope-System-FailClosed: the policy refuses contained scopes it cannot honor.

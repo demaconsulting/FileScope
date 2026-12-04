@@ -1,0 +1,78 @@
+---
+# Subsystem Requirements for Glob
+#
+# The Glob subsystem owns the pattern language: parsing, matching a relative path, ordered
+# pattern lists, ignore sets, and splitting absolute patterns. It does not access the file system.
+#
+# STATUS: proposed; tests are linked when the subsystem is implemented.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Glob Requirements
+        requirements:
+          - id: FileScope-Glob-Syntax
+            title: >-
+              The Glob subsystem shall match '*' within one segment, '**' as zero or more whole segments, '?' as one
+              non-separator character, and '[...]' character sets, ranges, and negations, and refuse '**' that is
+              not a whole segment.
+            justification: |
+              Decomposes FileScope-System-GlobSyntax; the ReviewMark conformance suite seeds the expected
+              results.
+
+          - id: FileScope-Glob-Braces
+            title: >-
+              The Glob subsystem shall expand '{a,b}' alternatives only when the caller enables braces, and treat
+              braces as literals otherwise.
+            justification: |
+              Decomposes FileScope-System-GlobSyntax; braces are used by TextLint and are opt-in elsewhere.
+
+          - id: FileScope-Glob-OrderedList
+            title: >-
+              The Glob subsystem shall evaluate a pattern list in order, with a '!' pattern excluding and a later
+              include re-including, the last matching pattern deciding.
+            justification: |
+              Decomposes FileScope-System-GlobLists.
+
+          - id: FileScope-Glob-IgnoreSet
+            title: >-
+              The Glob subsystem shall exclude every path matched by the ignore set regardless of the pattern list.
+            justification: |
+              Decomposes FileScope-System-GlobLists.
+
+          - id: FileScope-Glob-DotEntries
+            title: >-
+              The Glob subsystem shall let '*' and '**' match names that start with a dot, and offer an option
+              under which such names match only when written literally.
+            justification: |
+              Decomposes FileScope-System-GlobMatchingRules (decision C3); the option keeps TextLint's
+              cspell-compatible rule.
+
+          - id: FileScope-Glob-Case
+            title: >-
+              The Glob subsystem shall match ignoring case by default on every operating system and match exactly
+              when the caller asks for case-sensitive matching.
+            justification: |
+              Decomposes FileScope-System-GlobMatchingRules (decision C1).
+
+          - id: FileScope-Glob-SplitAbsolute
+            title: >-
+              The Glob subsystem shall split a pattern into a literal base and a wildcard tail at the first segment
+              that contains a wildcard, treating drive, network, '\\?\', and '//?/' prefixes as literal and refusing
+              drive-relative patterns.
+            justification: |
+              Decomposes FileScope-System-GlobPatternForms (bug 7).
+
+          - id: FileScope-Glob-ParentSegments
+            title: >-
+              The Glob subsystem shall fold leading '..' segments into the literal base and refuse a '..' segment
+              after a wildcard segment.
+            justification: |
+              Decomposes FileScope-System-GlobPatternForms (decision C5).
+
+          - id: FileScope-Glob-InMemory
+            title: >-
+              The Glob subsystem shall decide whether a relative path matches a pattern or pattern list from the
+              path text alone.
+            justification: |
+              Decomposes FileScope-System-InMemoryMatching.

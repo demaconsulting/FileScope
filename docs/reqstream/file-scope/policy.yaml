@@ -1,0 +1,121 @@
+---
+# Subsystem Requirements for Policy
+#
+# The Policy subsystem owns scopes: base folder, roots, link mode, access rules, the access
+# decision, and the shared command-line options that build a scope from a tool's arguments.
+#
+# STATUS: proposed; tests are linked when the subsystem is implemented.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        requirements:
+          - id: FileScope-Policy-LinkModes
+            title: >-
+              The Policy subsystem shall offer the link modes follow, within, and block, and apply the selected mode
+              to every read, listing, creation, and write made through the scope.
+            justification: |
+              Decomposes FileScope-System-LinkModes.
+
+          - id: FileScope-Policy-LinkClassification
+            title: >-
+              The Policy subsystem shall treat symbolic links and junctions as links and every other reparse point
+              as an ordinary file or folder.
+            justification: |
+              Decomposes FileScope-System-LinkModes; treating cloud placeholders as links breaks synchronized
+              folders (CanvasPilot B9).
+
+          - id: FileScope-Policy-TrustedDefault
+            title: >-
+              The Policy subsystem shall create a scope in the follow mode with no enforced roots when the caller
+              selects no mode.
+            justification: |
+              Decomposes FileScope-System-TrustedDefault.
+
+          - id: FileScope-Policy-Roots
+            title: >-
+              The Policy subsystem shall resolve each root to its real path when a scope is created and refuse a
+              root that does not exist or is not a folder.
+            justification: |
+              Decomposes FileScope-System-Roots.
+
+          - id: FileScope-Policy-ContainmentCheck
+            title: >-
+              In the within and block modes the Policy subsystem shall refuse a path with the OutsideRoots fault when
+              either its normalized written form or the real path of the opened entry is not under a root.
+            justification: |
+              Decomposes FileScope-System-Roots.
+
+          - id: FileScope-Policy-NetworkRoots
+            title: >-
+              In the within and block modes the Policy subsystem shall refuse a network path unless it is under a
+              network root, and shall refuse a local path whose opened entry is on a network share.
+            justification: |
+              Decomposes FileScope-System-Roots (CanvasPilot refuses UNC; CanvasNet refuses links to shares).
+
+          - id: FileScope-Policy-DecideOnHandle
+            title: >-
+              In the within and block modes the Policy subsystem shall make its read decision after opening the
+              entry, from the real path, kind, and link count of the open handle, and release the handle when it
+              refuses.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads.
+
+          - id: FileScope-Policy-HardLinks
+            title: >-
+              In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
+              existing file with more than one hard link when it is opened for reading or for rewriting in place.
+            justification: |
+              Decomposes FileScope-System-HardLinks.
+
+          - id: FileScope-Policy-NameHazards
+            title: >-
+              In the within and block modes the Policy subsystem shall refuse paths containing alternate data stream
+              names or short name aliases.
+            justification: |
+              Decomposes FileScope-System-NameHazards.
+
+          - id: FileScope-Policy-RegularFiles
+            title: >-
+              The Policy subsystem shall refuse with the NotRegularFile fault an entry that is not a regular file
+              where a file is read, rewritten, or replaced.
+            justification: |
+              Decomposes FileScope-System-NameHazards; reading a device or pipe can block a tool forever.
+
+          - id: FileScope-Policy-AccessRules
+            title: >-
+              The Policy subsystem shall refuse a write when the scope allows only reading, and shall refuse with
+              the Denied fault any path whose segments below a root match a deny pattern.
+            justification: |
+              Decomposes FileScope-System-AccessRules (AgentKit PathRule deny patterns).
+
+          - id: FileScope-Policy-FailClosed
+            title: >-
+              The Policy subsystem shall refuse to create a within or block scope when the platform reports that a
+              race-safe operation is unavailable, unless the caller sets an explicit option accepting reduced
+              guarantees.
+            justification: |
+              Decomposes FileScope-System-FailClosed.
+
+          - id: FileScope-Policy-CommandLine
+            title: >-
+              The Policy subsystem shall parse '--file-access' and repeatable '--allow-root', validate them before
+              any input is read, apply the default roots, accept the legacy values as aliases, and provide the
+              shared help lines and messages.
+            justification: |
+              Decomposes FileScope-System-CommandLine. The option name and values are an open decision.
+
+          - id: FileScope-Policy-Denials
+            title: >-
+              The Policy subsystem shall report each refusal with the fault code, the path as the caller wrote it,
+              a one-line message naming the reason, and a fix hint where one exists.
+            justification: |
+              Decomposes FileScope-System-ErrorTypes and FileScope-System-Messages for access refusals.
+
+          - id: FileScope-Policy-TryForms
+            title: >-
+              The Policy subsystem shall offer a decision-returning form of every check and open operation that
+              reports the same fault and message as the throwing form.
+            justification: |
+              Decomposes FileScope-System-TryForms.
