@@ -1,11 +1,11 @@
 ---
-title: Template DotNet Library Software Design Document
-subtitle: A .NET Reference Implementation for Libraries
+title: FileScope Software Design Document
+subtitle: Safe, consistent file and path access for .NET
 author: DEMA Consulting
-description: Detailed design document for the Template DotNet Library
+description: Detailed design document for FileScope
 lang: en-US
 keywords:
-  - Template DotNet Library
+  - FileScope
   - .NET
   - Library
   - Design

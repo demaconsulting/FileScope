@@ -7,8 +7,11 @@ library's subsystems, which inputs it takes, and which outputs it produces.
 
 ## Purpose
 
-This document is the user guide for the Template DotNet Library, a demonstration project that
-showcases best practices for DEMA Consulting DotNet Libraries.
+This document is the user guide for FileScope, a planned dependency-free .NET library that will give tools, agent hosts
+and their tests one consistent, safe way to work with the file system.
+
+FileScope is in early development: the API described below is the placeholder `Demo` class
+carried over from the project template, and it is replaced as the FileScope design is implemented.
 
 ## Scope
 
@@ -20,7 +23,7 @@ This user guide covers:
 
 # Continuous Compliance
 
-This template follows the
+FileScope follows the
 [Continuous Compliance](https://github.com/demaconsulting/ContinuousCompliance) methodology, which ensures
 compliance evidence is generated automatically on every CI run.
 
@@ -38,7 +41,7 @@ compliance evidence is generated automatically on every CI run.
 Install the library using the .NET CLI:
 
 ```bash
-dotnet add package TemplateDotNetLibrary
+dotnet add package DemaConsulting.FileScope
 ```
 
 # Usage
@@ -46,7 +49,7 @@ dotnet add package TemplateDotNetLibrary
 ## Basic Usage
 
 ```csharp
-using TemplateDotNetLibrary;
+using DemaConsulting.FileScope;
 
 var demo = new Demo();
 var result = demo.DemoMethod("World");
@@ -57,7 +60,8 @@ Console.WriteLine(result); // Output: Hello, World!
 
 ### Demo
 
-The `Demo` class provides demonstration functionality for the template library.
+The `Demo` class is a placeholder carried over from the project template; it is replaced as the
+FileScope API is implemented.
 
 #### Constants
 
@@ -142,7 +146,7 @@ var greeting = demo.DemoMethod("World");
 ## Example 1: Basic Greeting
 
 ```csharp
-using TemplateDotNetLibrary;
+using DemaConsulting.FileScope;
 
 var demo = new Demo();
 var result = demo.DemoMethod("Alice");
@@ -153,7 +157,7 @@ Console.WriteLine(result);
 ## Example 2: Custom Prefix
 
 ```csharp
-using TemplateDotNetLibrary;
+using DemaConsulting.FileScope;
 
 var demo = new Demo("Hi");
 var result = demo.DemoMethod("Alice");
@@ -164,7 +168,7 @@ Console.WriteLine(result);
 ## Example 3: Error Handling
 
 ```csharp
-using TemplateDotNetLibrary;
+using DemaConsulting.FileScope;
 
 var demo = new Demo();
 try

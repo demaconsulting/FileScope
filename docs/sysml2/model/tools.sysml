@@ -1,7 +1,7 @@
 package OtsTools {
     private import SoftwareItemMetadata::*;
 
-    doc /* Off-the-shelf (OTS) tools that build, test, and document TemplateDotNetLibrary; none of them ships. */
+    doc /* Off-the-shelf (OTS) tools that build, test, and document FileScope; none of them ships. */
 
     part def Toolchain {
         doc /* The build, test, documentation, and compliance tools of the repository. */

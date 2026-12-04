@@ -1,11 +1,11 @@
-namespace TemplateDotNetLibrary;
+namespace DemaConsulting.FileScope;
 
 /// <summary>
-///     Demonstration class for the template library.
+///     Placeholder greeting class carried over from the project template.
 /// </summary>
 /// <remarks>
-///     This class serves as the sole software unit in the Template DotNet Library,
-///     demonstrating DEMA Consulting patterns for structure, documentation, and testing.
+///     This class is the sole software unit in FileScope until the FileScope design is implemented;
+///     it shows DEMA Consulting patterns for structure, documentation, and testing.
 ///     Instances are immutable after construction and are therefore thread-safe.
 /// </remarks>
 public class Demo

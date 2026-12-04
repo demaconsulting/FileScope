@@ -1,30 +1,27 @@
 # Project Overview
 
-> **Downstream customization required**: Replace the `TODO` values below with
-> values specific to the target repository. These values are the canonical source
-> for project-wide template placeholders used throughout the repository.
-
-- **project-name**: TODO — repository/project name (e.g., `ReqStream`)
-- **organization**: TODO — organization name for document authorship (e.g., `DEMA Consulting`)
-- **project-tagline**: TODO — document subtitle; 4–8 words, noun phrase, no period
-  (e.g., `Requirements traceability for .NET projects`)
-- **description**: TODO — full project description, may be multiple sentences
-- **languages**: TODO — programming languages used (e.g., `C#`, `C++`)
-- **technologies**: TODO — key technologies and frameworks (e.g., `.NET`, `CMake`)
-- **packages**: NuGet package `TemplateDotNetLibrary` (a library; no tool command)
+- **project-name**: FileScope
+- **organization**: DEMA Consulting
+- **project-tagline**: Safe, consistent file and path access for .NET
+- **description**: FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one
+  consistent, safe way to work with the file system: globbing with link- and loop-aware traversal, path
+  normalization and resolution against an explicit base, an access policy that controls how symbolic links and
+  junctions are treated, and safe output writing. A companion testing package provides temporary workspaces,
+  fixture location and link factories.
+- **languages**: C#
+- **technologies**: .NET
+- **packages**: NuGet package `DemaConsulting.FileScope` (a library; no tool command)
 - **dotnet**: targets `netstandard2.0`, `net8.0`, `net9.0`, `net10.0` and `net11.0`; users need a .NET Standard 2.0
   runtime (tested on .NET Framework 4.8.1 and .NET 8 to 11)
 - **tests**: xUnit v3 on Microsoft.Testing.Platform (`global.json` `test.runner`), multi-targeted `net481` (Windows
-  only), `net8.0`, `net9.0`, `net10.0` and `net11.0`, in `test/DemaConsulting.TemplateDotNetLibrary.Tests/`; main
-  files `TemplateDotNetLibraryTests.cs` (system tests) and `DemoTests.cs` (unit tests)
-- **naming**: requirement IDs `Template-{Item}-{Feature}` (e.g., `Template-Lib-Greeting`, `Template-Demo-Prefix`,
-  `Template-OTS-xUnit-Execute`); test names `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix
-  `TemplateDotNetLibrary` (system) or the class name (unit, e.g., `Demo`)
+  only), `net8.0`, `net9.0`, `net10.0` and `net11.0`, in `test/DemaConsulting.FileScope.Tests/`; main files
+  `FileScopeTests.cs` (system tests) and `DemoTests.cs` (unit tests of the placeholder `Demo` unit)
+- **naming**: requirement IDs `FileScope-{Item}-{Feature}` (e.g., `FileScope-Lib-Greeting`, `FileScope-Demo-Prefix`,
+  `FileScope-OTS-xUnit-Execute`); test names `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix
+  `FileScope` (system) or the class name (unit, e.g., `Demo`)
+- **self-hosted-tool**: none
 
 # Project Structure
-
-> **Downstream customization required**: Replace `{project}` and
-> `{test-project}` with the actual source and test project folder names.
 
 ```text
 ├── docs/
@@ -41,9 +38,9 @@
 │   └── verification/
 ├── scripts/
 ├── src/
-│   └── {project}/
+│   └── DemaConsulting.FileScope/
 └── test/
-    └── {test-project}/
+    └── DemaConsulting.FileScope.Tests/
 ```
 
 # Language and Spelling (ALL Agents)
@@ -57,7 +54,8 @@ This repository follows a reference template for structure and file conventions.
 
 - **template-url**: `https://github.com/demaconsulting/Agents/raw/refs/heads/template`
 - **Repository map**: `{template-url}/repository-map.md`
-- **Template files**: `{template-url}/{file-path}` for files described in the map
+- **Template files**: `{template-url}/{file-path}` for files described in the map; `AGENTS.md`, `.github/`, and
+  `scripts/` come from the Agents release zip instead
 
 # Codebase Navigation (ALL Agents)
 
@@ -81,11 +79,8 @@ yet cover something.
 - **`requirements.yaml`** - Root requirements file with includes
 - **`docs/sysml2/`** - SysML2 architecture model; authoritative source for software structure
 - **`fix.ps1`** - Applies the auto-fixers (dotnet format, LintMark, YAML); a fixer run always exits 0.
-  Requires a scope; see `pwsh ./fix.ps1 -Help`.
-- **`build.ps1`** - Builds the solution and runs the tests. Requires a scope (`-All` is the full build);
-  see `pwsh ./build.ps1 -Help`.
-- **`lint.ps1`** - Runs the lint checks (`-All` is the CI merge gate). Requires a scope; see
-  `pwsh ./lint.ps1 -Help`.
+- **`build.ps1`** - Builds the solution and runs the tests (`-All` is the full build).
+- **`lint.ps1`** - Runs the lint checks (`-All` is the CI merge gate).
 - **`scripts/ProjectScripts.psm1`** - PowerShell module with the scoping logic the three scripts share.
   Delivered by the Agents release zip and shared verbatim across repositories: never edit it here
   (see *Project Scripts*).
@@ -96,8 +91,10 @@ Before any work, read and apply the relevant standards from `.github/standards/`
 
 - **Any code**: `coding-principles.md`
 - **C# code**: `coding-principles.md`, `csharp-language.md`
+- **C++ code**: `coding-principles.md`, `cpp-language.md`
 - **Any tests**: `testing-principles.md`
 - **C# tests**: `testing-principles.md`, `csharp-testing.md`
+- **C++ tests**: `testing-principles.md`, `cpp-testing.md`
 - **Requirements**: `requirements-principles.md`, `software-items.md`, `reqstream-usage.md`
 - **Design docs**: `software-items.md`, `design-documentation.md`, `technical-documentation.md`
 - **Verification docs**: `software-items.md`, `verification-documentation.md`, `technical-documentation.md`
@@ -105,6 +102,7 @@ Before any work, read and apply the relevant standards from `.github/standards/`
 - **Software structure**: `sysml2-modeling.md`
 - **Any documentation**: `technical-documentation.md`
 - **Diagrams in documentation**: `diagram-documentation.md` (and the `canvasnet` skill for tooling)
+- **Reading PDF or Office documents**: the `docdown` skill
 - **Project scripts** (changing `build.ps1`, `lint.ps1`, `fix.ps1`, or `scripts/`): `project-scripts.md`
 
 Load only the standards your task needs.
@@ -168,7 +166,8 @@ Full `build.ps1 -All` and `lint.ps1 -All` runs can take many minutes: run them o
 - **Before handing back**, run the full gates your agent requires once (`build.ps1 -All`,
   `lint.ps1 -All`); re-run them only if you change files after they pass
 - **Documentation-only changes** need no build
-- Run `pwsh ./<script> -Help` for the switches of a repository; do not guess
+- Scripts and DEMA tools are self-describing: run a script with no arguments (e.g. `pwsh ./build.ps1`) for its
+  options, and `dotnet <tool> --help` / `dotnet <tool> help <topic>` before reading tool source; never guess
 - Never report a targeted check as the full gate - state which full gates ran in your report
 
 # Scope Discipline (ALL Agents Must Follow)
@@ -200,9 +199,8 @@ Modify these only when the task requires it, preserving the design intent docume
 steps, update tool versions, and add optional parameters that focus a run (for example one library in a
 multi-library repository, or headless tests without GUI automation). Two rules keep them trustworthy:
 
-- Run with no arguments, each script prints an error and its usage and exits 1 (a scope must be chosen).
-  `-All` must still do the script's full job (CI and the agents rely on that); slow or
-  environment-dependent test tiers may be opt-in switches of `build.ps1`.
+- No arguments must still print the usage and exit 1, and `-All` must still do the script's full job (CI and the
+  agents rely on that); slow or environment-dependent test tiers may be opt-in switches of `build.ps1`.
 - Never remove or weaken a check to make lint or tests pass.
 
 The shared scoping logic lives in `scripts/ProjectScripts.psm1`, delivered by the Agents release zip (extracted into the

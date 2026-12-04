@@ -1,12 +1,12 @@
 # Introduction
 
-This document provides the detailed design for the Template DotNet Library, a .NET library
-demonstrating best practices for DEMA Consulting DotNet Libraries.
+This document provides the detailed design for FileScope, a planned dependency-free .NET library that will give tools,
+agent hosts and their tests one consistent, safe way to work with the file system.
 
 ## Purpose
 
 The purpose of this document is to serve as the design entry point and provide detailed design
-specifications for the Template DotNet Library system. This documentation enables formal code
+specifications for the FileScope system. This documentation enables formal code
 review by providing implementation specifications, supports compliance auditing by maintaining
 clear traceability from requirements through design to code, aids maintenance by documenting
 system structure and interactions, and ensures quality assurance through detailed technical
@@ -21,11 +21,11 @@ This document is intended for:
 
 ## Scope
 
-This document covers the detailed design of the Template DotNet Library system and its constituent
+This document covers the detailed design of the FileScope system and its constituent
 software items, specifically:
 
-- **TemplateDotNetLibrary (System)** — The complete .NET library template system
-- **Demo (Unit)** — Demonstration greeting class providing example functionality
+- **FileScope (System)** — The complete FileScope library
+- **Demo (Unit)** — Placeholder greeting class carried over from the project template
 
 The following OTS items are also covered. All of them are OTS tools that build, test, and
 document the library but never ship with it (the library has no runtime OTS items):
@@ -47,7 +47,7 @@ document the library but never ship with it (the library has no runtime OTS item
 - **xUnit** — unit-testing framework
 - **YamlLint** — YAML lint and auto-fix tool
 
-Version applicability: This design applies to all versions of the Template DotNet Library.
+Version applicability: This design applies to all versions of FileScope.
 
 The following topics are explicitly excluded from this design documentation:
 
@@ -68,10 +68,9 @@ the OTS tools listed in Scope never ship, so they are the parts of the `Toolchai
 
 ![Software Structure](SoftwareStructureView.svg)
 
-This template demonstrates a minimal system structure with no subsystems — it contains only the
-`Demo` unit directly under the system level. In more complex implementations, subsystems would
-organize related units and provide architectural boundaries with well-defined interfaces and
-responsibilities.
+The system currently has a minimal structure with no subsystems — it contains only the placeholder `Demo` unit directly
+under the system level, until the FileScope design is in place. In more complex implementations, subsystems would
+organize related units and provide architectural boundaries with well-defined interfaces and responsibilities.
 
 The diagram below complements the structure view by showing the library in its run-time context:
 how the calling application uses the library's subsystems and units, and which inputs, outputs,
@@ -86,11 +85,11 @@ The source code folder structure mirrors the software structure organization, wi
 and descriptions as follows:
 
 ```text
-src/DemaConsulting.TemplateDotNetLibrary/
-└── Demo.cs                     — Demonstration greeting class implementing template functionality
+src/DemaConsulting.FileScope/
+└── Demo.cs                     — Placeholder greeting class carried over from the project template
 ```
 
-This flat folder structure reflects the single-unit nature of this template system. As the system
+This flat folder structure reflects the single-unit nature of the current system. As the system
 grows with additional subsystems and units, the folder structure will expand to mirror the
 software architecture with subsystem-specific folders containing their respective units.
 
@@ -118,6 +117,6 @@ Each software item has corresponding artifacts in parallel directory trees:
 
 ## References
 
-- Template DotNet Library User Guide — the compiled User Guide document for this repository.
-- Template DotNet Library Repository — the TemplateDotNetLibrary source repository hosted on
+- FileScope User Guide — the compiled User Guide document for this repository.
+- FileScope Repository — the FileScope source repository hosted on
   GitHub.

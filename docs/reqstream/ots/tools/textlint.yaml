@@ -8,7 +8,7 @@ sections:
     sections:
       - title: TextLint Requirements
         requirements:
-          - id: Template-OTS-TextLint-SpellCheck
+          - id: FileScope-OTS-TextLint-SpellCheck
             title: TextLint shall report misspelled words in the files configured in .textlint.yaml.
             justification: |
               DemaConsulting.TextLint.Tool spell-checks the documentation, configuration, and source

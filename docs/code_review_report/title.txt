@@ -1,11 +1,11 @@
 ---
-title: Template DotNet Library Review Report
-subtitle: File Review Report for the Template DotNet Library
+title: FileScope Review Report
+subtitle: File Review Report for FileScope
 author: DEMA Consulting
-description: File Review Report for the Template DotNet Library
+description: File Review Report for FileScope
 lang: en-US
 keywords:
-  - Template DotNet Library
+  - FileScope
   - Review Report
   - File Reviews
   - .NET

@@ -1,10 +1,10 @@
 ## Demo
 
-![Template DotNet Library Structure](TemplateDotNetLibraryView.svg)
+![FileScope Structure](FileScopeView.svg)
 
-The `Demo` class is the sole software unit in the Template DotNet Library. It serves as a
-demonstration of how a DEMA Consulting .NET library class should be structured, documented,
-and tested.
+The `Demo` class is the sole software unit in FileScope. It is a placeholder carried over from
+the project template, showing how a DEMA Consulting .NET library class is structured, documented,
+and tested, and it is replaced as the FileScope design is implemented.
 
 ### Purpose
 
@@ -68,5 +68,5 @@ N/A - Demo has no dependencies beyond the .NET base class library.
 
 `Demo` has no interactions with other units. It is a self-contained leaf class with no
 dependencies beyond the .NET base class library. It is a public API entry point: it is invoked
-externally by consumers of the Template DotNet Library package, not by any other unit within
+externally by consumers of the FileScope package, not by any other unit within
 this system.

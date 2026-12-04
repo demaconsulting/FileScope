@@ -8,7 +8,7 @@ sections:
     sections:
       - title: CanvasNet Requirements
         requirements:
-          - id: Template-OTS-CanvasNet-PandocFilter
+          - id: FileScope-OTS-CanvasNet-PandocFilter
             title: CanvasNet shall render the diagrams of the Markdown documents through its Pandoc filter.
             justification: |
               Every document definition runs docs/filters/canvasnet.lua, which starts

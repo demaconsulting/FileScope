@@ -1,4 +1,4 @@
 ---
-# CodeQL configuration for Template DotNet Library
+# CodeQL configuration for FileScope
 
-name: "Template DotNet Library CodeQL Config"
+name: "FileScope CodeQL Config"

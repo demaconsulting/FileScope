@@ -8,9 +8,9 @@
 root-tags: [system, quality]
 includes:
   - docs/reqstream/quality.yaml
-  - docs/reqstream/template-dot-net-library.yaml
-  - docs/reqstream/template-dot-net-library/demo.yaml
-  - docs/reqstream/template-dot-net-library/platform-requirements.yaml
+  - docs/reqstream/file-scope.yaml
+  - docs/reqstream/file-scope/demo.yaml
+  - docs/reqstream/file-scope/platform-requirements.yaml
   - docs/reqstream/ots/tools/xunit.yaml
   - docs/reqstream/ots/tools/reqstream.yaml
   - docs/reqstream/ots/tools/buildmark.yaml

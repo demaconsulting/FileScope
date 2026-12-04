@@ -25,7 +25,7 @@ needs-review:
 # and an index.json before enforcement (--enforce flag) can be enabled in the pipeline.
 evidence-source:
   type: url
-  location: https://raw.githubusercontent.com/demaconsulting/TemplateDotNetLibrary/reviews/index.json
+  location: https://raw.githubusercontent.com/demaconsulting/FileScope/reviews/index.json
 
 # Global context shown to every reviewer for orientation (not fingerprinted).
 context:
@@ -45,7 +45,7 @@ reviews:
 
   # Decomposition Review (only one per repository)
   - id: Decomposition
-    title: Review that TemplateDotNetLibrary Decomposition Addresses the Stated Purpose
+    title: Review that FileScope Decomposition Addresses the Stated Purpose
     context:
       - "README.md"
       - "docs/user_guide/**/*.md"
@@ -55,65 +55,65 @@ reviews:
       - "docs/design/introduction.md"                               # design introduction
       - "docs/sysml2/**/*.sysml"                                    # SysML2 model (authoritative structure)
 
-  # TemplateDotNetLibrary-Architecture Review (one per system)
-  - id: TemplateDotNetLibrary-Architecture
-    title: Review that TemplateDotNetLibrary Architecture Satisfies Requirements
+  # FileScope-Architecture Review (one per system)
+  - id: FileScope-Architecture
+    title: Review that FileScope Architecture Satisfies Requirements
     context:
       - "README.md"
       - "docs/user_guide/**/*.md"
     paths:
-      - "docs/reqstream/template-dot-net-library.yaml"                      # system requirements
+      - "docs/reqstream/file-scope.yaml"                      # system requirements
       - "docs/design/introduction.md"                                           # design introduction
-      - "docs/design/template-dot-net-library.md"                               # system design
+      - "docs/design/file-scope.md"                               # system design
       - "docs/verification/introduction.md"                                    # verification introduction
-      - "docs/verification/template-dot-net-library.md"                        # system verification
-      - "test/DemaConsulting.TemplateDotNetLibrary.Tests/TemplateDotNetLibraryTests.cs"  # integration tests
+      - "docs/verification/file-scope.md"                        # system verification
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.cs"  # integration tests
 
-  # TemplateDotNetLibrary-Design Review (one per system)
-  - id: TemplateDotNetLibrary-Design
-    title: Review that TemplateDotNetLibrary Design is Consistent and Complete
+  # FileScope-Design Review (one per system)
+  - id: FileScope-Design
+    title: Review that FileScope Design is Consistent and Complete
     context:
-      - "docs/reqstream/template-dot-net-library.yaml"
+      - "docs/reqstream/file-scope.yaml"
     paths:
-      - "docs/reqstream/template-dot-net-library/platform-requirements.yaml"  # platform requirements
+      - "docs/reqstream/file-scope/platform-requirements.yaml"  # platform requirements
       - "docs/design/introduction.md"                                       # design introduction
-      - "docs/design/template-dot-net-library.md"                           # system design
-      - "docs/design/template-dot-net-library/**/*.md"                      # all system design documents
+      - "docs/design/file-scope.md"                           # system design
+      - "docs/design/file-scope/**/*.md"                      # all system design documents
       - "docs/design/ots.md"                                                # OTS overview
 
-  # TemplateDotNetLibrary-Verification Review (one per system)
-  - id: TemplateDotNetLibrary-Verification
-    title: Review that TemplateDotNetLibrary Verification is Consistent and Complete
+  # FileScope-Verification Review (one per system)
+  - id: FileScope-Verification
+    title: Review that FileScope Verification is Consistent and Complete
     context:
-      - "docs/reqstream/template-dot-net-library.yaml"
+      - "docs/reqstream/file-scope.yaml"
     paths:
       - "docs/verification/introduction.md"                                 # verification introduction
-      - "docs/verification/template-dot-net-library.md"                     # system verification
-      - "docs/verification/template-dot-net-library/**/*.md"               # all verification documents
+      - "docs/verification/file-scope.md"                     # system verification
+      - "docs/verification/file-scope/**/*.md"               # all verification documents
       - "docs/verification/ots.md"                                          # OTS overview
 
-  # TemplateDotNetLibrary-AllRequirements Review (one per system)
-  - id: TemplateDotNetLibrary-AllRequirements
-    title: Review that All TemplateDotNetLibrary Requirements are Complete
+  # FileScope-AllRequirements Review (one per system)
+  - id: FileScope-AllRequirements
+    title: Review that All FileScope Requirements are Complete
     context:
-      - "docs/design/template-dot-net-library.md"
-      - "docs/reqstream/template-dot-net-library.yaml"
+      - "docs/design/file-scope.md"
+      - "docs/reqstream/file-scope.yaml"
     paths:
       - "requirements.yaml"                                                 # root requirements file
       - "docs/reqstream/**/*.yaml"                                          # all requirements files
 
-  # TemplateDotNetLibrary-Demo Review (one per unit)
-  - id: TemplateDotNetLibrary-Demo
-    title: Review that TemplateDotNetLibrary Demo Implementation is Correct
+  # FileScope-Demo Review (one per unit)
+  - id: FileScope-Demo
+    title: Review that FileScope Demo Implementation is Correct
     context:
-      - "docs/design/template-dot-net-library.md"
-      - "docs/reqstream/template-dot-net-library.yaml"
+      - "docs/design/file-scope.md"
+      - "docs/reqstream/file-scope.yaml"
     paths:
-      - "docs/reqstream/template-dot-net-library/demo.yaml"                 # unit requirements
-      - "docs/design/template-dot-net-library/demo.md"                     # unit design
-      - "docs/verification/template-dot-net-library/demo.md"               # unit verification
-      - "src/DemaConsulting.TemplateDotNetLibrary/Demo.cs"                  # unit source
-      - "test/DemaConsulting.TemplateDotNetLibrary.Tests/DemoTests.cs"      # unit tests
+      - "docs/reqstream/file-scope/demo.yaml"                 # unit requirements
+      - "docs/design/file-scope/demo.md"                     # unit design
+      - "docs/verification/file-scope/demo.md"               # unit verification
+      - "src/DemaConsulting.FileScope/Demo.cs"                  # unit source
+      - "test/DemaConsulting.FileScope.Tests/DemoTests.cs"      # unit tests
 
   # OTS-BuildMark Review (one per OTS item)
   - id: OTS-BuildMark

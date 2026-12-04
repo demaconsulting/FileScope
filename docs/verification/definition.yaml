@@ -5,8 +5,8 @@ resource-path:
 input-files:
   - docs/verification/title.txt
   - docs/verification/introduction.md
-  - docs/verification/template-dot-net-library.md
-  - docs/verification/template-dot-net-library/demo.md
+  - docs/verification/file-scope.md
+  - docs/verification/file-scope/demo.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/buildmark.md
   - docs/verification/ots/tools/canvasnet.md

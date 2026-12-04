@@ -1,11 +1,11 @@
 ---
-title: Template DotNet Library Requirements
-subtitle: Requirements Specification for the Template DotNet Library
+title: FileScope Requirements
+subtitle: Requirements Specification for FileScope
 author: DEMA Consulting
-description: Requirements Specification for the Template DotNet Library
+description: Requirements Specification for FileScope
 lang: en-US
 keywords:
-  - Template DotNet Library
+  - FileScope
   - Requirements
   - Specification
   - .NET

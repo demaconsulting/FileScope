@@ -25,8 +25,8 @@ Quality document.
 
 **Expected**: `.sonarqube/**/report-task.txt` exists and records the submitted task (`ceTaskId=`).
 
-**Requirement coverage**: `Template-OTS-SonarScanner-Analysis`.
+**Requirement coverage**: `FileScope-OTS-SonarScanner-Analysis`.
 
 ### Requirements Coverage
 
-- **`Template-OTS-SonarScanner-Analysis`**: SonarScanner_AnalysisSubmitted
+- **`FileScope-OTS-SonarScanner-Analysis`**: SonarScanner_AnalysisSubmitted

@@ -1,13 +1,13 @@
 ---
-title: Template DotNet Library User Guide
-subtitle: A .NET Reference Implementation for Libraries
+title: FileScope User Guide
+subtitle: Safe, consistent file and path access for .NET
 author: DEMA Consulting
-description: A .NET Reference Implementation for Libraries
+description: User Guide for FileScope
 lang: en-US
 keywords:
-  - Template DotNet Library
+  - FileScope
   - .NET
   - Library
   - Documentation
-  - Best Practices
+  - File System
 ---
