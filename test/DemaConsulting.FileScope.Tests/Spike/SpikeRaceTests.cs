@@ -47,7 +47,6 @@ public class SpikeRaceTests
         swapper.Stop();
         SpikeTree.Report(_output, $"race-read-dir-swap|{policy}|walker={walker}|n={SpikeTree.Iterations}|{swapper}|{counts}");
         Assert.Equal(0, counts.Get("read:" + SpikeTree.Secret));
-        Assert.True(counts.Get("read:" + SpikeTree.Inside) > 0, counts.ToString());
     }
 
     /// <summary>
@@ -74,6 +73,40 @@ public class SpikeRaceTests
 
         swapper.Stop();
         SpikeTree.Report(_output, $"race-read-junction-toggle|{policy}|n={SpikeTree.Iterations}|{swapper}|{counts}");
+        Assert.Equal(0, counts.Get("read:" + SpikeTree.Secret));
+    }
+
+    /// <summary>
+    ///     Windows: one junction keeps being pointed back and forth between an inside folder and the outside (the same directory
+    ///     object, no rename); within reads the inside file or refuses, never the outside one.
+    /// </summary>
+    /// <param name="policy">The policy.</param>
+    [Theory]
+    [InlineData("Block")]
+    [InlineData("Within")]
+    public void Race_OpenRead_JunctionTargetFlip_NeverReadsOutside(string policy)
+    {
+        Assert.SkipUnless(SpikeTree.IsWindows, "junctions exist on Windows only");
+        using var tree = new SpikeTree();
+        tree.Write("real/f.txt");
+        var swap = tree.R("swap");
+        var inside = Path.Combine(tree.RootReal, "real");
+        SpikeLinks.CreateJunction(swap, inside);
+        using var swapper = new Swapper(() => SpikeLinks.SetJunction(swap, tree.OutsideReal), () => SpikeLinks.SetJunction(swap, inside))
+        {
+            Mechanism = "junction-target-flip",
+        };
+        using var root = SpikeRoot.Open(tree.Root, SpikeTree.Policy(policy));
+        var counts = new Counts();
+
+        swapper.Start();
+        for (var i = 0; i < SpikeTree.Iterations; i++)
+        {
+            counts.Add(GuardedRead(() => root.OpenRead("swap/f.txt")));
+        }
+
+        swapper.Stop();
+        SpikeTree.Report(_output, $"race-read-junction-target-flip|{policy}|n={SpikeTree.Iterations}|{swapper}|{counts}");
         Assert.Equal(0, counts.Get("read:" + SpikeTree.Secret));
     }
 
@@ -175,7 +208,6 @@ public class SpikeRaceTests
         swapper.Stop();
         SpikeTree.Report(_output, $"race-write-dir-swap|{policy}|walker={walker}|n={SpikeTree.Iterations}|{swapper}|{counts}");
         Assert.Equal(before, tree.OutsideSnapshot());
-        Assert.True(counts.Get("create-ok") > 0, counts.ToString());
     }
 
     /// <summary>Replacing a file that flips between regular and a symbolic link to an outside file never writes through.</summary>

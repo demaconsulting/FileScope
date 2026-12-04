@@ -407,7 +407,7 @@ internal sealed class UnixSpikePlatform : SpikePlatform
                 return null;
             }
 
-            var flags = ORdOnly | OCloExec | ONonBlock | ONoFollow | MacNoFollowAny | directoryFlag;
+            var flags = ORdOnly | OCloExec | ONonBlock | MacNoFollowAny | directoryFlag;
             var fd = WithFd(root, d => Native.OpenAt(d, path, flags));
             if (fd >= 0)
             {
@@ -421,6 +421,7 @@ internal sealed class UnixSpikePlatform : SpikePlatform
                 throw new SpikeAccessException(SpikeFailure.LinkRefused, logicalPath, "O_NOFOLLOW_ANY");
             }
 
+            mechanism = $"{WalkerName} (O_NOFOLLOW_ANY errno {errno})";
             return MapKernelMiss(errno, logicalPath);
         }
 
@@ -465,6 +466,7 @@ internal sealed class UnixSpikePlatform : SpikePlatform
                 }
 
                 // Absolute link or escape: the walker maps absolute targets under the root or refuses
+                mechanism = $"{WalkerName} (after openat2 EXDEV)";
                 return null;
             }
 
@@ -632,6 +634,19 @@ internal sealed class UnixSpikePlatform : SpikePlatform
 
         using var root = OpenRoot("/private/etc");
         _capabilities.HandleRealPath = GetRealPath(root) == "/private/etc";
+
+        // Positive probe: a plain relative open with O_NOFOLLOW_ANY must succeed
+        var hosts = Z("hosts");
+        var positive = WithFd(root, d => Native.OpenAt(d, hosts, ORdOnly | OCloExec | MacNoFollowAny));
+        if (positive >= 0)
+        {
+            Native.Close(positive);
+            _capabilities.Openat2Probe = "O_NOFOLLOW_ANY positive probe ok";
+        }
+        else
+        {
+            _capabilities.Openat2Probe = "O_NOFOLLOW_ANY positive probe errno " + Marshal.GetLastWin32Error();
+        }
         _capabilities.RealPathMechanism = "proc_pidfdinfo(vnode path)";
     }
 

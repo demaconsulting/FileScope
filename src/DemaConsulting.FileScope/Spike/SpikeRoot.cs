@@ -399,6 +399,7 @@ internal sealed class SpikeRoot : IDisposable
             return (_platform.OpenFollowing(full, intent, logicalPath), "follow");
         }
 
+        var walkerMechanism = _platform.WalkerName;
         if (!Options.ForceWalker)
         {
             var fast = _platform.TryKernelOpen(_root, parts, intent, Policy, logicalPath, out var mechanism);
@@ -406,16 +407,18 @@ internal sealed class SpikeRoot : IDisposable
             {
                 return (fast, mechanism);
             }
+
+            walkerMechanism = mechanism;
         }
 
         var (handle, owned) = Walk(parts, intent, logicalPath);
         if (!owned)
         {
             // The walk ended on the root itself; reopen it so callers always own the handle
-            return (_platform.ReopenDirectory(_root), _platform.WalkerName);
+            return (_platform.ReopenDirectory(_root), walkerMechanism);
         }
 
-        return (handle, _platform.WalkerName);
+        return (handle, walkerMechanism);
     }
 
     /// <summary>
