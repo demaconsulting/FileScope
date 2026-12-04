@@ -1,0 +1,64 @@
+---
+# Subsystem Requirements for Writing
+#
+# The Writing subsystem owns every operation that changes the file system: atomic outputs,
+# exclusive creation, in-place rewriting, tree deletion, and scratch folders.
+#
+# STATUS: proposed; tests are linked when the subsystem is implemented.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Writing Requirements
+        requirements:
+          - id: FileScope-Writing-AtomicReplace
+            title: >-
+              The Writing subsystem shall write an output to a new temporary file in the destination folder, flush it
+              to storage, and replace the destination name with it in one step, removing the temporary file when
+              any step fails.
+            justification: |
+              Decomposes FileScope-System-AtomicOutputs (decision C10).
+
+          - id: FileScope-Writing-CreateParents
+            title: >-
+              The Writing subsystem shall create every missing parent folder of an output before writing it.
+            justification: |
+              Decomposes FileScope-System-AtomicOutputs; 21 copies of CreateParentDirectory exist, and
+              SpdxTool lacks one (B9).
+
+          - id: FileScope-Writing-ContainedWrites
+            title: >-
+              In the within and block modes the Writing subsystem shall reach the destination folder by a no-follow
+              walk from the root that contains it, creating missing folders on the walk, and perform every change
+              relative to the open destination folder.
+            justification: |
+              Decomposes FileScope-System-RaceSafeWrites.
+
+          - id: FileScope-Writing-CreateNew
+            title: >-
+              The Writing subsystem shall create a new file with exclusive creation and refuse with the Exists fault
+              when any entry, including a link, already has the name.
+            justification: |
+              Decomposes FileScope-System-CreateNew (AgentKit B2).
+
+          - id: FileScope-Writing-ReplaceInPlace
+            title: >-
+              The Writing subsystem shall rewrite an existing file by replacing the entry its links resolve to,
+              refuse with the Changed fault when the content differs from the expected original, and keep the file's
+              permissions.
+            justification: |
+              Decomposes FileScope-System-ReplaceInPlace.
+
+          - id: FileScope-Writing-DeleteTree
+            title: >-
+              The Writing subsystem shall delete a folder tree depth-first, remove links without entering them,
+              clear read-only attributes only on entries in the tree, and retry a sharing violation on Windows.
+            justification: |
+              Decomposes FileScope-System-DeleteTree (ReviewCenter B5, probe P11).
+
+          - id: FileScope-Writing-Scratch
+            title: >-
+              The Writing subsystem shall create a scratch folder with a unique name under the system temporary
+              folder, owner-only on Linux and macOS, and delete it as a tree when disposed.
+            justification: |
+              Decomposes FileScope-System-ScratchFolders (decision C7).

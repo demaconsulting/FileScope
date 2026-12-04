@@ -9,8 +9,15 @@ root-tags: [system, quality]
 includes:
   - docs/reqstream/quality.yaml
   - docs/reqstream/file-scope.yaml
+  - docs/reqstream/file-scope/paths.yaml
+  - docs/reqstream/file-scope/policy.yaml
+  - docs/reqstream/file-scope/primitives.yaml
+  - docs/reqstream/file-scope/glob.yaml
+  - docs/reqstream/file-scope/traversal.yaml
+  - docs/reqstream/file-scope/writing.yaml
   - docs/reqstream/file-scope/demo.yaml
   - docs/reqstream/file-scope/platform-requirements.yaml
+  - docs/reqstream/file-scope-testing.yaml
   - docs/reqstream/ots/tools/xunit.yaml
   - docs/reqstream/ots/tools/reqstream.yaml
   - docs/reqstream/ots/tools/buildmark.yaml

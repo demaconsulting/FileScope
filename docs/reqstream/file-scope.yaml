@@ -1,18 +1,504 @@
 ---
 # Software System Requirements for FileScope
 #
-# These requirements describe the externally visible behavior of the library
-# from the perspective of its consumers, without specifying implementation details.
+# These requirements describe the externally visible behavior of the DemaConsulting.FileScope library
+# from the perspective of its consumers (command-line tools, agent hosts, and tests), without specifying
+# implementation details. They are derived from the path-handling audit of the DEMA Consulting
+# repositories (REQUIREMENTS.md, contract decisions C1-C12); requirements that depend on an open
+# contract decision name the decision in their justification.
+#
+# STATUS: proposed. Tests are linked when each capability is implemented; until then these
+# requirements have no 'tests' entries, and the CI trace-matrix enforcement reports them as
+# unsatisfied by design (see the design introduction, Open Decisions).
 
 sections:
-  - title: Library API
+  - title: FileScope Requirements
     requirements:
+      # --- Paths: joining, resolution, normalization ---------------------------------------------
+      - id: FileScope-System-ExplicitBase
+        title: >-
+          The library shall resolve a relative path against a base folder supplied by the caller and shall
+          never use the process working directory unless the caller passes it as the base.
+        tags: [system]
+        justification: |
+          Tools resolve command-line and configuration paths against different bases, and several
+          self-tests change the process working directory only to fake a base, which forces serial
+          test execution. An explicit base gives one rule and lets tests run in parallel.
+        children:
+          - FileScope-Paths-Resolve
+
+      - id: FileScope-System-Join
+        title: >-
+          The library shall join path segments without dropping earlier segments, and shall refuse a later
+          segment that is fully qualified, drive-relative, or root-relative.
+        tags: [system]
+        justification: |
+          Path.Combine silently discards the base when a later argument is rooted, which lets a
+          configuration entry escape its base; the audit found three different workarounds for this.
+          A single joining rule removes the hazard and the code-scanning findings it causes.
+        children:
+          - FileScope-Paths-Join
+
+      - id: FileScope-System-Normalize
+        title: >-
+          The library shall normalize paths lexically by unifying separators, collapsing '.' and '..'
+          segments, and removing duplicate separators, without accessing the file system.
+        tags: [system]
+        justification: |
+          Glob matching, containment checks, and path-list normalization all need one lexical form that
+          can be computed for paths that do not exist yet.
+        children:
+          - FileScope-Paths-Normalize
+
+      - id: FileScope-System-WindowsPathForms
+        title: >-
+          The library shall treat extended-length paths as their ordinary form, shall refuse device-namespace,
+          drive-relative, and root-relative paths with a specific reason, and shall classify network paths.
+        tags: [system]
+        justification: |
+          GetFullPath does not collapse '..' in extended-length paths and resolves drive-relative paths
+          against a hidden per-drive working directory; both let a path reach a different location than
+          the one that was checked (probes P5, P6, P8; AgentKit B3).
+        children:
+          - FileScope-Paths-ExtendedLength
+          - FileScope-Paths-DeviceNamespace
+          - FileScope-Paths-DriveRelative
+          - FileScope-Paths-Network
+
+      - id: FileScope-System-PathIdentity
+        title: >-
+          The library shall compare paths for equality and containment ignoring case on Windows and macOS and
+          exactly on Linux, and shall use that rule for every comparison it makes.
+        tags: [system]
+        justification: |
+          Nine conflicting case rules were found across the repositories, causing duplicate processing,
+          dropped files on Linux, and include-cycle misses on Windows.
+        children:
+          - FileScope-Paths-Identity
+
+      - id: FileScope-System-OnDiskCase
+        title: >-
+          The library shall return the on-disk spelling of an existing path and shall refuse a path whose
+          case-insensitive spelling matches more than one entry.
+        tags: [system]
+        justification: |
+          Generated links and reports must use the real spelling so that they work on case-sensitive
+          systems; three existing implementations disagree on ambiguous matches.
+        children:
+          - FileScope-Paths-OnDiskCase
+
+      - id: FileScope-System-LexicalContainment
+        title: >-
+          The library shall decide whether a path is the same as or below a root folder lexically, and shall
+          resolve an untrusted relative path under a root or refuse it with the reason it escapes.
+        tags: [system]
+        justification: |
+          Hand-written containment checks with a missing separator test accept sibling folders such as
+          'root-other', and substring checks for '..' reject legal names such as 'a..b.txt' (SpdxTool B2,
+          HelpCards B6). Zip and package extraction need a correct check for untrusted names.
+        children:
+          - FileScope-Paths-IsUnder
+          - FileScope-Paths-ResolveUnder
+
+      - id: FileScope-System-PortableNames
+        title: >-
+          The library shall validate generated file names against one portable rule on every operating system,
+          shall map arbitrary text to a portable name, and shall validate package identifiers used as names.
+        tags: [system]
+        justification: |
+          Output names that are valid on Linux but not on Windows break generated documentation, and
+          unvalidated package identifiers in output paths allow escapes (SysML2Tools bug 12,
+          NuGetInstaller B4).
+        children:
+          - FileScope-Paths-PortableName
+          - FileScope-Paths-ToPortableName
+          - FileScope-Paths-PackageSegment
+
+      - id: FileScope-System-Configuration
+        title: >-
+          The library shall locate configuration files by an explicit stop rule, shall resolve paths read from a
+          configuration file against that file's folder, and shall expand environment variables in paths with
+          an escape and an error for undefined variables.
+        tags: [system]
+        justification: |
+          Five configuration discovery rules and four bases for relative paths exist today; a search that
+          climbs to the drive root lets a stray file configure a repository (YamlLint bug 13). Decisions
+          C4, C8, and C11 select the rules.
+        children:
+          - FileScope-Paths-ConfigLocator
+          - FileScope-Paths-ConfigBase
+          - FileScope-Paths-Expand
+
+      # --- Policy: scopes, link modes, roots -----------------------------------------------------------
+      - id: FileScope-System-LinkModes
+        title: >-
+          The library shall let the caller choose how symbolic links and junctions are treated: followed,
+          allowed only when their final target is under an allowed root, or refused.
+        tags: [system]
+        justification: |
+          The user of a tool, not the tool author, decides whether a link may be followed. The three
+          modes cover today's behavior (follow), workspaces that contain links (within), and security
+          boundaries (block).
+        children:
+          - FileScope-Policy-LinkModes
+          - FileScope-Policy-LinkClassification
+
+      - id: FileScope-System-TrustedDefault
+        title: >-
+          The library shall default to a trusted scope that follows links and does not enforce roots.
+        tags: [system]
+        justification: |
+          Command-line tools act with the permissions of the person who runs them; adopting the library
+          must not change what a tool can read or write unless its user asks for containment.
+        children:
+          - FileScope-Policy-TrustedDefault
+
+      - id: FileScope-System-Roots
+        title: >-
+          In the contained link modes the library shall refuse any path, as written or as actually opened,
+          that is not under one of the allowed roots captured when the scope was created.
+        tags: [system]
+        justification: |
+          A boundary that checks only the written path is escaped by a link inside a grant (AgentKit #45);
+          roots captured as real paths at creation cannot be moved by a later link change above them.
+        children:
+          - FileScope-Policy-Roots
+          - FileScope-Policy-ContainmentCheck
+          - FileScope-Policy-NetworkRoots
+
+      - id: FileScope-System-RaceSafeReads
+        title: >-
+          In the contained link modes the library shall decide whether a read is allowed from the file that was
+          actually opened, so that a link created or swapped after the check cannot redirect the read.
+        tags: [system, security]
+        justification: |
+          Name-based checks followed by an open are a time-of-check to time-of-use race (core B11). TOCTOU
+          safety is a 1.0 requirement because agent hosts use the library as a security boundary.
+        children:
+          - FileScope-Policy-DecideOnHandle
+          - FileScope-Primitives-OpenNoFollow
+          - FileScope-Primitives-FinalPath
+
+      - id: FileScope-System-RaceSafeWrites
+        title: >-
+          In the contained link modes the library shall create and write files by walking from an allowed root
+          one folder at a time on open handles, so that a folder replaced by a link during the walk is refused.
+        tags: [system, security]
+        justification: |
+          A link planted in the parent chain of an output redirects the write outside the boundary
+          (AgentKit diagram save_as). Handle-relative creation removes the window between check and use.
+        children:
+          - FileScope-Primitives-BeneathWalk
+          - FileScope-Primitives-CreateBeneath
+          - FileScope-Writing-ContainedWrites
+
+      - id: FileScope-System-HardLinks
+        title: >-
+          In the contained link modes the library shall refuse to read or rewrite in place an existing file that
+          has more than one hard link.
+        tags: [system, security]
+        justification: |
+          A hard link inside a root can name a file outside every root, and no path check can see it;
+          AgentKit text writes go through hard links (B4).
+        children:
+          - FileScope-Policy-HardLinks
+          - FileScope-Primitives-FileFacts
+
+      - id: FileScope-System-NameHazards
+        title: >-
+          In the contained link modes the library shall refuse alternate data stream names, short (8.3) name
+          aliases, and files that are not regular files where a regular file is expected.
+        tags: [system, security]
+        justification: |
+          Alternate streams and short names reach content under a different spelling than the one checked
+          (probe P7), and devices, pipes, and sockets can block or leak data.
+        children:
+          - FileScope-Paths-NameHazards
+          - FileScope-Policy-NameHazards
+          - FileScope-Policy-RegularFiles
+
+      - id: FileScope-System-AccessRules
+        title: >-
+          The library shall distinguish read access from write access and shall refuse any path that a deny
+          pattern matches in any of its segments below a root.
+        tags: [system]
+        justification: |
+          Agent hosts grant read-only folders and exclude subtrees such as '.git' and secret stores from
+          otherwise allowed roots (AgentKit PathRule).
+        children:
+          - FileScope-Policy-AccessRules
+
+      - id: FileScope-System-FailClosed
+        title: >-
+          The library shall refuse to create a contained scope on a platform that cannot provide the race-safe
+          operations, unless the caller explicitly accepts reduced guarantees.
+        tags: [system, security]
+        justification: |
+          A boundary that silently degrades to name-based checks gives a false sense of safety; the caller
+          must know when the guarantee is not available.
+        children:
+          - FileScope-Policy-FailClosed
+          - FileScope-Primitives-Capabilities
+
+      - id: FileScope-System-CommandLine
+        title: >-
+          The library shall provide the shared file-access command-line options, their parsing, validation,
+          default roots, help text, and error messages, so that every tool offers the same option.
+        tags: [system]
+        justification: |
+          DictionaryMark and CanvasNet already ship file-access options; one shared implementation keeps
+          names, values, defaults, and messages identical across tools (decision C12 and the shared
+          link-policy option decision).
+        children:
+          - FileScope-Policy-CommandLine
+
+      # --- Glob ------------------------------------------------------------------------------------------
+      - id: FileScope-System-GlobSyntax
+        title: >-
+          The library shall match glob patterns with '*', '**', '?', and character classes, with optional brace
+          alternatives, using its own engine and no third-party dependency.
+        tags: [system]
+        justification: |
+          Seven engines with different wildcard alphabets exist today; Microsoft.Extensions.FileSystemGlobbing
+          treats '?' and '[' as literals while the tools' own splitters treat them as wildcards.
+        children:
+          - FileScope-Glob-Syntax
+          - FileScope-Glob-Braces
+
+      - id: FileScope-System-GlobLists
+        title: >-
+          The library shall evaluate a pattern list in order with '!' exclusions where the last matching pattern
+          decides, and shall support an ignore set that always excludes.
+        tags: [system]
+        justification: |
+          Ordered exclusion with re-inclusion is the contract of ReviewMark, TextLint, and SarifMark;
+          tools also need fixed excludes that a user pattern cannot override.
+        children:
+          - FileScope-Glob-OrderedList
+          - FileScope-Glob-IgnoreSet
+
+      - id: FileScope-System-GlobMatchingRules
+        title: >-
+          The library shall match hidden and dot entries like any other entry, shall ignore case by default with
+          a per-call case-sensitive option, and shall match the same way on every operating system.
+        tags: [system]
+        justification: |
+          A committed configuration must select the same files on Windows and on Linux CI (decisions C1
+          and C3).
+        children:
+          - FileScope-Glob-DotEntries
+          - FileScope-Glob-Case
+
+      - id: FileScope-System-GlobPatternForms
+        title: >-
+          The library shall split an absolute pattern at its first wildcard segment, treat extended-length and
+          network prefixes as literal, allow leading '..' segments, and refuse '..' after a wildcard.
+        tags: [system]
+        justification: |
+          Six separate splitters exist and four of them break extended-length patterns at the '?' of '\\?\'
+          (bug 7); decision C5 sets the '..' rules.
+        children:
+          - FileScope-Glob-SplitAbsolute
+          - FileScope-Glob-ParentSegments
+
+      - id: FileScope-System-InMemoryMatching
+        title: >-
+          The library shall match patterns against a list of relative paths without accessing the file system.
+        tags: [system]
+        justification: |
+          SarifMark, FileAssert, and ReviewMark match static-analysis URIs, zip entries, and deleted files
+          that are not on disk.
+        children:
+          - FileScope-Glob-InMemory
+
+      # --- Traversal -------------------------------------------------------------------------------------
+      - id: FileScope-System-LinkRecursion
+        title: >-
+          During recursive matching the library shall not enter a link to a folder that it discovers, unless the
+          caller enables link following, and shall always enter an explicitly named root or literal link segment.
+        tags: [system]
+        justification: |
+          Not following discovered links can never loop or leave the tree, matches ripgrep, fd, and git,
+          and can be relaxed later without breaking callers (decision C2).
+        children:
+          - FileScope-Traversal-LinkRecursion
+          - FileScope-Traversal-ExplicitRoots
+
+      - id: FileScope-System-CycleSafety
+        title: >-
+          The library shall never enter the same folder twice during one walk, whether reached through a link
+          cycle or through two different links.
+        tags: [system]
+        justification: |
+          A link cycle crashes or silently empties traversal in nine consumers (bug 6); an ancestor-only
+          guard still processes sibling aliases twice (LintMark bug 23).
+        children:
+          - FileScope-Traversal-CycleSafe
+
+      - id: FileScope-System-DeterministicResults
+        title: >-
+          The library shall return glob results without duplicates, sorted by ordinal comparison of the
+          forward-slash relative path, each with its full path, relative path, and matching pattern.
+        tags: [system]
+        justification: |
+          OS-dependent ordering and deduplication change generated reports between Windows and Linux
+          (core D5; DictionaryMark bug 8; ReviewMark bug 21).
+        children:
+          - FileScope-Traversal-Results
+
+      - id: FileScope-System-Pruning
+        title: >-
+          The library shall not enumerate a folder excluded by the pattern list or outside the literal base of a
+          pattern.
+        tags: [system]
+        justification: |
+          Walking excluded trees such as '.git' and 'node_modules' wastes time and reads folders the user
+          excluded on purpose.
+        children:
+          - FileScope-Traversal-Prune
+
+      - id: FileScope-System-GlobReporting
+        title: >-
+          The library shall report the number of matches of each pattern, report missing literal paths, and
+          report enumeration errors per entry instead of silently returning fewer results.
+        tags: [system]
+        justification: |
+          A typo in a compliance input that passes silently means missing evidence (decision C6), and a
+          swallowed exception empties a listing (AgentKit B1).
+        children:
+          - FileScope-Traversal-Reporting
+
+      - id: FileScope-System-ContainedListing
+        title: >-
+          In the contained link modes the library shall list and match only entries under the allowed roots and
+          shall decide whether to enter each folder from the folder actually opened.
+        tags: [system, security]
+        justification: |
+          A listing that follows a junction reveals file names outside the grant (AgentKit B1, probe P4).
+        children:
+          - FileScope-Traversal-ContainedListing
+          - FileScope-Primitives-Enumerate
+
+      # --- Writing ---------------------------------------------------------------------------------------
+      - id: FileScope-System-AtomicOutputs
+        title: >-
+          The library shall write an output file by creating missing parent folders, writing a new temporary file
+          in the destination folder, and replacing the destination in one step, so that a link or hard link at
+          the destination is replaced and never written through.
+        tags: [system]
+        justification: |
+          Report writers in every tool overwrite in place and so write through links and hard links, and a
+          killed run leaves half-written files (decision C10; SpdxTool B9).
+        children:
+          - FileScope-Writing-AtomicReplace
+          - FileScope-Writing-CreateParents
+          - FileScope-Primitives-RenameBeneath
+
+      - id: FileScope-System-CreateNew
+        title: >-
+          The library shall create a new file only if no entry with that name exists, as one operation without a
+          separate existence check.
+        tags: [system]
+        justification: |
+          A check followed by a write lets another process create the file in between (AgentKit B2).
+        children:
+          - FileScope-Writing-CreateNew
+
+      - id: FileScope-System-ReplaceInPlace
+        title: >-
+          The library shall rewrite an existing file in place by replacing the file its links resolve to, only if
+          its content is unchanged since it was read, keeping the file's attributes.
+        tags: [system]
+        justification: |
+          A '--fix' option must change the user's file, not replace the link, and must not overwrite edits
+          made after the file was read (YamlLint bug 12; LintMark AtomicFileWriter).
+        children:
+          - FileScope-Writing-ReplaceInPlace
+
+      - id: FileScope-System-DeleteTree
+        title: >-
+          The library shall delete a folder tree by removing links as links without entering them, and shall
+          change attributes only on entries inside the tree.
+        tags: [system]
+        justification: |
+          Recursive deletion that enumerates through links changes attributes of files outside the tree
+          (ReviewCenter B5).
+        children:
+          - FileScope-Writing-DeleteTree
+          - FileScope-Primitives-DeleteBeneath
+
+      - id: FileScope-System-ScratchFolders
+        title: >-
+          The library shall create a scratch folder under the system temporary folder that is unique, readable
+          only by the current user on Linux and macOS, and removed when disposed.
+        tags: [system]
+        justification: |
+          Five tools leave 'tmp-{guid}' folders in the user's working directory when a self-test is killed
+          (decision C7, B7), and a shared temporary folder is a Sonar S5443 finding.
+        children:
+          - FileScope-Writing-Scratch
+
+      # --- Errors ----------------------------------------------------------------------------------------
+      - id: FileScope-System-ErrorTypes
+        title: >-
+          The library shall report an invalid path input as an exception derived from ArgumentException and an
+          access refusal as an exception derived from UnauthorizedAccessException, each with a stable fault code
+          and the path as the caller wrote it.
+        tags: [system]
+        justification: |
+          Existing tools catch these two exception types; keeping them lets adoption happen without
+          rewriting error handling, and a stable code lets hosts react to the reason.
+        children:
+          - FileScope-Paths-Faults
+          - FileScope-Policy-Denials
+
+      - id: FileScope-System-Messages
+        title: >-
+          The library shall phrase every refusal as one line of US English that names the input and the reason
+          and, where a fix exists, gives one fix.
+        tags: [system]
+        justification: |
+          Tools print the library's messages as their own errors; agent hosts pass them to a language
+          model that must be able to act on them.
+        children:
+          - FileScope-Paths-Faults
+          - FileScope-Policy-Denials
+
+      - id: FileScope-System-TryForms
+        title: >-
+          The library shall offer a non-throwing form of every operation that can be refused, returning the
+          decision with its fault code and message.
+        tags: [system]
+        justification: |
+          Agent hosts turn refusals into tool results rather than exceptions (AgentKit PathPolicy).
+        children:
+          - FileScope-Policy-TryForms
+
+      - id: FileScope-System-NeverExits
+        title: >-
+          The library shall never end the calling process or write to the console.
+        tags: [system]
+        justification: |
+          Each tool owns its exit codes and output streams; a library that exits or prints would break
+          hosts and tests.
+
+      - id: FileScope-System-NoDependencies
+        title: >-
+          The library package shall have no runtime package dependencies beyond the .NET Base Class Library.
+        tags: [system]
+        justification: |
+          The library is adopted by every DEMA Consulting tool; a dependency would enter every tool's
+          SBOM and review set. Build-time analyzers are not runtime dependencies.
+
+      # --- Placeholder (project template) ----------------------------------------------------------------
+      # The requirements below belong to the placeholder Demo unit carried over from the project template.
+      # They stay until the first implementation step removes the Demo unit together with its tests.
       - id: FileScope-Lib-Greeting
         title: The library shall generate a greeting string when given a name.
         tags: [system]
         justification: |
-          Placeholder system behavior carried over from the project template until
-          the FileScope design defines the real library requirements.
+          Placeholder system behavior carried over from the project template until the first
+          implementation step replaces the Demo unit.
         children:
           - FileScope-Demo-Greeting
         tests:
@@ -23,8 +509,7 @@ sections:
         title: The library shall return a greeting string in the format "{prefix}, {name}!".
         tags: [system]
         justification: |
-          The format is the core observable contract of the library: callers depend on this
-          specific structure in documentation examples and integration code.
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-Greeting
         tests:
@@ -35,8 +520,7 @@ sections:
         title: The library shall use "Hello" as the default greeting prefix.
         tags: [system]
         justification: |
-          Callers constructing the library without a prefix argument need a predictable default
-          greeting to rely on in documentation and examples.
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-DefaultPrefix
         tests:
@@ -46,9 +530,7 @@ sections:
         title: The library shall support a customizable greeting prefix.
         tags: [system]
         justification: |
-          Consumers may need to produce greetings with a prefix other than the
-          default, so the library must allow the prefix to be specified at
-          construction time.
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-AcceptCustomPrefix
           - FileScope-Demo-Prefix
@@ -59,8 +541,7 @@ sections:
         title: The library shall expose the configured greeting prefix via a read-only property.
         tags: [system]
         justification: |
-          Callers may need to inspect the prefix configured at construction time without
-          re-specifying it or relying on the greeting output format to infer it.
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-Prefix
         tests:
@@ -70,9 +551,7 @@ sections:
         title: The library shall reject a null name argument to DemoMethod with ArgumentNullException.
         tags: [system]
         justification: |
-          Passing null to DemoMethod is a programming error. Throwing ArgumentNullException
-          immediately surfaces the mistake to callers and prevents obscure failures deeper in
-          the call stack.
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-ValidationNull-DemoMethod
         tests:
@@ -82,8 +561,7 @@ sections:
         title: The library shall reject a null prefix argument to the constructor with ArgumentNullException.
         tags: [system]
         justification: |
-          Passing null to the constructor is a programming error. Throwing ArgumentNullException
-          immediately surfaces the mistake and prevents invalid instances from being created.
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-ValidationNull-Constructor
         tests:
@@ -93,8 +571,7 @@ sections:
         title: The library shall reject an empty-string name argument to DemoMethod with ArgumentException.
         tags: [system]
         justification: |
-          Passing an empty string to DemoMethod is a programming error. Throwing ArgumentException
-          immediately surfaces the mistake and prevents malformed output such as "Hello, !".
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-ValidationEmpty-DemoMethod
         tests:
@@ -104,8 +581,7 @@ sections:
         title: The library shall reject an empty-string prefix argument to the constructor with ArgumentException.
         tags: [system]
         justification: |
-          Passing an empty string to the constructor is a programming error. Throwing ArgumentException
-          immediately surfaces the mistake and prevents malformed output such as ", World!".
+          Placeholder behavior of the template Demo unit; removed with the Demo unit.
         children:
           - FileScope-Demo-ValidationEmpty-Constructor
         tests:

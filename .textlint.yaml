@@ -65,6 +65,7 @@ words:
   - sonarscanner
   - Syside
   - thirdparty
+  - TOCTOU
   - unidirectionality
   - venv
   - Werror

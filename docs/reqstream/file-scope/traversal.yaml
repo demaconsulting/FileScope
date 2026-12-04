@@ -1,0 +1,61 @@
+---
+# Subsystem Requirements for Traversal
+#
+# The Traversal subsystem walks folders for glob patterns and listings: link handling during
+# recursion, cycle safety, pruning, result ordering, and per-entry reporting.
+#
+# STATUS: proposed; tests are linked when the subsystem is implemented.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Traversal Requirements
+        requirements:
+          - id: FileScope-Traversal-LinkRecursion
+            title: >-
+              The Traversal subsystem shall not descend into a link to a folder found during a walk unless the caller
+              enables link following, and shall report each link it does not enter.
+            justification: |
+              Decomposes FileScope-System-LinkRecursion (decision C2).
+
+          - id: FileScope-Traversal-ExplicitRoots
+            title: >-
+              The Traversal subsystem shall enter the literal base of a pattern and each literal link segment of a
+              pattern even when they are links, subject to the scope's link mode.
+            justification: |
+              Decomposes FileScope-System-LinkRecursion: a user who names a link means it.
+
+          - id: FileScope-Traversal-CycleSafe
+            title: >-
+              The Traversal subsystem shall record the file-system identity of every folder it enters during one walk
+              and never enter a folder with a recorded identity again.
+            justification: |
+              Decomposes FileScope-System-CycleSafety (probes P1 and P2; LintMark bug 23).
+
+          - id: FileScope-Traversal-Results
+            title: >-
+              The Traversal subsystem shall return each matched file once by path identity, sorted by ordinal comparison
+              of its forward-slash relative path, with its full path, relative path, and the pattern that matched it.
+            justification: |
+              Decomposes FileScope-System-DeterministicResults.
+
+          - id: FileScope-Traversal-Prune
+            title: >-
+              The Traversal subsystem shall not list a folder that no pattern can match below or that an exclusion
+              removes as a whole, and shall not list outside each pattern's literal base.
+            justification: |
+              Decomposes FileScope-System-Pruning.
+
+          - id: FileScope-Traversal-Reporting
+            title: >-
+              The Traversal subsystem shall report the match count of every pattern, each literal path that does not
+              exist, and each entry that could not be read or listed with its path and reason.
+            justification: |
+              Decomposes FileScope-System-GlobReporting (decision C6; AgentKit B1).
+
+          - id: FileScope-Traversal-ContainedListing
+            title: >-
+              In the within and block modes the Traversal subsystem shall descend from an open folder handle into
+              each child by a no-follow open, and apply the scope's decision to the opened child before listing it.
+            justification: |
+              Decomposes FileScope-System-ContainedListing (AgentKit B1, probe P4).

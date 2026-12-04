@@ -1,0 +1,120 @@
+---
+# Software System Requirements for FileScopeTesting
+#
+# These requirements describe the externally visible behavior of the DemaConsulting.FileScope.Testing
+# package: the test helpers that replace the temporary-folder, fixture, link, permission, and
+# process-runner helpers copied across the DEMA Consulting test projects.
+#
+# STATUS: proposed; tests are linked when the package is implemented. The package's units are
+# documented in the system design and carry their requirements here until they are implemented.
+
+sections:
+  - title: FileScopeTesting Requirements
+    requirements:
+      - id: FileScopeTesting-System-Workspace
+        title: >-
+          The testing package shall create a temporary workspace that is unique per instance, under the system
+          temporary folder, owner-only on Linux and macOS, and usable from tests running in parallel, without
+          changing the working directory.
+        tags: [system]
+        justification: |
+          More than 30 temporary-folder helpers exist; several are based on the working directory and
+          force serial test execution.
+
+      - id: FileScopeTesting-System-WorkspaceFiles
+        title: >-
+          The testing package shall let a test write a file at a '/'-separated relative path of a workspace,
+          creating missing folders, and return the full path of a relative path, optionally adding repository
+          and solution markers.
+        tags: [system]
+        justification: |
+          Tests build fixture trees from relative paths; markers let tests exercise repository-root and
+          configuration discovery.
+
+      - id: FileScopeTesting-System-WorkspaceCleanup
+        title: >-
+          The testing package shall remove a workspace on disposal without entering links and without throwing,
+          and shall keep it when the DEMA_KEEP_TEMP environment variable is 1.
+        tags: [system]
+        justification: |
+          A cleanup failure must not hide the real test failure (TextLint, AgentVision), and a deletion
+          that follows a link could remove files outside the workspace.
+
+      - id: FileScopeTesting-System-TempFile
+        title: >-
+          The testing package shall create a temporary file with a caller-specified extension without leaving any
+          other file behind.
+        tags: [system]
+        justification: |
+          'GetTempFileName() + ".ext"' leaks about 107 files per SysML2Tools test run toward the Windows
+          limit of 65,535 temporary files (B8, bug 16).
+
+      - id: FileScopeTesting-System-Join
+        title: >-
+          The testing package shall provide a path join for test code with the same semantics as the core
+          library's join.
+        tags: [system]
+        justification: |
+          About 1,750 test call sites use Path.Join or SafePathCombine only to avoid the cs/path-combine
+          code-scanning query; one shared join ends the workarounds.
+
+      - id: FileScopeTesting-System-Fixtures
+        title: >-
+          The testing package shall resolve test-data paths under the test output folder and find the repository
+          root by walking up from the test output folder to the first folder that contains a given marker.
+        tags: [system]
+        justification: |
+          About 20 fixture and repository-root locators exist with different markers.
+
+      - id: FileScopeTesting-System-Links
+        title: >-
+          The testing package shall create directory junctions on Windows without administrator rights or a
+          command shell, symbolic links to files and folders, and hard links, and shall report through a
+          capability check and Try methods when a kind of link cannot be created.
+        tags: [system]
+        justification: |
+          About 15 link factories exist; some fail where others skip, and the core repositories have no
+          link tests at all. Returning false lets each test choose to skip or fail without a test
+          framework dependency.
+
+      - id: FileScopeTesting-System-Cycle
+        title: >-
+          The testing package shall create a folder that contains a link to one of its ancestors.
+        tags: [system]
+        justification: |
+          Link cycles crash nine consumers; every glob and traversal consumer needs a cycle fixture.
+
+      - id: FileScopeTesting-System-Permissions
+        title: >-
+          The testing package shall make a file or folder read-only or unreadable for the current user on every
+          operating system and restore the original permissions on disposal.
+        tags: [system]
+        justification: |
+          Permission tests in the core repositories are POSIX-only, while ReviewCenter uses 90 ACL
+          operations of its own.
+
+      - id: FileScopeTesting-System-CliRunner
+        title: >-
+          The testing package shall run a program out of process with explicit arguments, working directory,
+          environment, and timeout, and return its exit code and captured output and error streams.
+        tags: [system]
+        justification: |
+          Eleven Runner copies exist, and in-process tests that change the working directory force
+          DisableParallelization.
+
+      - id: FileScopeTesting-System-LongPaths
+        title: >-
+          The testing package shall create folder trees whose paths are longer than 260 characters and build
+          extended-length and local network forms of a path.
+        tags: [system]
+        justification: |
+          Long-path and '\\?\' handling are frequent sources of bugs (probe P5, DictionaryMark #80) and
+          need shared fixtures.
+
+      - id: FileScopeTesting-System-NoTestFramework
+        title: >-
+          The testing package shall depend only on the core FileScope package and the .NET Base Class Library.
+        tags: [system]
+        justification: |
+          Consumers use xUnit, MSTest, and NUnit; a framework dependency would tie the package to one of
+          them.
