@@ -46,16 +46,21 @@ files:
 # Project-specific technical terms and tool names
 words:
   - Allman
+  - CLOEXEC
   - DEMA
+  - Deleter
   - fcntl
   - fdopendir
   - fstatfs
+  - FSCTL
   - getattrlistbulk
   - getdents
   - GETPATH
   - hardlinks
   - MAGICLINKS
   - openat
+  - pathlib
+  - REMOVEDIR
   - renameat
   - seccomp
   - unlinkat
@@ -63,9 +68,11 @@ words:
   - distinguishability
   - gmock
   - GLOBALROOT
+  - libc
   - lintmark
   - ncipollo
   - nestings
+  - ntdll
   - netstandard
   - PROGRA
   - SARIF

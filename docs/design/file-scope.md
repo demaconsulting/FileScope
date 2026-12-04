@@ -1,103 +1,379 @@
-# System Design
+# FileScope System Design
 
-This document provides the system-level design for FileScope.
+This chapter provides the system-level design of the FileScope library, package `DemaConsulting.FileScope`.
 
 ![FileScope Structure](FileScopeView.svg)
 
 ## Architecture
 
-FileScope is a .NET library for safe, consistent file and path access. Its design is not yet in
-place: the system currently consists only of the placeholder unit carried over from the project
-template:
+FileScope is layered so that every security-relevant decision is made in one place and every operating-system call
+is made in another:
 
-- **Demo Unit**: Placeholder greeting functionality, to be replaced by the FileScope design
+| Layer | Subsystems | Responsibility | File-system access |
+| --- | --- | --- | --- |
+| Lexical | Paths, Glob | Parse, normalize, join, classify, compare, and match path text | None (see note) |
+| Decision | Policy | Hold the scope; decide on written paths and opened entries | Through Primitives |
+| Operations | Traversal, Writing | Walk, enumerate, create, write, rewrite, and delete | Through Primitives |
+| Platform | Primitives | Handle-based operating-system calls behind one interface | Direct |
 
-There are no subsystems and no relationships between software items beyond the system exposing
-the `Demo` unit directly through its public API; see *Demo Unit Design* for the unit's internal
-collaboration (none — `Demo` is a self-contained leaf class).
+Note: the lexical layer reads folder listings, through Primitives, only for `FsPath.GetOnDiskCase` and `ConfigLocator`.
+
+The `Scope` class of the Policy subsystem is the facade that callers use. It owns the roots and the decision logic, and
+it delegates walks to Traversal and changes to Writing, which call back into the Policy decision for every entry they
+open. The static helpers of the Paths and Glob subsystems are public as well, because tools need them without a scope
+(for example `FsPath.Join` in configuration loading, or `PatternList.IsMatch` on zip entries).
+
+Two rules keep the layers honest:
+
+- Only the Primitives subsystem calls the operating system for file-system state (`System.IO` or P/Invoke). Every other
+  subsystem receives an `IFileSystemPrimitives` instance, so tests can substitute it and inject races deterministically.
+- Only the `AccessEvaluator` unit of the Policy subsystem decides whether something is allowed. Traversal and Writing
+  ask it about each opened entry and never compare paths against roots themselves.
+
+The subsystems collaborate as follows:
+
+- **Paths** turns caller input into classified, normalized paths and reports invalid input as faults.
+- **Glob** compiles pattern text, splits absolute patterns into a literal base and a wildcard tail, and matches
+  relative paths.
+- **Primitives** opens entries relative to open folder handles without following links and reports the facts of each
+  handle: real path, kind, identity, link count, and network location.
+- **Policy** captures the roots at scope creation, holds root handles in the contained modes, and decides on written
+  paths and on handle facts.
+- **Traversal** walks from the literal base of each pattern, enters folders by handle, prunes, applies the link mode,
+  and returns deterministic results with diagnostics.
+- **Writing** reaches the target folder by a handle-relative walk and performs atomic replace, exclusive creation,
+  in-place rewriting, and deletion relative to that folder.
 
 ## External Interfaces
 
-The system exposes the following public API to external consumers:
+The public API lives in the namespace `DemaConsulting.FileScope`. The sketch below shows the key types and signatures;
+it is a design sketch, not the final declaration, and every API is planned.
 
-- **Demo()**: Default constructor; initializes the instance with the default prefix `"Hello"`
-- **Demo(string prefix)**: Custom-prefix constructor; initializes the instance with the specified
-  prefix. Throws `ArgumentNullException` if `prefix` is null; throws `ArgumentException` if
-  `prefix` is an empty string.
-- **Demo.Prefix**: Read-only property that returns the greeting prefix configured at construction
-- **Demo.DemoMethod(string name)**: Returns a greeting string in the format `{prefix}, {name}!`.
-  Throws `ArgumentNullException` if `name` is null; throws `ArgumentException` if `name` is an
-  empty string.
+### Scope and Policy
+
+```csharp
+public enum LinkMode { Follow, Within, Block }
+
+public enum ScopeAccess { Read, Write }
+
+public sealed record ScopeOptions
+{
+    public required string BaseDirectory { get; init; }
+    public LinkMode LinkMode { get; init; } = LinkMode.Follow;
+    public IReadOnlyList<string> Roots { get; init; } = [];
+    public bool ReadOnly { get; init; }
+    public IReadOnlyList<string> DenyPatterns { get; init; } = [];
+    public bool AllowHardLinks { get; init; }
+    public bool AcceptReducedGuarantees { get; init; }
+}
+
+public sealed class Scope : IDisposable
+{
+    public static Scope Trusted(string baseDirectory);
+    public static Scope Contained(string baseDirectory, IEnumerable<string> roots, LinkMode linkMode = LinkMode.Block);
+    public static Scope Create(ScopeOptions options);
+
+    public string BaseDirectory { get; }
+    public LinkMode LinkMode { get; }
+    public bool IsContained { get; }
+    public bool HasRaceSafety { get; }                       // false only with AcceptReducedGuarantees
+    public IReadOnlyList<string> Roots { get; }              // real paths captured at creation
+
+    public string Resolve(string path);                      // lexical; throws PathException
+    public PathDecision Check(string path, ScopeAccess access);
+
+    public ScopedFile OpenRead(string path);
+    public bool TryOpenRead(string path, [NotNullWhen(true)] out ScopedFile? file, out PathDecision decision);
+    public byte[] ReadAllBytes(string path);
+    public string ReadAllText(string path);
+    public IReadOnlyList<ScopedEntry> List(string folder);
+
+    public GlobResult Glob(PatternList patterns, GlobOptions? options = null);
+
+    public void WriteFile(string path, ReadOnlySpan<byte> content);
+    public void WriteAllText(string path, string text);
+    public Stream CreateNew(string path);
+    public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
+    public void DeleteTree(string path);
+    // Each throwing operation also has a Try... form returning PathDecision.
+}
+
+public sealed class ScopedFile : IDisposable
+{
+    public Stream Stream { get; }
+    public string RequestedPath { get; }                     // as the caller wrote it
+    public string FinalPath { get; }                         // real path of the open handle
+    public long Length { get; }
+}
+
+public sealed record ScopedEntry(string FullPath, string Name, EntryKind Kind);
+
+public enum EntryKind { File, Folder, Link, Other }
+
+public sealed class FileAccessCommandLine
+{
+    public const string ModeOption = "--file-access";
+    public const string RootOption = "--allow-root";
+    public static IReadOnlyList<(string Usage, string Description)> HelpLines { get; }
+
+    public bool IsOption(string argument);
+    public void Accept(string option, string value);          // throws PathException with the shared message
+    public Scope CreateScope(string workingDirectory, string? configurationFolder);
+}
+```
+
+### Paths
+
+```csharp
+public enum PathForm
+{
+    Relative, FullyQualified, ExtendedLength, Network, DeviceNamespace, DriveRelative, RootRelative
+}
+
+public static class FsPath
+{
+    public static string Join(string basePath, params string[] segments);
+    public static string Normalize(string path);
+    public static PathForm Classify(string path);
+    public static string Resolve(string baseDirectory, string path);
+    public static bool IsUnder(string root, string path);
+    public static string ResolveUnder(string root, string untrustedRelative);
+    public static bool TryResolveUnder(string root, string untrustedRelative, out string? path, out PathDecision decision);
+    public static string GetOnDiskCase(string path);
+    public static string ToForwardSlashes(string path);
+}
+
+public static class PathIdentity
+{
+    public static StringComparer Comparer { get; }
+    public static StringComparison Comparison { get; }
+}
+
+public static class PortableName
+{
+    public static bool IsValid(string segment, out PathFault fault);
+    public static string From(string text);
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> FindCollisions(IEnumerable<string> texts);
+    public static bool IsSafePackageSegment(string segment);
+}
+
+public enum ConfigSearchStop { StartOnly, RepositoryRoot, FileSystemRoot }
+
+public static class ConfigLocator
+{
+    public static ConfigSearchResult Find(string start, IEnumerable<string> names, ConfigSearchStop stop);
+}
+
+public sealed record ConfigSearchResult(string? Path, IReadOnlyList<string> SearchedFolders);
+
+public static class VariableExpander
+{
+    public static string Expand(string text, Func<string, string?> lookup);
+}
+```
+
+### Glob
+
+```csharp
+public sealed record GlobOptions
+{
+    public bool CaseSensitive { get; init; }
+    public bool Braces { get; init; }
+    public bool DotEntriesLiteralOnly { get; init; }
+    public bool FollowLinks { get; init; }
+}
+
+public sealed class GlobPattern
+{
+    public static GlobPattern Parse(string pattern, GlobOptions? options = null);
+    public string Text { get; }
+    public string LiteralBase { get; }
+    public bool HasWildcard { get; }
+    public bool IsMatch(string relativePath);
+}
+
+public sealed class PatternList
+{
+    public static PatternList Of(params string[] patterns);
+    public PatternList Add(string pattern);                 // "!pattern" excludes
+    public PatternList Ignore(string pattern);
+    public bool IsMatch(string relativePath);
+    public IEnumerable<string> Filter(IEnumerable<string> relativePaths);
+}
+
+public sealed record GlobMatch(string FullPath, string RelativePath, string Pattern);
+
+public sealed class GlobResult
+{
+    public IReadOnlyList<GlobMatch> Matches { get; }
+    public IReadOnlyDictionary<string, int> MatchCounts { get; }
+    public IReadOnlyList<string> MissingLiterals { get; }
+    public IReadOnlyList<PathDiagnostic> Diagnostics { get; }
+}
+```
+
+### Writing
+
+```csharp
+public sealed class ScratchDirectory : IDisposable
+{
+    public static ScratchDirectory Create(string prefix);
+    public string Path { get; }
+}
+```
+
+### Errors
+
+```csharp
+public enum PathFault
+{
+    None, Rooted, Escapes, DriveRelative, RootRelative, DeviceNamespace, InvalidName, ReservedName, TooLong,
+    AlternateStream, ShortName, LinkRefused, HardLinkRefused, OutsideRoots, NetworkRefused, Denied,
+    NotRegularFile, NotFound, Exists, NoMatch, Ambiguous, Changed, UndefinedVariable, InvalidOption, Unsupported
+}
+
+public class PathException : ArgumentException
+{
+    public PathFault Fault { get; }
+    public string Input { get; }                             // the path as the caller wrote it
+    public string? Hint { get; }
+}
+
+public class PathAccessException : UnauthorizedAccessException
+{
+    public PathFault Fault { get; }
+    public string Input { get; }
+    public string? Hint { get; }
+}
+
+public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint);
+
+public sealed record PathDiagnostic(PathDiagnosticKind Kind, string Path, string Message);
+
+public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEntered, CycleSkipped }
+```
+
+### Interface Summary
 
 | Interface | Direction | Format | Constraints |
 | --- | --- | --- | --- |
-| `Demo()` | Inbound | Constructor call | None; always succeeds |
-| `Demo(string prefix)` | Inbound | Constructor call | `prefix` non-null, non-empty |
-| `Demo.Prefix` | Outbound | `string` property read | None; always succeeds |
-| `Demo.DemoMethod(string name)` | Inbound/Outbound | Method call / `string` return | `name` non-null, non-empty |
+| `Scope` operations | Inbound | Method calls with path strings | Paths are resolved against `BaseDirectory` |
+| `FsPath`, `PathIdentity`, `PortableName` | Inbound | Static method calls | Lexical except `GetOnDiskCase` |
+| `GlobPattern`, `PatternList` | Inbound | Pattern strings | `/` separators; `\` also on Windows |
+| `FileAccessCommandLine` | Inbound | Option name and value strings | Validated before any input is read |
+| Faults | Outbound | `PathException`, `PathAccessException`, `PathDecision` | One-line US English |
+| File system | Outbound | Operating-system calls through Primitives | Handles closed deterministically |
 
 ## Dependencies
 
-FileScope has no runtime OTS items and no Shared Packages: it is implemented
-exclusively against the .NET Base Class Library, and its package references (analyzers, SourceLink,
-SBOM generation, and Polyfill) are private build-time assets that do not flow to consumers. The OTS
-tools that build, test, and document the library never ship; they are the parts of the `Toolchain`
-described in *OTS Integration Design* (`docs/design/ots.md`).
+FileScope has no runtime OTS items and no Shared Packages. It is implemented against the .NET Base Class Library and,
+in the Primitives subsystem, against operating-system libraries through P/Invoke (`kernel32` and `ntdll` on Windows,
+`libc` on Linux and macOS), which are part of the platform rather than shipped dependencies. Its package references
+(analyzers, SourceLink, SBOM generation, the banned-API analyzer, and Polyfill) are private build-time assets that do
+not flow to consumers. The OTS tools that build, test, and document the library never ship; they are described in *OTS
+Integration Design*.
+
+The unit-level dependencies are recorded in the SysML2 model as `dependency` statements and shown per subsystem in the
+subsystem designs; `sysml2tools query dependencies --element FileScope::FileScopeSystem` lists them.
 
 ## Risk Control Measures
 
-N/A - FileScope has no safety-critical functionality requiring risk control measures (IEC 62304 §5.3.3).
+FileScope has no safety-critical functionality (IEC 62304 §5.3.3). It is, however, a security boundary for agent hosts,
+and the following segregation controls the security risks identified in the *Threat Model*:
+
+- **Single decision point** - only `AccessEvaluator` decides whether an access is allowed; Traversal and Writing cannot
+  reach the file system except through it and the Primitives subsystem.
+- **Single platform boundary** - only the Primitives subsystem calls the operating system, so every native call is
+  reviewed and tested in one place, and every implementation is tested against the same race suite.
+- **Fail closed** - a contained scope refuses to be created when the platform reports a missing race-safe operation,
+  and every decision that cannot be completed (for example an unknown real path) is a refusal.
+- **Decide on handles** - in the contained modes no decision is made from path text alone after the lexical
+  pre-check; the final decision uses the facts of the open handle.
 
 ## Data Flow
 
-**Construction path:**
+**Contained read** (`Scope.OpenRead`):
 
-1. **Input**: Constructor parameter `prefix` (optional; defaults to `"Hello"` when using `Demo()`)
-2. **Validation**: `Demo(string prefix)` rejects null with `ArgumentNullException`; rejects empty
-   string with `ArgumentException`
-3. **Storage**: Valid prefix stored for use in subsequent greeting calls
+1. **Input**: the path as the caller wrote it.
+2. **Lexical check**: Paths classifies and normalizes it; forms refused in the mode end here with a fault.
+3. **Pre-check**: `AccessEvaluator` checks the written path against the roots and deny patterns.
+4. **Open**: Primitives walks from the held root handle to the parent folder and opens the final name without
+   following it (in within mode a link component is opened, verified, and continued from).
+5. **Decision**: `AccessEvaluator` checks the handle's real path, kind, link count, and network location.
+6. **Output**: a `ScopedFile` wrapping the handle, or a refusal after the handle is closed.
 
-**Method-call path:**
+**Glob** (`Scope.Glob`):
 
-1. **Input**: Method parameter `name` (required, non-empty string)
-2. **Validation**: `DemoMethod` rejects null with `ArgumentNullException`; rejects empty string
-   with `ArgumentException`
-3. **Processing**: Simple string formatting combining stored prefix and supplied name
-4. **Output**: Formatted greeting string in the format `{prefix}, {name}!`
+1. **Input**: a pattern list and options.
+2. **Split**: Glob splits each pattern into a literal base and a wildcard tail.
+3. **Walk**: Traversal opens each base, enumerates by handle, prunes, applies the link mode, and records identities.
+4. **Match**: each entry's relative path is matched against the list and the ignore set.
+5. **Output**: deduplicated, sorted matches with counts, missing literals, and diagnostics.
+
+**Output write** (`Scope.WriteFile`):
+
+1. **Input**: the destination path and content.
+2. **Decision**: lexical and pre-checks as for a read, with write access.
+3. **Reach**: Writing walks to the destination folder, creating missing folders, holding each folder handle.
+4. **Write**: a temporary file is created exclusively in that folder, written, and flushed.
+5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle.
+6. **Output**: the destination is a regular file with the new content; on failure the temporary file is removed.
 
 ## Design Constraints
 
-- **Simplicity**: Minimal placeholder functionality until the FileScope design is in place
-- **Compliance**: All functionality must be traceable to requirements
-- **Quality**: Zero warnings, full test coverage, complete documentation
-- **Portability**: Compatible across supported .NET platforms
-
 ### Platform Support
 
-The library targets the following frameworks, enabling broad compatibility across modern .NET
-runtimes and legacy environments:
+The library is supported on Windows, Linux, and macOS. The target frameworks are an open decision (see *Open
+Decisions*); the proposed targets are `net8.0`, `net10.0`, and `net11.0`. The project file keeps the template's targets
+until the first implementation step.
 
-| Target Framework | Runtime / Environment |
-| --- | --- |
-| `netstandard2.0` | .NET Standard 2.0 (implemented by .NET FX 4.8.1+) |
-| `net8.0` | .NET 8 LTS |
-| `net9.0` | .NET 9 |
-| `net10.0` | .NET 10 LTS |
-| `net11.0` | .NET 11 |
+### Cross-Platform Strategy
 
-The library is supported on the following operating systems:
+- **One contract, several implementations** - the observable behavior (results, faults, messages, ordering) is the
+  same on every operating system; differences are confined to the Primitives implementations and the identity rule.
+- **Platform selection at run time** - `FileSystemPrimitives.ForCurrentPlatform()` selects the Windows, Linux, or
+  macOS implementation with `OperatingSystem.Is...`, probes optional calls once (for example `openat2`), and records
+  the result in its capabilities.
+- **One implementation per platform for every mode** - the follow mode uses the same platform implementation as the
+  contained modes, opening with link following, so identities and diagnostics are the same in every mode.
+- **Managed fallback** - a platform without a native implementation gets the `System.IO` implementation, which supports
+  the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees.- **Source-generated
+  interop** - native calls use `LibraryImport` so the library stays trimming- and AOT-compatible, with `SafeHandle`
+  types for every handle.
+- **Same tests on every platform** - the race and link suites run on Windows, Linux, and macOS in CI; tests that need
+  a capability the runner lacks report it instead of passing silently.
 
-- **Windows** — primary developer and CI platform
-- **Linux** — CI/CD and containerized environments
-- **macOS** — developer workstations using Apple platforms
+### Error Model
 
-Portability is achieved by restricting the implementation exclusively to Base Class Library (BCL)
-APIs available across all target frameworks. No platform-specific native interop, OS-specific
-APIs, or framework-version-specific features are used.
+- **Input faults** (an invalid form, an escape, an invalid name) throw `PathException`, which derives from
+  `ArgumentException`.
+- **Access refusals** (outside the roots, a refused link, a hard link, a deny pattern, a write to a read-only scope)
+  throw `PathAccessException`, which derives from `UnauthorizedAccessException`.
+- **Operating-system errors** that are not decisions (a missing file, a sharing violation, a full disk) keep their
+  .NET exception type (`FileNotFoundException`, `IOException`), with the path as the caller wrote it in the message.
+- **Walk problems** never throw for a single entry: an unreadable folder, a link not entered, or a skipped cycle is a
+  `PathDiagnostic` in the result, so a result is never silently short.
+- **Try forms** return a `PathDecision` with the same fault and message as the exception the throwing form would raise.
+- Exceptions and decisions carry the `PathFault`, the input as written, the one-line message, and an optional hint.
 
-### Integration Patterns
+### Command-Line Messages and Exit Codes
 
-- **NuGet Packaging**: Standard .NET library packaging and distribution
-- **CI/CD Integration**: Automated build, test, and quality validation
-- **Requirements Traceability**: All features linked to passing tests
-- **Review Management**: Systematic file review using ReviewMark patterns
+- Messages are one line of US English, name the input in single quotes as the user wrote it, state the reason, and
+  end with one fix where one exists, for example `Pattern 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a
+  relative path.`
+- The library never writes to the console and never ends the process. A tool prints `Error: {message}` for exceptions
+  and `Warning: {message}` for diagnostics on its error stream.
+- A tool maps `PathException` and `PathAccessException` to its existing error exit code (1 for DEMA Consulting tools);
+  warnings do not change the exit code. A tool that wants distinct codes may switch on `Fault`.
+- Option mistakes from `FileAccessCommandLine` are raised before any input is read, so a mistyped option never
+  produces partial output.
+
+### Other Constraints
+
+- **No `Path.Combine`** - the library's source does not call `Path.Combine`; the banned-API analyzer enforces this, so
+  the CodeQL `cs/path-combine` query can run unfiltered.
+- **Thread safety** - a `Scope` is immutable after creation and safe to use from several threads; held root handles
+  are released by `Dispose`.
+- **No console, no exit, no global state** - the library reads no environment variable on its own (expansion takes a
+  lookup) and changes no process-wide setting.
+- **Performance** - every mode enumerates by folder handle; the contained modes add one fact query per opened entry.
