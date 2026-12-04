@@ -83,7 +83,7 @@ internal sealed class SpikeRoot : IDisposable
                 throw new SpikeAccessException(SpikeFailure.HardLinkRefused, relativePath, $"{info.LinkCount} links");
             }
 
-            var real = Verify(handle, relativePath);
+            var real = Verify(handle, relativePath, info.LinkCount);
             return new SpikeReadResult(new FileStream(handle, FileAccess.Read, 4096), real, info.LinkCount, mechanism);
         }
         catch
@@ -582,11 +582,17 @@ internal sealed class SpikeRoot : IDisposable
         }
     }
 
-    private string? Verify(SafeFileHandle handle, string logicalPath)
+    private string? Verify(SafeFileHandle handle, string logicalPath, long linkCount = 1)
     {
         var real = _platform.GetRealPath(handle);
         if (Policy == LinkPolicy.Follow || !Options.VerifyByHandle || real == null)
         {
+            return real;
+        }
+
+        if (linkCount > 1 && _platform.HardLinkPathsAmbiguous)
+        {
+            // The reported name may be another hard link of the same file: inconclusive, the walk is the guarantee
             return real;
         }
 

@@ -128,6 +128,12 @@ internal abstract class SpikePlatform
         return null;
     }
 
+    /// <summary>
+    ///     Gets a value indicating whether the handle real path of a file with several hard links may name any of
+    ///     its links (macOS keeps one cached name per vnode), so path verification is inconclusive for such files.
+    /// </summary>
+    public virtual bool HardLinkPathsAmbiguous => false;
+
     /// <summary>Gets the mechanism name of the component walker on this platform.</summary>
     public abstract string WalkerName { get; }
 }

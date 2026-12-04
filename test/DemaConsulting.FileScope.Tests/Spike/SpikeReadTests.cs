@@ -198,20 +198,17 @@ public class SpikeReadTests
         using var permissive = SpikeRoot.Open(tree.Root, SpikeTree.Policy(policy));
         using var strict = SpikeRoot.Open(tree.Root, SpikeTree.Policy(policy), new SpikeOptions { RefuseHardLinkedReads = true });
 
-        var outcome = Outcome(() => permissive.OpenRead("hl.txt"));
-        SpikeTree.Report(_output, $"read-hard-link|{policy}|{outcome}");
-        if (outcome.StartsWith("read:", StringComparison.Ordinal))
+        // Open several times: on macOS the handle path of a hard-linked file may name either link
+        var realPaths = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < 5; i++)
         {
             using var file = permissive.OpenRead("hl.txt");
+            Assert.Equal(SpikeTree.Secret, file.ReadAllText());
             Assert.Equal(2, file.LinkCount);
-        }
-        else
-        {
-            // macOS reports one cached name per vnode, which may be the outside name: verification refuses it
-            Assert.False(SpikeTree.IsWindows || SpikeTree.IsLinux, outcome);
-            Assert.Equal("refused:VerificationFailed", outcome.Split('|')[0]);
+            realPaths.Add(file.RealPath ?? "(none)");
         }
 
+        SpikeTree.Report(_output, $"read-hard-link|{policy}|links=2|handle-paths={string.Join(";", realPaths)}");
         Assert.Equal("refused:HardLinkRefused", Outcome(() => strict.OpenRead("hl.txt")).Split('|')[0]);
     }
 

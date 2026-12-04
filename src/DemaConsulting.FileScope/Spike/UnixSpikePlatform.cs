@@ -66,6 +66,9 @@ internal sealed class UnixSpikePlatform : SpikePlatform
     /// <inheritdoc/>
     public override string WalkerName => "openat-walker";
 
+    /// <inheritdoc/>
+    public override bool HardLinkPathsAmbiguous => _mac;
+
     private int ONonBlock => _mac ? 0x4 : 0x800;
 
     private int ONoFollow
