@@ -1,6 +1,7 @@
 # Introduction
 
-This document provides the verification design for FileScope, a dependency-free .NET library that gives tools, agent hosts and their tests one consistent, safe way to work with the file system.
+This document provides the verification design for FileScope, a dependency-free .NET library that gives tools, agent
+hosts and their tests one consistent, safe way to work with the file system.
 
 ## Purpose
 

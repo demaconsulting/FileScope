@@ -1,6 +1,7 @@
 # Introduction
 
-This document provides the detailed design for FileScope, a dependency-free .NET library that gives tools, agent hosts and their tests one consistent, safe way to work with the file system.
+This document provides the detailed design for FileScope, a dependency-free .NET library that gives tools, agent hosts
+and their tests one consistent, safe way to work with the file system.
 
 ## Purpose
 
@@ -67,10 +68,9 @@ the OTS tools listed in Scope never ship, so they are the parts of the `Toolchai
 
 ![Software Structure](SoftwareStructureView.svg)
 
-The system currently has a minimal structure with no subsystems — it contains only the placeholder
-`Demo` unit directly under the system level, until the FileScope design is in place. In more complex implementations, subsystems would
-organize related units and provide architectural boundaries with well-defined interfaces and
-responsibilities.
+The system currently has a minimal structure with no subsystems — it contains only the placeholder `Demo` unit directly
+under the system level, until the FileScope design is in place. In more complex implementations, subsystems would
+organize related units and provide architectural boundaries with well-defined interfaces and responsibilities.
 
 The diagram below complements the structure view by showing the library in its run-time context:
 how the calling application uses the library's subsystems and units, and which inputs, outputs,

@@ -48,8 +48,8 @@ against a known-good model fixture as part of its built-in self-test suite.
 
 #### SysML2Tools_SoftwareStructureViewSvg
 
-**Scenario**: The build-docs CI job runs `dotnet sysml2tools render` against the real FileScope model, then FileAssert checks the resulting file at
-`docs/design/generated/SoftwareStructureView.svg`.
+**Scenario**: The build-docs CI job runs `dotnet sysml2tools render` against the real FileScope model, then FileAssert
+checks the resulting file at `docs/design/generated/SoftwareStructureView.svg`.
 
 **Expected**: Exactly one file exists at that path, and it is well-formed XML with a root element
 named `svg`.
@@ -58,8 +58,8 @@ named `svg`.
 
 #### SysML2Tools_FileScopeViewSvg
 
-**Scenario**: The build-docs CI job runs `dotnet sysml2tools render` against the real FileScope model, then FileAssert checks the resulting file at
-`docs/design/generated/FileScopeView.svg`.
+**Scenario**: The build-docs CI job runs `dotnet sysml2tools render` against the real FileScope model, then FileAssert
+checks the resulting file at `docs/design/generated/FileScopeView.svg`.
 
 **Expected**: Exactly one file exists at that path, and it is well-formed XML with a root element
 named `svg`.
@@ -68,8 +68,8 @@ named `svg`.
 
 #### SysML2Tools_ToolchainViewSvg
 
-**Scenario**: The build-docs CI job runs `dotnet sysml2tools render` against the real FileScope model, then FileAssert checks the resulting file at
-`docs/design/generated/ToolchainView.svg`.
+**Scenario**: The build-docs CI job runs `dotnet sysml2tools render` against the real FileScope model, then FileAssert
+checks the resulting file at `docs/design/generated/ToolchainView.svg`.
 
 **Expected**: Exactly one file exists at that path, and it is well-formed XML with a root element
 named `svg`.
