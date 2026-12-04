@@ -7,8 +7,8 @@ library's subsystems, which inputs it takes, and which outputs it produces.
 
 ## Purpose
 
-This document is the user guide for FileScope, a dependency-free .NET library that gives tools, agent hosts and their
-tests one consistent, safe way to work with the file system.
+This document is the user guide for FileScope, a planned dependency-free .NET library that will give tools, agent hosts
+and their tests one consistent, safe way to work with the file system.
 
 FileScope is in early development: the API described below is the placeholder `Demo` class
 carried over from the project template, and it is replaced as the FileScope design is implemented.

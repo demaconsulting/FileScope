@@ -4,7 +4,7 @@ package FileScope {
 
     doc
     /*
-     * FileScope is a dependency-free .NET library giving tools, agent hosts and their
+     * FileScope is a planned dependency-free .NET library that will give tools, agent hosts and their
      * tests one consistent, safe way to work with the file system.
      */
 

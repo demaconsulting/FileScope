@@ -9,10 +9,10 @@
 [![Security][badge-security]][link-security]
 [![NuGet][badge-nuget]][link-nuget]
 
-FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one consistent, safe way
-to work with the file system: globbing with link- and loop-aware traversal, path normalization and resolution
-against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe
-output writing. A companion testing package provides temporary workspaces, fixture location and link factories.
+FileScope is a planned dependency-free .NET library that will give tools, agent hosts and their tests one consistent,
+safe way to work with the file system: globbing with link- and loop-aware traversal, path normalization and resolution
+against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe output
+writing. A planned companion testing package will provide temporary workspaces, fixture location and link factories.
 
 FileScope is in early development: its design is being prepared, and the package currently contains only a
 placeholder unit carried over from the project template.
@@ -24,7 +24,7 @@ subsystems, which inputs it takes, and which outputs it produces.
 
 ## Features
 
-FileScope is designed to provide:
+None of these capabilities is available yet. FileScope is planned to provide:
 
 - **Globbing**: File matching with link- and loop-aware traversal
 - **Path Handling**: Path normalization and resolution against an explicit base
