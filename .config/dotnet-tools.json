@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "dotnet-sonarscanner": {
+      "version": "12.1.0",
+      "commands": [
+        "dotnet-sonarscanner"
+      ]
+    },
+    "demaconsulting.pandoctool": {
+      "version": "3.14.0",
+      "commands": [
+        "pandoc"
+      ]
+    },
+    "demaconsulting.weasyprinttool": {
+      "version": "70.0.0",
+      "commands": [
+        "weasyprint"
+      ]
+    },
+    "demaconsulting.sarifmark": {
+      "version": "2.0.0-beta.3",
+      "commands": [
+        "sarifmark"
+      ]
+    },
+    "demaconsulting.sonarmark": {
+      "version": "2.0.0-beta.3",
+      "commands": [
+        "sonarmark"
+      ]
+    },
+    "demaconsulting.reqstream": {
+      "version": "2.0.0-beta.4",
+      "commands": [
+        "reqstream"
+      ]
+    },
+    "demaconsulting.buildmark": {
+      "version": "2.0.0-beta.3",
+      "commands": [
+        "buildmark"
+      ]
+    },
+    "demaconsulting.versionmark": {
+      "version": "2.0.0-beta.3",
+      "commands": [
+        "versionmark"
+      ]
+    },
+    "demaconsulting.reviewmark": {
+      "version": "2.0.0-beta.3",
+      "commands": [
+        "reviewmark"
+      ]
+    },
+    "demaconsulting.fileassert": {
+      "version": "0.6.0-beta.3",
+      "commands": [
+        "fileassert"
+      ]
+    },
+    "demaconsulting.lintmark": {
+      "version": "0.1.0-beta.5",
+      "commands": [
+        "lintmark"
+      ],
+      "rollForward": false
+    },
+    "demaconsulting.yamllint.tool": {
+      "version": "0.1.0-beta.4",
+      "commands": [
+        "yamllint"
+      ],
+      "rollForward": false
+    },
+    "demaconsulting.sysml2tools.tool": {
+      "version": "0.3.0-beta.8",
+      "commands": [
+        "sysml2tools"
+      ]
+    },
+    "demaconsulting.textlint.tool": {
+      "version": "0.1.0-beta.7",
+      "commands": [
+        "textlint"
+      ],
+      "rollForward": false
+    },
+    "demaconsulting.canvasnet.tool": {
+      "version": "0.2.0-beta.16",
+      "commands": [
+        "canvasnet"
+      ],
+      "rollForward": false
+    }
+  }
+}

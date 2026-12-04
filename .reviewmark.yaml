@@ -1,0 +1,244 @@
+---
+# ReviewMark Configuration File
+# This file defines which files require review, where the evidence store is located,
+# and how files are grouped into named review-sets following hierarchical scope principles.
+
+# Patterns identifying all files that require review.
+# Processed in order; prefix a pattern with '!' to exclude.
+needs-review:
+  - "README.md"                   # Root README file
+  - "requirements.yaml"           # Root requirements file
+  - "**/*.cs"                     # All C# source and test files
+  - "docs/reqstream/**/*.yaml"    # Requirements files
+  - "docs/design/**/*.md"         # Design documentation files
+  - "docs/verification/**/*.md"  # Verification documentation files
+  - "docs/user_guide/**/*.md"    # User guide documentation
+  - "docs/sysml2/**/*.sysml"     # SysML2 architecture model
+  - "!**/obj/**"                  # Exclude build output
+  - "!**/bin/**"                  # Exclude build output
+  - "!node_modules/**"           # Exclude npm dependencies
+  - "!**/.venv/**"                # Exclude Python virtual environment
+
+# Evidence source: review data and index.json are located in the 'reviews' branch
+# of this repository, accessed through the GitHub public HTTPS raw content access.
+# Note: The 'reviews' branch must be created and populated with review evidence PDFs
+# and an index.json before enforcement (--enforce flag) can be enabled in the pipeline.
+evidence-source:
+  type: url
+  location: https://raw.githubusercontent.com/demaconsulting/TemplateDotNetLibrary/reviews/index.json
+
+# Global context shown to every reviewer for orientation (not fingerprinted).
+context:
+  - docs/design/introduction.md
+
+# Review sets following hierarchical scope principles.
+# Each review-set focuses on a single compliance question with manageable file counts.
+reviews:
+  # Purpose Review (only one per repository)
+  - id: Purpose
+    title: Review that README and User Guide are Coherent and Complete
+    context:
+      - "!docs/design/introduction.md"                              # exclude design intro from user-facing review
+    paths:
+      - "README.md"                                                 # project readme
+      - "docs/user_guide/**/*.md"                                   # user guide
+
+  # Decomposition Review (only one per repository)
+  - id: Decomposition
+    title: Review that TemplateDotNetLibrary Decomposition Addresses the Stated Purpose
+    context:
+      - "README.md"
+      - "docs/user_guide/**/*.md"
+    paths:
+      - "requirements.yaml"                                         # root requirements file
+      - "docs/reqstream/quality.yaml"                               # quality requirements (roots OTS tools)
+      - "docs/design/introduction.md"                               # design introduction
+      - "docs/sysml2/**/*.sysml"                                    # SysML2 model (authoritative structure)
+
+  # TemplateDotNetLibrary-Architecture Review (one per system)
+  - id: TemplateDotNetLibrary-Architecture
+    title: Review that TemplateDotNetLibrary Architecture Satisfies Requirements
+    context:
+      - "README.md"
+      - "docs/user_guide/**/*.md"
+    paths:
+      - "docs/reqstream/template-dot-net-library.yaml"                      # system requirements
+      - "docs/design/introduction.md"                                           # design introduction
+      - "docs/design/template-dot-net-library.md"                               # system design
+      - "docs/verification/introduction.md"                                    # verification introduction
+      - "docs/verification/template-dot-net-library.md"                        # system verification
+      - "test/DemaConsulting.TemplateDotNetLibrary.Tests/TemplateDotNetLibraryTests.cs"  # integration tests
+
+  # TemplateDotNetLibrary-Design Review (one per system)
+  - id: TemplateDotNetLibrary-Design
+    title: Review that TemplateDotNetLibrary Design is Consistent and Complete
+    context:
+      - "docs/reqstream/template-dot-net-library.yaml"
+    paths:
+      - "docs/reqstream/template-dot-net-library/platform-requirements.yaml"  # platform requirements
+      - "docs/design/introduction.md"                                       # design introduction
+      - "docs/design/template-dot-net-library.md"                           # system design
+      - "docs/design/template-dot-net-library/**/*.md"                      # all system design documents
+      - "docs/design/ots.md"                                                # OTS overview
+
+  # TemplateDotNetLibrary-Verification Review (one per system)
+  - id: TemplateDotNetLibrary-Verification
+    title: Review that TemplateDotNetLibrary Verification is Consistent and Complete
+    context:
+      - "docs/reqstream/template-dot-net-library.yaml"
+    paths:
+      - "docs/verification/introduction.md"                                 # verification introduction
+      - "docs/verification/template-dot-net-library.md"                     # system verification
+      - "docs/verification/template-dot-net-library/**/*.md"               # all verification documents
+      - "docs/verification/ots.md"                                          # OTS overview
+
+  # TemplateDotNetLibrary-AllRequirements Review (one per system)
+  - id: TemplateDotNetLibrary-AllRequirements
+    title: Review that All TemplateDotNetLibrary Requirements are Complete
+    context:
+      - "docs/design/template-dot-net-library.md"
+      - "docs/reqstream/template-dot-net-library.yaml"
+    paths:
+      - "requirements.yaml"                                                 # root requirements file
+      - "docs/reqstream/**/*.yaml"                                          # all requirements files
+
+  # TemplateDotNetLibrary-Demo Review (one per unit)
+  - id: TemplateDotNetLibrary-Demo
+    title: Review that TemplateDotNetLibrary Demo Implementation is Correct
+    context:
+      - "docs/design/template-dot-net-library.md"
+      - "docs/reqstream/template-dot-net-library.yaml"
+    paths:
+      - "docs/reqstream/template-dot-net-library/demo.yaml"                 # unit requirements
+      - "docs/design/template-dot-net-library/demo.md"                     # unit design
+      - "docs/verification/template-dot-net-library/demo.md"               # unit verification
+      - "src/DemaConsulting.TemplateDotNetLibrary/Demo.cs"                  # unit source
+      - "test/DemaConsulting.TemplateDotNetLibrary.Tests/DemoTests.cs"      # unit tests
+
+  # OTS-BuildMark Review (one per OTS item)
+  - id: OTS-BuildMark
+    title: Review that BuildMark Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/buildmark.yaml"                   # OTS requirements
+      - "docs/design/ots/tools/buildmark.md"                        # OTS integration design
+      - "docs/verification/ots/tools/buildmark.md"                  # OTS verification
+
+  # OTS-CanvasNet Review (one per OTS item)
+  - id: OTS-CanvasNet
+    title: Review that CanvasNet Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/canvasnet.yaml"                   # OTS requirements
+      - "docs/design/ots/tools/canvasnet.md"                        # OTS integration design
+      - "docs/verification/ots/tools/canvasnet.md"                  # OTS verification
+
+  # OTS-FileAssert Review (one per OTS item)
+  - id: OTS-FileAssert
+    title: Review that FileAssert Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/fileassert.yaml"                  # OTS requirements
+      - "docs/design/ots/tools/fileassert.md"                       # OTS integration design
+      - "docs/verification/ots/tools/fileassert.md"                 # OTS verification
+
+  # OTS-LintMark Review (one per OTS item)
+  - id: OTS-LintMark
+    title: Review that LintMark Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/lintmark.yaml"                    # OTS requirements
+      - "docs/design/ots/tools/lintmark.md"                         # OTS integration design
+      - "docs/verification/ots/tools/lintmark.md"                   # OTS verification
+
+  # OTS-Pandoc Review (one per OTS item)
+  - id: OTS-Pandoc
+    title: Review that Pandoc Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/pandoc.yaml"                      # OTS requirements
+      - "docs/design/ots/tools/pandoc.md"                           # OTS integration design
+      - "docs/verification/ots/tools/pandoc.md"                     # OTS verification
+
+  # OTS-ReqStream Review (one per OTS item)
+  - id: OTS-ReqStream
+    title: Review that ReqStream Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/reqstream.yaml"                   # OTS requirements
+      - "docs/design/ots/tools/reqstream.md"                        # OTS integration design
+      - "docs/verification/ots/tools/reqstream.md"                  # OTS verification
+
+  # OTS-ReviewMark Review (one per OTS item)
+  - id: OTS-ReviewMark
+    title: Review that ReviewMark Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/reviewmark.yaml"                  # OTS requirements
+      - "docs/design/ots/tools/reviewmark.md"                       # OTS integration design
+      - "docs/verification/ots/tools/reviewmark.md"                 # OTS verification
+
+  # OTS-SarifMark Review (one per OTS item)
+  - id: OTS-SarifMark
+    title: Review that SarifMark Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/sarifmark.yaml"                   # OTS requirements
+      - "docs/design/ots/tools/sarifmark.md"                        # OTS integration design
+      - "docs/verification/ots/tools/sarifmark.md"                  # OTS verification
+
+  # OTS-SonarMark Review (one per OTS item)
+  - id: OTS-SonarMark
+    title: Review that SonarMark Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/sonarmark.yaml"                   # OTS requirements
+      - "docs/design/ots/tools/sonarmark.md"                        # OTS integration design
+      - "docs/verification/ots/tools/sonarmark.md"                  # OTS verification
+
+  # OTS-SonarScanner Review (one per OTS item)
+  - id: OTS-SonarScanner
+    title: Review that SonarScanner Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/sonarscanner.yaml"                # OTS requirements
+      - "docs/design/ots/tools/sonarscanner.md"                     # OTS integration design
+      - "docs/verification/ots/tools/sonarscanner.md"               # OTS verification
+
+  # OTS-SysML2Tools Review (one per OTS item)
+  - id: OTS-SysML2Tools
+    title: Review that SysML2Tools Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/sysml2tools.yaml"                 # OTS requirements
+      - "docs/design/ots/tools/sysml2tools.md"                      # OTS integration design
+      - "docs/verification/ots/tools/sysml2tools.md"                # OTS verification
+
+  # OTS-TextLint Review (one per OTS item)
+  - id: OTS-TextLint
+    title: Review that TextLint Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/textlint.yaml"                    # OTS requirements
+      - "docs/design/ots/tools/textlint.md"                         # OTS integration design
+      - "docs/verification/ots/tools/textlint.md"                   # OTS verification
+
+  # OTS-VersionMark Review (one per OTS item)
+  - id: OTS-VersionMark
+    title: Review that VersionMark Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/versionmark.yaml"                 # OTS requirements
+      - "docs/design/ots/tools/versionmark.md"                      # OTS integration design
+      - "docs/verification/ots/tools/versionmark.md"                # OTS verification
+
+  # OTS-WeasyPrint Review (one per OTS item)
+  - id: OTS-WeasyPrint
+    title: Review that WeasyPrint Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/weasyprint.yaml"                  # OTS requirements
+      - "docs/design/ots/tools/weasyprint.md"                       # OTS integration design
+      - "docs/verification/ots/tools/weasyprint.md"                 # OTS verification
+
+  # OTS-xUnit Review (one per OTS item)
+  - id: OTS-xUnit
+    title: Review that xUnit Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/xunit.yaml"                       # OTS requirements
+      - "docs/design/ots/tools/xunit.md"                            # OTS integration design
+      - "docs/verification/ots/tools/xunit.md"                      # OTS verification
+
+  # OTS-YamlLint Review (one per OTS item)
+  - id: OTS-YamlLint
+    title: Review that YamlLint Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/yamllint.yaml"                    # OTS requirements
+      - "docs/design/ots/tools/yamllint.md"                         # OTS integration design
+      - "docs/verification/ots/tools/yamllint.md"                   # OTS verification

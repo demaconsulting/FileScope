@@ -1,0 +1,29 @@
+---
+# Root requirements file - includes all system, unit, platform, and OTS requirements
+# root-tags: any requirement not (transitively) linked as a child of a requirement
+# tagged with one of these tags is reported as an orphan by
+# `dotnet reqstream --requirements requirements.yaml --enforce`. This catches
+# low-level implementation requirements (and tests/code) that were added without
+# ever being connected to user-visible functionality.
+root-tags: [system, quality]
+includes:
+  - docs/reqstream/quality.yaml
+  - docs/reqstream/template-dot-net-library.yaml
+  - docs/reqstream/template-dot-net-library/demo.yaml
+  - docs/reqstream/template-dot-net-library/platform-requirements.yaml
+  - docs/reqstream/ots/tools/xunit.yaml
+  - docs/reqstream/ots/tools/reqstream.yaml
+  - docs/reqstream/ots/tools/buildmark.yaml
+  - docs/reqstream/ots/tools/versionmark.yaml
+  - docs/reqstream/ots/tools/sarifmark.yaml
+  - docs/reqstream/ots/tools/sonarmark.yaml
+  - docs/reqstream/ots/tools/sysml2tools.yaml
+  - docs/reqstream/ots/tools/reviewmark.yaml
+  - docs/reqstream/ots/tools/pandoc.yaml
+  - docs/reqstream/ots/tools/weasyprint.yaml
+  - docs/reqstream/ots/tools/fileassert.yaml
+  - docs/reqstream/ots/tools/canvasnet.yaml
+  - docs/reqstream/ots/tools/lintmark.yaml
+  - docs/reqstream/ots/tools/sonarscanner.yaml
+  - docs/reqstream/ots/tools/textlint.yaml
+  - docs/reqstream/ots/tools/yamllint.yaml
