@@ -1,11 +1,18 @@
 package FileScope {
+    public import FileScope_PathsSubsystem::*;
+    public import FileScope_PolicySubsystem::*;
+    public import FileScope_PrimitivesSubsystem::*;
+    public import FileScope_GlobSubsystem::*;
+    public import FileScope_TraversalSubsystem::*;
+    public import FileScope_WritingSubsystem::*;
     public import FileScope_Demo::*;
+    private import FileScope_Interfaces::*;
     private import SoftwareItemMetadata::*;
 
     doc
     /*
-     * FileScope is a planned dependency-free .NET library that will give tools, agent hosts and their
-     * tests one consistent, safe way to work with the file system.
+     * FileScope is the DemaConsulting.FileScope library: one consistent, safe way for tools, agent hosts, and
+     * their tests to resolve paths, match globs, apply a link and containment policy, and read and write files.
      */
 
     part def FileScopeSystem {
@@ -18,6 +25,17 @@ package FileScope {
             requirementFiles = ("docs/reqstream/file-scope.yaml");
         }
 
+        port pathApi : PathApi;
+        port scopeApi : ScopeApi;
+        port globApi : GlobApi;
+        port outputApi : OutputApi;
+
+        part paths : PathsSubsystem;
+        part policy : PolicySubsystem;
+        part primitives : PrimitivesSubsystem;
+        part glob : GlobSubsystem;
+        part traversal : TraversalSubsystem;
+        part writing : WritingSubsystem;
         part demo : Demo;
     }
 }

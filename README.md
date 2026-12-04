@@ -14,13 +14,14 @@ safe way to work with the file system: globbing with link- and loop-aware traver
 against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe output
 writing. A planned companion testing package will provide temporary workspaces, fixture location and link factories.
 
-FileScope is in early development: its design is being prepared, and the package currently contains only a
-placeholder unit carried over from the project template.
+FileScope is in early development: its design is proposed for review, and the package currently contains only a
+placeholder unit carried over from the project template. The diagram below shows the planned library in context:
+command-line tools, agent hosts, and tests call it, and it reaches the file system through a handle-based operating
+system layer.
 
-The diagram below is a placeholder: replace its TODO boxes to show how an application calls your library's
-subsystems, which inputs it takes, and which outputs it produces.
-
-![Placeholder architecture diagram: replace the TODO boxes for your application, library subsystems, support units, dependencies, inputs, and outputs with the real ones][architecture]
+![FileScope in context: command-line tools, agent hosts, and tests call the FileScope library, whose Paths, Glob,
+Policy, Traversal, and Writing subsystems reach the file system through a handle-based Primitives layer; tests also use
+the FileScope.Testing package][architecture]
 
 ## Features
 
@@ -28,12 +29,14 @@ None of these capabilities is available yet. FileScope is planned to provide:
 
 - **Globbing**: File matching with link- and loop-aware traversal
 - **Path Handling**: Path normalization and resolution against an explicit base
-- **Access Policy**: Control over how symbolic links and junctions are treated
-- **Safe Output Writing**: One consistent, safe way to write output files
+- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
+- **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links
+- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text
 - **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
 - **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
 - **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
-- **Multi-Runtime Support**: Targets .NET Standard 2.0, .NET 8, 9, 10, and 11
+- **Multi-Runtime Support**: Targets .NET Standard 2.0, .NET 8, 9, 10, and 11 (the final target list is an open design
+  decision)
 - **xUnit v3**: Modern unit testing with xUnit framework version 3
 - **Comprehensive CI/CD**: GitHub Actions workflows with quality checks and builds
 - **Linting Enforcement**: LintMark, TextLint, and YamlLint enforced on every CI run
@@ -54,14 +57,22 @@ dotnet add package DemaConsulting.FileScope
 
 ## Usage
 
-The FileScope API is being designed. Until it is implemented, the package contains only the placeholder `Demo`
-class carried over from the project template:
+The FileScope API is proposed for review and not implemented yet. The planned API looks like this:
 
 ```csharp
 using DemaConsulting.FileScope;
 
+// A tool's run: trusted by default, contained when its user passes --file-access within or block
+var scope = Scope.Trusted(Environment.CurrentDirectory);
+var result = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
+scope.WriteAllText("reports/summary.md", Summarize(result.Matches));
+```
+
+Until it is implemented, the package contains only the placeholder `Demo` class carried over from the project template:
+
+```csharp
 var demo = new Demo();
-var result = demo.DemoMethod("World"); // result = "Hello, World!"
+var greeting = demo.DemoMethod("World"); // greeting = "Hello, World!"
 ```
 
 ## Documentation
