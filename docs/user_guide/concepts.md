@@ -1,0 +1,187 @@
+# Concepts
+
+This chapter explains the ideas a caller needs before using the API: what a scope is, how paths are resolved and
+compared, how links are treated, and how glob patterns select files.
+
+## Scope
+
+A *scope* is an immutable description of where a program may work and how it treats links. Every file operation in
+FileScope runs through a scope. A scope has four parts:
+
+| Part | Meaning |
+| --- | --- |
+| Base folder | The folder that relative paths are resolved against. It is always explicit. |
+| Roots | The folders that the program may use. Roots are enforced only in the contained link modes. |
+| Link mode | How symbolic links and junctions are treated: `follow`, `within`, or `block`. |
+| Access rules | Whether writing is allowed, and deny patterns that exclude parts of the roots. |
+
+A scope captures its roots as real paths (with every link resolved) when it is created, so a later change to a link
+above a root cannot move the root. A root that does not exist is an error when the scope is created, not later.
+
+## Base Folder
+
+FileScope never reads the process working directory on its own. A relative path is resolved against the base folder of
+the scope, and a tool chooses that base:
+
+- A path typed on the command line is relative to the working directory, or to the folder named by the tool's
+  `--dir`/`--root` option where the tool has one. The tool passes that folder as the base.
+- A path written inside a configuration file is relative to the folder of the file that contains it *(proposed)*.
+  Included files carry their own folder.
+
+Because the base is explicit, tests never need to change the working directory, and tests that used to run serially for
+that reason can run in parallel.
+
+## Roots
+
+Roots are the folders a program may use. In the `follow` link mode roots are not enforced: the program acts with the
+permissions of the person who runs it, as command-line tools do today. In the `within` and `block` link modes, every
+path that FileScope opens, lists, creates, or writes must lie under a root, judged both on the path as written and on
+the file that was actually opened.
+
+The folders *above* a root are trusted. A repository checked out under a symbolic link, or a temporary folder that the
+operating system reaches through a link (as `/tmp` is on macOS), still works as a root.
+
+When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
+folder of the tool's configuration file *(proposed)*.
+
+## Link Modes
+
+A *link* is a symbolic link (to a file or a folder) or a Windows junction. Other reparse points, such as cloud-storage
+placeholders and deduplicated files, are ordinary files and folders to FileScope.
+
+| Mode | Links | Roots | Typical user |
+| --- | --- | --- | --- |
+| `follow` | Followed everywhere, with loop protection | Not enforced | Command-line tools (the default) |
+| `within` | Allowed only when the final target is under a root | Enforced | Hosts allowing links in a workspace |
+| `block` | Refused at or below a root, in any path position | Enforced | Agent hosts and other boundaries |
+
+`follow` is the *trusted* mode: the program is the user's own tool and does what the user asks. `within` and `block` are
+the *contained* modes: the scope is a security boundary, for example around the tools that a language model may call.
+
+In the contained modes FileScope makes every decision on the file or folder it actually opened, not on the path text:
+
+- Reading opens the file first and then checks the real location of the open handle, so a link swapped in between a
+  check and the open cannot redirect the read.
+- Creating and writing walks the folders one at a time from the root, holding each folder open, so a folder replaced by
+  a link during the walk is detected instead of followed.
+- A file that has more than one hard link is refused for reading and for in-place rewriting, because a hard link can
+  make a file outside the roots appear inside them.
+
+The FileScope Software Design document describes these mechanisms, the attacks they stop, and what remains possible on
+each operating system.
+
+## Hard Links and Outputs
+
+A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
+moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
+file, never written through, in every mode *(proposed)*. A tool that fixes a file in place (a `--fix` option) instead
+rewrites the file the link points to, after checking that the file has not changed since it was read.
+
+## Path Forms
+
+FileScope classifies each path before it uses it. Some forms are refused in every mode because they are ambiguous or
+reach outside the ordinary file system; others are refused only in the contained modes.
+
+| Form | Example | Follow | Within and block |
+| --- | --- | --- | --- |
+| Relative | `docs/guide.md` | Resolved against the base | Resolved against the base |
+| Fully qualified | `C:\work\a.md`, `/home/a.md` | Used as written | Must be under a root |
+| Extended-length | `\\?\C:\work\a.md`, `//?/C:/work/a.md` | Same as `C:\work\a.md` | Same as `C:\work\a.md` |
+| Network (UNC) | `\\server\share\a.md` | Allowed | Allowed only under a network root |
+| Drive-relative | `C:a.md` | Refused | Refused |
+| Root-relative (Windows) | `\work\a.md` | Refused | Refused |
+| Device namespace | `\\.\C:\a.md`, `\\?\GLOBALROOT\...` | Refused | Refused |
+| Alternate data stream | `a.md:secret` | Refused | Refused |
+| Short (8.3) name | `PROGRA~1\a.md` | Allowed | Refused |
+
+`.` and `..` segments are collapsed by FileScope itself, including in extended-length paths, where the operating system
+does not collapse them. A name that contains two dots, such as `a..b.txt` or `..data`, is an ordinary name.
+
+## Path Identity and Case
+
+FileScope compares paths with one rule: ignoring case on Windows and macOS, and exactly on Linux. Every equality test,
+duplicate check, and containment check uses that rule, so a path is either the same everywhere in a program or
+different everywhere.
+
+Glob matching is a separate choice. Patterns ignore case on every operating system by default, so a committed
+configuration selects the same files on a Windows workstation and on a Linux build agent *(proposed)*. A call may ask
+for case-sensitive matching instead.
+
+## Portable File Names
+
+A name that a program generates (a report name, a file derived from a model element) must be valid on every operating
+system, not only on the one the program runs on. FileScope checks generated names against one rule on every operating
+system: no empty name, no `.` or `..`, none of `/ \ : * ? " < > |`, no control characters, no trailing dot or space, no
+reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, with or without an extension), and
+no more than 255 characters. It can also turn arbitrary text into a portable name and report collisions.
+
+## Glob Patterns
+
+A glob pattern selects files by name. Patterns always use `/` as the separator; on Windows `\` is accepted as well.
+
+| Syntax | Matches |
+| --- | --- |
+| `*` | Any run of characters within one path segment |
+| `**` | Zero or more whole segments; only valid as a whole segment |
+| `?` | Exactly one character other than a separator |
+| `[abc]`, `[a-z]` | One character from the set or range |
+| `[!abc]` | One character not in the set |
+| `{a,b}` | Either alternative; available when a caller enables braces |
+| `!pattern` | Excludes what the pattern matches (in a pattern list) |
+
+A *pattern list* is evaluated in order, and the last pattern that matches a file decides whether the file is selected,
+so a later include can bring back a file that an earlier `!` pattern excluded. A tool may also add an *ignore set* whose
+patterns always exclude, whatever their order.
+
+The following rules apply to every glob:
+
+- **Hidden files** - `*` and `**` match names that start with a dot, and the Windows hidden attribute is ignored, so the
+  result is the same on every operating system *(proposed)*. FileScope has no built-in excludes; a tool documents its
+  own (for example `.git`).
+- **Links during recursion** - `**` does not enter a link to a folder that it finds while walking, but a root named
+  explicitly, or a link named literally in the pattern, is entered *(proposed)*. A tool may offer an option to follow
+  links; following stays loop-safe.
+- **Loops** - every walk remembers the folders it has entered by their file-system identity, so a link cycle, or two
+  links to the same folder, never repeats or never ends.
+- **Excluded folders** - a folder excluded by the pattern list is not entered at all.
+- **Order** - results are free of duplicates and sorted by their relative path with `/` separators, compared character
+  by character, so the order is the same on every operating system.
+- **Results** - each match carries its full path, its relative path from the pattern's base, and the pattern that
+  matched it.
+- **Absolute patterns** - a pattern such as `C:/data/**/*.md` is split at the first segment that contains a wildcard;
+  the part before it is the folder to walk. The `?` in `\\?\` is never a wildcard.
+- **Leading `..`** - a pattern may start with `..` segments, which move its base (for example `../src/**/*.cs`); a `..`
+  after a wildcard is refused *(proposed)*.
+- **Counts** - every pattern reports how many files it matched, and a literal path that does not exist is reported.
+
+The same matcher also works on a list of relative paths in memory, for example the entries of a zip file or the paths
+in a static-analysis report.
+
+## Errors and Decisions
+
+Every refusal carries a stable *fault* code and the path *as the caller wrote it*:
+
+| Fault | Meaning |
+| --- | --- |
+| `Rooted` | A fully qualified path where only a relative one is allowed |
+| `Escapes` | A relative path that leaves its base with `..` |
+| `DriveRelative`, `RootRelative` | A Windows path whose meaning depends on a per-drive working directory |
+| `DeviceNamespace` | A device path such as `\\.\` or `\\?\GLOBALROOT` |
+| `AlternateStream`, `ShortName` | An alternate data stream, or a short name in a contained mode |
+| `InvalidName`, `ReservedName`, `TooLong` | A name that is not valid or not portable |
+| `LinkRefused` | A link where the link mode does not allow it |
+| `HardLinkRefused` | A file with more than one hard link in a contained mode |
+| `OutsideRoots` | A path, or the file actually opened, outside every root |
+| `NetworkRefused` | A network location outside every network root in a contained mode |
+| `Denied` | A path matched by a deny pattern, or a write where writing is not allowed |
+| `NotRegularFile` | A device, pipe, or socket where a regular file is expected |
+| `NotFound`, `NoMatch`, `Ambiguous` | A missing file, an empty literal pattern, or an ambiguous spelling |
+| `Exists` | A file that must be new already exists (including as a link) |
+| `Changed` | A file that changed between being read and being rewritten |
+| `UndefinedVariable`, `InvalidOption` | An undefined `${NAME}`, or a wrong command-line option value |
+| `Unsupported` | A contained scope on a platform without the race-safe operations |
+
+A refused input throws `PathException`, which derives from `ArgumentException`; a refused access throws
+`PathAccessException`, which derives from `UnauthorizedAccessException`. Existing `catch` blocks for those two exception
+types keep working. Every throwing method also has a `Try...` form that returns the decision instead, for hosts that
+turn a refusal into a message for a language model.
