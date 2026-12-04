@@ -1,5 +1,5 @@
 ---
-# Quality/process requirements grouping TemplateDotNetLibrary's use of off-the-shelf
+# Quality/process requirements grouping FileScope's use of off-the-shelf
 # (OTS) process tooling. These requirements exist so that OTS-derived requirements
 # (which describe capabilities the repository's build/quality pipeline relies on
 # from third-party tools, not user-visible library functionality) are not reported
@@ -16,8 +16,8 @@ sections:
           to the quality root so they participate in orphan detection without being
           falsely reported as disconnected from library functionality.
         children:
-          - Template-OTS-xUnit-Execute
-          - Template-OTS-xUnit-Report
+          - FileScope-OTS-xUnit-Execute
+          - FileScope-OTS-xUnit-Report
 
       - id: Quality-BuildIntegrity
         title: >-
@@ -31,9 +31,9 @@ sections:
           orphan detection without being falsely reported as disconnected from
           library functionality.
         children:
-          - Template-OTS-BuildMark
-          - Template-OTS-VersionMark
-          - Template-OTS-VersionMark-Lint
+          - FileScope-OTS-BuildMark
+          - FileScope-OTS-VersionMark
+          - FileScope-OTS-VersionMark-Lint
 
       - id: Quality-StaticAnalysis
         title: >-
@@ -48,10 +48,10 @@ sections:
           detection without being falsely reported as disconnected from library
           functionality.
         children:
-          - Template-OTS-SarifMark
-          - Template-OTS-SarifMark-Enforcement
-          - Template-OTS-SonarMark
-          - Template-OTS-SonarScanner-Analysis
+          - FileScope-OTS-SarifMark
+          - FileScope-OTS-SarifMark-Enforcement
+          - FileScope-OTS-SonarMark
+          - FileScope-OTS-SonarScanner-Analysis
 
       - id: Quality-PeerReview
         title: The repository shall rely on ReviewMark to enforce peer-review tracking and reporting.
@@ -63,12 +63,12 @@ sections:
           participate in orphan detection without being falsely reported as
           disconnected from library functionality.
         children:
-          - Template-OTS-ReviewMark
-          - Template-OTS-ReviewMark-IndexScan
-          - Template-OTS-ReviewMark-Enforce
-          - Template-OTS-ReviewMark-Elaborate
-          - Template-OTS-ReviewMark-Lint
-          - Template-OTS-ReviewMark-DirectoryOverride
+          - FileScope-OTS-ReviewMark
+          - FileScope-OTS-ReviewMark-IndexScan
+          - FileScope-OTS-ReviewMark-Enforce
+          - FileScope-OTS-ReviewMark-Elaborate
+          - FileScope-OTS-ReviewMark-Lint
+          - FileScope-OTS-ReviewMark-DirectoryOverride
 
       - id: Quality-DocumentationGeneration
         title: >-
@@ -82,9 +82,9 @@ sections:
           so they participate in orphan detection without being falsely reported as
           disconnected from library functionality.
         children:
-          - Template-OTS-Pandoc
-          - Template-OTS-WeasyPrint
-          - Template-OTS-CanvasNet-PandocFilter
+          - FileScope-OTS-Pandoc
+          - FileScope-OTS-WeasyPrint
+          - FileScope-OTS-CanvasNet-PandocFilter
 
       - id: Quality-RequirementsTraceability
         title: >-
@@ -98,9 +98,9 @@ sections:
           root so they participate in orphan detection without being falsely
           reported as disconnected from library functionality.
         children:
-          - Template-OTS-ReqStream
-          - Template-OTS-ReqStream-Lint
-          - Template-OTS-FileAssert
+          - FileScope-OTS-ReqStream
+          - FileScope-OTS-ReqStream-Lint
+          - FileScope-OTS-FileAssert
 
       - id: Quality-SoftwareStructureModeling
         title: The repository shall rely on SysML2Tools to lint and render software-structure models.
@@ -112,8 +112,8 @@ sections:
           detection without being falsely reported as disconnected from library
           functionality.
         children:
-          - Template-OTS-SysML2Tools-Lint
-          - Template-OTS-SysML2Tools-Render
+          - FileScope-OTS-SysML2Tools-Lint
+          - FileScope-OTS-SysML2Tools-Render
 
       - id: Quality-Linting
         title: >-
@@ -128,8 +128,8 @@ sections:
           in orphan detection without being falsely reported as disconnected from
           library functionality.
         children:
-          - Template-OTS-YamlLint-Lint
-          - Template-OTS-YamlLint-Fix
-          - Template-OTS-LintMark-Lint
-          - Template-OTS-LintMark-Fix
-          - Template-OTS-TextLint-SpellCheck
+          - FileScope-OTS-YamlLint-Lint
+          - FileScope-OTS-YamlLint-Fix
+          - FileScope-OTS-LintMark-Lint
+          - FileScope-OTS-LintMark-Fix
+          - FileScope-OTS-TextLint-SpellCheck

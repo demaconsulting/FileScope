@@ -23,7 +23,7 @@ which lints every Markdown file of the repository and fails the build on any fin
 
 **Expected**: Reports no finding.
 
-**Requirement coverage**: `Template-OTS-LintMark-Lint`.
+**Requirement coverage**: `FileScope-OTS-LintMark-Lint`.
 
 #### LintMark_ViolationsReported
 
@@ -31,7 +31,7 @@ which lints every Markdown file of the repository and fails the build on any fin
 
 **Expected**: Reports the violations.
 
-**Requirement coverage**: `Template-OTS-LintMark-Lint`.
+**Requirement coverage**: `FileScope-OTS-LintMark-Lint`.
 
 #### LintMark_ConfigurationHonored
 
@@ -39,7 +39,7 @@ which lints every Markdown file of the repository and fails the build on any fin
 
 **Expected**: Applies the settings of the configuration file.
 
-**Requirement coverage**: `Template-OTS-LintMark-Lint`.
+**Requirement coverage**: `FileScope-OTS-LintMark-Lint`.
 
 #### LintMark_FixRewritesToCanonicalForm
 
@@ -47,10 +47,10 @@ which lints every Markdown file of the repository and fails the build on any fin
 
 **Expected**: Rewrites the problems to the canonical form.
 
-**Requirement coverage**: `Template-OTS-LintMark-Fix`.
+**Requirement coverage**: `FileScope-OTS-LintMark-Fix`.
 
 ### Requirements Coverage
 
-- **`Template-OTS-LintMark-Lint`**: LintMark_CleanFileNoFindings, LintMark_ViolationsReported,
+- **`FileScope-OTS-LintMark-Lint`**: LintMark_CleanFileNoFindings, LintMark_ViolationsReported,
   LintMark_ConfigurationHonored
-- **`Template-OTS-LintMark-Fix`**: LintMark_FixRewritesToCanonicalForm
+- **`FileScope-OTS-LintMark-Fix`**: LintMark_FixRewritesToCanonicalForm

@@ -23,7 +23,7 @@ which spell-checks the repository and fails the build on any reported issue.
 
 **Expected**: Reports no issue.
 
-**Requirement coverage**: `Template-OTS-TextLint-SpellCheck`.
+**Requirement coverage**: `FileScope-OTS-TextLint-SpellCheck`.
 
 #### TextLintTool_CheckMisspelling
 
@@ -31,7 +31,7 @@ which spell-checks the repository and fails the build on any reported issue.
 
 **Expected**: Reports the misspelled word.
 
-**Requirement coverage**: `Template-OTS-TextLint-SpellCheck`.
+**Requirement coverage**: `FileScope-OTS-TextLint-SpellCheck`.
 
 #### TextLintTool_CheckSettingsFile
 
@@ -39,7 +39,7 @@ which spell-checks the repository and fails the build on any reported issue.
 
 **Expected**: Reads and applies the settings file.
 
-**Requirement coverage**: `Template-OTS-TextLint-SpellCheck`.
+**Requirement coverage**: `FileScope-OTS-TextLint-SpellCheck`.
 
 #### TextLintTool_CheckTechnicalTerms
 
@@ -47,9 +47,9 @@ which spell-checks the repository and fails the build on any reported issue.
 
 **Expected**: Accepts the dictionary words.
 
-**Requirement coverage**: `Template-OTS-TextLint-SpellCheck`.
+**Requirement coverage**: `FileScope-OTS-TextLint-SpellCheck`.
 
 ### Requirements Coverage
 
-- **`Template-OTS-TextLint-SpellCheck`**: TextLintTool_CheckCleanFile, TextLintTool_CheckMisspelling,
+- **`FileScope-OTS-TextLint-SpellCheck`**: TextLintTool_CheckCleanFile, TextLintTool_CheckMisspelling,
   TextLintTool_CheckSettingsFile, TextLintTool_CheckTechnicalTerms

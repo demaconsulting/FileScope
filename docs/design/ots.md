@@ -1,13 +1,12 @@
 # OTS Integration Design
 
-This document describes the overall Off-The-Shelf (OTS) integration strategy for the Template
-DotNet Library repository.
+This document describes the overall Off-The-Shelf (OTS) integration strategy for the FileScope repository.
 
 ## Overview
 
 OTS items fall into two categories:
 
-- **Runtime OTS items** are linked into the library and ship with it. The Template DotNet Library
+- **Runtime OTS items** are linked into the library and ship with it. FileScope
   has none: the `Demo` unit is implemented exclusively against the .NET Base Class Library, and its
   package references (analyzers, SourceLink, SBOM generation, and Polyfill) are all private
   build-time assets that do not flow to consumers.

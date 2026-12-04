@@ -1,6 +1,4 @@
-using TemplateDotNetLibrary;
-
-namespace DemaConsulting.TemplateDotNetLibrary.Tests;
+namespace DemaConsulting.FileScope.Tests;
 
 /// <summary>
 ///     Unit tests for the Demo class.

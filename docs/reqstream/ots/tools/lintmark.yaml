@@ -8,7 +8,7 @@ sections:
     sections:
       - title: LintMark Requirements
         requirements:
-          - id: Template-OTS-LintMark-Lint
+          - id: FileScope-OTS-LintMark-Lint
             title: LintMark shall report Markdown files that violate the rules configured in .lintmark.yaml.
             justification: |
               DemaConsulting.LintMark checks every Markdown file of the repository in lint.ps1, the
@@ -20,7 +20,7 @@ sections:
               - LintMark_ViolationsReported
               - LintMark_ConfigurationHonored
 
-          - id: Template-OTS-LintMark-Fix
+          - id: FileScope-OTS-LintMark-Fix
             title: LintMark shall rewrite fixable Markdown formatting problems in place.
             justification: |
               fix.ps1 runs LintMark in fix mode so formatting problems are repaired automatically

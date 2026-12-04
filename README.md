@@ -1,4 +1,4 @@
-# Template DotNet Library
+# FileScope
 
 [![GitHub forks][badge-forks]][link-forks]
 [![GitHub stars][badge-stars]][link-stars]
@@ -9,8 +9,13 @@
 [![Security][badge-security]][link-security]
 [![NuGet][badge-nuget]][link-nuget]
 
-DEMA Consulting template project for DotNet Libraries, demonstrating best practices for building reusable .NET
-libraries.
+FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one consistent, safe way
+to work with the file system: globbing with link- and loop-aware traversal, path normalization and resolution
+against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe
+output writing. A companion testing package provides temporary workspaces, fixture location and link factories.
+
+FileScope is in early development: its design is being prepared, and the package currently contains only a
+placeholder unit carried over from the project template.
 
 The diagram below is a placeholder: replace its TODO boxes to show how an application calls your library's
 subsystems, which inputs it takes, and which outputs it produces.
@@ -19,9 +24,14 @@ subsystems, which inputs it takes, and which outputs it produces.
 
 ## Features
 
-This template demonstrates:
+FileScope is designed to provide:
 
-- **Simple Library Structure**: Demo class with example methods
+- **Globbing**: File matching with link- and loop-aware traversal
+- **Path Handling**: Path normalization and resolution against an explicit base
+- **Access Policy**: Control over how symbolic links and junctions are treated
+- **Safe Output Writing**: One consistent, safe way to write output files
+- **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
+- **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
 - **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
 - **Multi-Runtime Support**: Targets .NET Standard 2.0, .NET 8, 9, 10, and 11
 - **xUnit v3**: Modern unit testing with xUnit framework version 3
@@ -39,13 +49,16 @@ This template demonstrates:
 Install the library using the .NET CLI:
 
 ```bash
-dotnet add package TemplateDotNetLibrary
+dotnet add package DemaConsulting.FileScope
 ```
 
 ## Usage
 
+The FileScope API is being designed. Until it is implemented, the package contains only the placeholder `Demo`
+class carried over from the project template:
+
 ```csharp
-using TemplateDotNetLibrary;
+using DemaConsulting.FileScope;
 
 var demo = new Demo();
 var result = demo.DemoMethod("World"); // result = "Hello, World!"
@@ -74,24 +87,24 @@ Copyright (c) DEMA Consulting. Licensed under the MIT License. See [LICENSE][lin
 By contributing to this project, you agree that your contributions will be licensed under the MIT License.
 
 <!-- Badge References -->
-[architecture]: https://raw.githubusercontent.com/demaconsulting/TemplateDotNetLibrary/main/docs/images/architecture.png
-[badge-forks]: https://img.shields.io/github/forks/demaconsulting/TemplateDotNetLibrary?style=plastic
-[badge-stars]: https://img.shields.io/github/stars/demaconsulting/TemplateDotNetLibrary?style=plastic
-[badge-contributors]: https://img.shields.io/github/contributors/demaconsulting/TemplateDotNetLibrary?style=plastic
-[badge-license]: https://img.shields.io/github/license/demaconsulting/TemplateDotNetLibrary?style=plastic
-[badge-build]: https://img.shields.io/github/actions/workflow/status/demaconsulting/TemplateDotNetLibrary/build_on_push.yaml?style=plastic
-[badge-quality]: https://sonarcloud.io/api/project_badges/measure?project=demaconsulting_TemplateDotNetLibrary&metric=alert_status
-[badge-security]: https://sonarcloud.io/api/project_badges/measure?project=demaconsulting_TemplateDotNetLibrary&metric=security_rating
-[badge-nuget]: https://img.shields.io/nuget/v/TemplateDotNetLibrary?style=plastic
+[architecture]: https://raw.githubusercontent.com/demaconsulting/FileScope/main/docs/images/architecture.png
+[badge-forks]: https://img.shields.io/github/forks/demaconsulting/FileScope?style=plastic
+[badge-stars]: https://img.shields.io/github/stars/demaconsulting/FileScope?style=plastic
+[badge-contributors]: https://img.shields.io/github/contributors/demaconsulting/FileScope?style=plastic
+[badge-license]: https://img.shields.io/github/license/demaconsulting/FileScope?style=plastic
+[badge-build]: https://img.shields.io/github/actions/workflow/status/demaconsulting/FileScope/build_on_push.yaml?style=plastic
+[badge-quality]: https://sonarcloud.io/api/project_badges/measure?project=demaconsulting_FileScope&metric=alert_status
+[badge-security]: https://sonarcloud.io/api/project_badges/measure?project=demaconsulting_FileScope&metric=security_rating
+[badge-nuget]: https://img.shields.io/nuget/v/DemaConsulting.FileScope?style=plastic
 
 <!-- Link References -->
-[link-forks]: https://github.com/demaconsulting/TemplateDotNetLibrary/network/members
-[link-stars]: https://github.com/demaconsulting/TemplateDotNetLibrary/stargazers
-[link-contributors]: https://github.com/demaconsulting/TemplateDotNetLibrary/graphs/contributors
-[link-license]: https://github.com/demaconsulting/TemplateDotNetLibrary/blob/main/LICENSE
-[link-build]: https://github.com/demaconsulting/TemplateDotNetLibrary/actions/workflows/build_on_push.yaml
-[link-quality]: https://sonarcloud.io/dashboard?id=demaconsulting_TemplateDotNetLibrary
-[link-security]: https://sonarcloud.io/dashboard?id=demaconsulting_TemplateDotNetLibrary
-[link-nuget]: https://www.nuget.org/packages/TemplateDotNetLibrary
+[link-forks]: https://github.com/demaconsulting/FileScope/network/members
+[link-stars]: https://github.com/demaconsulting/FileScope/stargazers
+[link-contributors]: https://github.com/demaconsulting/FileScope/graphs/contributors
+[link-license]: https://github.com/demaconsulting/FileScope/blob/main/LICENSE
+[link-build]: https://github.com/demaconsulting/FileScope/actions/workflows/build_on_push.yaml
+[link-quality]: https://sonarcloud.io/dashboard?id=demaconsulting_FileScope
+[link-security]: https://sonarcloud.io/dashboard?id=demaconsulting_FileScope
+[link-nuget]: https://www.nuget.org/packages/DemaConsulting.FileScope
 [link-continuous-compliance]: https://github.com/demaconsulting/ContinuousCompliance
-[link-contributing]: https://github.com/demaconsulting/TemplateDotNetLibrary/blob/main/CONTRIBUTING.md
+[link-contributing]: https://github.com/demaconsulting/FileScope/blob/main/CONTRIBUTING.md

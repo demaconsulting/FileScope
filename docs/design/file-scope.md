@@ -1,15 +1,16 @@
 # System Design
 
-This document provides the system-level design for the Template DotNet Library.
+This document provides the system-level design for FileScope.
 
-![Template DotNet Library Structure](TemplateDotNetLibraryView.svg)
+![FileScope Structure](FileScopeView.svg)
 
 ## Architecture
 
-The Template DotNet Library is a minimal .NET library template demonstrating DEMA Consulting
-best practices. The system consists of:
+FileScope is a .NET library for safe, consistent file and path access. Its design is not yet in
+place: the system currently consists only of the placeholder unit carried over from the project
+template:
 
-- **Demo Unit**: Simple greeting functionality demonstrating library patterns
+- **Demo Unit**: Placeholder greeting functionality, to be replaced by the FileScope design
 
 There are no subsystems and no relationships between software items beyond the system exposing
 the `Demo` unit directly through its public API; see *Demo Unit Design* for the unit's internal
@@ -37,7 +38,7 @@ The system exposes the following public API to external consumers:
 
 ## Dependencies
 
-The Template DotNet Library has no runtime OTS items and no Shared Packages: it is implemented
+FileScope has no runtime OTS items and no Shared Packages: it is implemented
 exclusively against the .NET Base Class Library, and its package references (analyzers, SourceLink,
 SBOM generation, and Polyfill) are private build-time assets that do not flow to consumers. The OTS
 tools that build, test, and document the library never ship; they are the parts of the `Toolchain`
@@ -45,8 +46,7 @@ described in *OTS Integration Design* (`docs/design/ots.md`).
 
 ## Risk Control Measures
 
-N/A - Template DotNet Library is a demonstration template with no safety-critical functionality
-requiring risk control measures (IEC 62304 §5.3.3).
+N/A - FileScope has no safety-critical functionality requiring risk control measures (IEC 62304 §5.3.3).
 
 ## Data Flow
 
@@ -67,7 +67,7 @@ requiring risk control measures (IEC 62304 §5.3.3).
 
 ## Design Constraints
 
-- **Simplicity**: Minimal functionality to serve as template
+- **Simplicity**: Minimal placeholder functionality until the FileScope design is in place
 - **Compliance**: All functionality must be traceable to requirements
 - **Quality**: Zero warnings, full test coverage, complete documentation
 - **Portability**: Compatible across supported .NET platforms

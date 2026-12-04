@@ -8,7 +8,7 @@ sections:
     sections:
       - title: SysML2Tools Requirements
         requirements:
-          - id: Template-OTS-SysML2Tools-Lint
+          - id: FileScope-OTS-SysML2Tools-Lint
             title: SysML2Tools shall validate the SysML2 model for syntax and reference errors.
             justification: |
               Linting the model in CI catches broken references and syntax errors in the
@@ -17,7 +17,7 @@ sections:
             tests:
               - SysML2Tools_LintSelfTest
 
-          - id: Template-OTS-SysML2Tools-Render
+          - id: FileScope-OTS-SysML2Tools-Render
             title: SysML2Tools shall render the declared views to SVG diagrams.
             justification: |
               The rendered diagrams are embedded in the design documentation, so a failure to
@@ -26,5 +26,5 @@ sections:
             tests:
               - SysML2Tools_RenderSvgSelfTest
               - SysML2Tools_SoftwareStructureViewSvg
-              - SysML2Tools_TemplateDotNetLibraryViewSvg
+              - SysML2Tools_FileScopeViewSvg
               - SysML2Tools_ToolchainViewSvg

@@ -8,7 +8,7 @@ sections:
     sections:
       - title: SonarScanner Requirements
         requirements:
-          - id: Template-OTS-SonarScanner-Analysis
+          - id: FileScope-OTS-SonarScanner-Analysis
             title: SonarScanner shall submit the static analysis and coverage of the build to SonarCloud.
             justification: |
               dotnet-sonarscanner wraps the CI build and test run ('begin' and 'end' steps), collects

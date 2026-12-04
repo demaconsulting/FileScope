@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DemaConsulting.FileScope/DemaConsulting.FileScope.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/DemaConsulting.FileScope.Tests/DemaConsulting.FileScope.Tests.csproj" />
+  </Folder>
+</Solution>

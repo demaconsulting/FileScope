@@ -24,7 +24,7 @@ generated document.
 
 **Expected**: Renders the diagram into the document.
 
-**Requirement coverage**: `Template-OTS-CanvasNet-PandocFilter`.
+**Requirement coverage**: `FileScope-OTS-CanvasNet-PandocFilter`.
 
 #### CanvasNetTool_RenderMermaid
 
@@ -32,7 +32,7 @@ generated document.
 
 **Expected**: Produces the rendered image.
 
-**Requirement coverage**: `Template-OTS-CanvasNet-PandocFilter`.
+**Requirement coverage**: `FileScope-OTS-CanvasNet-PandocFilter`.
 
 #### CanvasNetTool_RenderSvg
 
@@ -40,9 +40,9 @@ generated document.
 
 **Expected**: Produces the rendered image.
 
-**Requirement coverage**: `Template-OTS-CanvasNet-PandocFilter`.
+**Requirement coverage**: `FileScope-OTS-CanvasNet-PandocFilter`.
 
 ### Requirements Coverage
 
-- **`Template-OTS-CanvasNet-PandocFilter`**: CanvasNetTool_PandocFilter, CanvasNetTool_RenderMermaid,
+- **`FileScope-OTS-CanvasNet-PandocFilter`**: CanvasNetTool_PandocFilter, CanvasNetTool_RenderMermaid,
   CanvasNetTool_RenderSvg

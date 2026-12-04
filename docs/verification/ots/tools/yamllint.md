@@ -23,7 +23,7 @@ which lints every YAML file of the repository and fails the build on any reporte
 
 **Expected**: Reports the problems and exits 1.
 
-**Requirement coverage**: `Template-OTS-YamlLint-Lint`.
+**Requirement coverage**: `FileScope-OTS-YamlLint-Lint`.
 
 #### YamlLintTool_LintAcceptsCleanFile
 
@@ -31,7 +31,7 @@ which lints every YAML file of the repository and fails the build on any reporte
 
 **Expected**: Reports nothing and exits 0.
 
-**Requirement coverage**: `Template-OTS-YamlLint-Lint`.
+**Requirement coverage**: `FileScope-OTS-YamlLint-Lint`.
 
 #### YamlLintTool_LintHonorsConfiguration
 
@@ -39,7 +39,7 @@ which lints every YAML file of the repository and fails the build on any reporte
 
 **Expected**: Applies the configured rule levels.
 
-**Requirement coverage**: `Template-OTS-YamlLint-Lint`.
+**Requirement coverage**: `FileScope-OTS-YamlLint-Lint`.
 
 #### YamlLintTool_FixRepairsProblems
 
@@ -47,10 +47,10 @@ which lints every YAML file of the repository and fails the build on any reporte
 
 **Expected**: Repairs the problems so the file then lints clean.
 
-**Requirement coverage**: `Template-OTS-YamlLint-Fix`.
+**Requirement coverage**: `FileScope-OTS-YamlLint-Fix`.
 
 ### Requirements Coverage
 
-- **`Template-OTS-YamlLint-Lint`**: YamlLintTool_LintDetectsProblems, YamlLintTool_LintAcceptsCleanFile,
+- **`FileScope-OTS-YamlLint-Lint`**: YamlLintTool_LintDetectsProblems, YamlLintTool_LintAcceptsCleanFile,
   YamlLintTool_LintHonorsConfiguration
-- **`Template-OTS-YamlLint-Fix`**: YamlLintTool_FixRepairsProblems
+- **`FileScope-OTS-YamlLint-Fix`**: YamlLintTool_FixRepairsProblems

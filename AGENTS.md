@@ -1,30 +1,26 @@
 # Project Overview
 
-> **Downstream customization required**: Replace the `TODO` values below with
-> values specific to the target repository. These values are the canonical source
-> for project-wide template placeholders used throughout the repository.
-
-- **project-name**: TODO — repository/project name (e.g., `ReqStream`)
-- **organization**: TODO — organization name for document authorship (e.g., `DEMA Consulting`)
-- **project-tagline**: TODO — document subtitle; 4–8 words, noun phrase, no period
-  (e.g., `Requirements traceability for .NET projects`)
-- **description**: TODO — full project description, may be multiple sentences
-- **languages**: TODO — programming languages used (e.g., `C#`, `C++`)
-- **technologies**: TODO — key technologies and frameworks (e.g., `.NET`, `CMake`)
-- **packages**: NuGet package `TemplateDotNetLibrary` (a library; no tool command)
+- **project-name**: FileScope
+- **organization**: DEMA Consulting
+- **project-tagline**: Safe, consistent file and path access for .NET
+- **description**: FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one
+  consistent, safe way to work with the file system: globbing with link- and loop-aware traversal, path
+  normalization and resolution against an explicit base, an access policy that controls how symbolic links and
+  junctions are treated, and safe output writing. A companion testing package provides temporary workspaces,
+  fixture location and link factories.
+- **languages**: C#
+- **technologies**: .NET
+- **packages**: NuGet package `DemaConsulting.FileScope` (a library; no tool command)
 - **dotnet**: targets `netstandard2.0`, `net8.0`, `net9.0`, `net10.0` and `net11.0`; users need a .NET Standard 2.0
   runtime (tested on .NET Framework 4.8.1 and .NET 8 to 11)
 - **tests**: xUnit v3 on Microsoft.Testing.Platform (`global.json` `test.runner`), multi-targeted `net481` (Windows
-  only), `net8.0`, `net9.0`, `net10.0` and `net11.0`, in `test/DemaConsulting.TemplateDotNetLibrary.Tests/`; main
-  files `TemplateDotNetLibraryTests.cs` (system tests) and `DemoTests.cs` (unit tests)
-- **naming**: requirement IDs `Template-{Item}-{Feature}` (e.g., `Template-Lib-Greeting`, `Template-Demo-Prefix`,
-  `Template-OTS-xUnit-Execute`); test names `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix
-  `TemplateDotNetLibrary` (system) or the class name (unit, e.g., `Demo`)
+  only), `net8.0`, `net9.0`, `net10.0` and `net11.0`, in `test/DemaConsulting.FileScope.Tests/`; main files
+  `FileScopeTests.cs` (system tests) and `DemoTests.cs` (unit tests of the placeholder `Demo` unit)
+- **naming**: requirement IDs `FileScope-{Item}-{Feature}` (e.g., `FileScope-Lib-Greeting`, `FileScope-Demo-Prefix`,
+  `FileScope-OTS-xUnit-Execute`); test names `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix
+  `FileScope` (system) or the class name (unit, e.g., `Demo`)
 
 # Project Structure
-
-> **Downstream customization required**: Replace `{project}` and
-> `{test-project}` with the actual source and test project folder names.
 
 ```text
 ├── docs/
@@ -41,9 +37,9 @@
 │   └── verification/
 ├── scripts/
 ├── src/
-│   └── {project}/
+│   └── DemaConsulting.FileScope/
 └── test/
-    └── {test-project}/
+    └── DemaConsulting.FileScope.Tests/
 ```
 
 # Language and Spelling (ALL Agents)

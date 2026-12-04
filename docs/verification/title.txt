@@ -1,11 +1,11 @@
 ---
-title: Template DotNet Library Verification Design Document
-subtitle: A .NET Reference Implementation for Libraries
+title: FileScope Verification Design Document
+subtitle: Safe, consistent file and path access for .NET
 author: DEMA Consulting
-description: Verification design document for the Template DotNet Library
+description: Verification design document for FileScope
 lang: en-US
 keywords:
-  - Template DotNet Library
+  - FileScope
   - .NET
   - Library
   - Verification

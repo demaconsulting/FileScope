@@ -1,11 +1,11 @@
 ---
-title: Template DotNet Library Review Plan
-subtitle: File Review Plan for the Template DotNet Library
+title: FileScope Review Plan
+subtitle: File Review Plan for FileScope
 author: DEMA Consulting
-description: File Review Plan for the Template DotNet Library
+description: File Review Plan for FileScope
 lang: en-US
 keywords:
-  - Template DotNet Library
+  - FileScope
   - Review Plan
   - File Reviews
   - .NET
