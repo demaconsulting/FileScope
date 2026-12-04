@@ -49,11 +49,15 @@ words:
   - DEMA
   - demaconsulting
   - distinguishability
+  - FSCTL
   - gmock
+  - libc
   - lintmark
   - ncipollo
   - nestings
   - netstandard
+  - ntdll
+  - openat
   - SARIF
   - Sensmetry
   - Setext
@@ -62,6 +66,7 @@ words:
   - sonarscanner
   - Syside
   - thirdparty
+  - TOCTOU
   - unidirectionality
   - venv
   - Werror
