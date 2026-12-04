@@ -113,6 +113,7 @@ reviews:
     paths:
       - "docs/reqstream/file-scope/paths.yaml"                      # subsystem requirements
       - "docs/design/file-scope/paths.md"                           # subsystem design
+      - "docs/verification/file-scope/paths.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/paths.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/paths/*.sysml"                # unit models
   # FileScope-Policy Review (one per subsystem)
@@ -125,6 +126,7 @@ reviews:
     paths:
       - "docs/reqstream/file-scope/policy.yaml"                      # subsystem requirements
       - "docs/design/file-scope/policy.md"                           # subsystem design
+      - "docs/verification/file-scope/policy.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/policy.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/policy/*.sysml"                # unit models
   # FileScope-Primitives Review (one per subsystem)
@@ -137,6 +139,7 @@ reviews:
     paths:
       - "docs/reqstream/file-scope/primitives.yaml"                      # subsystem requirements
       - "docs/design/file-scope/primitives.md"                           # subsystem design
+      - "docs/verification/file-scope/primitives.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/primitives.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/primitives/*.sysml"                # unit models
   # FileScope-Glob Review (one per subsystem)
@@ -149,6 +152,7 @@ reviews:
     paths:
       - "docs/reqstream/file-scope/glob.yaml"                      # subsystem requirements
       - "docs/design/file-scope/glob.md"                           # subsystem design
+      - "docs/verification/file-scope/glob.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/glob.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/glob/*.sysml"                # unit models
   # FileScope-Traversal Review (one per subsystem)
@@ -161,6 +165,7 @@ reviews:
     paths:
       - "docs/reqstream/file-scope/traversal.yaml"                      # subsystem requirements
       - "docs/design/file-scope/traversal.md"                           # subsystem design
+      - "docs/verification/file-scope/traversal.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/traversal.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/traversal/*.sysml"                # unit models
   # FileScope-Writing Review (one per subsystem)
@@ -173,6 +178,7 @@ reviews:
     paths:
       - "docs/reqstream/file-scope/writing.yaml"                      # subsystem requirements
       - "docs/design/file-scope/writing.md"                           # subsystem design
+      - "docs/verification/file-scope/writing.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/writing.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/writing/*.sysml"                # unit models
   # FileScopeTesting-Architecture Review (one per system)
@@ -185,6 +191,7 @@ reviews:
     paths:
       - "docs/reqstream/file-scope-testing.yaml"                  # system requirements
       - "docs/design/file-scope-testing.md"                       # system design
+      - "docs/verification/file-scope-testing.md"                 # system verification
       - "docs/sysml2/model/file-scope-testing.sysml"              # system model
       - "docs/sysml2/model/file-scope-testing/*.sysml"            # unit models
   # FileScope-Demo Review (one per unit)
