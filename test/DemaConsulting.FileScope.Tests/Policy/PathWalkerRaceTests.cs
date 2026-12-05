@@ -395,10 +395,13 @@ public class PathWalkerRaceTests
                 var primitives = new OneShotPrimitives(injecting);
                 using var scope = tree.Open(mode, primitives, fast);
 
-                // The first facts show one link while the name is still live; the removal completes when the folder is
+                // The first facts show one link while the real path still shows the inside name as live (macOS could
+                // otherwise report the outside name of the two-link file); the removal completes when the folder is
                 // synchronized
                 var synchronized = false;
+                var insideReal = injecting.GetRealPath(scope.Roots.Roots[0].Handle) + tree.R("hl.txt")[tree.Root.Length..];
                 primitives.NextGetInfo = handle => injecting.GetInfo(handle) with { LinkCount = 1 };
+                primitives.NextGetRealPath = _ => insideReal;
                 injecting.Before = (operation, _) =>
                 {
                     if (operation == PrimitiveOperation.SynchronizeFolder && !synchronized)
