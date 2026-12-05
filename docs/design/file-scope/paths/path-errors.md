@@ -24,7 +24,8 @@ walk findings) is not part of this unit yet; it arrives with the Traversal subsy
 `PathFault` values are part of the public contract: values may be added, existing values are never renumbered or
 removed. Both exception types and `PathDecision` are immutable. `Input` is the path as the caller wrote it (null is
 reported as empty); `Hint` is the one fix in the message, or null. An allowed decision has `PathFault.None`, an empty
-message, and no hint.
+message, and no hint. Both exception types also have the internal member `ToDecision()` (see *Exception
+Constructors*).
 
 #### Key Methods
 
@@ -33,7 +34,14 @@ message, and no hint.
 `PathException(fault, input, hint = null)` and `PathAccessException(fault, input, hint = null)` resolve the hint
 through the catalog (the caller's hint, else the default fix of the fault) and build the message with
 `PathMessages.Format`. The overloads with an `innerException` keep an operating-system error as the cause and use the
-hint exactly as given. `ToDecision()` returns a refused `PathDecision` with the same fault, input, message, and hint.
+hint exactly as given. The constructors are public so that a host or adapter that applies its own refusal (for example
+an agent-host deny rule) can raise the same types with the same one-line message, and so that consumers' tests can
+construct a refusal.
+
+`ToDecision()` returns a refused `PathDecision` with the same fault, input, message, and hint. It is `internal`: the
+decision-returning (`Try*`) forms use it to turn a caught refusal into their result, and those forms are the public
+way to obtain a `PathDecision`. A caller that catches the exception already has `Fault`, `Input`, `Message`, and
+`Hint`, so a public `ToDecision()` would only add a second public route to the same data.
 
 ##### PathDecision.Allow(input), PathDecision.Refuse(fault, input, hint = null)
 

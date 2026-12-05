@@ -237,6 +237,8 @@ public enum PathFault
 
 public class PathException : ArgumentException
 {
+    public PathException(PathFault fault, string input, string? hint = null);
+    public PathException(PathFault fault, string input, string? hint, Exception? innerException);
     public PathFault Fault { get; }
     public string Input { get; }                             // the path as the caller wrote it
     public string? Hint { get; }
@@ -244,6 +246,8 @@ public class PathException : ArgumentException
 
 public class PathAccessException : UnauthorizedAccessException
 {
+    public PathAccessException(PathFault fault, string input, string? hint = null);
+    public PathAccessException(PathFault fault, string input, string? hint, Exception? innerException);
     public PathFault Fault { get; }
     public string Input { get; }
     public string? Hint { get; }

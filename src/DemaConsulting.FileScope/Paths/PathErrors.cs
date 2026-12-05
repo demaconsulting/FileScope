@@ -150,7 +150,7 @@ public class PathException : ArgumentException
     ///     Gets the decision that the non-throwing form of the refused operation reports.
     /// </summary>
     /// <returns>A refused decision with the same fault, input, message, and hint as this exception.</returns>
-    public PathDecision ToDecision() => new(false, Fault, Input, Message, Hint);
+    internal PathDecision ToDecision() => new(false, Fault, Input, Message, Hint);
 }
 
 /// <summary>
@@ -215,7 +215,7 @@ public class PathAccessException : UnauthorizedAccessException
     ///     Gets the decision that the non-throwing form of the refused operation reports.
     /// </summary>
     /// <returns>A refused decision with the same fault, input, message, and hint as this exception.</returns>
-    public PathDecision ToDecision() => new(false, Fault, Input, Message, Hint);
+    internal PathDecision ToDecision() => new(false, Fault, Input, Message, Hint);
 }
 
 /// <summary>
