@@ -100,7 +100,10 @@ internal interface IFileSystemPrimitives
     /// <remarks>
     ///     The path must name the entry the handle holds through a name that still exists: when the name the handle
     ///     was opened by has been removed, or the reported path cannot be confirmed to name this entry, no path is
-    ///     reported, so callers that verify containment fail closed instead of trusting a stale name.
+    ///     reported, so callers that verify containment fail closed instead of trusting a stale name. A confirmation must
+    ///     not follow a link in any component of the reported path, because a folder swapped for a link would make a
+    ///     stale name look live; the policy still treats the path as a report and confirms the name in its folder
+    ///     relative to a held handle before relying on it.
     /// </remarks>
     /// <param name="handle">The open handle.</param>
     /// <returns>

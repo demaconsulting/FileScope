@@ -198,11 +198,12 @@ internal sealed class PathWalker
     /// <remarks>
     ///     Every observation is taken on the held handle, never by path. In the contained modes the facts are read,
     ///     then the real path, then (when the decision relies on a link count of one) the folder of that real path is
-    ///     synchronized so no removal in progress there is half done, then the facts and the real path are read again.
-    ///     The two fact readings must agree, and so must the two real paths of a decision that relies on one link; a
-    ///     link added or a name removed between the open and the decision is then seen by the real path or the second
-    ///     facts, or refused as changed. The decision uses the last observation. The
-    ///     follow mode reads the facts and the real path once.
+    ///     synchronized so no removal in progress there is half done, and the final name is looked up in that folder,
+    ///     relative to its handle and without following a link, and must be the held file; then the facts and the real
+    ///     path are read again. The two fact readings must agree, and so must the two real paths of a decision that
+    ///     relies on one link; a link added or a name removed between the open and the decision is then seen by the
+    ///     real path, the name lookup, or the second facts, or refused as changed. The decision uses the last
+    ///     observation. The follow mode reads the facts and the real path once.
     /// </remarks>
     /// <param name="handle">The opened handle.</param>
     /// <param name="root">The root the walk ended under, or <see langword="null"/> in the follow mode.</param>
@@ -244,8 +245,9 @@ internal sealed class PathWalker
     }
 
     /// <summary>
-    ///     Confirms the first observations of an opened handle by settling removals in progress (where the decision
-    ///     relies on a link count of one) and observing the facts and the real path again.
+    ///     Confirms the first observations of an opened handle by settling removals in progress and confirming the name
+    ///     in its folder (where the decision relies on a link count of one) and observing the facts and the real path
+    ///     again.
     /// </summary>
     /// <param name="handle">The opened handle.</param>
     /// <param name="facts">The facts read first.</param>
@@ -254,7 +256,8 @@ internal sealed class PathWalker
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Refused with <see cref="PathFault.Changed"/> when the facts disagree or, for a decision that relies on one
-    ///     link, the real paths do; and the last observations.
+    ///     link, the folder cannot be settled, the name in it is not the held file, or the real paths disagree; and the
+    ///     last observations.
     /// </returns>
     private (PathDecision Decision, EntryFacts Facts, string? RealPath) Confirm(
         FsHandle handle,
@@ -264,9 +267,10 @@ internal sealed class PathWalker
         string input)
     {
         // A link count of one observed while a removal of the opened name is still in progress would hide the other
-        // link: wait for removals in the folder that holds the name before observing again
+        // link: wait for removals in the folder that holds the name, then confirm in that folder that the name is
+        // still the held file, before observing again
         var relies = realPath is not null && Evaluator.ReliesOnSingleLink(facts, intent);
-        var settled = !relies || Primitives.OpenedNamesPinned || SynchronizeFolderOf(realPath!);
+        var settled = !relies || Primitives.OpenedNamesPinned || SettleAndConfirmName(realPath!, facts.Identity);
 
         // The second observations must describe the same entry and, where the decision relies on a single link, under
         // the same live name; a file with several links may report any of them on macOS, so its name may differ
@@ -283,14 +287,24 @@ internal sealed class PathWalker
 
     /// <summary>
     ///     Opens the folder that a real path names as its parent, walking from the root that contains it without
-    ///     following links, and synchronizes it.
+    ///     following links, synchronizes it, and confirms that the final name of the real path in that folder is the
+    ///     held file.
     /// </summary>
+    /// <remarks>
+    ///     The final name is opened relative to the synchronized folder handle without following a link, and its
+    ///     identity must equal the identity of the held handle. A reported real path is never trusted as a path: it may
+    ///     name a removed name (macOS reports a cached one) or have been confirmed through a folder swapped for a link,
+    ///     and only a lookup relative to a folder reached from a root without following links shows whether the name is
+    ///     live there and is the held file. A name that is missing, is a link, cannot be opened, or is another file
+    ///     fails the confirmation, which is refused as changed.
+    /// </remarks>
     /// <param name="realPath">The real path of an opened entry.</param>
+    /// <param name="identity">The identity of the opened entry, fixed for its handle.</param>
     /// <returns>
-    ///     True when the folder was synchronized, or when the real path is under no root (the decision then refuses it
-    ///     anyway); false when the folder can no longer be reached as named, which is refused as changed.
+    ///     True when the folder was synchronized and its entry of the final name is the held file, or when the real
+    ///     path is under no root (the decision then refuses it anyway); false otherwise, which is refused as changed.
     /// </returns>
-    private bool SynchronizeFolderOf(string realPath)
+    private bool SettleAndConfirmName(string realPath, FileIdentity identity)
     {
         var root = Roots.RootForRealPath(realPath);
         if (root is null)
@@ -298,11 +312,16 @@ internal sealed class PathWalker
             return true;
         }
 
-        // The segments between the root and the entry's name, as the real path spells them
+        // The segments between the root and the entry's name, as the real path spells them; roots are folders, so a
+        // real path no deeper than its root names no entry below it and fails closed
         var parsed = PathSyntax.Parse(realPath, Roots.Rules);
         var segments = PathNormalizer.CollapseSegments(parsed.Segments, rooted: true);
-        var between = segments.Skip(root.RealSegments.Count).Take(Math.Max(0, segments.Count - root.RealSegments.Count - 1)).ToList();
+        if (segments.Count <= root.RealSegments.Count)
+        {
+            return false;
+        }
 
+        var between = segments.Skip(root.RealSegments.Count).Take(segments.Count - root.RealSegments.Count - 1).ToList();
         var held = new List<FsHandle>();
         try
         {
@@ -320,7 +339,7 @@ internal sealed class PathWalker
             }
 
             Primitives.SynchronizeFolder(folder);
-            return true;
+            return NameIsHeldFile(folder, segments[segments.Count - 1], identity);
         }
         finally
         {
@@ -328,6 +347,36 @@ internal sealed class PathWalker
             {
                 handle.Dispose();
             }
+        }
+    }
+
+    /// <summary>
+    ///     Decides whether a name in a held folder is, without following a link, the entry of a given identity.
+    /// </summary>
+    /// <param name="folder">The held folder.</param>
+    /// <param name="name">The name in the folder.</param>
+    /// <param name="identity">The identity of the held entry.</param>
+    /// <returns>
+    ///     True when the name opens without following a link and has the identity; false when it is missing, is a
+    ///     link, cannot be opened or read, or is another entry.
+    /// </returns>
+    private bool NameIsHeldFile(FsHandle folder, string name, FileIdentity identity)
+    {
+        try
+        {
+            var leaf = Primitives.OpenChild(folder, name, OpenIntent.Facts);
+            if (leaf.Status != ChildStatus.Opened)
+            {
+                return false;
+            }
+
+            using var handle = leaf.Handle!;
+            return Primitives.GetInfo(handle).Identity == identity;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An entry that cannot be inspected is not confirmed
+            return false;
         }
     }
 

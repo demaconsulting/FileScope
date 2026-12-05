@@ -243,14 +243,15 @@ public class PathWalkerTests
 
     /// <summary>
     ///     Validates that a contained open reads the handle's facts and real path, synchronizes the folder of the
-    ///     opened name where that name can be removed while open, and reads the facts and real path again, so the
-    ///     decision uses the last observation, while the follow mode reads them once.
+    ///     opened name where that name can be removed while open and looks the name up again in that folder (opening it
+    ///     without following a link and reading its facts), and reads the facts and real path again, so the decision
+    ///     uses the last observation, while the follow mode reads them once.
     /// </summary>
     [Fact]
     public void PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath()
     {
-        // Platforms that pin opened names (Windows) need no synchronization
-        var settle = FileSystemPrimitives.ForCurrentPlatform().OpenedNamesPinned ? string.Empty : "SynchronizeFolder,";
+        // Platforms that pin opened names (Windows) need no synchronization and no second lookup of the name
+        var settle = FileSystemPrimitives.ForCurrentPlatform().OpenedNamesPinned ? string.Empty : "SynchronizeFolder,OpenChild,GetInfo,";
         foreach (var (mode, expected) in new[]
                  {
                      (LinkMode.Within, $"GetInfo,GetRealPath,{settle}GetInfo,GetRealPath"),
@@ -258,7 +259,8 @@ public class PathWalkerTests
                      (LinkMode.Follow, "GetInfo,GetRealPath"),
                  })
         {
-            // Arrange: record the fact, real-path, and synchronization calls of one read, after the scope is created
+            // Arrange: record the fact, real-path, synchronization, and open calls of one read from its first fact
+            // reading on, after the scope is created
             using var tree = new TestTree();
             tree.Write("f.txt");
             var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
@@ -266,7 +268,8 @@ public class PathWalkerTests
             var observed = new List<string>();
             primitives.Before = (operation, _) =>
             {
-                if (operation is PrimitiveOperation.GetInfo or PrimitiveOperation.GetRealPath or PrimitiveOperation.SynchronizeFolder)
+                if (operation is PrimitiveOperation.GetInfo or PrimitiveOperation.GetRealPath or PrimitiveOperation.SynchronizeFolder ||
+                    (operation == PrimitiveOperation.OpenChild && observed.Count > 0))
                 {
                     observed.Add(operation.ToString());
                 }

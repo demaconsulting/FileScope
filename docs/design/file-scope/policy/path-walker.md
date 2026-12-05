@@ -59,10 +59,14 @@ refusal).
 6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
    contained modes `Confirm` then settles the folder and reads both again:
    - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
-     `ReliesOnSingleLink` says the decision relies on a link count of one, `SynchronizeFolderOf` opens the folder that
+     `ReliesOnSingleLink` says the decision relies on a link count of one, `SettleAndConfirmName` opens the folder that
      the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and
-     `ReadFolder` (no link followed), and calls `SynchronizeFolder` on it. A name on that walk that is no longer a
-     folder is refused with `Changed`; a real path under no root needs no settling, because `CheckOpened` refuses it.
+     `ReadFolder` (no link followed), and calls `SynchronizeFolder` on it. It then opens the final name of the real path
+     relative to that settled folder handle with `OpenChild` and `Facts` (no link followed) and reads its facts; the
+     name must open and have the identity of the first facts, which is fixed for the handle. A name on the walk that is
+     no longer a folder, or a final name that is missing, is a link, cannot be opened or read, or is another entry, is
+     refused with `Changed`, and the opened final name is always closed. A real path no deeper than its root fails
+     closed the same way; a real path under no root needs no settling, because `CheckOpened` refuses it.
    - The facts and the real path are read again. `CheckUnchanged` refuses with `Changed` when the two fact readings
      differ, and, for a decision that relies on a single link, a real path that differs from the first is refused with
      `Changed`. Other decisions do not compare the two, because macOS reports whichever name of a hard-linked file its
@@ -72,7 +76,12 @@ refusal).
 
    A refused handle is closed before the refusal is returned. The follow mode reads the facts and the real path once.
    The folder settling closes the Linux window in which a removal of the opened name has dropped the link count but
-   not yet marked the real path as deleted (threat model, *Between the Open and the Decision*).
+   not yet marked the real path as deleted. The name confirmation makes the decision independent of whether the
+   reported real path is fresh: macOS may report a cached name after the opened name was removed, and a path lookup
+   can be steered through a parent folder swapped for a link, but a name looked up relative to a folder reached from a
+   root without following links is live there and is the held file only when the file truly had that inside name
+   (threat model, *Between the Open and the Decision*). Windows skips both steps, because the opened name is pinned
+   and its real path is built from the handle's current name.
 
 #### Error Handling
 

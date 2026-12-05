@@ -125,6 +125,7 @@ sections:
               - FileScope-Policy-AccessEvaluator-Unchanged
               - FileScope-Policy-AccessEvaluator-SingleLink
               - FileScope-Policy-PathWalker-PostCheck
+              - FileScope-Policy-PathWalker-ConfirmName
             tests:
               - PolicySubsystem_HardLinks_ReadAndRewriteRefused
 

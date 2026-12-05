@@ -317,7 +317,7 @@ public class PathWalkerRaceTests
     ///     two readings (deterministic race injection of the interleaving the real race found on macOS CI).
     /// </summary>
     /// <remarks>
-    ///     The real-path query cannot be interrupted between <c>proc_pidfdinfo</c> and its <c>lstat</c>
+    ///     The real-path query cannot be interrupted between <c>proc_pidfdinfo</c> and its path
     ///     confirmation, so the test substitutes the query with what it reports in that interleaving: the inside name,
     ///     re-created as a link to the outside file at that moment. Both fact readings come from the real handle and
     ///     report one link, so only the change stamp can tell that a link was added and removed in between. macOS
@@ -366,6 +366,144 @@ public class PathWalkerRaceTests
                 Assert.Equal(2, removals);
                 Assert.True(outcome == "refused:Changed", $"{name}/{mode}: {outcome}");
                 Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a hard link to an outside file whose inside name was removed before the first facts are read,
+    ///     and whose stale inside name is still reported and confirmed as its real path, is refused as changed because
+    ///     the name is looked up again in its synchronized folder without following links (deterministic race
+    ///     injection of the macOS folder-swap attack).
+    /// </summary>
+    /// <remarks>
+    ///     On macOS <c>proc_pidfdinfo</c> may report a stale name, and a confirmation by path follows a link in a folder
+    ///     component: an attacker who swaps the parent folder <c>root/a</c> with a link to the outside folder at the
+    ///     right moment makes the stale name <c>root/a/hl.txt</c> confirm as the held file. Both fact readings report
+    ///     one link and the same change stamp, both real paths are equal and under the root, and the folder walk of the
+    ///     settle finds the real folder, so only a lookup of the name in that folder sees that it is gone. The swap
+    ///     cannot be timed on demand, so both real-path readings are answered with the stale name, as the swapped
+    ///     confirmation reports it; the facts come from the real handle. Windows pins the opened name, so the removal
+    ///     fails there and the file is refused as hard-linked.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_StaleNameConfirmedThroughSwappedFolder_RefusedChanged()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/a/hl.txt is a hard link to outside/secret.txt, below a real intermediate folder
+                using var tree = new TestTree();
+                tree.HardLink("a/hl.txt", tree.O("secret.txt"));
+                var injecting = new FaultInjectingPrimitives(platform);
+                var primitives = new OneShotPrimitives(injecting);
+                using var scope = tree.Open(mode, primitives, fast);
+                var stale = injecting.GetRealPath(scope.Roots.Roots[0].Handle) + tree.R("a/hl.txt")[tree.Root.Length..];
+
+                // The inside name is removed after the walk opened the file and before its facts are read
+                var fired = false;
+                var removed = false;
+                injecting.Before = (operation, _) =>
+                {
+                    if (operation == PrimitiveOperation.GetInfo && !fired)
+                    {
+                        fired = true;
+                        removed = TryDelete(tree.R("a/hl.txt"));
+                    }
+                };
+
+                // Both real-path readings report the stale inside name, as confirmed through the swapped folder
+                primitives.NextGetRealPath = _ =>
+                {
+                    primitives.NextGetRealPath = _ => stale;
+                    return stale;
+                };
+
+                // Act
+                var outcome = scope.Outcome("a/hl.txt");
+
+                // Assert: refused, never read; pinned platforms refuse the second link instead
+                _output.WriteLine($"{name}/{mode}: removed={removed} outcome={outcome}");
+                Assert.True(fired, $"{name}/{mode}: injection point not reached");
+                Assert.True(outcome.StartsWith("refused:", StringComparison.Ordinal), $"{name}/{mode}: {outcome}");
+                Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+                Assert.Equal(!platform.OpenedNamesPinned, removed);
+                Assert.True(
+                    outcome == (platform.OpenedNamesPinned ? "refused:HardLinkRefused" : "refused:Changed"),
+                    $"{name}/{mode}: {outcome}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a stale inside name whose folder now holds another entry under that name (a new regular file,
+    ///     or a symbolic link to the outside file) is refused as changed, because the entry found in the synchronized
+    ///     folder is not the held file (deterministic race injection).
+    /// </summary>
+    /// <remarks>
+    ///     The inside name is removed before the first facts and re-created as another entry while the folder is
+    ///     synchronized; both real-path readings report the stale name. The lookup in the folder must neither accept a
+    ///     different file nor follow a link to the held file. Windows pins the opened name, so the removal fails there,
+    ///     nothing is synchronized, and the file is refused as hard-linked.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_NameReplacedInSettledFolder_RefusedChanged()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var replacement in new[] { "file", "symlink" })
+                {
+                    // Arrange: root/a/hl.txt is a hard link to outside/secret.txt
+                    using var tree = new TestTree();
+                    tree.HardLink("a/hl.txt", tree.O("secret.txt"));
+                    var injecting = new FaultInjectingPrimitives(platform);
+                    var primitives = new OneShotPrimitives(injecting);
+                    using var scope = tree.Open(mode, primitives, fast);
+                    var stale = injecting.GetRealPath(scope.Roots.Roots[0].Handle) + tree.R("a/hl.txt")[tree.Root.Length..];
+
+                    // The inside name is removed before the first facts and replaced while the folder is synchronized
+                    var removed = false;
+                    var replaced = false;
+                    injecting.Before = (operation, _) =>
+                    {
+                        if (operation == PrimitiveOperation.GetInfo && !removed)
+                        {
+                            removed = TryDelete(tree.R("a/hl.txt"));
+                        }
+                        else if (operation == PrimitiveOperation.SynchronizeFolder && removed && !replaced)
+                        {
+                            if (replacement == "file")
+                            {
+                                File.WriteAllText(tree.R("a/hl.txt"), TestTree.Inside);
+                                replaced = true;
+                            }
+                            else
+                            {
+                                replaced = LinkFactory.TryCreateSymbolicLink(tree.R("a/hl.txt"), tree.O("secret.txt"), false);
+                            }
+                        }
+                    };
+                    primitives.NextGetRealPath = _ =>
+                    {
+                        primitives.NextGetRealPath = _ => stale;
+                        return stale;
+                    };
+
+                    // Act
+                    var outcome = scope.Outcome("a/hl.txt");
+
+                    // Assert
+                    var label = $"{name}/{mode}/{replacement}";
+                    _output.WriteLine($"{label}: removed={removed} replaced={replaced} outcome={outcome}");
+                    Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+                    Assert.Equal(!platform.OpenedNamesPinned, replaced);
+                    Assert.True(
+                        outcome == (platform.OpenedNamesPinned ? "refused:HardLinkRefused" : "refused:Changed"),
+                        $"{label}: {outcome}");
+                }
             }
         }
     }
@@ -598,6 +736,25 @@ public class PathWalkerRaceTests
         _output.WriteLine($"{label}: {attacker} walker[{walker}] naive[{naive}]");
         Assert.Equal(0, walker.Get("read:" + TestTree.Secret));
         Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Deletes a file, reporting false when the platform refuses because the file is open (Windows pins the opened
+    ///     name of a held file).
+    /// </summary>
+    /// <param name="path">The file.</param>
+    /// <returns>True when the file is gone.</returns>
+    private static bool TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            return !File.Exists(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

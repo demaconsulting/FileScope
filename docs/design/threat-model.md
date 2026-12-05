@@ -123,9 +123,12 @@ marker appended, which looked like a name under the root: within mode read the o
 closes this class is:
 
 1. **Observe only the held handle.** Facts and the real path are read from the handle, never by path, because a path
-   can be re-pointed between two observations.
-2. **Read the facts and the real path, settle the folder, then read both again**, and refuse with `Changed` when kind,
-   identity, link count, or change stamp differ, or (for a decision that relies on a single link) the real path does.
+   can be re-pointed between two observations. A name is confirmed only relative to a held folder handle, never by a
+   path the kernel resolves again: a path lookup such as `lstat` follows links in its folder components, so a folder
+   swapped for a link between two observations would confirm a stale name.
+2. **Read the facts and the real path, settle the folder and confirm the name in it, then read both again**, and refuse
+   with `Changed` when kind, identity, link count, or change stamp differ, or (for a decision that relies on a single
+   link) the real path does.
    The change stamp is the inode change time on Linux and macOS, which only the kernel moves and only forward, and which
    every link or unlink of the file advances; equal stamps mean no name of the file was added or removed between the two
    readings, even one added and removed again. Settling the folder (only when the decision relies on a link count of
@@ -133,20 +136,28 @@ closes this class is:
    parent, opened by a walk from its root that follows no links. Removing a name is not one step: the kernel drops the
    link count first and only then removes the name from its name cache, holding the folder's lock throughout, and
    reading the folder takes the same lock. Once the read returns, no removal that was in progress at the first
-   observation is still half done, so the second real path shows it. The decision uses the last observation.
+   observation is still half done, so the second real path shows it. The final name of the first real path is then
+   opened relative to the settled folder handle without following a link, and it must be the handle's file (the same
+   identity); a name that is missing, is a link, cannot be opened, or is another file is refused with `Changed`. The
+   decision uses the last observation.
 3. **Refuse what cannot be confirmed.** A removed name (link count zero, or a pending deletion on Windows), or a real
    path that is unknown, truncated, marked as deleted, or that no longer names the handle's file, is refused with
    `Changed`. The contained modes therefore need the real path of a handle on every platform: it is part of the
    race-safe read operations, and a platform without it fails closed when the scope is created (R2).
 
-Why this is enough where the platform gives an irreversible signal: when the first facts report one link and the real
-path read after the folder was settled still names a live name under a root, that name was live when the facts were
-read (a removed name never comes back for the same handle, and a removal in progress then has finished and shows),
-so the single link then was the inside name and the file had no outside name.
-Its content was inside content. The only way to keep one link while the inside name stays live is to remove the
+Why this is enough where the decision relies on a single link: let T1, T, and T2 be the times of the first facts, the
+name confirmation, and the second facts. At T a folder reached from a held root without following any link holds a live
+name with the handle's identity, so the file had an inside name at T. Both fact readings report one link and the same
+change stamp, so no name of the file was added or removed between T1 and T2: at T that inside name was the file's only
+name, and the file was inside the roots. Its content was inside content. This does not rest on the reported real path
+being fresh, so a stale name (macOS) or a name confirmed through a folder swapped for a link is refused: a removed name
+is absent from the real folder. It also closes most of the rename window of R14, because a decoy folder renamed into
+place holds no name with the handle's identity unless a hard link to the file was planted there, which shows as a
+second link or a moved change stamp. The only way to keep one link while the inside name stays live is to remove the
 outside name, which moves the file into the roots (R8). Re-checking the link count after the real path, or confirming
 the name by path, would not be enough on its own, because an attacker can re-create the inside name between two
-observations; only a signal the attacker cannot undo is race-free.
+observations or re-point a folder of the path; only a lookup relative to a held folder handle, bracketed by fact
+readings whose link count and change stamp the attacker cannot hold still, is race-free.
 
 Per platform:
 
@@ -157,7 +168,11 @@ Per platform:
   itself was handled, and the folder settling closes it (none in 48,000 attempts on ext4). R14 states what remains.
 - **Windows** opens every handle without sharing deletion, so the name a handle was opened by can be neither removed nor
   renamed while the walk holds it, and the attack cannot start. Another name of the same file can still be removed; that
-  moves the file into the roots (R8). A pending deletion is reported as a removed name as defense in depth.
+  moves the file into the roots (R8). A pending deletion is reported as a removed name as defense in depth. Windows
+  needs no settling and no name confirmation: the opened name is pinned, and `GetFinalPathNameByHandleW` is built by the
+  file system from the handle's current name, not from a cache that can go stale, so a confirmation would pass
+  trivially. The R8 case (another name removed) is not detectable by any name check, because the inside name is then
+  truly the file's only live name.
 - **macOS** reports a cached name that can be stale after removal; it is used only when `lstat` confirms that it names
   the same device and inode as the handle. macOS has no permanent removed-name signal, so an attacker who removes the
   inside name before the first facts are read, re-creates it just as the stale name is confirmed, and removes it again
@@ -240,11 +255,13 @@ variants cannot avoid them.
 - **R14 - Settling a folder relies on how the kernel locks it.** Settling the folder of an opened name (see *Between
   the Open and the Decision*) relies on the kernel holding the folder's lock for the whole removal of a name and on a
   folder read taking that lock, as Linux does today and as the macOS and ext4 race runs found no exception to. A
-  future kernel that lets a removal and a folder read run in parallel, or an attacker who renames the opened name's
-  folder to another folder under a root while its removal is still in progress, could leave the second real path
-  showing a name whose removal has not finished. Both need write access to the outside file to plant the hard link,
-  and the rename needs the removal to stall between its two steps. The real race test reports the Linux and macOS
-  counts on every CI run.
+  future kernel that lets a removal and a folder read run in parallel could leave the second real path showing a name
+  whose removal has not finished. Renaming the opened name's folder to another folder under a root while its removal
+  is still in progress (or exchanging the two in one call, `renameat2` with `RENAME_EXCHANGE` on Linux, `renamex_np`
+  with `RENAME_SWAP` on macOS) no longer helps: the name confirmation in the settled folder refuses a decoy folder,
+  because it holds no name with the handle's identity unless a hard link to the same file was planted there, which the
+  link count or the change stamp then reveals. What remains relies on the kernel lock argument for the removal of the
+  name itself. The real race test reports the Linux and macOS counts on every CI run.
 
 ## Platform Matrix
 

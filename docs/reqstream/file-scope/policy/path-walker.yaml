@@ -87,8 +87,9 @@ sections:
                   between the open and the decision is seen or refused as changed. On Linux a removal drops the link
                   count before the real path shows the name as deleted, and the kernel holds the folder's lock through
                   both steps; reading the folder waits for that removal to finish, so the second real path shows it.
-                  Other decisions do not compare the real paths, because macOS may report any name of a file with
-                  several links, and the name it reports can move between two readings.
+                  The final name is then confirmed in that folder (FileScope-Policy-PathWalker-ConfirmName). Other
+                  decisions do not compare the real paths, because macOS may report any name of a file with several
+                  links, and the name it reports can move between two readings.
                 tests:
                   - PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed
                   - PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath
@@ -100,6 +101,23 @@ sections:
                   - PathWalkerRace_RemovalInProgressAtFirstFacts_RefusedChanged
                   - "macos@PathWalkerRace_StaleNameConfirmedWhileRecreated_RefusedChanged"
                   - PathWalkerRace_HardLinkedRealPathMovesBetweenReadings_DecidesOnLast
+
+              - id: FileScope-Policy-PathWalker-ConfirmName
+                title: >-
+                  In the within and block modes, when a decision relies on a link count of one and opened names are
+                  not pinned, the PathWalker unit shall open the final name of the first real path relative to the
+                  synchronized folder of that path without following a link, and refuse with Changed unless the
+                  opened entry has the same identity as the handle.
+                justification: |
+                  A reported real path can name a removed name (macOS reports a cached name) or be confirmed through a
+                  folder that an attacker swapped for a link. A name looked up relative to a folder reached from a
+                  root without following any link, and found to be the handle's own file while both fact readings
+                  report one link and the same change stamp, proves the file's only name was inside the roots.
+                  Windows pins opened names, so the check is not needed there.
+                tests:
+                  - PathWalkerRace_StaleNameConfirmedThroughSwappedFolder_RefusedChanged
+                  - PathWalkerRace_NameReplacedInSettledFolder_RefusedChanged
+                  - PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath
 
               - id: FileScope-Policy-PathWalker-Races
                 title: >-

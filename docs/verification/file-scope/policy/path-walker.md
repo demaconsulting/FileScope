@@ -116,8 +116,9 @@ Each requirement is followed by the tests that verify it.
 - `PathWalkerRace_FinalNameSwappedToHardLink_Refused` - a final file replaced by a hard link to an outside file just
   before it is opened is refused with `HardLinkRefused`, with no leaked handle.
 - `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - one read reads the facts and the real path, synchronizes
-  the folder (unless the primitives pin opened names), and reads the facts and the real path again in within and block
-  mode, and reads the facts and the real path once in the follow mode.
+  the folder and opens the final name in it and reads its facts (unless the primitives pin opened names), and reads the
+  facts and the real path again in within and block mode, and reads the facts and the real path once in the follow
+  mode.
 - `PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged` - facts whose link count differs between the two
   readings are refused with `Changed`, and the refused handle is closed.
 - `PathWalkerRace_HardLinkNameToggledAroundRealPath_Refused` - the inside name of a hard link to an outside file is
@@ -125,7 +126,7 @@ Each requirement is followed by the tests that verify it.
   is refused in both contained modes, with and without the fast path, with no leaked handle (on Windows the removals
   fail because the handle pins the name).
 - `PathWalkerRace_StaleNameConfirmedWhileRecreated_RefusedChanged` (macOS) - the same toggle with the real-path query
-  replaced by what it reports when the name is re-created between `proc_pidfdinfo` and its `lstat` confirmation; both
+  replaced by what it reports when the name is re-created between `proc_pidfdinfo` and its path confirmation; both
   fact readings report one link, and only the change stamp refuses the read with `Changed`. Without the change stamp
   (commit `f0562da`, scratch CI run 47483156146) within mode read `SECRET` on macOS.
 - `PathWalkerRace_RemovalInProgressAtFirstFacts_RefusedChanged` - the first facts report one link while the inside name
@@ -142,6 +143,26 @@ Each requirement is followed by the tests that verify it.
   marker); on Windows the removal fails because the handle pins the name, and the file is refused with
   `HardLinkRefused`; on macOS any refusal is accepted and the outcome is written to the test output. Before the fix
   (commit `24074be`) within mode read `SECRET` on Linux.
+
+**FileScope-Policy-PathWalker-ConfirmName** - the final name is confirmed in its settled folder:
+
+- `PathWalkerRace_StaleNameConfirmedThroughSwappedFolder_RefusedChanged` - `root/a/hl.txt` is a hard link to an outside
+  file; its inside name is removed after the walk opened it and before the first facts, and both real-path readings
+  report the stale `root/a/hl.txt`, as `proc_pidfdinfo` and a path confirmation steered through a parent folder swapped
+  for a link would on macOS. The swap cannot be timed on demand, so the injection stands for it; a real `RENAME_SWAP`
+  race is not added because its window (between the name report and its confirmation, coinciding with a removal before
+  the first facts) is microseconds wide, so it would pass before and after the fix alike. The read is refused with
+  `Changed` on Linux and macOS (the name is absent from the real folder) and with `HardLinkRefused` on Windows (the
+  removal fails because the handle pins the name), in both contained modes, with and without the fast path, with no
+  leaked handle. Before the fix (commit `31b5471`) within mode read `SECRET` on Linux (WSL, and scratch CI run
+  47487582774 on Ubuntu): both fact readings report one link with equal stamps, the real paths are equal and under the
+  root, and the settle walk reaches `a`.
+- `PathWalkerRace_NameReplacedInSettledFolder_RefusedChanged` - the same setup, with the inside name re-created while
+  the folder is synchronized, as a new regular file (another identity) or as a symbolic link to the outside file (not
+  followed); the read is refused with `Changed`, or with `HardLinkRefused` on Windows, where nothing is synchronized.
+  Before the fix (commit `31b5471`) within mode read `SECRET` on Linux.
+- `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - the confirmation opens the final name and reads its
+  facts between the synchronization and the second readings, and only where opened names are not pinned.
 
 **FileScope-Policy-PathWalker-Races** - no outside read under real concurrency:
 

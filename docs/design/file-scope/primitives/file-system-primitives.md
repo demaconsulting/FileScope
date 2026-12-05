@@ -39,7 +39,8 @@ no operating-system calls of its own; the platform units implement the interface
 
 Invariants: a handle refers to the entry it opened, whatever later happens to its name; `GetRealPath` reports a path
 only while it still names the handle's entry, and `null` when the opened name was removed or the path cannot be
-confirmed; a result never carries a handle for anything but `Opened`; a kernel result never carries a handle outside the
+confirmed (a confirmation never follows a link in any component of the path); a result never carries a handle for
+anything but `Opened`; a kernel result never carries a handle outside the
 folder it was resolved beneath.
 
 #### Key Methods
