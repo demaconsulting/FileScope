@@ -51,6 +51,7 @@ sections:
             children:
               - FileScope-Primitives-PosixPrimitives-Facts
               - FileScope-Primitives-WindowsPrimitives-Facts
+              - FileScope-Primitives-ManagedPrimitives-Facts
             tests:
               - PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity
 

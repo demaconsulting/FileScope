@@ -65,10 +65,27 @@ In the contained modes FileScope makes every decision on the file or folder it a
 - Creating and writing walks the folders one at a time from the root, holding each folder open, so a folder replaced by
   a link during the walk is detected instead of followed.
 - A file that has more than one hard link is refused for reading and for in-place rewriting, because a hard link can
-  make a file outside the roots appear inside them.
+  make a file outside the roots appear inside them (except with reduced guarantees; see below).
 
 The FileScope Software Design document describes these mechanisms, the attacks they stop, and what remains possible on
 each operating system.
+
+## Platforms Without Race-Safe Operations
+
+FileScope has native, race-safe implementations for Windows, and for Linux and macOS on x64 and Arm64. On any other
+platform a contained scope (`within` or `block`) refuses to be created and reports `Unsupported`: it fails closed
+instead of offering a boundary it cannot keep.
+
+A caller can set the explicit `AcceptReducedGuarantees` option to create a contained scope anyway. FileScope then uses
+only `System.IO`, checks paths by name, and reports `HasRaceSafety` as false. With reduced guarantees:
+
+- A file or folder swapped for a link between a check and its use is not detected.
+- Hard links are not detected, so a hard link to a file outside the roots is read.
+- Named pipes, sockets, and devices are treated as regular files, and reading a named pipe waits until another process
+  writes to it.
+
+Do not set `AcceptReducedGuarantees` for an agent host or any other security boundary on such a platform. The
+`follow` mode is not affected: it never promises a boundary.
 
 ## Hard Links and Outputs
 

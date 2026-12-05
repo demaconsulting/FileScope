@@ -344,7 +344,8 @@ The library is supported on Windows, Linux, and macOS and targets `net10.0` and 
 - **One implementation per platform for every mode** - the follow mode uses the same platform implementation as the
   contained modes, opening with link following, so identities and diagnostics are the same in every mode.
 - **Managed fallback** - a platform without a native implementation gets the `System.IO` implementation, which supports
-  the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees.
+  the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees: name-based checks
+  without hard-link detection or file-type checks (*Threat Model* residual risk R11).
 - **Native interop** - native calls use source-generated `LibraryImport` with `SafeHandle` types for every handle. The
   TOCTOU spike proved the same calls and signatures with `DllImport` on .NET 8 to 11 and on x64 and Apple Arm64;
   `LibraryImport` generates the same marshalling at compile time.

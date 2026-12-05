@@ -23,19 +23,37 @@ in (decision D5).
 - **`ReopenDirectory(folder)`**: a new path handle for the same path.
 - **`OpenChild(folder, name, intent)`**: joins the name to the folder's path with `Path.Join`. A non-null
   `FileSystemInfo.LinkTarget` is reported as `Link`, a missing entry as `NotFound`, a folder is `Opened`, a file asked
-  for with the folder intent is `NotDirectory`, and a file is opened with `File.OpenHandle`.
+  for with the folder intent is `NotDirectory`, and a file is opened with `File.OpenHandle`. `File.OpenHandle` never
+  opens without blocking, so opening a named pipe waits for a writer, as `File.OpenRead` does.
 - **`ReadLink(folder, name)`**: the `LinkTarget` of the joined path.
 - **`TryKernelResolve`**: always `Defer`.
 - **`GetInfo(handle)`**: the kind by path (following links), a link count of 1 (`System.IO` offers no link count, so
-  hard links are not detected), an identity derived from the real path, and the network flag.
+  hard links are not detected), an identity derived from the real path, and the network flag. Every existing entry that
+  is not a folder is a `File`: `File.Exists` is true for named pipes, sockets, and devices too.
 - **`GetRealPath(handle)`**: the component-by-component resolution, using `ResolveLinkTarget(returnFinalTarget: true)`
   on each component.
 - **`ListNames(folder)`**: `DirectoryInfo.EnumerateFileSystemInfos`, reporting an entry with a `LinkTarget` as `Link`,
-  else `Folder` or `File`.
+  else `Folder` or `File` (a named pipe, socket, or device is a `File`). Listing opens no entry.
 - **Identity**: the real path is prepared with `PathIdentity.Prepare`, upper-cased when the platform identity rule is
   not ordinal, hashed with SHA-256, and the first 128 bits become the `FileId` (with volume 0), so two names of one
   entry reached through links have one identity.
 - **Network**: true only for a Windows UNC path (`\\server\share`), decided from the path text.
+
+#### Limitations
+
+The unit has only what `System.IO` exposes on .NET 10 and 11, which has no public API for the link count or the file
+type of a path or handle: on Unix `FileSystemInfo.Attributes` carries only the folder, link, read-only, and hidden
+flags, and `UnixFileMode` holds the permission bits only. Reading them from `fstat` would need the per-architecture
+`struct stat` layout, which is exactly what platforms served by this unit lack. Therefore:
+
+- Every entry has a link count of 1, so the hard-link refusal of *AccessEvaluator* never applies.
+- Named pipes, sockets, and devices are reported as `File`, so the regular-file refusal never applies.
+- Opening a named pipe blocks until a writer opens it, because the type cannot be checked before opening and
+  `File.OpenHandle` offers no non-blocking open.
+
+These limits are part of the reduced guarantees (threat model residual risk R11). The requirement
+`FileScope-Primitives-ManagedPrimitives-Facts` pins them, so a change is deliberate. A `statx`-based link count and
+type for Linux on other architectures could lift part of them in the future.
 
 #### Error Handling
 

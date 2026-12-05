@@ -33,7 +33,9 @@ names a folder; duplicate and nested roots are kept.
 2. In the follow mode, refuse any root with `InvalidOption` and return an empty set with `HasRaceSafety` true.
 3. In the contained modes, refuse an empty root list with `InvalidOption`.
 4. Fail closed: when the primitives lack `RaceSafeRead`, throw `Unsupported` unless `acceptReducedGuarantees` is set;
-   with the opt-in, switch to `ManagedPrimitives` and record `HasRaceSafety` as false.
+   with the opt-in, switch to `ManagedPrimitives` and record `HasRaceSafety` as false. The managed primitives report a
+   link count of 1 and kind `File` for every non-folder entry, so the hard-link and regular-file checks of
+   *AccessEvaluator* are not effective with the opt-in (threat model residual risk R11).
 5. For each root, resolve it against the base with `FsPath.Resolve`, open it with `OpenRoot` (following links, because
    folders above and at a root are trusted), read its facts, refuse a non-folder with `NotFound`, and capture the real
    path from `GetRealPath` (the requested spelling when the platform reports none). A root is a network root when its

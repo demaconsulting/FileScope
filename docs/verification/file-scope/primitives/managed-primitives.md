@@ -12,12 +12,16 @@ in the *Policy Subsystem Verification Design*.
 
 The tests run on every CI operating system and on developer machines, and their requirements have no source filter,
 so the evidence comes from every platform's test results. No privilege is needed: the folder link is a junction on
-Windows and a symbolic link on Linux and macOS.
+Windows and a symbolic link on Linux and macOS, and hard links need no privilege on any operating system. The
+exception is the named-pipe test, which skips itself on Windows (no named pipes in the file system) and is linked with
+the `ubuntu@` and `macos@` source filters. It only lists the pipe and never opens it, because opening a named pipe
+through `System.IO` blocks until a writer opens it.
 
 #### Acceptance Criteria
 
-All five tests pass on every platform: no capability is reported, links are reported and ordinary entries opened, real
-paths and identities resolve through links, listings report kinds, and the kernel fast path always defers.
+All seven tests pass on every platform where they run: no capability is reported, links are reported and ordinary
+entries opened, real paths and identities resolve through links, listings report kinds, the kernel fast path always
+defers, a hard-linked file reports one link, and a named pipe is listed as a file (Ubuntu and macOS).
 
 #### Test Scenarios
 
@@ -31,3 +35,8 @@ paths and identities resolve through links, listings report kinds, and the kerne
 - `FileScope-Primitives-ManagedPrimitives-NoCapabilities`:
   - `ManagedPrimitives_Capabilities_None` - `Capabilities` is `None` and `HardLinkPathsAmbiguous` is false.
   - `ManagedPrimitives_TryKernelResolve_AlwaysDefers` - the kernel fast path returns `Defer` even in block mode.
+- `FileScope-Primitives-ManagedPrimitives-Facts`:
+  - `ManagedPrimitives_GetInfo_HardLink_ReportsOneLink` - a file with a second hard link, which the native primitives
+    report with two links, opens as `File` with a link count of one (the documented reduced guarantee, boundary).
+  - `ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile` (Ubuntu and macOS) - a named pipe is listed as `File`,
+    not `Other`; the pipe is never opened.

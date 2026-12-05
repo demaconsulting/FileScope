@@ -92,7 +92,9 @@ Each operation resolves the path against `BaseDirectory`, runs `CheckWritten`, a
 
 On creation the scope opens its `RootSet`, which fails closed: a contained scope on primitives without race-safe reads
 throws `PathException` with `Unsupported` unless `AcceptReducedGuarantees` is set, in which case it uses the managed
-primitives and reports `IsContained` as true with `HasRaceSafety` false. `Scope.Dispose` closes the held root handles.
+primitives and reports `IsContained` as true with `HasRaceSafety` false. With the opt-in every check is name based, and
+hard links, named pipes, sockets, and devices are not detected (threat model residual risk R11). `Scope.Dispose` closes
+the held root handles.
 
 #### FileAccessCommandLine (Planned)
 

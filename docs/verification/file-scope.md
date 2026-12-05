@@ -79,7 +79,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside` runs a real attacker thread (atomic exchange on
   Linux and macOS, rename cycle on Windows) while the scope reads in a loop.
 - **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`,
-  `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`.
+  `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`. Both run on the native primitives of each
+  operating system; the reduced-guarantee fallback has no link count, which the requirement excludes and the
+  ManagedPrimitives facts scenario pins.
 - **NameHazards**: `FileScope_ContainedRead_AlternateStream_ThrowsAlternateStream` (Windows),
   `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
   scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and

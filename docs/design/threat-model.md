@@ -111,7 +111,8 @@ modes FileScope refuses to read or rewrite in place a file whose link count is g
 written through: an output is written to a new file and renamed over the destination name, which replaces the name and
 leaves every other name of the old file untouched. Creating a hard link to a file needs write access to that file on
 Windows and, with `protected_hardlinks` enabled, ownership or read and write access on Linux, so the attacker can only
-plant hard links to files they could already change.
+plant hard links to files they could already change. The refusal needs the link count of the open handle, which the
+managed fallback cannot read: with reduced guarantees accepted it does not apply (R11).
 
 ### Name and Form Hazards
 
@@ -129,7 +130,7 @@ variants cannot avoid them.
   pull requests should select `--file-access within`.
 - **R2 - Platforms without race-safe operations.** A platform that lacks the operations in the platform matrix cannot
   offer the contained modes. The scope refuses to be created (fail closed) unless the caller explicitly accepts
-  reduced, name-based guarantees.
+  reduced, name-based guarantees; R11 lists what those reduced guarantees do not detect.
 - **R3 - Mounts are not links.** Bind mounts and mounted volumes inside a root are entered like folders. Creating a
   mount needs administrator or root rights, which is out of scope.
 - **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read
@@ -148,6 +149,18 @@ variants cannot avoid them.
   is a deliberate trade of availability for safety.
 - **R10 - Absolute links with another spelling.** A within-mode link whose absolute target names a root by a different
   spelling is refused. Use relative links inside workspaces.
+- **R11 - Reduced guarantees.** A platform without native primitives (any operating system other than Windows, Linux,
+  and macOS, and Linux or macOS on an architecture other than x64 and Arm64) gets the managed `System.IO` fallback. A
+  contained scope uses it only after the explicit `AcceptReducedGuarantees` opt-in (R2), and then every check is name
+  based and these protections are not available, because no public .NET API reports the link count or the file type
+  of a path or handle:
+  - Hard links are not detected (the link count is reported as one), so `HardLinkRefused` never applies and a planted
+    hard link to an outside file is read (T4).
+  - Named pipes, sockets, and devices cannot be told apart from regular files, so `NotRegularFile` never applies.
+  - Opening a named pipe blocks until a writer opens it, as `File.OpenRead` does, because the fallback cannot open
+    without blocking.
+  - Identity is derived from the real path, so a race between a check and an open is not detected.
+  Agent hosts on such platforms should not accept reduced guarantees.
 
 ## Platform Matrix
 

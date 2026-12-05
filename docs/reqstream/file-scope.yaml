@@ -192,12 +192,14 @@ sections:
 
       - id: FileScope-System-HardLinks
         title: >-
-          In the contained link modes the library shall refuse to read or rewrite in place an existing file that has
-          more than one hard link.
+          In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
+          refuse to read or rewrite in place an existing file that has more than one hard link.
         tags: [system, security]
         justification: |
           A hard link inside a root can name a file outside every root, and no path check can see it;
-          AgentKit text writes go through hard links (B4).
+          AgentKit text writes go through hard links (B4). The reduced-guarantee fallback has no link count to
+          check, because System.IO exposes none (threat model residual risk R11), so the refusal is required only
+          on the native, race-safe primitives.
         children:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts

@@ -84,6 +84,60 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a file with a second hard link is reported with a link count of one, because System.IO
+    ///     exposes no link count (a documented reduced guarantee).
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_GetInfo_HardLink_ReportsOneLink()
+    {
+        // Arrange: a file with a second hard link, which the native primitives see as two links
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.HardLink("g.txt", tree.R("f.txt"));
+        var native = FileSystemPrimitives.ForCurrentPlatform();
+        using (var nativeRoot = native.OpenRoot(tree.Root))
+        using (var nativeFile = native.OpenChild(nativeRoot, "g.txt", OpenIntent.ReadFile).Handle!)
+        {
+            Assert.Equal(2, native.GetInfo(nativeFile).LinkCount);
+        }
+
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        var child = primitives.OpenChild(root, "g.txt", OpenIntent.ReadFile);
+        using var file = child.Handle!;
+
+        // Act
+        var facts = primitives.GetInfo(file);
+
+        // Assert: opened as a regular file, but the second link is not visible
+        Assert.Equal(ChildStatus.Opened, child.Status);
+        Assert.Equal(EntryKind.File, facts.Kind);
+        Assert.Equal(1, facts.LinkCount);
+    }
+
+    /// <summary>
+    ///     Validates that a named pipe is listed as a file, because System.IO exposes no file type (a documented
+    ///     reduced guarantee). The pipe is only listed, never opened, so the test cannot block.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        LinkFactory.CreateNamedPipe(tree.R("p"));
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root);
+
+        // Assert
+        Assert.Equal([new DirectoryEntry("p", EntryKind.File)], entries);
+    }
+
+    /// <summary>
     ///     Validates that the kernel fast path always defers.
     /// </summary>
     [Fact]
