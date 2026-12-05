@@ -1,0 +1,56 @@
+---
+# Software Unit Requirements for PathSyntax
+#
+# These requirements describe the design-level behavior of the PathSyntax unit of the Paths
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        sections:
+          - title: PathSyntax Requirements
+            requirements:
+              - id: FileScope-Paths-PathSyntax-Classify
+                title: >-
+                  The PathSyntax unit shall classify a path, under the Windows or the POSIX rules, as relative, fully
+                  qualified, extended-length, network, device namespace, drive-relative, or root-relative, and refuse
+                  an empty path, a path containing a NUL character, or a network path without a share with the
+                  InvalidName fault.
+                justification: |
+                  Every later decision depends on the form: forms that resolve against hidden state or bypass normal
+                  path
+                  handling must be recognized before any I/O. Both rule sets are selectable so they are tested on
+                  every
+                  operating system.
+                tests:
+                  - PathSyntax_Parse_WindowsForms_ClassifiedInOrder
+                  - PathSyntax_Parse_PosixForms_LeadingSlashIsFullyQualified
+                  - PathSyntax_Parse_EmptyOrNul_ThrowsInvalidName
+                  - PathSyntax_Parse_NetworkWithoutShare_ThrowsInvalidName
+
+              - id: FileScope-Paths-PathSyntax-Separators
+                title: >-
+                  The PathSyntax unit shall split a path into its root and name segments on '/' and '\' under the
+                  Windows rules and on '/' only under the POSIX rules.
+                justification: |
+                  A backslash is a name character on Linux and macOS; splitting on it there would change which entry a
+                  path names.
+                tests:
+                  - PathSyntax_Parse_WindowsSeparators_SplitOnBoth
+                  - PathSyntax_Parse_PosixBackslash_IsNameCharacter
+
+              - id: FileScope-Paths-PathSyntax-Hazards
+                title: >-
+                  Under the Windows rules the PathSyntax unit shall flag a segment that names an alternate data
+                  stream, has the shape of a short (8.3) name, or ends with a dot or space, and shall flag none of
+                  these under the POSIX rules.
+                justification: |
+                  Each hazard lets one entry be reached under a spelling other than the one checked; detection is
+                  lexical
+                  and the policy decides the refusal.
+                tests:
+                  - PathSyntax_Parse_AlternateStream_FlagsHazard
+                  - PathSyntax_Parse_ShortNameShape_FlagsHazard
+                  - PathSyntax_Parse_TrailingDotOrSpace_FlagsHazard
+                  - PathSyntax_Parse_PosixRules_NoHazards

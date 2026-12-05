@@ -1,0 +1,59 @@
+---
+# Software Unit Requirements for PortableName
+#
+# These requirements describe the design-level behavior of the PortableName unit of the Paths
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        sections:
+          - title: PortableName Requirements
+            requirements:
+              - id: FileScope-Paths-PortableName-Validate
+                title: >-
+                  The PortableName unit shall refuse a segment that is empty, '.', '..', contains a forbidden or
+                  control character, ends with a dot or space, is a reserved device name with or without an extension,
+                  or is longer than 255 UTF-16 code units, reporting InvalidName, ReservedName, or TooLong.
+                justification: |
+                  One portable rule on every operating system, so output created on Linux opens on Windows.
+                tests:
+                  - PortableName_IsValid_ForbiddenNames_InvalidName
+                  - PortableName_IsValid_TrailingDotOrSpace_InvalidName
+                  - PortableName_IsValid_ReservedWithExtension_ReservedName
+                  - PortableName_IsValid_TooLong_TooLong
+                  - PortableName_IsValid_OrdinaryNames_Valid
+
+              - id: FileScope-Paths-PortableName-Map
+                title: >-
+                  The PortableName unit shall map any text to a valid portable name deterministically, replacing
+                  forbidden characters, extending reserved base names, and truncating long names with a stable hash
+                  suffix.
+                justification: |
+                  Generated file names (rendered diagrams, scratch folders) must be valid and reproducible.
+                tests:
+                  - PortableName_From_ForbiddenCharacters_Replaced
+                  - PortableName_From_Reserved_BaseNameExtended
+                  - PortableName_From_LongText_TruncatedWithStableHash
+                  - PortableName_From_AnyText_IsValid
+
+              - id: FileScope-Paths-PortableName-Collisions
+                title: >-
+                  The PortableName unit shall report the inputs that map to the same portable name ignoring case, and
+                  not report a text given twice.
+                justification: |
+                  Two diagrams must not silently overwrite each other's output on a case-insensitive file system.
+                tests:
+                  - PortableName_FindCollisions_CaseVariantsAndMapping_Reported
+                  - PortableName_FindCollisions_SameTextTwice_NotReported
+
+              - id: FileScope-Paths-PortableName-PackageSegment
+                title: >-
+                  The PortableName unit shall accept a package identifier or version as a path segment only when it is
+                  a portable name made of letters, digits, '.', '-', '_', and '+'.
+                justification: |
+                  Package identifiers from feeds are untrusted input used as folder names (NuGetInstaller B4).
+                tests:
+                  - PortableName_IsSafePackageSegment_NuGetIdAndVersion_True
+                  - PortableName_IsSafePackageSegment_UnsafeSegments_False

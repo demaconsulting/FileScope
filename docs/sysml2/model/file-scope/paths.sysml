@@ -14,6 +14,7 @@ package FileScope_PathsSubsystem {
         doc /* Lexical path model: classification, normalization, joining, resolution against an explicit base, identity comparison, portable names, configuration discovery, variable expansion, and input faults. */
 
         metadata info : SoftwareInfo {
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Paths/PathsSubsystemTests.cs");
             designFiles = ("docs/design/file-scope/paths.md");
             verificationFiles = ("docs/verification/file-scope/paths.md");
             requirementFiles = ("docs/reqstream/file-scope/paths.yaml");

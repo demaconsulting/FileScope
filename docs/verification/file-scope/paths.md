@@ -4,42 +4,62 @@ This section describes the verification of the Paths subsystem.
 
 ### Verification Approach
 
-The Paths subsystem is verified by subsystem tests of its public static classes and unit tests of its internal
-parsing and normalization. The lexical units take the path rules (Windows or POSIX) as an internal parameter, so every
-lexical scenario runs under both rule sets on every runner; scenarios that depend on the real file system
-(`GetOnDiskCase`, `ConfigLocator`) run against temporary trees and are source-filtered where the result depends on the
-platform. Tests reside in `Paths/` of the test project; subsystem tests use the prefix `PathsSubsystem`.
+The Paths subsystem is verified by subsystem tests in `Paths/PathsSubsystemTests.cs`, which exercise the units
+together through the public static classes and the internal parse-and-normalize path, and by the unit tests described
+in the unit verification sections that follow. The lexical units take the path rules (Windows or POSIX) and the
+identity rule as internal parameters, so lexical scenarios run under both rule sets on every runner; scenarios that
+depend on the current platform (identity, `Resolve` against a real base) assert the expectation of the operating system
+they run on. Subsystem tests use the prefix `PathsSubsystem`. The units of the subsystem are not mocked; at the
+subsystem boundary the Primitives subsystem is either the real platform implementation (against a temporary tree) or
+the `ScriptedPrimitives` fake, which supplies a folder listing that a case-insensitive file system cannot hold.
 
 ### Test Environment
 
-No setup beyond the standard test runner. File-system scenarios use a temporary workspace from the testing package.
+The file-system scenarios use temporary trees (`TestTree`) and the `ScriptedPrimitives` fake from the local test
+support folder `test/DemaConsulting.FileScope.Tests/Support/` until the FileScope.Testing package exists; the trees
+are created under the system temporary folder and removed when disposed. The lexical units take the rules as a
+parameter, so both rule sets run on every operating system without further setup.
 
 ### Acceptance Criteria
 
-Every scenario passes under both rule sets and on every platform in the CI matrix, every refusal carries the expected
-fault and message text, and the normalization scenarios are idempotent (normalizing a normalized path returns it
-unchanged).
+Every scenario passes on every target framework and on every platform in the CI matrix, every refusal carries the
+expected fault and message text, and no scenario depends on the process working directory.
 
 ### Test Scenarios
 
-Each item is a planned test name and what it checks:
+Each item is a subsystem test, the subsystem requirement it is linked to, and what it checks. The `ConfigLocator` and
+`VariableExpander` scenarios (stop rules including a worktree `.git` file; `$${`, undefined, empty, and unclosed
+variables) arrive with their implementation.
 
-- `PathsSubsystem_Resolve_RelativeAndQualified_ResolvedAgainstBaseOnly` - relative paths use the given base; qualified
-  paths are only normalized.
-- `PathsSubsystem_Join_EachRootedForm_ThrowsMatchingFault` - fully qualified, drive-relative, and root-relative later
-  segments.
-- `PathsSubsystem_Normalize_TableOfCases_MatchesExpected` - separators, `.`, `..`, duplicates, volume roots, leading
-  `..` kept.
-- `PathsSubsystem_Classify_EveryForm_ReturnsExpectedForm` - one row per form, including `//?/` and `\\?\UNC\`.
-- `PathsSubsystem_ExtendedLength_ParentSegments_Collapsed` - `\\?\C:\r\..\x` normalizes to `C:\x`.
-- `PathsSubsystem_NameHazards_StreamAndShortName_Flagged` - hazards are flagged, not refused.
-- `PathsSubsystem_IsUnder_BoundaryCases_MatchExpected` - equal, child, sibling prefix, volume root, trailing separator,
-  case.
-- `PathsSubsystem_ResolveUnder_EscapesAndDottedNames_MatchExpected` - `../x` refused, `a..b` and `..data` accepted.
-- `PathsSubsystem_PortableName_EveryRule_RejectedWithFault` - one row per rule, including superscript-digit device
-  names.
-- `PathsSubsystem_ToPortableName_CollidingInputs_Reported` - and equal input gives equal output.
-- `PathsSubsystem_PackageSegment_InvalidCharacters_Rejected`.
-- `PathsSubsystem_ConfigLocator_EachStopRule_SearchesExpectedFolders` - including a worktree `.git` file.
-- `PathsSubsystem_Expand_EscapesAndErrors_MatchExpected` - `$${`, undefined, empty, unclosed.
-- `PathsSubsystem_Faults_EveryFault_MessageFollowsTemplate`.
+- `PathsSubsystem_Resolve_RelativePath_UsesCallerBase` (`FileScope-Paths-Resolve`) - a relative path is resolved
+  against a base that is not the working directory.
+- `PathsSubsystem_Join_RootedLaterSegment_Refused` (`FileScope-Paths-Join`) - a relative segment is joined and a
+  rooted later segment is refused with `Rooted`.
+- `PathsSubsystem_Normalize_MixedSeparators_Canonical` (`FileScope-Paths-Normalize`) - mixed and duplicate separators,
+  `.`, and `..` normalize to one form under both rule sets, keeping the leading `..`.
+- `PathsSubsystem_Normalize_ExtendedLengthParent_Collapsed` (`FileScope-Paths-ExtendedLength`) - both spellings of the
+  extended-length prefix normalize `C:\root\..\outside` to `C:\outside`.
+- `PathsSubsystem_Classify_DevicePaths_DeviceNamespaceRefused` (`FileScope-Paths-DeviceNamespace`) - `\\.\` and
+  `\\?\GLOBALROOT` paths classify as device namespace and are refused by `Resolve`.
+- `PathsSubsystem_Resolve_DriveAndRootRelative_Refused` (`FileScope-Paths-DriveRelative`) - `C:foo` and `\foo` are
+  refused with `DriveRelative` and `RootRelative`.
+- `PathsSubsystem_Classify_UncForms_Network` (`FileScope-Paths-Network`) - `\\server\share`, `//server/share`, and
+  `\\?\UNC\server\share` classify as network paths.
+- `PathsSubsystem_Parse_StreamAndShortName_HazardsDetected` (`FileScope-Paths-NameHazards`) - a short name and a
+  stream name in one path set both hazard flags.
+- `PathsSubsystem_Identity_CurrentPlatform_UsedForContainment` (`FileScope-Paths-Identity`) - the public comparer and
+  `IsUnder` treat a case variant as the same path exactly where the platform ignores case.
+- `PathsSubsystem_GetOnDiskCase_SpellingAndAmbiguity_Handled` (`FileScope-Paths-OnDiskCase`) - the disk spelling of a
+  real file is returned, and an inexact spelling of two scripted case variants is refused with `Ambiguous`.
+- `PathsSubsystem_IsUnder_SiblingAndVolumeRoot_Correct` (`FileScope-Paths-IsUnder`) - a sibling prefix is not under
+  the root, and paths are under the volume roots `C:\` and `/`.
+- `PathsSubsystem_ResolveUnder_EscapeRefusedDotsAccepted` (`FileScope-Paths-ResolveUnder`) - `a..b.txt` is accepted,
+  `../x` is refused with `Escapes`, and `/x` with `Rooted`.
+- `PathsSubsystem_PortableName_InvalidNames_Refused` (`FileScope-Paths-PortableName`) - a forbidden character, a
+  reserved name with an extension, and a 256-unit name report `InvalidName`, `ReservedName`, and `TooLong`.
+- `PathsSubsystem_PortableName_MapAndCollisions_Deterministic` (`FileScope-Paths-ToPortableName`) - equal input maps
+  to equal output, and two inputs that map to the same name are reported.
+- `PathsSubsystem_PackageSegment_UnsafeRefused` (`FileScope-Paths-PackageSegment`) - a NuGet identifier is accepted
+  and `../evil` is refused.
+- `PathsSubsystem_Faults_ExceptionCarriesFaultInputMessageHint` (`FileScope-Paths-Faults`) - a refused join carries
+  the fault, the input as written, the exact one-line message, and a hint.

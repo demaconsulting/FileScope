@@ -1,0 +1,104 @@
+---
+# Software Unit Requirements for FsPath
+#
+# These requirements describe the design-level behavior of the FsPath unit of the Paths
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        sections:
+          - title: FsPath Requirements
+            requirements:
+              - id: FileScope-Paths-FsPath-Join
+                title: >-
+                  The FsPath unit shall join a base and relative segments with one separator, skip empty segments, and
+                  refuse a fully qualified, drive-relative, or root-relative segment with the Rooted, DriveRelative,
+                  or RootRelative fault.
+                justification: |
+                  Replaces Path.Combine, which silently drops the base when a later segment is rooted.
+                tests:
+                  - FsPath_Join_RelativeSegments_JoinedWithOneSeparator
+                  - FsPath_Join_RootedSegment_ThrowsRooted
+                  - FsPath_Join_DriveOrRootRelativeSegment_ThrowsSpecificFault
+                  - FsPath_Join_EmptySegment_Skipped
+
+              - id: FileScope-Paths-FsPath-Resolve
+                title: >-
+                  The FsPath unit shall resolve a relative path against a fully qualified base, return a fully
+                  qualified path normalized, refuse a base that is not fully qualified with the Unsupported fault, and
+                  refuse drive-relative, root-relative, and device paths with their fault.
+                justification: |
+                  The base is always explicit; the process working directory is never consulted.
+                tests:
+                  - FsPath_Resolve_RelativePath_JoinedToBase
+                  - FsPath_Resolve_FullyQualifiedPath_IgnoresBase
+                  - FsPath_Resolve_RelativeBase_ThrowsUnsupported
+                  - FsPath_Resolve_DriveRelativeOrDevice_Throws
+
+              - id: FileScope-Paths-FsPath-Normalize
+                title: >-
+                  The FsPath unit shall normalize a path lexically under the current platform's rules without touching
+                  the file system.
+                justification: |
+                  Public entry point of the PathNormalizer unit.
+                tests:
+                  - FsPath_NormalizeAndClassify_CurrentPlatform_UsePlatformRules
+
+              - id: FileScope-Paths-FsPath-Classify
+                title: >-
+                  The FsPath unit shall classify a path under the current platform's rules.
+                justification: |
+                  Public entry point of the PathSyntax classification.
+                tests:
+                  - FsPath_NormalizeAndClassify_CurrentPlatform_UsePlatformRules
+
+              - id: FileScope-Paths-FsPath-IsUnder
+                title: >-
+                  The FsPath unit shall report whether a path equals or continues a root after a separator,
+                  normalizing both first, handling volume roots, and comparing with the platform identity rule.
+                justification: |
+                  A plain prefix test accepts a sibling folder whose name starts with the root's name.
+                tests:
+                  - FsPath_IsUnder_SiblingPrefix_False
+                  - FsPath_IsUnder_RootChildAndVolumeRoot_True
+                  - FsPath_IsUnder_CaseVariant_FollowsIdentityRule
+                  - FsPath_IsUnder_Unnormalized_NormalizedFirst
+
+              - id: FileScope-Paths-FsPath-ResolveUnder
+                title: >-
+                  The FsPath unit shall resolve an untrusted relative path under a root, refusing an escape with the
+                  Escapes fault, a non-relative form with its fault, and an invalid segment with InvalidName (or
+                  ReservedName under the Windows rules), and shall offer a decision-returning form.
+                justification: |
+                  The zip-slip check for archive entries and package paths.
+                tests:
+                  - FsPath_ResolveUnder_DotsInName_Accepted
+                  - FsPath_ResolveUnder_Escape_ThrowsEscapes
+                  - FsPath_ResolveUnder_NonRelative_ThrowsFormFault
+                  - FsPath_ResolveUnder_InvalidName_ThrowsInvalidName
+                  - FsPath_ResolveUnder_ReservedName_DependsOnRule
+                  - FsPath_TryResolveUnder_Escape_ReturnsDecision
+
+              - id: FileScope-Paths-FsPath-OnDiskCase
+                title: >-
+                  The FsPath unit shall return the on-disk spelling of an existing fully qualified path by listing
+                  each parent folder, preferring an exact match, and refuse a missing segment with NotFound, two
+                  inexact matches with Ambiguous, and a relative path with Unsupported.
+                justification: |
+                  Reports and generated links must use the spelling stored on disk.
+                tests:
+                  - FsPath_GetOnDiskCase_WrongCase_ReturnsDiskSpelling
+                  - FsPath_GetOnDiskCase_Missing_ThrowsNotFound
+                  - FsPath_GetOnDiskCase_TwoInexactMatches_ThrowsAmbiguous
+                  - FsPath_GetOnDiskCase_RelativePath_ThrowsUnsupported
+
+              - id: FileScope-Paths-FsPath-ForwardSlashes
+                title: >-
+                  The FsPath unit shall write a path with forward slashes, converting backslashes only under the
+                  Windows rules.
+                justification: |
+                  Reports, globs, and URLs use forward slashes; a backslash is a name character on Linux and macOS.
+                tests:
+                  - FsPath_ToForwardSlashes_ByRules_ConvertsOnlyWindowsSeparators

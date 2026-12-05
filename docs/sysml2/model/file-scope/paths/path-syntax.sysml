@@ -1,13 +1,19 @@
 package FileScope_PathSyntax {
+    private import FileScope_PathErrors::PathErrors;
     private import SoftwareItemMetadata::*;
 
     part def PathSyntax {
-        doc /* Classifies a path (relative, fully qualified, extended-length, network, device, drive- or root-relative) and splits it into root and segments. (Planned; documented in the Paths subsystem design until it is implemented.) */
+        doc /* Classifies a path (relative, fully qualified, extended-length, network, device, drive- or root-relative) and splits it into root and segments. */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/paths.md");
-            verificationFiles = ("docs/verification/file-scope/paths.md");
-            requirementFiles = ("docs/reqstream/file-scope/paths.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Paths/PathSyntax.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Paths/PathSyntaxTests.cs");
+            designFiles = ("docs/design/file-scope/paths/path-syntax.md");
+            verificationFiles = ("docs/verification/file-scope/paths/path-syntax.md");
+            requirementFiles = ("docs/reqstream/file-scope/paths/path-syntax.yaml");
         }
     }
+
+    // Refuses empty, NUL, and share-less network text with PathException.
+    dependency PathSyntax to PathErrors;
 }

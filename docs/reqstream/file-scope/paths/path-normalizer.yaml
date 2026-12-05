@@ -1,0 +1,47 @@
+---
+# Software Unit Requirements for PathNormalizer
+#
+# These requirements describe the design-level behavior of the PathNormalizer unit of the Paths
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        sections:
+          - title: PathNormalizer Requirements
+            requirements:
+              - id: FileScope-Paths-PathNormalizer-Collapse
+                title: >-
+                  The PathNormalizer unit shall collapse '.' and '..' segments and duplicate separators, dropping a
+                  '..' at a root and keeping a leading '..' of a relative path.
+                justification: |
+                  A kept leading '..' keeps an escape visible to the containment checks; a '..' at a root cannot rise
+                  further on any platform.
+                tests:
+                  - PathNormalizer_Normalize_DotAndDotDot_Collapsed
+                  - PathNormalizer_Normalize_LeadingDotDotRelative_Kept
+                  - PathNormalizer_Normalize_DotDotAtRoot_Dropped
+                  - PathNormalizer_Normalize_DuplicateSeparators_Removed
+
+              - id: FileScope-Paths-PathNormalizer-ExtendedLength
+                title: >-
+                  The PathNormalizer unit shall write an extended-length drive or network path in its ordinary form
+                  after collapsing its segments, and refuse a device namespace, drive-relative, or root-relative path
+                  with its fault.
+                justification: |
+                  The extended-length prefix disables the operating system's own collapsing, so '..' would otherwise
+                  survive into a containment check; the refused forms cannot be resolved without hidden state.
+                tests:
+                  - PathNormalizer_Normalize_ExtendedLength_OrdinaryForm
+                  - PathNormalizer_Normalize_UnresolvableForms_Throw
+
+              - id: FileScope-Paths-PathNormalizer-KeepNames
+                title: >-
+                  The PathNormalizer unit shall keep every name segment exactly as written, including trailing dots
+                  and spaces.
+                justification: |
+                  Silently trimming a name would let the checked spelling differ from the opened one; the hazard is
+                  reported instead.
+                tests:
+                  - PathNormalizer_Normalize_TrailingDotsAndSpaces_Kept

@@ -3,23 +3,27 @@ package FileScope_FsPath {
     private import FileScope_PathNormalizer::PathNormalizer;
     private import FileScope_PathIdentity::PathIdentity;
     private import FileScope_PathErrors::PathErrors;
+    private import FileScope_PortableName::PortableName;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import SoftwareItemMetadata::*;
 
     part def FsPath {
-        doc /* Public path operations: Join, Normalize, Classify, Resolve, IsUnder, ResolveUnder, and GetOnDiskCase. (Planned; documented in the Paths subsystem design until it is implemented.) */
+        doc /* Public path operations: Join, Normalize, Classify, Resolve, IsUnder, ResolveUnder, TryResolveUnder, GetOnDiskCase, and ToForwardSlashes. */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/paths.md");
-            verificationFiles = ("docs/verification/file-scope/paths.md");
-            requirementFiles = ("docs/reqstream/file-scope/paths.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Paths/FsPath.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Paths/FsPathTests.cs");
+            designFiles = ("docs/design/file-scope/paths/fs-path.md");
+            verificationFiles = ("docs/verification/file-scope/paths/fs-path.md");
+            requirementFiles = ("docs/reqstream/file-scope/paths/fs-path.yaml");
         }
     }
 
-    // Lexical helpers and the primitive layer it builds on.
+    // Lexical units it composes, PortableName for ResolveUnder segment checks, and the primitives for GetOnDiskCase.
     dependency FsPath to PathSyntax;
     dependency FsPath to PathNormalizer;
     dependency FsPath to PathIdentity;
     dependency FsPath to PathErrors;
+    dependency FsPath to PortableName;
     dependency FsPath to FileSystemPrimitives;
 }

@@ -3,15 +3,17 @@ package FileScope_PortableName {
     private import SoftwareItemMetadata::*;
 
     part def PortableName {
-        doc /* Validates generated name segments against one portable rule and maps text to portable names. (Planned; documented in the Paths subsystem design until it is implemented.) */
+        doc /* Validates generated name segments against one portable rule and maps text to portable names. */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/paths.md");
-            verificationFiles = ("docs/verification/file-scope/paths.md");
-            requirementFiles = ("docs/reqstream/file-scope/paths.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Paths/PortableName.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Paths/PortableNameTests.cs");
+            designFiles = ("docs/design/file-scope/paths/portable-name.md");
+            verificationFiles = ("docs/verification/file-scope/paths/portable-name.md");
+            requirementFiles = ("docs/reqstream/file-scope/paths/portable-name.yaml");
         }
     }
 
-    // Lexical helpers and the primitive layer it builds on.
+    // Reports the reason a name is not portable as a PathFault.
     dependency PortableName to PathErrors;
 }
