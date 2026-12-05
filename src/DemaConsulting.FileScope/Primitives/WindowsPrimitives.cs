@@ -7,7 +7,8 @@ namespace DemaConsulting.FileScope;
 ///     The Windows primitives: <c>NtCreateFile</c> relative to a held folder handle (the Windows equivalent of
 ///     <c>openat</c>) with <c>FILE_OPEN_REPARSE_POINT</c>, classification and link targets read from the same handle,
 ///     identity and link count from the handle, the real path from <c>GetFinalPathNameByHandleW</c>, listing with
-///     <c>GetFileInformationByHandleEx</c>, and network detection with <c>FileRemoteProtocolInfo</c>.
+///     <c>GetFileInformationByHandleEx</c>, and file-system classification from the volume's file-system name, device
+///     type and characteristics, and <c>FileRemoteProtocolInfo</c>.
 /// </summary>
 /// <remarks>
 ///     Every handle is opened with <c>FILE_SHARE_READ | FILE_SHARE_WRITE</c> and without <c>FILE_SHARE_DELETE</c>, so a
@@ -125,6 +126,24 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
     /// <summary>The longest path GetFinalPathNameByHandleW reports, in characters.</summary>
     private const int MaxPathChars = 32768;
+
+    /// <summary>The size of the file-system name buffer of GetVolumeInformationByHandleW (MAX_PATH + 1).</summary>
+    private const int FileSystemNameChars = 261;
+
+    /// <summary>The FILE_FS_DEVICE_INFORMATION class of NtQueryVolumeInformationFile (FileFsDeviceInformation).</summary>
+    private const int FileFsDeviceInformation = 4;
+
+    /// <summary>A disk device (FILE_DEVICE_DISK).</summary>
+    private const uint FileDeviceDisk = 0x07;
+
+    /// <summary>A network file system device (FILE_DEVICE_NETWORK_FILE_SYSTEM).</summary>
+    private const uint FileDeviceNetworkFileSystem = 0x14;
+
+    /// <summary>A virtual disk device (FILE_DEVICE_VIRTUAL_DISK).</summary>
+    private const uint FileDeviceVirtualDisk = 0x24;
+
+    /// <summary>The volume is reached through a network redirector (FILE_REMOTE_DEVICE device characteristic).</summary>
+    private const uint FileRemoteDevice = 0x10;
 
     /// <inheritdoc/>
     public PrimitiveCapabilities Capabilities => PrimitiveCapabilities.NoFollowOpen |
@@ -263,10 +282,69 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             kind = EntryKind.Link;
         }
 
-        return new EntryFacts(kind, links, GetIdentity(handle, info), IsNetwork(handle))
+        return new EntryFacts(kind, links, GetIdentity(handle, info), GetLocality(handle))
         {
             NameRemoved = links == 0 || IsDeletePending(handle),
         };
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Three queries on the handle: the file-system name (<c>GetVolumeInformationByHandleW</c>), the device type and
+    ///     characteristics of the volume (<c>NtQueryVolumeInformationFile</c> with <c>FileFsDeviceInformation</c>), and
+    ///     whether a remote protocol serves the handle (<c>FileRemoteProtocolInfo</c>, which fails for local files). A
+    ///     failed query leaves its part unknown, which can only make the classification less than local.
+    /// </remarks>
+    public FileSystemLocality GetLocality(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+
+        // The file-system name the driver reports, for example NTFS, ReFS, FAT32, or the name a network server reports
+        var name = new char[FileSystemNameChars];
+        string? fileSystemName = null;
+        if (handle.Use(h => WindowsNative.GetVolumeInformationByHandle(h, 0, 0, out _, out _, out _, name, FileSystemNameChars)) != 0)
+        {
+            var end = Array.IndexOf(name, '\0');
+            fileSystemName = new string(name, 0, end < 0 ? name.Length : end);
+        }
+
+        // FILE_FS_DEVICE_INFORMATION: DeviceType u32 @0, Characteristics u32 @4
+        var device = new byte[8];
+        var deviceKnown = handle.Use(h => WindowsNative.NtQueryVolumeInformationFile(h, out _, device, 8, FileFsDeviceInformation)) == 0;
+        var deviceType = deviceKnown ? BitConverter.ToUInt32(device, 0) : 0;
+        var characteristics = deviceKnown ? BitConverter.ToUInt32(device, 4) : 0;
+
+        // FILE_REMOTE_PROTOCOL_INFO is 116 bytes; the query succeeds only for remote files
+        var remote = new byte[116];
+        var remoteProtocol = handle.Use(h => WindowsNative.GetFileInformationByHandleEx(h, FileRemoteProtocolInfo, remote, 116)) != 0;
+        return ClassifyVolume(fileSystemName, deviceType, characteristics, remoteProtocol);
+    }
+
+    /// <summary>
+    ///     Classifies a volume from its file-system name, device type, device characteristics, and remote protocol.
+    /// </summary>
+    /// <remarks>
+    ///     Local only for NTFS or ReFS on a disk or virtual-disk device that is not remote: an SMB share whose server
+    ///     reports NTFS is caught by the remote-device characteristic and the remote protocol. FAT, exFAT, UDF, CDFS,
+    ///     and third-party file systems are unknown (no hard links, unstable file identifiers, or a userspace driver).
+    /// </remarks>
+    /// <param name="fileSystemName">The file-system name, or <see langword="null"/> when the query failed.</param>
+    /// <param name="deviceType">The FILE_DEVICE_* type, or zero when the query failed.</param>
+    /// <param name="characteristics">The device characteristics, or zero when the query failed.</param>
+    /// <param name="remoteProtocol">True when the remote-protocol query succeeded.</param>
+    /// <returns>Network for a remote volume; Local for local NTFS or ReFS on a disk; Unknown otherwise.</returns>
+    internal static FileSystemLocality ClassifyVolume(string? fileSystemName, uint deviceType, uint characteristics, bool remoteProtocol)
+    {
+        if (remoteProtocol || (characteristics & FileRemoteDevice) != 0 || deviceType == FileDeviceNetworkFileSystem)
+        {
+            return FileSystemLocality.Network;
+        }
+
+        var knownName = string.Equals(fileSystemName, "NTFS", StringComparison.Ordinal) ||
+                        string.Equals(fileSystemName, "ReFS", StringComparison.Ordinal);
+        return knownName && deviceType is FileDeviceDisk or FileDeviceVirtualDisk
+            ? FileSystemLocality.Local
+            : FileSystemLocality.Unknown;
     }
 
     /// <inheritdoc/>
@@ -570,17 +648,6 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         return info[20] != 0;
     }
 
-    /// <summary>
-    ///     Decides whether a handle refers to an entry on a network share.
-    /// </summary>
-    /// <param name="handle">The handle.</param>
-    /// <returns>True when the remote-protocol query succeeds, which it does only for remote files.</returns>
-    private static bool IsNetwork(FsHandle handle)
-    {
-        // FILE_REMOTE_PROTOCOL_INFO is 116 bytes; the query fails for local files
-        var info = new byte[116];
-        return handle.Use(h => WindowsNative.GetFileInformationByHandleEx(h, FileRemoteProtocolInfo, info, 116)) != 0;
-    }
 
     /// <summary>
     ///     The NT UNICODE_STRING structure.
@@ -669,6 +736,17 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             nint eaBuffer,
             uint eaLength);
 
+        /// <summary>Reads volume information of a handle's volume (NtQueryVolumeInformationFile).</summary>
+        /// <param name="handle">The handle.</param>
+        /// <param name="ioStatus">The I/O status block.</param>
+        /// <param name="information">The information buffer.</param>
+        /// <param name="length">The buffer length.</param>
+        /// <param name="informationClass">The FS_INFORMATION_CLASS value.</param>
+        /// <returns>The NTSTATUS.</returns>
+        [LibraryImport("ntdll.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static partial int NtQueryVolumeInformationFile(nint handle, out IoStatusBlock ioStatus, [Out] byte[] information, uint length, int informationClass);
+
         /// <summary>Maps an NTSTATUS to a Win32 error code (RtlNtStatusToDosError).</summary>
         /// <param name="status">The NTSTATUS.</param>
         /// <returns>The Win32 error code.</returns>
@@ -706,6 +784,28 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static partial int GetFileInformationByHandleEx(nint handle, int informationClass, [Out] byte[] buffer, uint size);
+
+        /// <summary>Reads the volume information of a handle's volume (GetVolumeInformationByHandleW).</summary>
+        /// <param name="handle">The handle.</param>
+        /// <param name="volumeName">The volume-name buffer (unused: zero).</param>
+        /// <param name="volumeNameSize">The volume-name buffer size (zero).</param>
+        /// <param name="serialNumber">The volume serial number.</param>
+        /// <param name="maximumComponentLength">The longest name component.</param>
+        /// <param name="fileSystemFlags">The file-system flags.</param>
+        /// <param name="fileSystemName">The file-system name buffer.</param>
+        /// <param name="fileSystemNameSize">The file-system name buffer size in characters.</param>
+        /// <returns>Nonzero on success.</returns>
+        [LibraryImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static partial int GetVolumeInformationByHandle(
+            nint handle,
+            nint volumeName,
+            uint volumeNameSize,
+            out uint serialNumber,
+            out uint maximumComponentLength,
+            out uint fileSystemFlags,
+            [Out] char[] fileSystemName,
+            uint fileSystemNameSize);
 
         /// <summary>Reads the final path of a handle (GetFinalPathNameByHandleW).</summary>
         /// <param name="handle">The handle.</param>

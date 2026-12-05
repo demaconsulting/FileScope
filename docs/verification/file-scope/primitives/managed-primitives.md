@@ -40,5 +40,7 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
 - `FileScope-Primitives-ManagedPrimitives-Facts`:
   - `ManagedPrimitives_GetInfo_HardLink_ReportsOneLink` - a file with a second hard link, which the native primitives
     report with two links, opens as `File` with a link count of one (the documented reduced guarantee, boundary).
+  - `ManagedPrimitives_GetLocality_AnyPath_NeverLocal` - a local folder and file are `Unknown`, never `Local`, and a
+    UNC path is `Network` on Windows (`Unknown` elsewhere).
   - `ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile` (Ubuntu and macOS) - a named pipe is listed as `File`,
     not `Other`; the pipe is never opened.

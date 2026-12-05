@@ -370,6 +370,9 @@ public class PathWalkerTests
         public EntryFacts GetInfo(FsHandle handle) => Inner.GetInfo(handle);
 
         /// <inheritdoc/>
+        public FileSystemLocality GetLocality(FsHandle handle) => Inner.GetLocality(handle);
+
+        /// <inheritdoc/>
         public string? GetRealPath(FsHandle handle) => Inner.GetRealPath(handle);
 
         /// <inheritdoc/>
@@ -431,6 +434,9 @@ public class PathWalkerTests
             LastDecided = handle;
             return Inner.GetInfo(handle) with { LinkCount = ++_reads };
         }
+
+        /// <inheritdoc/>
+        public FileSystemLocality GetLocality(FsHandle handle) => Inner.GetLocality(handle);
 
         /// <inheritdoc/>
         public string? GetRealPath(FsHandle handle) => Inner.GetRealPath(handle);

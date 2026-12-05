@@ -82,7 +82,8 @@ internal interface IFileSystemPrimitives
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <returns>
     ///     An opened entry beneath the folder, a refusal (a link met in block mode), or a deferral to the caller's
-    ///     component walk; never an entry outside the folder.
+    ///     component walk; never an entry outside the folder, and never an entry reached by crossing onto another
+    ///     mounted file system (a crossing defers, so the walk classifies every folder it passes).
     /// </returns>
     KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent);
 
@@ -90,9 +91,28 @@ internal interface IFileSystemPrimitives
     ///     Reports the facts of an open handle.
     /// </summary>
     /// <param name="handle">The open handle.</param>
-    /// <returns>The kind, hard-link count, identity, and network location of the entry.</returns>
+    /// <returns>
+    ///     The kind, hard-link count, identity, and file-system locality of the entry (the same classification as
+    ///     <see cref="GetLocality"/>).
+    /// </returns>
     /// <exception cref="IOException">Thrown for operating-system errors.</exception>
     EntryFacts GetInfo(FsHandle handle);
+
+    /// <summary>
+    ///     Classifies the file system that holds the entry of an open handle.
+    /// </summary>
+    /// <remarks>
+    ///     A file system is <see cref="FileSystemLocality.Local"/> only when it is positively identified, from the
+    ///     handle, as one of the known local file systems whose name changes are serialized by the local kernel (the
+    ///     folder lock the policy's settle step relies on) and whose identities and link counts are reported by the
+    ///     local kernel. A known network file system is <see cref="FileSystemLocality.Network"/>; anything else,
+    ///     including a userspace file system (FUSE, macFUSE, FSKit) and every query failure, is
+    ///     <see cref="FileSystemLocality.Unknown"/>. Classification never throws and is not cached: a mount can change
+    ///     the file system under a name at any time, so the policy classifies every handle it decides on.
+    /// </remarks>
+    /// <param name="handle">The open handle.</param>
+    /// <returns>The locality of the handle's file system.</returns>
+    FileSystemLocality GetLocality(FsHandle handle);
 
     /// <summary>
     ///     Reports the real path of an open handle.
@@ -372,6 +392,26 @@ internal enum EntryKind
 }
 
 /// <summary>
+///     Whether the file system that holds an entry is positively known to be local.
+/// </summary>
+/// <remarks>
+///     The policy treats <see cref="Network"/> and <see cref="Unknown"/> alike (not local); the distinction is kept
+///     for diagnostics and for written network paths. <see cref="Unknown"/> is the default, so an uninitialized value
+///     fails closed.
+/// </remarks>
+internal enum FileSystemLocality
+{
+    /// <summary>The file system is not identified, or the query failed (a userspace or unrecognized file system).</summary>
+    Unknown = 0,
+
+    /// <summary>The file system is one of the known local file systems.</summary>
+    Local,
+
+    /// <summary>The file system is a known network or cluster file system.</summary>
+    Network,
+}
+
+/// <summary>
 ///     The file-system identity of an entry: the same identity means the same file object.
 /// </summary>
 /// <param name="Volume">The volume or device number.</param>
@@ -384,8 +424,8 @@ internal readonly record struct FileIdentity(ulong Volume, UInt128 FileId);
 /// <param name="Kind">The kind of entry.</param>
 /// <param name="LinkCount">The number of hard links to the entry.</param>
 /// <param name="Identity">The file-system identity.</param>
-/// <param name="IsNetwork">True when the entry is on a network share.</param>
-internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)
+/// <param name="Locality">The locality of the file system that holds the entry.</param>
+internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, FileSystemLocality Locality)
 {
     /// <summary>
     ///     Gets a value indicating whether the name the handle was opened by has been removed or is being removed (a

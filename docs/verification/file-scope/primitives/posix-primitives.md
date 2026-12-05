@@ -42,7 +42,9 @@ directory read is an error instead of a short listing.
     reads as `null`.
 - `FileScope-Primitives-PosixPrimitives-Facts` (Ubuntu and macOS):
   - `PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount` - a named pipe opens without blocking and is `Other`;
-    a hard-linked file has a link count of two and is not on a network share.
+    a hard-linked file has a link count of two and is on a local file system.
+  - `LinuxPrimitives_GetLocality_TempFolder_Local` (Ubuntu) and `MacPrimitives_GetLocality_TempFolder_Local` (macOS) -
+    the facts of a file in the test tree report a local file system, from the platform's `fstatfs` classification.
   - `PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved` - an opened single-link file reports no removed name; after
     its name is removed it reports a link count of zero and a removed name.
   - `LinuxPrimitives_GetInfo_LinkAdded_ChangeStampAdvances` (Ubuntu) - an opened file reports a nonzero change stamp,

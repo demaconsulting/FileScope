@@ -5,7 +5,7 @@ package FileScope_MacPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def MacPrimitives {
-        doc /* macOS implementation: the shared POSIX operations, O_NOFOLLOW_ANY as the probed block-mode fast path, the real path from proc_pidfdinfo, and network detection by file-system type name. */
+        doc /* macOS implementation: the shared POSIX operations, O_NOFOLLOW_ANY as the probed block-mode fast path that defers at a device change, the real path from proc_pidfdinfo, and file-system locality classification by type-name allowlist and MNT_LOCAL. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Primitives/MacPrimitives.cs");

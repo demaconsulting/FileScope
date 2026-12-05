@@ -58,7 +58,7 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     /// <summary>
     ///     Gets the facts of a local folder.
     /// </summary>
-    public static EntryFacts Folder { get; } = new(EntryKind.Folder, 1, new FileIdentity(1, 1), false);
+    public static EntryFacts Folder { get; } = new(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
 
     /// <inheritdoc/>
     public FsHandle OpenRoot(string fullyQualifiedPath)
@@ -85,6 +85,9 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
 
     /// <inheritdoc/>
     public EntryFacts GetInfo(FsHandle handle) => Facts.TryGetValue(handle.Path!, out var facts) ? facts : Folder;
+
+    /// <inheritdoc/>
+    public FileSystemLocality GetLocality(FsHandle handle) => GetInfo(handle).Locality;
 
     /// <inheritdoc/>
     public string? GetRealPath(FsHandle handle) => RealPaths.TryGetValue(handle.Path!, out var real) ? real : handle.Path;

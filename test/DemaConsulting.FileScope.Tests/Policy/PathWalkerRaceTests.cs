@@ -828,6 +828,9 @@ public class PathWalkerRaceTests
         }
 
         /// <inheritdoc/>
+        public FileSystemLocality GetLocality(FsHandle handle) => inner.GetLocality(handle);
+
+        /// <inheritdoc/>
         public string? GetRealPath(FsHandle handle)
         {
             var answer = NextGetRealPath;

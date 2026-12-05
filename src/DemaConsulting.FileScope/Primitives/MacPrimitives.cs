@@ -4,13 +4,16 @@ namespace DemaConsulting.FileScope;
 
 /// <summary>
 ///     The macOS primitives: the shared POSIX walk operations, <c>O_NOFOLLOW_ANY</c> as the kernel fast path for the
-///     block mode, the real path from <c>proc_pidfdinfo</c>, and network detection with <c>fstatfs</c>.
+///     block mode, the real path from <c>proc_pidfdinfo</c>, and file-system classification with <c>fstatfs</c>
+///     (type name and <c>MNT_LOCAL</c>) against an allowlist of local file systems.
 /// </summary>
 /// <remarks>
 ///     <c>O_NOFOLLOW_ANY</c> (macOS 11 and later) refuses a link anywhere in a relative path in one call; it must
 ///     never be combined with <c>O_NOFOLLOW</c>, which made the call fail on macOS 26 in the TOCTOU spike. macOS has
-///     no equivalent of <c>RESOLVE_BENEATH</c>, so the within mode always uses the component walk. The real path of a
-///     file with more than one hard link may name any of its links, so <see cref="HardLinkPathsAmbiguous"/> is true,
+///     no equivalent of <c>RESOLVE_BENEATH</c>, so the within mode always uses the component walk, nor of
+///     <c>RESOLVE_NO_XDEV</c>, so the fast path defers when the opened entry is on another device than the root. The
+///     real path of a file with more than one hard link may name any of its links, so
+///     <see cref="HardLinkPathsAmbiguous"/> is true,
 ///     and the name <c>proc_pidfdinfo</c> reports may be stale after the opened name was removed, so a real path is
 ///     reported only when <c>fstatat</c> with <c>AT_SYMLINK_NOFOLLOW_ANY</c> confirms, without following a link in
 ///     any component, that it names the same device and inode as the descriptor.
@@ -37,11 +40,42 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <summary>The offset of the path in struct vnode_fdinfowithpath.</summary>
     private const int VnodePathOffset = 176;
 
-    /// <summary>The offset of f_fstypename in the 64-bit-inode struct statfs.</summary>
+    /// <summary>The offset of f_flags in the 64-bit-inode struct statfs (sys/mount.h).</summary>
+    private const int FsFlagsOffset = 64;
+
+    /// <summary>The offset of f_fstypename in the 64-bit-inode struct statfs (sys/mount.h).</summary>
     private const int FsTypeNameOffset = 72;
+
+    /// <summary>
+    ///     The offset of f_flags_ext in the 64-bit-inode struct statfs: after f_fstypename[16], f_mntonname[1024], and
+    ///     f_mntfromname[1024] (sys/mount.h).
+    /// </summary>
+    private const int FsFlagsExtOffset = FsTypeNameOffset + 16 + 1024 + 1024;
+
+    /// <summary>The file system is stored locally (MNT_LOCAL, a flag set by the kernel, sys/mount.h).</summary>
+    private const uint MntLocal = 0x00001000;
+
+    /// <summary>The mount is served by an FSKit module in user space (MNT_EXT_FSKIT in f_flags_ext, sys/mount.h).</summary>
+    private const uint MntExtFsKit = 0x00000002;
 
     /// <summary>The size of the 64-bit-inode struct statfs, rounded up.</summary>
     private const int StatFsSize = 4096;
+
+    /// <summary>
+    ///     The file-system type names of the local file systems: APFS and HFS+, kernel file systems with VFS locking
+    ///     and stable file identifiers. A name alone is not enough: the mount must also carry MNT_LOCAL and must not
+    ///     be an FSKit mount.
+    /// </summary>
+    /// <remarks>
+    ///     Deliberately absent: msdos and exfat (no hard links and identities derived from directory positions),
+    ///     macFUSE and other userspace file systems (macFUSE can set MNT_LOCAL with its "local" option, so neither the
+    ///     flag nor the name alone is trusted), devfs, autofs, and every less common type; those are classified
+    ///     unknown and refused unless reduced guarantees are accepted.
+    /// </remarks>
+    private static readonly HashSet<string> LocalFileSystems = new(StringComparer.Ordinal)
+    {
+        "apfs", "hfs",
+    };
 
     /// <summary>The file-system type names of network file systems.</summary>
     private static readonly HashSet<string> NetworkFileSystems = new(StringComparer.Ordinal)
@@ -117,7 +151,19 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         var fd = OpenBeneath(root, relative, flags);
         if (fd >= 0)
         {
-            return new KernelResult(new FsHandle(fd), KernelStatus.Opened);
+            // macOS has no RESOLVE_NO_XDEV: an entry on another device than the root was reached by crossing a mount
+            // point, so defer to the walk, which classifies every folder it passes (the root's device is pinned by its
+            // held descriptor; returning to the root's device would need a second mount of it, which needs privilege)
+            return new FsHandle(fd).CloseOnFailure(handle =>
+            {
+                if (handle.Use(Stat).Device != root.Use(Stat).Device)
+                {
+                    handle.Dispose();
+                    return KernelResult.Defer;
+                }
+
+                return new KernelResult(handle, KernelStatus.Opened);
+            });
         }
 
         // ELOOP is a link met: a refusal. Anything else is decided by the component walk
@@ -141,12 +187,40 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     }
 
     /// <inheritdoc/>
-    protected override bool IsNetwork(nint fd)
+    protected override FileSystemLocality ClassifyFileSystem(nint fd)
     {
-        // struct statfs (64-bit inode): f_fstypename char[16] @72
+        // struct statfs (64-bit inode): f_flags u32 @64, f_fstypename char[16] @72, f_flags_ext u32 @2136
         var buffer = new byte[StatFsSize];
         var result = _x64 ? MacNative.FStatFsInode64((int)fd, buffer) : MacNative.FStatFs((int)fd, buffer);
-        return result == 0 && NetworkFileSystems.Contains(ReadString(buffer[..(FsTypeNameOffset + 16)], FsTypeNameOffset));
+        return result == 0
+            ? ClassifyFileSystem(
+                ReadString(buffer[..(FsTypeNameOffset + 16)], FsTypeNameOffset),
+                BitConverter.ToUInt32(buffer, FsFlagsOffset),
+                BitConverter.ToUInt32(buffer, FsFlagsExtOffset))
+            : FileSystemLocality.Unknown;
+    }
+
+    /// <summary>
+    ///     Classifies a file system by its statfs type name and mount flags.
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    /// <param name="flags">The f_flags value.</param>
+    /// <param name="extendedFlags">The f_flags_ext value (zero on releases that do not report it).</param>
+    /// <returns>
+    ///     Local for APFS or HFS+ with MNT_LOCAL that is not an FSKit mount; Network for a known network type name;
+    ///     Unknown otherwise.
+    /// </returns>
+    internal static FileSystemLocality ClassifyFileSystem(string typeName, uint flags, uint extendedFlags)
+    {
+        ArgumentNullException.ThrowIfNull(typeName);
+        if (NetworkFileSystems.Contains(typeName))
+        {
+            return FileSystemLocality.Network;
+        }
+
+        return LocalFileSystems.Contains(typeName) && (flags & MntLocal) != 0 && (extendedFlags & MntExtFsKit) == 0
+            ? FileSystemLocality.Local
+            : FileSystemLocality.Unknown;
     }
 
     /// <inheritdoc/>

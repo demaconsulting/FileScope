@@ -40,15 +40,29 @@ sections:
               - id: FileScope-Primitives-WindowsPrimitives-Facts
                 title: >-
                   On Windows the WindowsPrimitives unit shall report a file's link count and its volume and file
-                  identity, report a local file as not on a network share, and report a pending deletion as a removed
-                  name.
+                  identity, and report a pending deletion as a removed name.
                 justification: |
                   Kind, link count, and identity drive the hard-link refusal and cycle detection; a removed name is
                   refused as changed.
                 tests:
                   - "windows@WindowsPrimitives_GetInfo_HardLink_ReportsCountAndIdentity"
-                  - "windows@WindowsPrimitives_GetInfo_LocalFile_NotNetwork"
                   - "windows@WindowsPrimitives_GetInfo_DeletePending_ReportsNameRemoved"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Locality
+                title: >-
+                  On Windows the WindowsPrimitives unit shall classify a handle's volume as local only when its file
+                  system is NTFS or ReFS on a disk or virtual-disk device that is not a remote device and serves the
+                  handle without a remote protocol; as network when the device is remote, a remote protocol serves the
+                  handle, or the device is a network file system; and as unknown otherwise and when a query fails.
+                justification: |
+                  A file server reports its own file-system name, so an SMB share commonly reports NTFS; the remote-
+                  device characteristic and the remote protocol identify it as network. The FAT family has no hard
+                  links and unstable file identifiers.
+                tests:
+                  - WindowsPrimitives_ClassifyVolume_LocalDisk_Local
+                  - WindowsPrimitives_ClassifyVolume_RemoteVolume_Network
+                  - WindowsPrimitives_ClassifyVolume_OtherVolume_Unknown
+                  - "windows@WindowsPrimitives_GetLocality_TempFolder_Local"
 
               - id: FileScope-Primitives-WindowsPrimitives-RealPath
                 title: >-

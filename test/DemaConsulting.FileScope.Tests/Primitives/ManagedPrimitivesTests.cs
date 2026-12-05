@@ -170,4 +170,30 @@ public class ManagedPrimitivesTests
         // Act / Assert
         Assert.Equal(KernelStatus.Defer, ManagedPrimitives.Instance.TryKernelResolve(root, "x", LinkMode.Block, OpenIntent.ReadFile).Status);
     }
+
+    /// <summary>
+    ///     Validates that the managed primitives never classify a file system as local, because System.IO cannot
+    ///     identify one: a local folder is unknown, and on Windows a UNC path is network.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_GetLocality_AnyPath_NeverLocal()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenRoot(tree.R("f.txt"));
+        using var share = new FsHandle(@"\\server\share\f.txt", null);
+
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+        var shareLocality = primitives.GetLocality(share);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, rootLocality);
+        Assert.Equal(FileSystemLocality.Unknown, fileLocality);
+        Assert.Equal(OperatingSystem.IsWindows() ? FileSystemLocality.Network : FileSystemLocality.Unknown, shareLocality);
+    }
 }

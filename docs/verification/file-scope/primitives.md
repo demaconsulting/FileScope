@@ -31,7 +31,8 @@ Policy subsystem tests that consume this subsystem:
   link to the outside") happens deterministically at the exact point under test, and a test can prove that no outside
   entry was opened and no handle leaked.
 - **`ScriptedPrimitives`** is a pure fake that returns scripted facts, real paths, listings, and capabilities, so
-  decisions such as fail-closed scopes, network roots, and ambiguous hard-link paths can be tested on any platform.
+  decisions such as fail-closed scopes, roots not on a local file system, and ambiguous hard-link paths can be tested on
+  any platform.
 
 ### Test Environment
 
@@ -60,13 +61,18 @@ operation opens an entry outside the folder it was given.
     reports its full real path, and `HardLinkPathsAmbiguous` is true on macOS only.
 - `FileScope-Primitives-FileFacts`:
   - `PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity` - a hard link inside the root to an outside
-    file reports kind `File`, a link count of two, the identity of the outside file, and no network location; the root
+    file reports kind `File`, a link count of two, the identity of the outside file, and a local file system; the root
     reports kind `Folder`.
+- `FileScope-Primitives-FileSystemLocality`:
+  - `PrimitivesSubsystem_GetLocality_TempFolder_Local` - the platform primitives classify the temporary folder the
+    tests use (ext4 on Ubuntu, APFS on macOS, NTFS on Windows, tmpfs for the local WSL runs), a folder in it, and a file
+    in that folder as local, so contained scopes over the test trees are accepted; skipped where only the managed
+    primitives exist.
 - `FileScope-Primitives-BeneathWalk`:
   - `PrimitivesSubsystem_TryKernelResolve_OutsideLink_NeverOpensOutside` - a path through a link to the outside is
     refused or deferred in block mode and deferred in within mode, never opened; a plain path is opened beneath the
     root where a fast path exists (its real path is checked) or deferred where none exists (boundary: Windows and the
-    managed tier).
+    managed tier). The unit tests of the Linux and macOS fast paths add a path that crosses a mount point, which defers.
 - `FileScope-Primitives-Enumerate`:
   - `PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing` - a file, a folder, and a folder link are
     listed exactly once each as `File`, `Folder`, and `Link`; the link's target is not listed.

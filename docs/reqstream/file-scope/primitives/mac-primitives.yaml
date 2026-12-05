@@ -23,11 +23,14 @@ sections:
               - id: FileScope-Primitives-MacPrimitives-NoFollowAny
                 title: >-
                   On macOS the MacPrimitives unit shall resolve a relative path in block mode with O_NOFOLLOW_ANY,
-                  refusing any link, and defer to the component walk in within mode.
+                  refusing any link, and defer to the component walk in within mode and when the opened entry is on
+                  another device than the folder it was resolved beneath.
                 justification: |
-                  macOS has no beneath flag, so the fast path serves block mode only.
+                  macOS has no beneath flag, so the fast path serves block mode only, and no RESOLVE_NO_XDEV, so a
+                  device change reveals a mount crossing; the walk then classifies every folder it passes.
                 tests:
                   - "macos@MacPrimitives_TryKernelResolve_BlockAndWithin_OpenRefuseDefer"
+                  - "macos@MacPrimitives_TryKernelResolve_CrossesMount_Defers"
 
               - id: FileScope-Primitives-MacPrimitives-RealPath
                 title: >-
@@ -53,3 +56,18 @@ sections:
                   The TOCTOU spike observed this; the policy then relies on the handle walk alone.
                 tests:
                   - "macos@MacPrimitives_HardLinkPathsAmbiguous_IsTrue"
+
+              - id: FileScope-Primitives-MacPrimitives-Locality
+                title: >-
+                  On macOS the MacPrimitives unit shall classify a handle's file system as local only when its statfs
+                  type name is apfs or hfs, its MNT_LOCAL flag is set, and it is not an FSKit mount; as network for the
+                  smbfs, nfs, afpfs, webdav, ftp, and cifs type names; and as unknown otherwise and when fstatfs fails.
+                justification: |
+                  Neither signal alone is enough: macFUSE can set MNT_LOCAL on a userspace file system with its local
+                  option, and a type name says nothing about where a mount is stored. msdos and exfat are excluded for
+                  their missing hard links and unstable identities.
+                tests:
+                  - MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local
+                  - MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown
+                  - MacPrimitives_ClassifyFileSystem_NetworkType_Network
+                  - "macos@MacPrimitives_GetLocality_TempFolder_Local"

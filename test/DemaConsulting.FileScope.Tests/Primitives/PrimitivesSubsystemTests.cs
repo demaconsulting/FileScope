@@ -72,7 +72,7 @@ public class PrimitivesSubsystemTests
         Assert.Equal(EntryKind.File, facts.Kind);
         Assert.Equal(2, facts.LinkCount);
         Assert.Equal(primitives.GetInfo(outside).Identity, facts.Identity);
-        Assert.False(facts.IsNetwork);
+        Assert.Equal(FileSystemLocality.Local, facts.Locality);
         Assert.Equal(EntryKind.Folder, primitives.GetInfo(root).Kind);
     }
 
@@ -181,5 +181,28 @@ public class PrimitivesSubsystemTests
         {
             Assert.Equal(PrimitiveCapabilities.None, capabilities & PrimitiveCapabilities.KernelResolve);
         }
+    }
+
+    /// <summary>
+    ///     Validates that the platform primitives positively identify the temporary folder the tests use, and an entry
+    ///     in it, as being on a local file system, so contained scopes over it are accepted.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_GetLocality_TempFolder_Local()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("d/f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(primitives is ManagedPrimitives, "no native primitives on this platform");
+        using var root = primitives.OpenRoot(tree.Root);
+        using var folder = primitives.OpenChild(root, "d", OpenIntent.ReadFolder).Handle!;
+        using var file = primitives.OpenChild(folder, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var localities = new[] { primitives.GetLocality(root), primitives.GetLocality(folder), primitives.GetInfo(file).Locality };
+
+        // Assert
+        Assert.All(localities, locality => Assert.Equal(FileSystemLocality.Local, locality));
     }
 }

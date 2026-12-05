@@ -28,7 +28,7 @@ in (decision D5).
 - **`ReadLink(folder, name)`**: the `LinkTarget` of the joined path.
 - **`TryKernelResolve`**: always `Defer`.
 - **`GetInfo(handle)`**: the kind by path (following links), a link count of 1 (`System.IO` offers no link count, so
-  hard links are not detected), an identity derived from the real path, and the network flag. Every existing entry that
+  hard links are not detected), an identity derived from the real path, and the locality. Every existing entry that
   is not a folder is a `File`: `File.Exists` is true for named pipes, sockets, and devices too.
 - **`GetRealPath(handle)`**: the component-by-component resolution, using `ResolveLinkTarget(returnFinalTarget: true)`
   on each component.
@@ -39,7 +39,9 @@ in (decision D5).
 - **Identity**: the real path is prepared with `PathIdentity.Prepare`, upper-cased when the platform identity rule is
   not ordinal, hashed with SHA-256, and the first 128 bits become the `FileId` (with volume 0), so two names of one
   entry reached through links have one identity.
-- **Network**: true only for a Windows UNC path (`\\server\share`), decided from the path text.
+- **Locality** (`GetLocality` and the facts): `Network` for a Windows UNC path (`\\server\share`), decided from the
+  path text, and `Unknown` for everything else, never `Local`: `System.IO` cannot identify the file system that holds
+  an entry, so a contained scope on these primitives always runs with the reduced guarantees it accepted.
 
 #### Limitations
 

@@ -25,6 +25,9 @@ internal enum PrimitiveOperation
     /// <summary>Reading handle facts.</summary>
     GetInfo,
 
+    /// <summary>Classifying a handle's file system.</summary>
+    GetLocality,
+
     /// <summary>Reading a handle's real path.</summary>
     GetRealPath,
 
@@ -68,6 +71,13 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     ///     Gets or sets the hook run after each operation with the operation and its name or path argument.
     /// </summary>
     public Action<PrimitiveOperation, string?>? After { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that replaces the file-system locality the wrapped primitives report for a handle
+    ///     (in <see cref="GetLocality"/> and in the facts of <see cref="GetInfo"/>), given the handle's real path and
+    ///     the reported locality, so a test can place any folder or file on a file system that is not local.
+    /// </summary>
+    public Func<string?, FileSystemLocality, FileSystemLocality>? MapLocality { get; set; }
 
     /// <summary>
     ///     Gets the real paths of every handle returned, in order.
@@ -136,8 +146,27 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     {
         Before?.Invoke(PrimitiveOperation.GetInfo, null);
         var facts = _inner.GetInfo(handle);
+        if (MapLocality is not null)
+        {
+            facts = facts with { Locality = MapLocality(_inner.GetRealPath(handle), facts.Locality) };
+        }
+
         After?.Invoke(PrimitiveOperation.GetInfo, null);
         return facts;
+    }
+
+    /// <inheritdoc/>
+    public FileSystemLocality GetLocality(FsHandle handle)
+    {
+        Before?.Invoke(PrimitiveOperation.GetLocality, null);
+        var locality = _inner.GetLocality(handle);
+        if (MapLocality is not null)
+        {
+            locality = MapLocality(_inner.GetRealPath(handle), locality);
+        }
+
+        After?.Invoke(PrimitiveOperation.GetLocality, null);
+        return locality;
     }
 
     /// <inheritdoc/>

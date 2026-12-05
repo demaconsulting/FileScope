@@ -93,7 +93,7 @@ public class PosixPrimitivesTests
         // Act / Assert
         Assert.Equal(EntryKind.Other, primitives.GetInfo(pipe).Kind);
         Assert.Equal(2, primitives.GetInfo(hardLink).LinkCount);
-        Assert.False(primitives.GetInfo(hardLink).IsNetwork);
+        Assert.Equal(FileSystemLocality.Local, primitives.GetInfo(hardLink).Locality);
     }
 
     /// <summary>
@@ -354,7 +354,7 @@ public class PosixPrimitivesTests
             throw new NotSupportedException("not reached by the listing");
 
         /// <inheritdoc/>
-        protected override bool IsNetwork(nint fd) => false;
+        protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;
 
         /// <inheritdoc/>
         protected override string? GetRealPathOfDescriptor(int fd) => null;

@@ -134,12 +134,20 @@ internal sealed class TestTree : IDisposable
     /// <param name="primitives">The primitives, or <see langword="null"/> for the platform primitives.</param>
     /// <param name="useKernelFastPath">False to force the component walk.</param>
     /// <param name="allowHardLinks">True to allow hard-linked files.</param>
+    /// <param name="acceptReducedGuarantees">
+    ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
+    /// </param>
     /// <returns>The opened scope core.</returns>
-    public TestScope Open(LinkMode mode, IFileSystemPrimitives? primitives = null, bool useKernelFastPath = true, bool allowHardLinks = false)
+    public TestScope Open(
+        LinkMode mode,
+        IFileSystemPrimitives? primitives = null,
+        bool useKernelFastPath = true,
+        bool allowHardLinks = false,
+        bool acceptReducedGuarantees = false)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var roots = mode == LinkMode.Follow ? Array.Empty<string>() : new[] { Root };
-        var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees: primitives is ManagedPrimitives);
+        var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees || primitives is ManagedPrimitives);
         var evaluator = new AccessEvaluator(rootSet, allowHardLinks);
         return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath));
     }

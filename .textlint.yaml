@@ -48,6 +48,10 @@ words:
   - afpfs
   - Allman
   - APFS
+  - autofs
+  - bcachefs
+  - Btrfs
+  - CDFS
   - chattr
   - cifs
   - CLOEXEC
@@ -55,14 +59,17 @@ words:
   - ctim
   - ctimespec
   - DEMA
+  - devfs
   - dirfd
   - dirsync
   - Deleter
+  - exfat
   - FDCWD
   - fcntl
   - fdinfowithpath
   - fdopendir
   - FILESCOPE
+  - FSKit
   - fstatat
   - fstatfs
   - fstypename
@@ -75,17 +82,26 @@ words:
   - GETPATH
   - Harddisk
   - hardlinks
+  - macfuse
   - MAGICLINKS
+  - mntfromname
+  - mntonname
+  - msdos
+  - NILFS
   - nocto
   - mkfifo
   - Newtonsoft
   - nsec
   - NTSTATUS
   - openat
+  - osxfuse
+  - overlayfs
   - pathlib
   - pidfdinfo
   - PIDFDVNODEPATHINFO
+  - ramfs
   - readlinkat
+  - redirector
   - REMOVEDIR
   - rootfd
   - renameat
@@ -94,8 +110,13 @@ words:
   - smbfs
   - statfs
   - statx
+  - subvolumes
+  - sysfs
   - timespec
+  - tmpfs
+  - uapi
   - unlinkat
+  - virtiofs
   - webdav
   - demaconsulting
   - distinguishability
@@ -123,6 +144,8 @@ words:
   - venv
   - Werror
   - Wextra
+  - XDEV
+  - XFSB
   - yamlfix
 
 # Windows short (8.3) name fixtures such as LONGFO~1 are not words

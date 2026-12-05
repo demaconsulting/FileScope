@@ -39,10 +39,18 @@ supplementary network test passes or skips.
     cloud-files tag is a `File` or `Folder`, and a tag without the reparse-point attribute is ignored (boundary).
 - `FileScope-Primitives-WindowsPrimitives-Facts` (Windows):
   - `WindowsPrimitives_GetInfo_HardLink_ReportsCountAndIdentity` - a hard link has kind `File`, a link count of two,
-    the identity of its other name, and is not on a network share.
-  - `WindowsPrimitives_GetInfo_LocalFile_NotNetwork` - a local file is not on a network share.
+    the identity of its other name, and a local file system.
   - `WindowsPrimitives_GetInfo_DeletePending_ReportsNameRemoved` - a file opened by another handle that shares deletion
     reports no removed name, and after it is deleted reports a removed name.
+- `FileScope-Primitives-WindowsPrimitives-Locality` (pure tests on every platform; the real test on Windows):
+  - `WindowsPrimitives_ClassifyVolume_LocalDisk_Local` - NTFS and ReFS on a disk device, and NTFS on a virtual disk,
+    with the characteristics `C:` reports, are `Local`.
+  - `WindowsPrimitives_ClassifyVolume_RemoteVolume_Network` - NTFS with the remote-device characteristic, a remote
+    protocol, or both, 9P on a share, and a network file-system device with no name are `Network`.
+  - `WindowsPrimitives_ClassifyVolume_OtherVolume_Unknown` - FAT32, exFAT, a lower-case `ntfs` (boundary: the match is
+    exact), NTFS on a non-disk device, NTFS with a failed device query, and a failed name query are `Unknown`.
+  - `WindowsPrimitives_GetLocality_TempFolder_Local` - the test tree root and a file in it (NTFS on a fixed disk) are
+    `Local`.
 - `FileScope-Primitives-WindowsPrimitives-RealPath` (Windows):
   - `WindowsPrimitives_GetRealPath_CaseVariant_ReportsDiskSpelling` - a file opened as `folder/FILE.TXT` reports the
     on-disk spelling `Folder/File.txt`.
@@ -57,4 +65,5 @@ supplementary network test passes or skips.
     the unit reports opened names as pinned.
 - Supplementary, not linked to a requirement (Windows):
   - `WindowsPrimitives_GetInfo_AdministrativeShare_ReportsNetwork` - a file reached through the loopback
-    administrative share of its drive is reported as on a network share; skipped when no such share is reachable.
+    administrative share of its drive, whose server reports NTFS on a disk device, is classified `Network`; skipped
+    when no such share is reachable.

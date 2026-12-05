@@ -127,7 +127,7 @@ public class WindowsPrimitivesTests
         var facts = primitives.GetInfo(link);
 
         // Assert
-        Assert.Equal(new EntryFacts(EntryKind.File, 2, primitives.GetInfo(target).Identity, false), facts);
+        Assert.Equal(new EntryFacts(EntryKind.File, 2, primitives.GetInfo(target).Identity, FileSystemLocality.Local), facts);
     }
 
     /// <summary>
@@ -243,10 +243,11 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
-    ///     Validates that a local file is not reported as a network entry.
+    ///     Validates that the temporary folder the tests use (NTFS on a fixed disk, on the CI runner and locally) and a
+    ///     file in it are classified as local, through both the locality query and the facts.
     /// </summary>
     [Fact]
-    public void WindowsPrimitives_GetInfo_LocalFile_NotNetwork()
+    public void WindowsPrimitives_GetLocality_TempFolder_Local()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
 
@@ -254,15 +255,86 @@ public class WindowsPrimitivesTests
         using var tree = new TestTree();
         tree.Write("f.txt");
         var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
         using var file = primitives.OpenRoot(tree.R("f.txt"));
 
-        // Act / Assert
-        Assert.False(primitives.GetInfo(file).IsNetwork);
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, rootLocality);
+        Assert.Equal(FileSystemLocality.Local, fileLocality);
     }
 
     /// <summary>
-    ///     Validates that an entry reached through a loopback administrative share is reported as a network entry
-    ///     (supplementary: skipped when no such share is reachable).
+    ///     Validates that NTFS and ReFS on a local disk or virtual disk are classified as local (pure: runs on every
+    ///     platform).
+    /// </summary>
+    /// <param name="name">The file-system name.</param>
+    /// <param name="deviceType">The FILE_DEVICE_* type.</param>
+    [Theory]
+    [InlineData("NTFS", 0x07u)]
+    [InlineData("ReFS", 0x07u)]
+    [InlineData("NTFS", 0x24u)]
+    public void WindowsPrimitives_ClassifyVolume_LocalDisk_Local(string name, uint deviceType)
+    {
+        // Act: the characteristics C: reports (FILE_DEVICE_IS_MOUNTED and others, without FILE_REMOTE_DEVICE)
+        var locality = WindowsPrimitives.ClassifyVolume(name, deviceType, 0x220020, remoteProtocol: false);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, locality);
+    }
+
+    /// <summary>
+    ///     Validates that a volume reached through a redirector is classified as network even when its server reports
+    ///     NTFS: the remote-device characteristic, a remote protocol, or a network file-system device (pure: runs on
+    ///     every platform).
+    /// </summary>
+    /// <param name="name">The file-system name.</param>
+    /// <param name="deviceType">The FILE_DEVICE_* type.</param>
+    /// <param name="characteristics">The device characteristics.</param>
+    /// <param name="remoteProtocol">Whether the remote-protocol query succeeded.</param>
+    [Theory]
+    [InlineData("NTFS", 0x07u, 0x10u, true)]
+    [InlineData("NTFS", 0x07u, 0x10u, false)]
+    [InlineData("NTFS", 0x07u, 0x00u, true)]
+    [InlineData("9P", 0x07u, 0x10u, true)]
+    [InlineData(null, 0x14u, 0x00u, false)]
+    public void WindowsPrimitives_ClassifyVolume_RemoteVolume_Network(string? name, uint deviceType, uint characteristics, bool remoteProtocol)
+    {
+        // Act
+        var locality = WindowsPrimitives.ClassifyVolume(name, deviceType, characteristics, remoteProtocol);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Network, locality);
+    }
+
+    /// <summary>
+    ///     Validates that other file systems, other devices, a case variant of a name, and failed queries are unknown
+    ///     (pure: runs on every platform).
+    /// </summary>
+    /// <param name="name">The file-system name, or null for a failed query.</param>
+    /// <param name="deviceType">The FILE_DEVICE_* type, or zero for a failed query.</param>
+    [Theory]
+    [InlineData("FAT32", 0x07u)]
+    [InlineData("exFAT", 0x07u)]
+    [InlineData("ntfs", 0x07u)]
+    [InlineData("NTFS", 0x02u)]
+    [InlineData("NTFS", 0u)]
+    [InlineData(null, 0x07u)]
+    public void WindowsPrimitives_ClassifyVolume_OtherVolume_Unknown(string? name, uint deviceType)
+    {
+        // Act
+        var locality = WindowsPrimitives.ClassifyVolume(name, deviceType, 0, remoteProtocol: false);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
+    }
+
+    /// <summary>
+    ///     Validates that an entry reached through a loopback administrative share, whose server reports NTFS on a disk
+    ///     device, is classified as network (supplementary: skipped when no such share is reachable).
     /// </summary>
     [Fact]
     public void WindowsPrimitives_GetInfo_AdministrativeShare_ReportsNetwork()
@@ -279,6 +351,6 @@ public class WindowsPrimitivesTests
         using var file = primitives.OpenRoot(share);
 
         // Act / Assert
-        Assert.True(primitives.GetInfo(file).IsNetwork);
+        Assert.Equal(FileSystemLocality.Network, primitives.GetInfo(file).Locality);
     }
 }

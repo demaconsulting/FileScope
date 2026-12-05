@@ -18,7 +18,8 @@ The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT`
 - the flag values `ONoFollow`, `ODirectory`, `OCloExec`, and `ONonBlock`, and the error number `ELoop`
 - the offsets of `d_type` and `d_name` in `struct dirent`
 - `Capabilities`, `HardLinkPathsAmbiguous`, and `TryKernelResolve`
-- `Stat` (mode, device, inode, link count, and change time from `fstat`), `IsNetwork`, and `GetRealPathOfDescriptor`
+- `Stat` (mode, device, inode, link count, and change time from `fstat`), `ClassifyFileSystem` (the file-system locality
+  from `fstatfs`), and `GetRealPathOfDescriptor`
 - optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`
 
 The C library entry points are declared once in a nested `Native` class with source-generated `LibraryImport` and
@@ -39,9 +40,10 @@ The C library entry points are declared once in a nested `Native` class with sou
   `NotDirectory`.
 - **`ReadLink(folder, name)`**: `readlinkat` into a 4,096-byte buffer, decoded as UTF-8.
 - **`GetInfo(handle)`**: the derived `Stat` gives the kind (from the `st_mode` type bits), the link count, and the
-  identity (`st_dev`, `st_ino`); `IsNetwork` gives the network flag. A link count of zero sets `NameRemoved`: every
+  identity (`st_dev`, `st_ino`); `ClassifyFileSystem` gives the locality. A link count of zero sets `NameRemoved`: every
   name of the entry was removed after it was opened. The change time (`st_ctim` seconds times 10^9 plus nanoseconds)
   is the `ChangeStamp`.
+- **`GetLocality(handle)`**: the derived `ClassifyFileSystem` of the descriptor; it never throws.
 - **`GetRealPath(handle)`**: duplicates the descriptor with `dup` and passes the duplicate to the derived
   `GetRealPathOfDescriptor`, closing it afterwards.
 - **`ListNames(folder)`**: `fdopendir` takes ownership of its descriptor, so a fresh descriptor of the same folder is
@@ -58,7 +60,10 @@ The C library entry points are declared once in a nested `Native` class with sou
   `OpenFolderStream`, calls `readdir` once, and closes the stream. Removing a name holds the folder's lock exclusively
   from the link-count drop to the name-cache removal, and reading the folder takes it shared, so the call returns only
   after every removal that was in progress when it started has finished. A NULL with a nonzero `errno` throws
-  `IOException`; the entry read is discarded.
+  `IOException`; the entry read is discarded. The lock serializes only changes made through the local kernel: another
+  client of a network file system changes names on its server without it, and a userspace file system decides what a
+  lookup returns, so the policy relies on the settle only for folders `GetLocality` classified as local (threat model
+  R15).
 - **`OpenBeneath(root, relative, flags)`**: a helper for the derived fast paths, `openat` of a whole relative path.
 
 #### Error Handling

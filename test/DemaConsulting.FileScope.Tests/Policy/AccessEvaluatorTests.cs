@@ -7,7 +7,7 @@ namespace DemaConsulting.FileScope.Tests.Policy;
 public class AccessEvaluatorTests
 {
     /// <summary>The facts of a local regular file with one link.</summary>
-    private static readonly EntryFacts File1 = new(EntryKind.File, 1, new FileIdentity(1, 2), false);
+    private static readonly EntryFacts File1 = new(EntryKind.File, 1, new FileIdentity(1, 2), FileSystemLocality.Local);
 
     /// <summary>
     ///     Validates that device, drive-relative, root-relative, and stream forms are refused in every mode.
@@ -85,8 +85,8 @@ public class AccessEvaluatorTests
     {
         // Arrange
         using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
-        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), false);
-        var pipe = new EntryFacts(EntryKind.Other, 1, new FileIdentity(1, 3), false);
+        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
+        var pipe = new EntryFacts(EntryKind.Other, 1, new FileIdentity(1, 3), FileSystemLocality.Local);
 
         // Act / Assert
         Assert.Equal(PathFault.NotRegularFile, follow.CheckOpened(folder, null, null, null, OpenIntent.ReadFile, "d").Fault);
@@ -177,7 +177,7 @@ public class AccessEvaluatorTests
 
         // Act / Assert
         Assert.All(differing, second => Assert.Equal(PathFault.Changed, within.Evaluator.CheckUnchanged(File1, second, "f.txt").Fault));
-        Assert.True(within.Evaluator.CheckUnchanged(File1, new EntryFacts(EntryKind.File, 1, new FileIdentity(1, 2), false), "f.txt").IsAllowed);
+        Assert.True(within.Evaluator.CheckUnchanged(File1, new EntryFacts(EntryKind.File, 1, new FileIdentity(1, 2), FileSystemLocality.Local), "f.txt").IsAllowed);
         Assert.All(differing, second => Assert.True(follow.Evaluator.CheckUnchanged(File1, second, "f.txt").IsAllowed));
     }
 
@@ -192,7 +192,7 @@ public class AccessEvaluatorTests
         using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
         using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
         var allowing = new AccessEvaluator(within.Roots, allowHardLinks: true);
-        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), false);
+        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
 
         // Act / Assert: relied on for reading and rewriting a single-link file in a contained mode
         Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
@@ -252,7 +252,7 @@ public class AccessEvaluatorTests
         using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
 
         // Act / Assert
-        var decision = within.CheckOpened(File1 with { IsNetwork = true }, "/root/mnt/f", within.Roots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
+        var decision = within.CheckOpened(File1 with { Locality = FileSystemLocality.Network }, "/root/mnt/f", within.Roots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
         Assert.Equal(PathFault.NetworkRefused, decision.Fault);
     }
 

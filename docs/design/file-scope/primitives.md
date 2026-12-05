@@ -46,6 +46,7 @@ internal interface IFileSystemPrimitives
     KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent); // fast path
 
     EntryFacts GetInfo(FsHandle handle);                                            // kind, identity, link count
+    FileSystemLocality GetLocality(FsHandle handle);                                // local only when allowlisted
     string? GetRealPath(FsHandle handle);                                           // null when unavailable or gone
     IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);
     void SynchronizeFolder(FsHandle folder);                                        // waits out removals in progress
@@ -79,7 +80,9 @@ internal enum OpenIntent { ReadFile, ReadFolder, WriteFile, Facts }
 
 internal readonly record struct FileIdentity(ulong Volume, UInt128 FileId);
 
-internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)
+internal enum FileSystemLocality { Unknown = 0, Local, Network }   // Unknown: unidentified or query failed
+
+internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, FileSystemLocality Locality)
 {
     public bool NameRemoved { get; init; }   // link count zero, or a deletion pending (Windows)
     public long ChangeStamp { get; init; }   // inode change time in nanoseconds (Linux, macOS), else zero
@@ -142,12 +145,22 @@ source-generated `LibraryImport` interop (decision D3). Each unit is described i
   and `fdopendir` (see *PosixPrimitives*).
 - **WindowsPrimitives** opens roots with `CreateFileW` and everything else with `NtCreateFile` relative to a pinned
   folder handle, with `FILE_OPEN_REPARSE_POINT` (see *WindowsPrimitives*).
-- **LinuxPrimitives** adds the probed `openat2` fast path, `/proc/self/fd` real paths, and `fstatfs` network
-  detection (see *LinuxPrimitives*).
-- **MacPrimitives** adds the probed `O_NOFOLLOW_ANY` fast path for the block mode, `proc_pidfdinfo` real paths
-  (ambiguous for hard links), and network detection by file-system type name (see *MacPrimitives*).
+- **LinuxPrimitives** adds the probed `openat2` fast path (which never crosses a mount point), `/proc/self/fd` real
+  paths, and the `fstatfs` file-system classification against an allowlist of `f_type` values (see
+  *LinuxPrimitives*).
+- **MacPrimitives** adds the probed `O_NOFOLLOW_ANY` fast path for the block mode (deferring when the opened entry is
+  on another device), `proc_pidfdinfo` real paths (ambiguous for hard links), and the `fstatfs` file-system
+  classification by type name and `MNT_LOCAL` (see *MacPrimitives*).
 - **ManagedPrimitives** implements the contract by path on `System.IO` and reports no capability (see
   *ManagedPrimitives*).
+
+File-system locality is a positive allowlist on every platform: a file system is `Local` only when the handle's file
+system is identified as one of a few local file systems whose name changes the local kernel serializes under the
+folder lock and whose identities and link counts it reports itself (Linux: ext2/3/4, XFS, Btrfs, F2FS, tmpfs, ramfs,
+ZFS; macOS: APFS and HFS+ with `MNT_LOCAL`, not FSKit; Windows: NTFS and ReFS on a local disk device). Known network
+file systems are `Network`; everything else, including FUSE, overlayfs, and every failed query, is `Unknown`. The
+query is made per handle and never cached, because a mount can change the file system under a name at any time; it
+costs one `fstatfs` on Linux and macOS and three volume queries on Windows.
 
 Each implementation probes its optional calls once and records them in `Capabilities`; a probe failure only removes a
 capability, it never throws. Native errors are mapped in one place per implementation: "is a link" results (`ELOOP`
@@ -168,10 +181,12 @@ relies on:
 - **`EntryFacts` has no `Length`**: no decision in this step needs the size.
 - **Native calls use source-generated `LibraryImport`** instead of `DllImport`, following decision D3.
 - **The Linux and macOS implementations share the PosixPrimitives base class**, a new unit.
-- **macOS network detection** compares the file-system type name reported by `fstatfs` with a list of network file
-  systems instead of testing `MNT_LOCAL`.
-- **Windows network detection** is implemented with `FileRemoteProtocolInfo`, and the Windows identity is the 128-bit
-  `FileIdInfo`, falling back to the volume serial number and file index.
+- **Network detection became a local allowlist** after the second independent security review of pull request 4:
+  `EntryFacts.IsNetwork` (a deny list of network types, with unknown types and failed queries reported as local) was
+  replaced by `EntryFacts.Locality` and `GetLocality`, which report `Local` only for a positively identified local file
+  system. macOS now tests `MNT_LOCAL` together with the type name; Windows combines the file-system name, the volume's
+  device type and characteristics, and `FileRemoteProtocolInfo`.
+- **The Windows identity** is the 128-bit `FileIdInfo`, falling back to the volume serial number and file index.
 - **Non-surrogate Windows reparse points** (cloud placeholders, deduplicated files) are read through the handle
   opened with `FILE_OPEN_REPARSE_POINT`; the entry is not opened a second time.
 - **Contained scopes check `RaceSafeRead`**, because the write operations (`RelativeCreate`, `RelativeReplace`, and

@@ -209,11 +209,18 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         };
 
         // A link count of zero means every name of the entry was removed after it was opened
-        return new EntryFacts(kind, links, new FileIdentity(device, inode), handle.Use(IsNetwork))
+        return new EntryFacts(kind, links, new FileIdentity(device, inode), GetLocality(handle))
         {
             NameRemoved = links == 0,
             ChangeStamp = changeStamp,
         };
+    }
+
+    /// <inheritdoc/>
+    public FileSystemLocality GetLocality(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        return handle.Use(ClassifyFileSystem);
     }
 
     /// <inheritdoc/>
@@ -267,7 +274,11 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <remarks>
     ///     One readdir call issues getdents, which takes the folder's lock shared; unlink and rename hold it exclusively
     ///     from before the link count drops until the name is gone from the name cache, so the call returns only after
-    ///     every such change that was in progress has finished.
+    ///     every such change that was in progress has finished. This holds only for changes made through the local
+    ///     kernel: on a network file system another client removes or creates names on the server without taking the
+    ///     local lock, and a userspace file system decides what a lookup returns, so the policy settles only folders
+    ///     whose file system <see cref="GetLocality"/> classified as local (a scope that accepted reduced guarantees
+    ///     still calls this as a best effort).
     /// </remarks>
     public void SynchronizeFolder(FsHandle folder)
     {
@@ -373,11 +384,15 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     protected abstract (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd);
 
     /// <summary>
-    ///     Decides whether a descriptor's file system is a network file system.
+    ///     Classifies a descriptor's file system by a positive allowlist of local file systems.
     /// </summary>
     /// <param name="fd">The descriptor.</param>
-    /// <returns>True for a network file system; false when local or unknown.</returns>
-    protected abstract bool IsNetwork(nint fd);
+    /// <returns>
+    ///     <see cref="FileSystemLocality.Local"/> only for a known local file system; <see cref="FileSystemLocality.Network"/>
+    ///     for a known network file system; <see cref="FileSystemLocality.Unknown"/> for anything else and when the query
+    ///     fails. Never throws for a failed query.
+    /// </returns>
+    protected abstract FileSystemLocality ClassifyFileSystem(nint fd);
 
     /// <summary>
     ///     Reports the real path of a descriptor that this call owns for its duration.

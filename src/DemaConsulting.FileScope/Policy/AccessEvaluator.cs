@@ -219,7 +219,7 @@ internal sealed class AccessEvaluator
 
         // A network entry is allowed only under a network root
         var decidingRoot = realRoot ?? walkRoot;
-        if (facts.IsNetwork && decidingRoot is not { IsNetwork: true })
+        if (facts.Locality == FileSystemLocality.Network && decidingRoot is not { IsNetwork: true })
         {
             return PathDecision.Refuse(PathFault.NetworkRefused, input);
         }

@@ -206,6 +206,7 @@ sections:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts
           - FileScope-Primitives-SettleRemovals
+          - FileScope-Primitives-FileSystemLocality
         tests:
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused

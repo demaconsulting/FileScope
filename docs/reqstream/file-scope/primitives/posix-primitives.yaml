@@ -30,7 +30,8 @@ sections:
                 title: >-
                   On Linux and macOS the PosixPrimitives unit shall report a named pipe as another kind, a hard-
                   linked file's link count and identity, a link count of zero as a removed name, and the inode change
-                  time in nanoseconds as the change stamp, from fstat on the open handle.
+                  time in nanoseconds as the change stamp, from fstat on the open handle, and the locality of its file
+                  system from the platform's fstatfs classification of the same handle.
                 justification: |
                   Kind and link count drive the regular-file and hard-link refusals; a removed name is refused as
                   changed. The change time advances on every link and unlink, so two equal stamps of one handle mean
@@ -40,6 +41,8 @@ sections:
                   - "macos@MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances"
                   - "ubuntu@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
                   - "macos@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
+                  - "ubuntu@LinuxPrimitives_GetLocality_TempFolder_Local"
+                  - "macos@MacPrimitives_GetLocality_TempFolder_Local"
                   - "ubuntu@PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved"
                   - "macos@PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved"
 

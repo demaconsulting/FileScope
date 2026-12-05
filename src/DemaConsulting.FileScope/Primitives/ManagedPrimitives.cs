@@ -136,7 +136,18 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
 
         // Identity is derived from the real path, which is the only identity System.IO offers on every platform
         var path = PathOf(handle);
-        return new EntryFacts(KindOf(path), 1, IdentityOf(path), IsNetworkPath(path));
+        return new EntryFacts(KindOf(path), 1, IdentityOf(path), LocalityOf(path));
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Never <see cref="FileSystemLocality.Local"/>: System.IO cannot identify the file system that holds an entry,
+    ///     so a contained scope on these primitives always runs with the reduced guarantees it accepted.
+    /// </remarks>
+    public FileSystemLocality GetLocality(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        return LocalityOf(PathOf(handle));
     }
 
     /// <inheritdoc/>
@@ -242,10 +253,13 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
-    ///     Decides from the path text whether an entry is on a network share (Windows UNC paths only).
+    ///     Classifies an entry's file system from the path text alone: a Windows UNC path is on a network share, and
+    ///     anything else is unknown.
     /// </summary>
     /// <param name="path">The path.</param>
-    /// <returns>True for a UNC path on Windows.</returns>
-    private static bool IsNetworkPath(string path) =>
-        OperatingSystem.IsWindows() && path.StartsWith(@"\\", StringComparison.Ordinal);
+    /// <returns>Network for a UNC path on Windows; Unknown otherwise (never Local).</returns>
+    private static FileSystemLocality LocalityOf(string path) =>
+        OperatingSystem.IsWindows() && path.StartsWith(@"\\", StringComparison.Ordinal)
+            ? FileSystemLocality.Network
+            : FileSystemLocality.Unknown;
 }

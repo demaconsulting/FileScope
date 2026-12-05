@@ -37,13 +37,14 @@ sections:
 
               - id: FileScope-Primitives-ManagedPrimitives-Facts
                 title: >-
-                  The ManagedPrimitives unit shall report a hard-link count of one for every entry and classify every
-                  existing entry that is neither a folder nor a link as a file, because System.IO exposes neither the
-                  link count nor the file type.
+                  The ManagedPrimitives unit shall report a hard-link count of one for every entry, classify every
+                  existing entry that is neither a folder nor a link as a file, and never classify a file system as
+                  local, because System.IO exposes neither the link count, the file type, nor the file system.
                 justification: |
                   Records the reduced guarantees that RootSet and the threat model (residual risk R11) rely on, so
                   any change to them is deliberate.
                 tests:
                   - ManagedPrimitives_GetInfo_HardLink_ReportsOneLink
+                  - ManagedPrimitives_GetLocality_AnyPath_NeverLocal
                   - "ubuntu@ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile"
                   - "macos@ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile"

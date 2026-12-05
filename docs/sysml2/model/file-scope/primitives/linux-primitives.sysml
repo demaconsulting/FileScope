@@ -5,7 +5,7 @@ package FileScope_LinuxPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def LinuxPrimitives {
-        doc /* Linux implementation: the shared POSIX operations, openat2 as the probed kernel fast path, the real path from /proc/self/fd, and network detection with fstatfs. */
+        doc /* Linux implementation: the shared POSIX operations, openat2 as the probed kernel fast path that never crosses a mount point, the real path from /proc/self/fd, and file-system locality classification by an fstatfs f_type allowlist. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Primitives/LinuxPrimitives.cs");

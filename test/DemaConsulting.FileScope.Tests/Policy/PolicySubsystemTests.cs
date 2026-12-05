@@ -110,7 +110,7 @@ public class PolicySubsystemTests
         using var both = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false);
         var localEvaluator = new AccessEvaluator(local);
         var bothEvaluator = new AccessEvaluator(both);
-        var shareFile = new EntryFacts(EntryKind.File, 1, new FileIdentity(1, 2), true);
+        var shareFile = new EntryFacts(EntryKind.File, 1, new FileIdentity(1, 2), FileSystemLocality.Network);
 
         // Act
         var written = PathSyntax.Parse(@"\\server\share\f.txt", PathRules.Windows);

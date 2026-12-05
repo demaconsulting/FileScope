@@ -126,4 +126,165 @@ public class LinuxPrimitivesTests
         Assert.NotEqual(0, before.ChangeStamp);
         Assert.True(after.ChangeStamp > before.ChangeStamp, $"{before.ChangeStamp} -> {after.ChangeStamp}");
     }
+
+    /// <summary>
+    ///     Validates that the allowlisted local file-system types (ext2/3/4, XFS, Btrfs, F2FS, tmpfs, ramfs, ZFS) are
+    ///     classified as local (pure: runs on every platform).
+    /// </summary>
+    /// <param name="type">The statfs f_type value.</param>
+    [Theory]
+    [InlineData(0xEF53UL)]
+    [InlineData(0x58465342UL)]
+    [InlineData(0x9123683EUL)]
+    [InlineData(0xF2F52010UL)]
+    [InlineData(0x01021994UL)]
+    [InlineData(0x858458F6UL)]
+    [InlineData(0x2FC12FC1UL)]
+    public void LinuxPrimitives_ClassifyFileSystemType_AllowlistedType_Local(ulong type)
+    {
+        // Act
+        var locality = LinuxPrimitives.ClassifyFileSystemType(type);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, locality);
+    }
+
+    /// <summary>
+    ///     Validates that network and cluster file-system types (NFS, SMB, CIFS, SMB2, both AFS, Coda, NCP, Ceph, and
+    ///     9P, which serves the WSL drives) are classified as network (pure: runs on every platform).
+    /// </summary>
+    /// <param name="type">The statfs f_type value.</param>
+    [Theory]
+    [InlineData(0x6969UL)]
+    [InlineData(0x517BUL)]
+    [InlineData(0xFF534D42UL)]
+    [InlineData(0xFE534D42UL)]
+    [InlineData(0x5346414FUL)]
+    [InlineData(0x6B414653UL)]
+    [InlineData(0x73757245UL)]
+    [InlineData(0x564CUL)]
+    [InlineData(0x00C36400UL)]
+    [InlineData(0x01021997UL)]
+    public void LinuxPrimitives_ClassifyFileSystemType_NetworkType_Network(ulong type)
+    {
+        // Act
+        var locality = LinuxPrimitives.ClassifyFileSystemType(type);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Network, locality);
+    }
+
+    /// <summary>
+    ///     Validates that userspace, layered, pseudo, FAT-family, and unrecognized file-system types are never
+    ///     classified as local, including a value whose low 32 bits equal an allowlisted magic number (pure: runs on
+    ///     every platform).
+    /// </summary>
+    /// <param name="type">The statfs f_type value.</param>
+    [Theory]
+    [InlineData(0x65735546UL)]
+    [InlineData(0x794C7630UL)]
+    [InlineData(0x9FA0UL)]
+    [InlineData(0x4D44UL)]
+    [InlineData(0x2011BAB0UL)]
+    [InlineData(0xCA451A4EUL)]
+    [InlineData(0x1_0000EF53UL)]
+    [InlineData(0UL)]
+    public void LinuxPrimitives_ClassifyFileSystemType_UntrustedOrUnknownType_Unknown(ulong type)
+    {
+        // Act
+        var locality = LinuxPrimitives.ClassifyFileSystemType(type);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
+    }
+
+    /// <summary>
+    ///     Validates that the temporary folder the tests use (ext4 on the CI runner, tmpfs for the local WSL runs) and a
+    ///     file in it are classified as local, through both the locality query and the facts.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetLocality_TempFolder_Local()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, rootLocality);
+        Assert.Equal(FileSystemLocality.Local, fileLocality);
+    }
+
+    /// <summary>
+    ///     Validates that a pseudo file system the allowlist does not name (procfs) is not classified as local.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetLocality_ProcFileSystem_NotLocal()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        var primitives = new LinuxPrimitives();
+        using var proc = primitives.OpenRoot("/proc");
+
+        // Act
+        var locality = primitives.GetLocality(proc);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
+    }
+
+    /// <summary>
+    ///     Validates that a WSL Windows drive (9P) is classified as network (supplementary: runs only under WSL).
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetLocality_WslWindowsDrive_Network()
+    {
+        Assert.SkipUnless(
+            OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("WSL_DISTRO_NAME") is not null && Directory.Exists("/mnt/c"),
+            "WSL only");
+
+        // Arrange
+        var primitives = new LinuxPrimitives();
+        using var drive = primitives.OpenRoot("/mnt/c");
+
+        // Act
+        var locality = primitives.GetLocality(drive);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Network, locality);
+    }
+
+    /// <summary>
+    ///     Validates that the openat2 fast path never crosses a mount point: a path below the root folder that enters
+    ///     the procfs mount defers to the walk in both contained modes instead of opening the entry.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_TryKernelResolve_CrossesMount_Defers()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: '/' as the folder; /proc is a separate mount
+        var primitives = new LinuxPrimitives();
+        Assert.SkipUnless((primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0, "openat2 unavailable");
+        using var root = primitives.OpenRoot("/");
+
+        // Act
+        var block = primitives.TryKernelResolve(root, "proc/version", LinkMode.Block, OpenIntent.ReadFile);
+        using var blockHandle = block.Handle;
+        var within = primitives.TryKernelResolve(root, "proc/version", LinkMode.Within, OpenIntent.ReadFile);
+        using var withinHandle = within.Handle;
+
+        // Assert
+        Assert.Equal(KernelStatus.Defer, block.Status);
+        Assert.Equal(KernelStatus.Defer, within.Status);
+    }
 }

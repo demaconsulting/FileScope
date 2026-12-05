@@ -264,7 +264,7 @@ internal sealed class RootSet : IDisposable
 
             var realText = primitives.GetRealPath(handle) ?? requested.Text;
             var real = FsPath.Resolve(baseDirectory, realText, rules);
-            return new HeldRoot(requested, real, handle, facts.IsNetwork || requested.Root.StartsWith(@"\\", StringComparison.Ordinal));
+            return new HeldRoot(requested, real, handle, facts.Locality == FileSystemLocality.Network || requested.Root.StartsWith(@"\\", StringComparison.Ordinal));
         }
         catch
         {

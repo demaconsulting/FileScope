@@ -3,10 +3,10 @@
 #### Purpose
 
 The WindowsPrimitives unit (`Primitives/WindowsPrimitives.cs`) is the Windows implementation. It opens trusted roots
-with `CreateFileW`, opens every other entry with `NtCreateFile` relative to a held folder handle (the Windows
-equivalent of `openat`) with `FILE_OPEN_REPARSE_POINT`, classifies links and reads their targets from that same
-handle, and reads identity, link count, real path, network location, and folder listings from handles. Windows has no
-kernel fast path, so every contained resolution uses the component walk.
+with `CreateFileW`, opens every other entry with `NtCreateFile` relative to a held folder handle (the Windows equivalent
+of `openat`) with `FILE_OPEN_REPARSE_POINT`, classifies links and reads their targets from that same handle, and reads
+identity, link count, real path, file-system locality, and folder listings from handles. Windows has no kernel fast
+path, so every contained resolution uses the component walk.
 
 #### Data Model
 
@@ -40,12 +40,28 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
 - **`GetInfo(handle)`**: `GetFileInformationByHandle` gives the attributes and `nNumberOfLinks`; a name-surrogate
   reparse point is reported as `Link`, a folder attribute as `Folder`, everything else as `File`. The identity is the
   128-bit `FileIdInfo` (volume serial number and file identifier, which ReFS needs), falling back to the volume serial
-  number and 64-bit file index when that query fails. The network flag is true when
-  `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` succeeds, which it does only for remote files.
+  number and 64-bit file index when that query fails. The locality is `GetLocality(handle)`.
   `NameRemoved` is set when the link count is zero or `GetFileInformationByHandleEx(FileStandardInfo)` reports
   `DeletePending` (the byte at offset 20 of `FILE_STANDARD_INFO`). Pinning keeps this from happening to a handle this
   unit opened; it is defense in depth, and a failed query throws rather than reading as "not pending". No change stamp
   is reported (zero): pinning keeps the opened name from being removed and re-created.
+- **`GetLocality(handle)`**: three queries on the handle, then `ClassifyVolume`: the file-system name from
+  `GetVolumeInformationByHandleW` (a `MAX_PATH + 1` character buffer), the device type and characteristics from
+  `NtQueryVolumeInformationFile` with `FileFsDeviceInformation` (class 4, the 8-byte `FILE_FS_DEVICE_INFORMATION`), and
+  whether `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` succeeds (it fails for local files). A failed query
+  leaves its part unknown (no name, device type zero), which can only make the volume less than local. On the
+  development machine `C:` reports `NTFS`, `FILE_DEVICE_DISK` (`0x07`), characteristics `0x220020` (no
+  `FILE_REMOTE_DEVICE`), and the remote-protocol query fails with `ERROR_INVALID_PARAMETER`; the loopback
+  administrative share `\\localhost\C$` reports `NTFS` and `FILE_DEVICE_DISK` too, but with `FILE_REMOTE_DEVICE`
+  (`0x10`) and a successful remote-protocol query, and the WSL share reports `9P` the same way.
+- **`ClassifyVolume(fileSystemName, deviceType, characteristics, remoteProtocol)`** (internal, pure): `Network` when a
+  remote protocol serves the handle, the characteristics include `FILE_REMOTE_DEVICE`, or the device is
+  `FILE_DEVICE_NETWORK_FILE_SYSTEM` (`0x14`); `Local` when the name is exactly `NTFS` or `ReFS` and the device is
+  `FILE_DEVICE_DISK` or `FILE_DEVICE_VIRTUAL_DISK` (`0x24`); `Unknown` otherwise (FAT, exFAT, UDF, CDFS, and
+  third-party file systems: no hard links, unstable file identifiers, or a driver whose reports cannot be checked).
+  The name is reported by the driver, so a third-party file system on a disk device that claims NTFS is not detected
+  (threat model R16); a volume mounted inside a root is a mount-point reparse point, which the walk refuses or cannot
+  map, so such a volume can only be reached as a root the caller chose.
 - **`OpenedNamesPinned`** is true and **`SynchronizeFolder(folder)`** does nothing: no removal of a name a held handle
   was opened by can be in progress.
 - **`GetRealPath(handle)`**: `GetFinalPathNameByHandleW` into a 32,768-character buffer, reported in the ordinary form
@@ -81,9 +97,10 @@ the end of the listing.
 
 - FileSystemPrimitives (interface and types)
 - `PathRules.Windows` from the Paths subsystem (see *PathSyntax*) and `LinkMode` from the Policy subsystem
-- `ntdll.dll` (`NtCreateFile`, `RtlNtStatusToDosError`) and `kernel32.dll` (`CreateFileW`,
-  `GetFileInformationByHandle`, `GetFileInformationByHandleEx` with the `FileAttributeTagInfo`, `FileStandardInfo`,
-  `FileIdInfo`, `FileRemoteProtocolInfo`, and full-directory classes, `GetFinalPathNameByHandleW`, `DeviceIoControl`)
+- `ntdll.dll` (`NtCreateFile`, `NtQueryVolumeInformationFile`, `RtlNtStatusToDosError`) and `kernel32.dll`
+  (`CreateFileW`, `GetFileInformationByHandle`, `GetFileInformationByHandleEx` with the `FileAttributeTagInfo`,
+  `FileStandardInfo`, `FileIdInfo`, `FileRemoteProtocolInfo`, and full-directory classes,
+  `GetVolumeInformationByHandleW`, `GetFinalPathNameByHandleW`, `DeviceIoControl`)
 
 #### Callers
 

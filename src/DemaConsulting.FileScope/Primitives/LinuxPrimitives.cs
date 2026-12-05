@@ -5,7 +5,8 @@ namespace DemaConsulting.FileScope;
 
 /// <summary>
 ///     The Linux primitives: the shared POSIX walk operations, <c>openat2</c> as the kernel fast path, the real path
-///     from <c>/proc/self/fd</c> (never for a removed or truncated name), and network detection with <c>fstatfs</c>.
+///     from <c>/proc/self/fd</c> (never for a removed or truncated name), and file-system classification with
+///     <c>fstatfs</c> against an allowlist of local file systems.
 /// </summary>
 /// <remarks>
 ///     <c>openat2</c> (Linux 5.6 and later) resolves a whole relative path beneath a folder in one call and never
@@ -27,6 +28,9 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     /// <summary>Refuse every symbolic link (RESOLVE_NO_SYMLINKS).</summary>
     private const ulong ResolveNoSymlinks = 0x04;
 
+    /// <summary>Refuse to cross a mount point, including bind mounts (RESOLVE_NO_XDEV).</summary>
+    private const ulong ResolveNoXDev = 0x01;
+
     /// <summary>Refuse to leave the starting folder (RESOLVE_BENEATH).</summary>
     private const ulong ResolveBeneath = 0x08;
 
@@ -39,29 +43,52 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     /// <summary>How often the fast path retries after EAGAIN before deferring to the walk.</summary>
     private const int MaxRetries = 4;
 
-    /// <summary>The NFS super magic of statfs f_type.</summary>
-    private const uint NfsMagic = 0x6969;
-
-    /// <summary>The SMB super magic of statfs f_type.</summary>
-    private const uint SmbMagic = 0x517B;
-
-    /// <summary>The CIFS magic of statfs f_type.</summary>
-    private const uint CifsMagic = 0xFF534D42;
-
-    /// <summary>The SMB2 magic of statfs f_type.</summary>
-    private const uint Smb2Magic = 0xFE534D42;
-
-    /// <summary>The AFS super magic of statfs f_type.</summary>
-    private const uint AfsMagic = 0x5346414F;
-
-    /// <summary>The Coda super magic of statfs f_type.</summary>
-    private const uint CodaMagic = 0x73757245;
-
-    /// <summary>The NCP super magic of statfs f_type.</summary>
-    private const uint NcpMagic = 0x564C;
-
     /// <summary>The marker the kernel appends to a /proc/self/fd link whose opened name was removed.</summary>
     private const string DeletedMarker = " (deleted)";
+
+    /// <summary>
+    ///     The statfs f_type values of the local file systems whose name changes are serialized by the local kernel's
+    ///     folder lock and whose identities and link counts come from the local kernel (include/uapi/linux/magic.h,
+    ///     except ZFS).
+    /// </summary>
+    /// <remarks>
+    ///     ext2/ext3/ext4 (0xEF53), XFS, Btrfs, F2FS: in-kernel block file systems with VFS locking and stable inode
+    ///     numbers. tmpfs and ramfs: in-memory file systems of the local kernel. ZFS (0x2FC12FC1, ZFS_SUPER_MAGIC in
+    ///     OpenZFS include/sys/fs/zfs.h; out of tree): the local ZFS POSIX layer with VFS locking and stable object
+    ///     numbers. Deliberately absent: overlayfs (identities and link counts change on copy-up, layers can be
+    ///     changed underneath, and a folder read does not take the underlying folders' locks), FUSE and virtiofs (a
+    ///     userspace server answers every lookup and reports every attribute), the FAT family and exFAT (no hard
+    ///     links and identities derived from directory positions), and every pseudo or less common file system;
+    ///     those are classified unknown and refused unless reduced guarantees are accepted.
+    /// </remarks>
+    private static readonly HashSet<ulong> LocalFileSystemTypes =
+    [
+        0xEF53,     // EXT2/EXT3/EXT4_SUPER_MAGIC
+        0x58465342, // XFS_SUPER_MAGIC ("XFSB")
+        0x9123683E, // BTRFS_SUPER_MAGIC
+        0xF2F52010, // F2FS_SUPER_MAGIC
+        0x01021994, // TMPFS_MAGIC
+        0x858458F6, // RAMFS_MAGIC
+        0x2FC12FC1, // ZFS_SUPER_MAGIC (OpenZFS)
+    ];
+
+    /// <summary>
+    ///     The statfs f_type values of known network and cluster file systems, whose names other clients change
+    ///     without taking the local kernel's folder lock (include/uapi/linux/magic.h).
+    /// </summary>
+    private static readonly HashSet<ulong> NetworkFileSystemTypes =
+    [
+        0x6969,     // NFS_SUPER_MAGIC
+        0x517B,     // SMB_SUPER_MAGIC
+        0xFF534D42, // CIFS_SUPER_MAGIC
+        0xFE534D42, // SMB2_SUPER_MAGIC
+        0x5346414F, // AFS_SUPER_MAGIC (OpenAFS)
+        0x6B414653, // AFS_FS_MAGIC (kAFS)
+        0x73757245, // CODA_SUPER_MAGIC
+        0x564C,     // NCP_SUPER_MAGIC
+        0x00C36400, // CEPH_SUPER_MAGIC
+        0x01021997, // V9FS_MAGIC (9P, including the WSL drives under /mnt)
+    ];
 
     /// <summary>True on Arm64, whose O_NOFOLLOW, O_DIRECTORY, and struct stat differ from x64.</summary>
     private readonly bool _arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
@@ -127,13 +154,15 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
             return KernelResult.Defer;
         }
 
-        // Block refuses every link; within lets the kernel follow links that stay beneath the root
+        // Block refuses every link; within lets the kernel follow links that stay beneath the root. Neither crosses a
+        // mount point: a crossing fails with EXDEV and defers to the walk, which classifies every folder it passes,
+        // so a file system mounted inside a root is never entered without its locality being checked
         var block = mode == LinkMode.Block;
         var how = new OpenHow
         {
             Flags = (ulong)(ORdOnly | OCloExec | ONonBlock | (intent == OpenIntent.ReadFolder ? ODirectory : 0) |
                             (block ? ONoFollow : 0)),
-            Resolve = ResolveBeneath | ResolveNoMagicLinks | (block ? ResolveNoSymlinks : 0),
+            Resolve = ResolveBeneath | ResolveNoMagicLinks | ResolveNoXDev | (block ? ResolveNoSymlinks : 0),
         };
 
         for (var attempt = 0; attempt < MaxRetries; attempt++)
@@ -151,8 +180,9 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
                 continue;
             }
 
-            // ELOOP in block is a link met: a refusal. Everything else (EXDEV for absolute links in within, ENOENT,
-            // ENOTDIR, ELOOP in within) is decided by the component walk, which can only be stricter
+            // ELOOP in block is a link met: a refusal. Everything else (EXDEV for absolute links in within and for
+            // mount crossings, ENOENT, ENOTDIR, ELOOP in within) is decided by the component walk, which can only be
+            // stricter
             return errno == ELoop && block ? new KernelResult(null, KernelStatus.Refused) : KernelResult.Defer;
         }
 
@@ -178,17 +208,33 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     }
 
     /// <inheritdoc/>
-    protected override bool IsNetwork(nint fd)
+    protected override FileSystemLocality ClassifyFileSystem(nint fd)
     {
-        // struct statfs: f_type (a long) @0 on x64 and Arm64
+        // struct statfs: f_type (a long, the superblock magic set by the kernel) @0 on x64 and Arm64
         var buffer = new byte[256];
-        if (LinuxNative.FStatFs((int)fd, buffer) != 0)
+        return LinuxNative.FStatFs((int)fd, buffer) == 0
+            ? ClassifyFileSystemType(BitConverter.ToUInt64(buffer, 0))
+            : FileSystemLocality.Unknown;
+    }
+
+    /// <summary>
+    ///     Classifies a statfs f_type value.
+    /// </summary>
+    /// <remarks>
+    ///     The full 64-bit value is compared, so a value with high bits set never aliases an allowlisted magic number.
+    ///     The kernel, not the file system's server, sets f_type (FUSE always reports FUSE_SUPER_MAGIC), so a userspace
+    ///     file system cannot pass for a local one.
+    /// </remarks>
+    /// <param name="type">The f_type value.</param>
+    /// <returns>Local for an allowlisted type, Network for a known network type, and Unknown otherwise.</returns>
+    internal static FileSystemLocality ClassifyFileSystemType(ulong type)
+    {
+        if (LocalFileSystemTypes.Contains(type))
         {
-            return false;
+            return FileSystemLocality.Local;
         }
 
-        var type = (uint)BitConverter.ToUInt64(buffer, 0);
-        return type is NfsMagic or SmbMagic or CifsMagic or Smb2Magic or AfsMagic or CodaMagic or NcpMagic;
+        return NetworkFileSystemTypes.Contains(type) ? FileSystemLocality.Network : FileSystemLocality.Unknown;
     }
 
     /// <inheritdoc/>

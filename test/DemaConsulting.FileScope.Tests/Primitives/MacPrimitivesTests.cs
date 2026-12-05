@@ -170,4 +170,112 @@ public class MacPrimitivesTests
         // Act / Assert
         Assert.True(new MacPrimitives().HardLinkPathsAmbiguous);
     }
+
+    /// <summary>
+    ///     Validates that APFS and HFS+ mounts flagged local by the kernel (MNT_LOCAL) are classified as local (pure:
+    ///     runs on every platform).
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    [Theory]
+    [InlineData("apfs")]
+    [InlineData("hfs")]
+    public void MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local(string typeName)
+    {
+        // Act
+        var locality = MacPrimitives.ClassifyFileSystem(typeName, 0x00001000, 0);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, locality);
+    }
+
+    /// <summary>
+    ///     Validates that neither the type name nor MNT_LOCAL alone makes a file system local: APFS without MNT_LOCAL,
+    ///     APFS served by FSKit, macFUSE with MNT_LOCAL (its "local" option), and the FAT family, devfs, and an empty
+    ///     name are unknown (pure: runs on every platform).
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    /// <param name="flags">The f_flags value.</param>
+    /// <param name="extendedFlags">The f_flags_ext value.</param>
+    [Theory]
+    [InlineData("apfs", 0u, 0u)]
+    [InlineData("apfs", 0x00001000u, 0x00000002u)]
+    [InlineData("macfuse", 0x00001000u, 0u)]
+    [InlineData("osxfuse", 0x00001000u, 0u)]
+    [InlineData("msdos", 0x00001000u, 0u)]
+    [InlineData("exfat", 0x00001000u, 0u)]
+    [InlineData("devfs", 0x00001000u, 0u)]
+    [InlineData("", 0x00001000u, 0u)]
+    public void MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown(string typeName, uint flags, uint extendedFlags)
+    {
+        // Act
+        var locality = MacPrimitives.ClassifyFileSystem(typeName, flags, extendedFlags);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
+    }
+
+    /// <summary>
+    ///     Validates that network file-system type names are classified as network whatever the flags say (pure: runs
+    ///     on every platform).
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    [Theory]
+    [InlineData("smbfs")]
+    [InlineData("nfs")]
+    [InlineData("afpfs")]
+    [InlineData("webdav")]
+    public void MacPrimitives_ClassifyFileSystem_NetworkType_Network(string typeName)
+    {
+        // Act
+        var locality = MacPrimitives.ClassifyFileSystem(typeName, 0x00001000, 0);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Network, locality);
+    }
+
+    /// <summary>
+    ///     Validates that the temporary folder the tests use (APFS on the CI runner) and a file in it are classified as
+    ///     local, through both the locality query and the facts.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetLocality_TempFolder_Local()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, rootLocality);
+        Assert.Equal(FileSystemLocality.Local, fileLocality);
+    }
+
+    /// <summary>
+    ///     Validates that the O_NOFOLLOW_ANY fast path never crosses a mount point: a path below '/' that enters the
+    ///     devfs mount defers to the walk instead of opening the entry.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_TryKernelResolve_CrossesMount_Defers()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: '/' as the folder; /dev is a separate devfs mount
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot("/");
+
+        // Act
+        var result = primitives.TryKernelResolve(root, "dev/null", LinkMode.Block, OpenIntent.Facts);
+        using var handle = result.Handle;
+
+        // Assert
+        Assert.Equal(KernelStatus.Defer, result.Status);
+    }
 }
