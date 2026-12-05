@@ -1,0 +1,70 @@
+### PosixPrimitives
+
+#### Purpose
+
+The PosixPrimitives unit (`Primitives/PosixPrimitives.cs`) is the abstract base class of LinuxPrimitives and
+MacPrimitives. Linux and macOS run the same sequence of calls, which the TOCTOU spike proved on both: the `openat`
+family with `O_NOFOLLOW`, `readlinkat`, `fstat`, `fstatfs`, and `fdopendir` with `readdir`. They differ only in flag
+values, error numbers, structure layouts, the real-path query, and the kernel fast path, which the derived classes
+supply. Every operation resolves a single name relative to an open folder descriptor, so a rename or link change
+elsewhere cannot redirect it.
+
+#### Data Model
+
+The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT` 2, `EACCES` 13, `EXDEV` 18,
+`ENOTDIR` 20, `EINVAL` 22, the `st_mode` type mask and `S_IFDIR`, `S_IFREG`, and `S_IFLNK`, and the `d_type` values
+`DT_UNKNOWN`, `DT_DIR`, `DT_REG`, and `DT_LNK`) and reports `Rules` as `PathRules.Posix`. The derived classes supply:
+
+- the flag values `ONoFollow`, `ODirectory`, `OCloExec`, and `ONonBlock`, and the error number `ELoop`
+- the offsets of `d_type` and `d_name` in `struct dirent`
+- `Capabilities`, `HardLinkPathsAmbiguous`, and `TryKernelResolve`
+- `Stat` (mode, device, inode, and link count from `fstat`), `IsNetwork`, and `GetRealPathOfDescriptor`
+- optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`
+
+The C library entry points are declared once in a nested `Native` class with source-generated `LibraryImport` and
+`DllImportSearchPath.SafeDirectories`: `open`, `openat`, `close`, `dup`, `readlinkat`, `readlink`, `fdopendir`,
+`readdir`, and the matching directory-stream close.
+
+#### Key Methods
+
+- **`OpenRoot(path)`**: `open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)`. A trusted root follows links;
+  `O_NONBLOCK` keeps a named pipe from blocking the open.
+- **`ReopenDirectory(folder)`**: `openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)`, a new descriptor of the
+  same folder without resolving any path.
+- **`OpenChild(folder, name, intent)`**: `openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)`, with
+  `O_DIRECTORY` added for the `ReadFolder` intent. `ELOOP` means the name is a link. Linux reports `ENOTDIR` before
+  `ELOOP` for a final symbolic link opened with `O_DIRECTORY`, so `ENOTDIR` with the folder intent is classified again
+  by an open without `O_DIRECTORY`: `ELOOP` is a link, a folder opened after a race is accepted, anything else is not
+  a folder. A successful folder-intent open is checked with `fstat`, and a non-folder is closed and reported as
+  `NotDirectory`.
+- **`ReadLink(folder, name)`**: `readlinkat` into a 4,096-byte buffer, decoded as UTF-8.
+- **`GetInfo(handle)`**: the derived `Stat` gives the kind (from the `st_mode` type bits), the link count, and the
+  identity (`st_dev`, `st_ino`); `IsNetwork` gives the network flag.
+- **`GetRealPath(handle)`**: duplicates the descriptor with `dup` and passes the duplicate to the derived
+  `GetRealPathOfDescriptor`, closing it afterwards.
+- **`ListNames(folder)`**: `fdopendir` takes ownership of its descriptor, so a fresh descriptor of the same folder is
+  opened with `openat(dirfd, ".")` and the caller's handle is never moved or closed. Each `readdir` entry except `.`
+  and `..` is classified from `d_type`; for `DT_UNKNOWN`, which some file systems report, the name is opened without
+  following it to learn its kind. The directory stream, and with it the fresh descriptor, is closed afterwards.
+- **`OpenBeneath(root, relative, flags)`**: a helper for the derived fast paths, `openat` of a whole relative path.
+
+#### Error Handling
+
+`OpenRoot` maps `ENOENT` and `ENOTDIR` to `FileNotFoundException`, `EACCES` to `UnauthorizedAccessException`, and
+every other error to an `IOException` whose message and `HResult` carry the error number. `OpenChild` maps `ELOOP` to
+`Link`, `ENOENT` to `NotFound`, `EACCES` to `AccessDenied`, and `ENOTDIR` without the folder intent to `NotFound`;
+other errors throw `IOException`. `ReadLink` returns `null` for `EINVAL` and `ENOENT` (the name was replaced by a
+non-link or removed since it was classified) and throws `IOException` otherwise. `GetRealPath` returns `null` when
+`dup` fails. `ListNames` throws `IOException` when the fresh descriptor or the directory stream cannot be opened,
+closing whatever it opened. A failing `fstat` in the derived `Stat` throws `IOException`.
+
+#### Dependencies
+
+- FileSystemPrimitives: the interface, `FsHandle`, and the result and fact types
+- `PathRules.Posix` from the Paths subsystem (see *PathSyntax*)
+- The platform C library (`libc`) through source-generated `LibraryImport`
+
+#### Callers
+
+LinuxPrimitives and MacPrimitives derive from it. Every other caller reaches it through `IFileSystemPrimitives` (see
+*FileSystemPrimitives*).

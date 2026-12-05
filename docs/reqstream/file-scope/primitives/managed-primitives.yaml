@@ -1,0 +1,34 @@
+---
+# Software Unit Requirements for ManagedPrimitives
+#
+# These requirements describe the design-level behavior of the ManagedPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: ManagedPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-ManagedPrimitives-Contract
+                title: >-
+                  The ManagedPrimitives unit shall implement the primitives contract with name-based System.IO calls:
+                  report a link as a link, open files and folders, report real paths and facts through links, and list
+                  folders with kinds.
+                justification: |
+                  The fallback for platforms without native primitives and for callers who accept reduced guarantees.
+                tests:
+                  - ManagedPrimitives_OpenChild_LinkAndFile_ReportedAndOpened
+                  - ManagedPrimitives_GetRealPathAndInfo_ThroughLink_ResolveTarget
+                  - ManagedPrimitives_ListNames_ReportsKinds
+
+              - id: FileScope-Primitives-ManagedPrimitives-NoCapabilities
+                title: >-
+                  The ManagedPrimitives unit shall report no race-safe capability and always defer kernel resolution.
+                justification: |
+                  Name-based calls race with concurrent changes, so the policy must fail closed unless the caller opts
+                  in.
+                tests:
+                  - ManagedPrimitives_Capabilities_None
+                  - ManagedPrimitives_TryKernelResolve_AlwaysDefers

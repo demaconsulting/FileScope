@@ -1,0 +1,22 @@
+package FileScope_PosixPrimitives {
+    private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
+    private import SoftwareItemMetadata::*;
+
+    part def PosixPrimitives {
+        doc /* Abstract base of the Linux and macOS implementations: the openat family with O_NOFOLLOW, readlinkat, fstat, and fdopendir/readdir, with the platform differences supplied by the derived units. */
+
+        metadata info : SoftwareInfo {
+            sourceFiles = ("src/DemaConsulting.FileScope/Primitives/PosixPrimitives.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Primitives/PosixPrimitivesTests.cs");
+            designFiles = ("docs/design/file-scope/primitives/posix-primitives.md");
+            verificationFiles = ("docs/verification/file-scope/primitives/posix-primitives.md");
+            requirementFiles = ("docs/reqstream/file-scope/primitives/posix-primitives.yaml");
+        }
+    }
+
+    // The interface and value types it implements.
+    dependency PosixPrimitives to FileSystemPrimitives;
+
+    // The POSIX lexical rules it reports.
+    dependency PosixPrimitives to FileScope_PathSyntax::PathSyntax;
+}

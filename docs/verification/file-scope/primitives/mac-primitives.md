@@ -1,0 +1,37 @@
+### MacPrimitives Unit Verification Design
+
+#### Verification Approach
+
+The MacPrimitives unit is verified by unit tests in `Primitives/MacPrimitivesTests.cs` that construct the unit
+directly, with the kernel fast path enabled and, for the probe test, disabled (`useKernelResolve: false`). The tests
+run on real temporary folders built by `TestTree` with real symbolic links. Nothing is mocked: the probe,
+`O_NOFOLLOW_ANY`, and `proc_pidfdinfo` can only be verified against a real macOS kernel. The shared POSIX operations
+are verified in *PosixPrimitives Unit Verification Design*.
+
+#### Test Environment
+
+Every test skips itself on any operating system but macOS (`Assert.SkipUnless`), and every requirement links its test
+with the `macos@` source filter, so the evidence comes from the macOS CI test results only; developer machines on
+Windows and Linux skip these tests. The probe test needs macOS 11 or later. Symbolic links are created through
+`TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing).
+
+#### Acceptance Criteria
+
+All four tests pass on macOS: the probe reports kernel resolution and the disabled instance does not; a plain path is
+opened and a link is refused in block mode while within always defers; the real path is reported in its `/private`
+spelling; and hard-link real paths are reported as ambiguous.
+
+#### Test Scenarios
+
+- `FileScope-Primitives-MacPrimitives-Probe` (macOS):
+  - `MacPrimitives_Probe_NoFollowAny_ReportsKernelResolve` - a default instance reports `KernelResolve`; an instance
+    created with `useKernelResolve: false` does not.
+- `FileScope-Primitives-MacPrimitives-NoFollowAny` (macOS):
+  - `MacPrimitives_TryKernelResolve_BlockAndWithin_OpenRefuseDefer` - `a/f.txt` is `Opened` in block mode, `in/f.txt`
+    through a link is `Refused` in block mode, and a plain path is deferred in within mode, which has no one-call
+    equivalent on macOS.
+- `FileScope-Primitives-MacPrimitives-RealPath` (macOS):
+  - `MacPrimitives_GetRealPath_ProcPidFdInfo_ReportsRealSpelling` - `HandleRealPath` is reported and the real path of
+    an opened file equals the tree path in its real (`/private/var`) spelling.
+- `FileScope-Primitives-MacPrimitives-AmbiguousHardLinks` (macOS):
+  - `MacPrimitives_HardLinkPathsAmbiguous_IsTrue` - the unit reports `HardLinkPathsAmbiguous`.

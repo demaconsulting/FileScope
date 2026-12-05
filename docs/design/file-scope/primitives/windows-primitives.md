@@ -1,0 +1,72 @@
+### WindowsPrimitives
+
+#### Purpose
+
+The WindowsPrimitives unit (`Primitives/WindowsPrimitives.cs`) is the Windows implementation. It opens trusted roots
+with `CreateFileW`, opens every other entry with `NtCreateFile` relative to a held folder handle (the Windows
+equivalent of `openat`) with `FILE_OPEN_REPARSE_POINT`, classifies links and reads their targets from that same
+handle, and reads identity, link count, real path, network location, and folder listings from handles. Windows has no
+kernel fast path, so every contained resolution uses the component walk.
+
+#### Data Model
+
+The unit holds no state. `Capabilities` is the constant `NoFollowOpen | HandleRealPath | HandleIdentity |
+HandleEnumeration`, `HardLinkPathsAmbiguous` is false (`GetFinalPathNameByHandleW` reports the name used to open the
+file), and `Rules` is `PathRules.Windows`. Every handle is opened with `GENERIC_READ | SYNCHRONIZE` and the share mode
+`FILE_SHARE_READ | FILE_SHARE_WRITE` **without** `FILE_SHARE_DELETE`, so a held folder cannot be renamed, deleted, or
+replaced while it is in use (pinning). The native structures `UNICODE_STRING`, `OBJECT_ATTRIBUTES`, and
+`IO_STATUS_BLOCK` are declared with sequential layout. `ntdll.dll` and `kernel32.dll` are imported with
+source-generated `LibraryImport` and `DllImportSearchPath.System32`, so they are loaded from the system folder only.
+
+#### Key Methods
+
+- **`OpenRoot(path)`**: `CreateFileW` on the extended-length form (`\\?\C:\...`, or `\\?\UNC\server\share\...` for a
+  network path) with `OPEN_EXISTING` and `FILE_FLAG_BACKUP_SEMANTICS`, which opens folders too and follows links.
+- **`OpenChild(folder, name, intent)`**: `NtCreateFile` with an `OBJECT_ATTRIBUTES` whose `RootDirectory` is the
+  held folder and whose name is the single component, `OBJ_CASE_INSENSITIVE`, `FILE_OPEN`, and
+  `FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT`. The opened handle is classified with
+  `GetFileInformationByHandleEx(FileAttributeTagInfo)`: only a name-surrogate reparse tag (symbolic link, junction)
+  is a link, which is closed and reported as `Link`. Other reparse points, such as cloud placeholders and deduplicated
+  files, are ordinary entries and are used through the handle already opened. A non-folder opened with the folder
+  intent is closed and reported as `NotDirectory`.
+- **`ReopenDirectory(folder)`**: `NtCreateFile` with an empty name relative to the folder and `FILE_DIRECTORY_FILE`,
+  which opens the folder object itself.
+- **`ReadLink(folder, name)`**: opens the name with `FILE_OPEN_REPARSE_POINT`, confirms it is a name surrogate, and
+  reads its `REPARSE_DATA_BUFFER` with `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`. The substitute name (for example
+  `\??\C:\target` or `..\target`) is read at offset 20 for a symbolic link and 16 for a junction.
+- **`GetInfo(handle)`**: `GetFileInformationByHandle` gives the attributes and `nNumberOfLinks`; a name-surrogate
+  reparse point is reported as `Link`, a folder attribute as `Folder`, everything else as `File`. The identity is the
+  128-bit `FileIdInfo` (volume serial number and file identifier, which ReFS needs), falling back to the volume serial
+  number and 64-bit file index when that query fails. The network flag is true when
+  `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` succeeds, which it does only for remote files.
+- **`GetRealPath(handle)`**: `GetFinalPathNameByHandleW` into a 32,768-character buffer, reported in the ordinary form
+  (`\\?\C:\x` becomes `C:\x` and `\\?\UNC\server\share` becomes `\\server\share`), so short names in the temporary
+  folder do not matter.
+- **`ListNames(folder)`**: listing moves a handle's enumeration position, so a private handle from
+  `ReopenDirectory` is listed with `GetFileInformationByHandleEx`, first `FileFullDirectoryRestartInfo` and then
+  `FileFullDirectoryInfo`, into a 64 KiB buffer until `ERROR_NO_MORE_FILES`. Each `FILE_FULL_DIR_INFO` record is
+  classified by its attributes and by the reparse tag reported in its `EaSize` field.
+- **`IsLink` and `KindOf`**: internal static helpers that implement the name-surrogate rule on attributes and tags.
+
+#### Error Handling
+
+`OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED`
+to `UnauthorizedAccessException`, and other errors to `IOException`. `OpenChild` maps `STATUS_OBJECT_NAME_NOT_FOUND`,
+`STATUS_OBJECT_PATH_NOT_FOUND`, `STATUS_NO_SUCH_FILE`, and `STATUS_DELETE_PENDING` to `NotFound` and
+`STATUS_ACCESS_DENIED` to `AccessDenied`; every other failing status throws `IOException` with the error converted by
+`RtlNtStatusToDosError` (`UnauthorizedAccessException` for access denied in `ReopenDirectory`). `ReadLink` returns
+`null` when the name can no longer be opened, is not a link, or its reparse data cannot be read. A failing attribute or
+information query throws `IOException`. `GetRealPath` returns `null` when the query fails or the path does not fit.
+`ListNames` throws `IOException` for every error except the end of the listing.
+
+#### Dependencies
+
+- FileSystemPrimitives (interface and types)
+- `PathRules.Windows` from the Paths subsystem (see *PathSyntax*) and `LinkMode` from the Policy subsystem
+- `ntdll.dll` (`NtCreateFile`, `RtlNtStatusToDosError`) and `kernel32.dll` (`CreateFileW`,
+  `GetFileInformationByHandle`, `GetFileInformationByHandleEx`, `GetFinalPathNameByHandleW`, `DeviceIoControl`)
+
+#### Callers
+
+`FileSystemPrimitives.ForCurrentPlatform()` creates it on Windows. The Policy subsystem uses it through
+`IFileSystemPrimitives`; the tests also construct it directly and call `KindOf` with synthetic tags.

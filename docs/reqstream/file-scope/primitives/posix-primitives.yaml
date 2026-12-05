@@ -1,0 +1,47 @@
+---
+# Software Unit Requirements for PosixPrimitives
+#
+# These requirements describe the design-level behavior of the PosixPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: PosixPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-PosixPrimitives-OpenNoFollow
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall open a child with openat and O_NOFOLLOW, report a
+                  symbolic link as a link for every intent, report a non-folder opened as a folder as not a directory
+                  and a missing name as not found, and read a link's target text with readlinkat.
+                justification: |
+                  The no-follow open relative to a held folder is the step every contained walk is built from.
+                tests:
+                  - "ubuntu@PosixPrimitives_OpenChild_SymbolicLink_ReportsLinkForEveryIntent"
+                  - "macos@PosixPrimitives_OpenChild_SymbolicLink_ReportsLinkForEveryIntent"
+                  - "ubuntu@PosixPrimitives_OpenChild_FileForFolderAndMissing_Reported"
+                  - "macos@PosixPrimitives_OpenChild_FileForFolderAndMissing_Reported"
+                  - "ubuntu@PosixPrimitives_ReadLink_RelativeTarget_ReturnsText"
+                  - "macos@PosixPrimitives_ReadLink_RelativeTarget_ReturnsText"
+
+              - id: FileScope-Primitives-PosixPrimitives-Facts
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall report a named pipe as another kind and a hard-
+                  linked file's link count and identity from fstat on the open handle.
+                justification: |
+                  Kind and link count drive the regular-file and hard-link refusals.
+                tests:
+                  - "ubuntu@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
+                  - "macos@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
+
+              - id: FileScope-Primitives-PosixPrimitives-List
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall list an open folder through a duplicated
+                  descriptor, reporting each entry's kind without following links.
+                justification: |
+                  Listing must not move the caller's handle or follow a link while classifying.
+                tests:
+                  - "ubuntu@PosixPrimitives_ListNames_ReportsKinds"
+                  - "macos@PosixPrimitives_ListNames_ReportsKinds"

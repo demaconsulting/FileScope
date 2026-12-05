@@ -1,0 +1,37 @@
+### FileSystemPrimitives Unit Verification Design
+
+#### Verification Approach
+
+The FileSystemPrimitives unit is verified by unit tests in `Primitives/FileSystemPrimitivesTests.cs`. The tests use
+the real implementation selected for the platform (`FileSystemPrimitives.ForCurrentPlatform()`) on temporary folders
+created by the `TestTree` support class, because the handle guarantees can only be observed on a real file system.
+Nothing is mocked: the selection, the capability composite, and the handle behavior are all observable without a
+substitute.
+
+#### Test Environment
+
+The tests run on every CI operating system (Windows, Ubuntu, and macOS) and on developer machines; none needs a link
+privilege. Their requirements have no source filter, so the evidence comes from every platform's test results. On
+Windows the rename in the handle test is refused because the open file is pinned, which the test accepts as equally
+safe.
+
+#### Acceptance Criteria
+
+All four tests pass on every platform: the selection returns one shared instance of the platform's type, the
+race-safe read composite is exactly the three read operations, a read stream reads the opened entry after its name was
+moved, and a disposed handle cannot be used.
+
+#### Test Scenarios
+
+- `FileScope-Primitives-FileSystemPrimitives-Selection`:
+  - `FileSystemPrimitives_ForCurrentPlatform_SelectsPlatformImplementationOnce` - two calls return the same instance,
+    of type `WindowsPrimitives`, `LinuxPrimitives`, or `MacPrimitives` on those operating systems.
+- `FileScope-Primitives-FileSystemPrimitives-Capabilities`:
+  - `FileSystemPrimitives_Capabilities_RaceSafeRead_IsCompositeOfReadOperations` - `RaceSafeRead` equals
+    `NoFollowOpen | HandleIdentity | HandleEnumeration` and is contained in `RaceSafe`.
+- `FileScope-Primitives-FileSystemPrimitives-Handle`:
+  - `FileSystemPrimitives_OpenReadStream_RenamedAfterOpen_ReadsOpenedEntry` - a file is opened, moved away, and
+    replaced by a planted file under the same name; the stream reads the original content and the handle reports its
+    ownership was transferred (boundary: the race between open and read).
+  - `FileSystemPrimitives_FsHandle_Disposed_CannotBeUsed` - after `Dispose` the handle reports disposed and `GetInfo`
+    throws `ObjectDisposedException` (error path).

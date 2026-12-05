@@ -1,0 +1,39 @@
+---
+# Software Unit Requirements for LinuxPrimitives
+#
+# These requirements describe the design-level behavior of the LinuxPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: LinuxPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-LinuxPrimitives-Probe
+                title: >-
+                  On Linux the LinuxPrimitives unit shall probe openat2 at run time and report kernel resolution when
+                  the kernel provides it.
+                justification: |
+                  openat2 exists from Linux 5.6; older kernels fall back to the component walk.
+                tests:
+                  - "ubuntu@LinuxPrimitives_Probe_ModernKernel_ReportsKernelResolve"
+
+              - id: FileScope-Primitives-LinuxPrimitives-KernelResolve
+                title: >-
+                  On Linux the LinuxPrimitives unit shall resolve a relative path with openat2 and RESOLVE_BENEATH
+                  (plus RESOLVE_NO_SYMLINKS in block mode), opening a plain path, refusing a link in block mode, and
+                  deferring to the component walk otherwise.
+                justification: |
+                  The kernel refuses every escape atomically; a deferral never widens access.
+                tests:
+                  - "ubuntu@LinuxPrimitives_TryKernelResolve_PlainLinkAndAbsoluteLink_OpenRefuseDefer"
+
+              - id: FileScope-Primitives-LinuxPrimitives-RealPath
+                title: >-
+                  On Linux the LinuxPrimitives unit shall report the real path of an open handle from /proc/self/fd.
+                justification: |
+                  The real path of what was opened, not of what was named.
+                tests:
+                  - "ubuntu@LinuxPrimitives_GetRealPath_ProcSelfFd_ReportsOpenedName"

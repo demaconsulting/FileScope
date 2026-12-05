@@ -171,7 +171,7 @@ modes never read or listed a secret or changed the outside folder.
 | Replace a name beneath | `FileRenameInformation`, bare name | `renameat` after `fsync` | Same as Linux |
 | Delete beneath | `FileDispositionInformation` | `unlinkat` | `unlinkat` |
 | Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
-| Network location | Implemented (`FileRemoteProtocolInfo`); tested on a loopback administrative share where one is reachable | Implemented (`fstatfs` file-system type); no network share in CI | Implemented (`fstatfs` `MNT_LOCAL`); no network share in CI |
+| Network location (note 5) | `FileRemoteProtocolInfo` | `fstatfs` file-system type | `fstatfs` file-system type name |
 
 All rows except the last are proven in the block and within modes, including the race tests; nothing in scope was found
 not achievable.
@@ -188,6 +188,9 @@ Notes:
    without `O_DIRECTORY`.
 4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is
    walk-only on macOS. Linux and Windows report the name used to open the file.
+5. Implemented but not proven against a real share in CI: Windows is tested on a loopback administrative share where one
+   is reachable; Linux compares the `fstatfs` magic number with a list of network file systems; macOS compares the
+   file-system type name (for example `smbfs` or `nfs`) instead of the `MNT_LOCAL` flag the design first named.
 
 ### Caveats Found by the Spike
 

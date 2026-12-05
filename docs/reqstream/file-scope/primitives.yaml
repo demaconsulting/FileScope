@@ -1,0 +1,99 @@
+---
+# Subsystem Requirements for Primitives
+#
+# The Primitives subsystem is the operating-system layer: the handle-based operations that make
+# the contained modes safe against concurrent file-system changes. Requirements state what each
+# operation guarantees; the design states which system calls provide it on each platform. The
+# creation, rename, and delete operations are added with the writing subsystem.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        requirements:
+          - id: FileScope-Primitives-OpenNoFollow
+            title: >-
+              The Primitives subsystem shall open a named entry relative to an open folder without following a link in
+              that name, and report the entry as a link when it is one.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads; every race-safe operation starts from a
+              no-follow open.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-Handle
+              - FileScope-Primitives-PosixPrimitives-OpenNoFollow
+              - FileScope-Primitives-WindowsPrimitives-OpenNoFollow
+              - FileScope-Primitives-WindowsPrimitives-Classification
+              - FileScope-Primitives-WindowsPrimitives-Pinning
+              - FileScope-Primitives-ManagedPrimitives-Contract
+            tests:
+              - PrimitivesSubsystem_OpenChild_FolderLink_ReportedNotFollowed
+
+          - id: FileScope-Primitives-FinalPath
+            title: >-
+              The Primitives subsystem shall report the real path of an open file or folder handle, or report that it
+              is unavailable or may name another link of a hard-linked file.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads: decisions are made on what was opened.
+            children:
+              - FileScope-Primitives-LinuxPrimitives-RealPath
+              - FileScope-Primitives-MacPrimitives-RealPath
+              - FileScope-Primitives-MacPrimitives-AmbiguousHardLinks
+              - FileScope-Primitives-WindowsPrimitives-RealPath
+            tests:
+              - PrimitivesSubsystem_GetRealPath_OpenedFile_ReportsRealPath
+
+          - id: FileScope-Primitives-FileFacts
+            title: >-
+              The Primitives subsystem shall report for an open handle its kind (regular file, folder, link, or
+              other), its hard-link count, its file-system identity, and whether it is on a network share.
+            justification: |
+              Decomposes FileScope-System-HardLinks; identity also serves cycle detection.
+            children:
+              - FileScope-Primitives-PosixPrimitives-Facts
+              - FileScope-Primitives-WindowsPrimitives-Facts
+            tests:
+              - PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity
+
+          - id: FileScope-Primitives-BeneathWalk
+            title: >-
+              Where the platform provides it, the Primitives subsystem shall resolve a relative path beneath an open
+              folder in one operation that either opens an entry beneath that folder, refuses a link, or defers to the
+              caller's component walk, and shall never open an entry outside that folder.
+            justification: |
+              Decomposes FileScope-System-RaceSafeWrites.
+              The kernel fast path also serves contained reads, so this requirement also decomposes
+              FileScope-System-RaceSafeReads.
+            children:
+              - FileScope-Primitives-LinuxPrimitives-KernelResolve
+              - FileScope-Primitives-MacPrimitives-NoFollowAny
+            tests:
+              - PrimitivesSubsystem_TryKernelResolve_OutsideLink_NeverOpensOutside
+
+          - id: FileScope-Primitives-Enumerate
+            title: >-
+              The Primitives subsystem shall list the entries of an open folder with the kind of each entry, without
+              following links.
+            justification: |
+              Decomposes FileScope-System-ContainedListing.
+              Listing an open folder also serves the on-disk spelling lookup, so this requirement also
+              decomposes FileScope-System-OnDiskCase.
+            children:
+              - FileScope-Primitives-PosixPrimitives-List
+              - FileScope-Primitives-WindowsPrimitives-List
+            tests:
+              - PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing
+
+          - id: FileScope-Primitives-Capabilities
+            title: >-
+              The Primitives subsystem shall report which race-safe operations the current platform provides,
+              detecting optional kernel resolution by a run-time probe.
+            justification: |
+              Decomposes FileScope-System-FailClosed: the policy refuses contained scopes it cannot honor.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-Selection
+              - FileScope-Primitives-FileSystemPrimitives-Capabilities
+              - FileScope-Primitives-LinuxPrimitives-Probe
+              - FileScope-Primitives-MacPrimitives-Probe
+              - FileScope-Primitives-ManagedPrimitives-NoCapabilities
+            tests:
+              - PrimitivesSubsystem_Capabilities_Platform_RaceSafeReadAndProbe

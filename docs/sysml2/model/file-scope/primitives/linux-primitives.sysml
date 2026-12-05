@@ -1,20 +1,24 @@
 package FileScope_LinuxPrimitives {
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
+    private import FileScope_PosixPrimitives::PosixPrimitives;
     private import FileScope_Interfaces::*;
     private import SoftwareItemMetadata::*;
 
     part def LinuxPrimitives {
-        doc /* Linux implementation using openat2 with a component-walk fallback, /proc/self/fd, and fstat. (Planned; documented in the Primitives subsystem design until it is implemented.) */
+        doc /* Linux implementation: the shared POSIX operations, openat2 as the probed kernel fast path, the real path from /proc/self/fd, and network detection with fstatfs. */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/primitives.md");
-            verificationFiles = ("docs/verification/file-scope/primitives.md");
-            requirementFiles = ("docs/reqstream/file-scope/primitives.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Primitives/LinuxPrimitives.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Primitives/LinuxPrimitivesTests.cs");
+            designFiles = ("docs/design/file-scope/primitives/linux-primitives.md");
+            verificationFiles = ("docs/verification/file-scope/primitives/linux-primitives.md");
+            requirementFiles = ("docs/reqstream/file-scope/primitives/linux-primitives.yaml");
         }
 
         port provided : PrimitivesApi;
     }
 
-    // The interface this implementation provides.
+    // The interface this implementation provides, and the shared POSIX base it derives from.
     dependency LinuxPrimitives to FileSystemPrimitives;
+    dependency LinuxPrimitives to PosixPrimitives;
 }

@@ -10,30 +10,36 @@ implementation per platform, and reports which race-safe guarantees the current 
 subsystem receives an `IFileSystemPrimitives` instance instead of calling `System.IO` or native APIs, which keeps the
 race-sensitive code in one reviewed place and lets tests substitute or intercept every operation.
 
-It contains these planned units:
+It contains these units:
 
 - **FileSystemPrimitives** - the interface, the handle and fact types, the capability flags, and the selection of the
   platform implementation
+- **PosixPrimitives** - the abstract base of the Linux and macOS implementations: the shared `openat` family
 - **WindowsPrimitives** - Windows implementation
 - **LinuxPrimitives** - Linux implementation
 - **MacPrimitives** - macOS implementation
 - **ManagedPrimitives** - `System.IO` implementation for platforms without a native implementation and for scopes
   that explicitly accept reduced guarantees
 
+This step implements the read side of every unit. The creation, rename, and delete operations are **planned** and
+arrive with the Writing subsystem (see *Implementation Plan* in the design introduction).
+
 ### Interfaces
 
-The interface is internal (see *Remaining Open Items* in the design introduction) and visible to the test project. It is
-**policy-free**: it opens, classifies, and changes single entries relative to folder handles and never decides whether
-a link may be followed. That decision lives in one shared walker in the Policy subsystem (see *PathWalker* in the
-*Policy Subsystem Design*), as the TOCTOU spike recommended.
+The interface is internal (decision D6) and visible to the test project. It is **policy-free**: it opens, classifies,
+and lists single entries relative to folder handles and never decides whether a link may be followed. That decision
+lives in one shared walker in the Policy subsystem (see *PathWalker* in the *Policy Subsystem Design*), as the TOCTOU
+spike recommended.
 
 ```csharp
 internal interface IFileSystemPrimitives
 {
     PrimitiveCapabilities Capabilities { get; }
     bool HardLinkPathsAmbiguous { get; }                                            // true on macOS
+    PathRules Rules { get; }                                                        // to interpret link targets
 
     FsHandle OpenRoot(string fullyQualifiedPath);                                   // follows links; trusted
+    FsHandle ReopenDirectory(FsHandle folder);                                      // same folder, no path resolved
     ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent);         // never follows the name
     string? ReadLink(FsHandle folder, string name);                                 // link target text
     KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent); // fast path
@@ -41,16 +47,23 @@ internal interface IFileSystemPrimitives
     EntryFacts GetInfo(FsHandle handle);                                            // kind, identity, link count
     string? GetRealPath(FsHandle handle);                                           // null when unavailable
     IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);
-    FsHandle ReopenDirectory(FsHandle folder);
 
-    FsHandle CreateNew(FsHandle folder, string name, CreateOptions options);        // exclusive, no follow
-    FsHandle CreateFolder(FsHandle folder, string name);
-    void RenameReplace(FsHandle folder, string sourceName, string destinationName); // one step, same folder
-    void Delete(FsHandle folder, string name, EntryKind kind);                      // a link is removed as a link
-    void SetPermissionsFrom(FsHandle target, EntryFacts source);
+    // Planned with the Writing subsystem:
+    // FsHandle CreateNew(FsHandle folder, string name, CreateOptions options);     // exclusive, no follow
+    // FsHandle CreateFolder(FsHandle folder, string name);
+    // void RenameReplace(FsHandle folder, string sourceName, string destinationName); // one step, same folder
+    // void Delete(FsHandle folder, string name, EntryKind kind);                   // a link is removed as a link
+    // void SetPermissionsFrom(FsHandle target, EntryFacts source);
 }
 
-internal sealed class FsHandle : SafeHandle { /* platform handle or descriptor */ }
+internal sealed class FsHandle : IDisposable    // owns a SafeFileHandle and records the raw value at creation
+{
+    public SafeFileHandle? Native { get; }      // null for a managed folder handle
+    public string? Path { get; }                // tracked by the managed implementation
+    public bool IsDisposed { get; }
+    public T Use<T>(Func<nint, T> call);        // calls with the raw value while holding a reference
+    public Stream OpenReadStream();             // transfers ownership to the stream
+}
 
 internal readonly record struct ChildResult(FsHandle? Handle, ChildStatus Status);
 
@@ -64,7 +77,7 @@ internal enum OpenIntent { ReadFile, ReadFolder, WriteFile, Facts }
 
 internal readonly record struct FileIdentity(ulong Volume, UInt128 FileId);
 
-internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork, long Length);
+internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork);
 
 internal sealed record DirectoryEntry(string Name, EntryKind Kind);
 
@@ -76,94 +89,77 @@ internal enum PrimitiveCapabilities
     HandleRealPath = 2,        // real path of a handle (may still be ambiguous for hard links)
     HandleIdentity = 4,        // volume and file id of a handle
     HandleEnumeration = 8,     // list an open folder
-    RelativeCreate = 16,       // exclusive create beneath a folder handle
-    RelativeReplace = 32,      // replace a name beneath a folder handle
-    RelativeDelete = 64,       // delete beneath a folder handle
+    RelativeCreate = 16,       // exclusive create beneath a folder handle (planned)
+    RelativeReplace = 32,      // replace a name beneath a folder handle (planned)
+    RelativeDelete = 64,       // delete beneath a folder handle (planned)
     KernelResolve = 128,       // openat2 (Linux) or O_NOFOLLOW_ANY (macOS) passed its probe; performance only
-    RaceSafe = NoFollowOpen | HandleIdentity | HandleEnumeration | RelativeCreate | RelativeReplace | RelativeDelete
+    RaceSafeRead = NoFollowOpen | HandleIdentity | HandleEnumeration,
+    RaceSafe = RaceSafeRead | RelativeCreate | RelativeReplace | RelativeDelete
 }
 ```
 
-`FileSystemPrimitives.ForCurrentPlatform()` returns the singleton implementation for the current platform; the
-Policy subsystem requires `RaceSafe` for a contained scope. A missing `HandleRealPath`, or a real path that is ambiguous
-for a hard-linked file, makes post-walk verification *walk-only* rather than a refusal: the handle walk is the
-guarantee, and the handle-path check is defense in depth.
+`FileSystemPrimitives.ForCurrentPlatform()` returns the singleton implementation for the current platform. The Policy
+subsystem requires `RaceSafeRead` for a contained scope in this step (`RaceSafe` once writing is implemented). A
+missing `HandleRealPath`, or a real path that is ambiguous for a hard-linked file, makes post-walk verification
+*walk-only* rather than a refusal: the handle walk is the guarantee, and the handle-path check is defense in depth.
 
 ### Design
 
 The calls below are the ones the TOCTOU spike proved in CI on Windows Server 2025 (x64, administrator), Ubuntu with
-kernel 7.0 (x64), and macOS 26 (Apple Arm64), for every target framework including `net481` (see the *Threat Model*
-platform matrix).
+kernel 7.0 (x64), and macOS 26 (Apple Arm64) (see the *Threat Model* platform matrix). All native calls use
+source-generated `LibraryImport` interop (decision D3). Each unit is described in its own section after this one.
 
-#### FileSystemPrimitives
+#### Implementation Matrix
 
-Selects the implementation with `OperatingSystem.IsWindows()`, `IsLinux()`, and `IsMacOS()`; any other platform gets
-`ManagedPrimitives`. Each implementation probes its optional calls once, lazily and thread-safely, and records them in
-`Capabilities`; a probe failure only removes a capability, it never throws. Native errors are mapped in one place per
-implementation: "is a link" results (`ELOOP` from `O_NOFOLLOW`, a name-surrogate reparse tag on a
-`FILE_OPEN_REPARSE_POINT` open) become `ChildStatus.Link`, missing entries `NotFound`, permission errors
-`AccessDenied`; everything else becomes an `IOException` with the platform error code. Native calls use `DllImport`,
-which the spike proved on .NET Framework 4.8.1 and .NET 8 to 11, a superset of the `net10.0` and `net11.0` targets.
+| Platform | Implementation | Race-safe reads | Kernel fast path |
+| --- | --- | --- | --- |
+| Windows | WindowsPrimitives | Yes | None; every resolution walks |
+| Linux x64 and Arm64 | LinuxPrimitives (on PosixPrimitives) | Yes | `openat2`, when the run-time probe passes |
+| macOS Arm64 and x64 | MacPrimitives (on PosixPrimitives) | Yes | `O_NOFOLLOW_ANY` in block mode, when probed |
+| Any other | ManagedPrimitives | No; contained scopes fail closed without the opt-in | None |
 
-#### WindowsPrimitives
+#### Unit Responsibilities
 
-- **Root**: `CreateFileW` on the `\\?\` form with `FILE_FLAG_BACKUP_SEMANTICS`; the real path comes from
-  `GetFinalPathNameByHandleW`, so short names in the temporary folder do not matter.
-- **Child opens**: `NtCreateFile` with the parent folder handle as `RootDirectory`, a single component as the object
-  name, `OBJ_CASE_INSENSITIVE`, `FILE_OPEN`, and `FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT`, sharing
-  `FILE_SHARE_READ | FILE_SHARE_WRITE` **without** `FILE_SHARE_DELETE`, so a held folder cannot be renamed, deleted, or
-  replaced while it is in use (pinning).
-- **Classification** on the same handle with `GetFileInformationByHandleEx(FileAttributeTagInfo)`: a name-surrogate
-  reparse tag (symbolic link, junction) is a link, read with `FSCTL_GET_REPARSE_POINT`; other tags (cloud files,
-  deduplication) are ordinary entries.
-- **Facts**: identity from the volume serial number and file index, link count from `nNumberOfLinks`, real path from
-  `GetFinalPathNameByHandleW` (it reports the name used to open the file, also for hard links); network detection with
-  `FileRemoteProtocolInfo` is planned and was not part of the spike.
-- **Listing**: `GetFileInformationByHandleEx(FileFullDirectoryInfo)` and its restart form on the folder handle.
-- **Create**: `NtCreateFile` with `FILE_CREATE`, `FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT`, and no sharing.
-- **Replace**: `FlushFileBuffers` on the temporary file, then `NtSetInformationFile(FileRenameInformation)` with
-  `ReplaceIfExists` and a bare destination name and no root directory, which renames within the file's own folder and
-  resolves no path.
-- **Delete**: `FileDispositionInformation` on a handle opened with `FILE_OPEN_REPARSE_POINT`.
-- `ntdll` and `kernel32` are loaded from the system folder only.
+- **FileSystemPrimitives** selects the implementation once per process and defines the interface, `FsHandle`, and
+  the result, fact, and capability types (see *FileSystemPrimitives*).
+- **PosixPrimitives** runs the call sequence Linux and macOS share: `openat` with `O_NOFOLLOW`, `readlinkat`, `fstat`,
+  and `fdopendir` (see *PosixPrimitives*).
+- **WindowsPrimitives** opens roots with `CreateFileW` and everything else with `NtCreateFile` relative to a pinned
+  folder handle, with `FILE_OPEN_REPARSE_POINT` (see *WindowsPrimitives*).
+- **LinuxPrimitives** adds the probed `openat2` fast path, `/proc/self/fd` real paths, and `fstatfs` network
+  detection (see *LinuxPrimitives*).
+- **MacPrimitives** adds the probed `O_NOFOLLOW_ANY` fast path for the block mode, `proc_pidfdinfo` real paths
+  (ambiguous for hard links), and network detection by file-system type name (see *MacPrimitives*).
+- **ManagedPrimitives** implements the contract by path on `System.IO` and reports no capability (see
+  *ManagedPrimitives*).
 
-#### LinuxPrimitives
+Each implementation probes its optional calls once and records them in `Capabilities`; a probe failure only removes a
+capability, it never throws. Native errors are mapped in one place per implementation: "is a link" results (`ELOOP`
+from `O_NOFOLLOW`, a name-surrogate reparse tag on a `FILE_OPEN_REPARSE_POINT` open) become `ChildStatus.Link`,
+missing entries `NotFound`, permission errors `AccessDenied`; everything else becomes an `IOException` with the
+platform error code.
 
-- **Probe**: `syscall(437)` (`openat2`) on `/` once; `ENOSYS` (kernel before 5.6) or `EPERM` (seccomp) clears
-  `KernelResolve`, and every resolution uses the shared walker.
-- **Kernel fast path**: `openat2(rootfd, relative, how)`; block uses `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS |
-  RESOLVE_NO_MAGICLINKS` with `O_NOFOLLOW`, within uses `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`. `ELOOP` is a refusal
-  in block and a deferral in within; `EAGAIN` is retried; `EXDEV` in within defers to the walker, because
-  `RESOLVE_BENEATH` rejects every absolute link, even one into the root.
-- **Child opens**: `openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK [| O_DIRECTORY])`; `ELOOP` marks
-  a link. Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`, so the child is
-  reclassified without `O_DIRECTORY`. Link targets come from `readlinkat`.
-- **Facts**: `fstat` (`st_dev`, `st_ino`, `st_nlink`, `st_mode`); the real path from `/proc/self/fd/<fd>`, which
-  reports the name used to open the file; network file systems from `fstatfs`.
-- **Listing**: `fdopendir` on `openat(dirfd, ".")`.
-- **Create, replace, delete**: `openat` with `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW`, `renameat` after `fsync`, and
-  `unlinkat`.
+#### Implementation Deviations
 
-#### MacPrimitives
+The implementation deviates from the approved design in these points; each keeps the security properties the design
+relies on:
 
-- **Probes**: `O_NOFOLLOW_ANY` is usable when opening `/etc` (a symbolic link) fails with `ELOOP` and opening `hosts`
-  relative to `/private/etc` succeeds.
-- **Kernel fast path** (block only): `openat(rootfd, relative, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY
-  [| O_DIRECTORY])`, never combined with `O_NOFOLLOW` (the combination fails on macOS 26). The within mode always uses
-  the shared walker; macOS has no `RESOLVE_BENEATH` equivalent.
-- **Child opens, create, replace, delete, listing**: the same `openat` family as Linux; `openat` with `O_CREAT` passes
-  its mode as a variadic argument, which works on Apple Arm64.
-- **Facts**: `fstat`; the real path from `proc_pidfdinfo(PROC_PIDFDVNODEPATHINFO)`. For a file with more than one hard
-  link this path may name *any* of its links (the spike saw the outside name once), so `HardLinkPathsAmbiguous` is true
-  and the Policy subsystem treats path verification of such a file as walk-only. With the default refusal of
-  hard-linked files in the contained modes this only matters when `AllowHardLinks` is set.
-
-#### ManagedPrimitives
-
-Implements the interface on `System.IO` by path: a "handle" holds a full path, child opens join names, links are
-detected with `FileSystemInfo.LinkTarget`, the real path comes from `ResolveLinkTarget(returnFinalTarget: true)` on each
-component, and identity is the real path. It reports `Capabilities` as `None`, so the Policy subsystem uses it only in
-the follow mode or for a scope that explicitly accepts reduced guarantees.
+- **`FsHandle`** is a sealed `IDisposable` class that wraps an owning `SafeFileHandle` and records the raw handle
+  value at creation, instead of a `SafeHandle` subclass. Native calls receive the recorded value through `Use`, which
+  holds a reference on the safe handle for the duration of the call.
+- **The interface gained `Rules`**, the lexical path rules of the file system, which the walker needs to interpret
+  link targets. `ReopenDirectory`, already in the approved sketch, is used by the walker and by the Windows listing.
+- **`EntryFacts` has no `Length`**: no decision in this step needs the size.
+- **Native calls use source-generated `LibraryImport`** instead of `DllImport`, following decision D3.
+- **The Linux and macOS implementations share the PosixPrimitives base class**, a new unit.
+- **macOS network detection** compares the file-system type name reported by `fstatfs` with a list of network file
+  systems instead of testing `MNT_LOCAL`.
+- **Windows network detection** is implemented with `FileRemoteProtocolInfo`, and the Windows identity is the 128-bit
+  `FileIdInfo`, falling back to the volume serial number and file index.
+- **Non-surrogate Windows reparse points** (cloud placeholders, deduplicated files) are read through the handle
+  opened with `FILE_OPEN_REPARSE_POINT`; the entry is not opened a second time.
+- **Contained scopes check `RaceSafeRead`**, because the write operations (`RelativeCreate`, `RelativeReplace`, and
+  `RelativeDelete`) are planned with the Writing subsystem.
 
 #### TOCTOU Spike Findings
 
@@ -172,11 +168,12 @@ systems, including concurrent-attacker races in which a naive check-then-open co
 the handle-based operations never did. Its findings changed this subsystem in three ways: the interface became
 policy-free (link decisions moved to the shared walker), kernel resolution became an optional fast path that may only
 refuse or defer, and real-path verification became walk-only where the path is unavailable or ambiguous. The spike code
-is throwaway; its link factory and race harness are carried into the test projects.
+is throwaway; its link factory and race harness are carried into the test project.
 
 #### Test Seam
 
 Because every subsystem receives `IFileSystemPrimitives`, the test project wraps a real implementation in a
-fault-injecting decorator with hooks before and after each operation (for example "after the parent is opened, replace
-the child with a junction"). Race tests use these hooks to make the race happen deterministically at the exact point
-under test, instead of relying on timing, and run the same scenarios against every platform implementation.
+fault-injecting decorator (`FaultInjectingPrimitives`) with hooks before and after each operation (for example "after
+the parent is opened, replace the child with a junction") and a log of every handle it returns, and provides a pure
+fake (`ScriptedPrimitives`) that returns scripted facts, real paths, listings, and capabilities. Race tests use the
+hooks to make the race happen deterministically at the exact point under test, instead of relying on timing.

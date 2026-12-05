@@ -1,0 +1,71 @@
+---
+# Software Unit Requirements for WindowsPrimitives
+#
+# These requirements describe the design-level behavior of the WindowsPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: WindowsPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-WindowsPrimitives-OpenNoFollow
+                title: >-
+                  On Windows the WindowsPrimitives unit shall open a child relative to an open folder with
+                  NtCreateFile and FILE_OPEN_REPARSE_POINT, report a junction or symbolic link as a link, and read its
+                  target with FSCTL_GET_REPARSE_POINT.
+                justification: |
+                  Handle-relative opens are the Windows equivalent of openat with O_NOFOLLOW.
+                tests:
+                  - "windows@WindowsPrimitives_OpenChild_Junction_ReportsLink"
+                  - "windows@WindowsPrimitives_OpenChild_SymbolicLink_ReportsLink"
+                  - "windows@WindowsPrimitives_ReadLink_Junction_ReturnsNtTarget"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Classification
+                title: >-
+                  The WindowsPrimitives unit shall classify only name-surrogate reparse points (symbolic links and
+                  junctions) as links and every other reparse point as an ordinary file or folder.
+                justification: |
+                  Cloud placeholders and deduplicated files are reparse points that must read as ordinary entries
+                  (CanvasPilot B9).
+                tests:
+                  - WindowsPrimitives_KindOf_ReparseTags_OnlyNameSurrogatesAreLinks
+
+              - id: FileScope-Primitives-WindowsPrimitives-Facts
+                title: >-
+                  On Windows the WindowsPrimitives unit shall report a file's link count and its volume and file
+                  identity, and report a local file as not on a network share.
+                justification: |
+                  Kind, link count, and identity drive the hard-link refusal and cycle detection.
+                tests:
+                  - "windows@WindowsPrimitives_GetInfo_HardLink_ReportsCountAndIdentity"
+                  - "windows@WindowsPrimitives_GetInfo_LocalFile_NotNetwork"
+
+              - id: FileScope-Primitives-WindowsPrimitives-RealPath
+                title: >-
+                  On Windows the WindowsPrimitives unit shall report the real path of an open handle with its on-disk
+                  spelling.
+                justification: |
+                  GetFinalPathNameByHandle reports what was opened, including the stored case.
+                tests:
+                  - "windows@WindowsPrimitives_GetRealPath_CaseVariant_ReportsDiskSpelling"
+
+              - id: FileScope-Primitives-WindowsPrimitives-List
+                title: >-
+                  On Windows the WindowsPrimitives unit shall list an open folder by handle, reporting each entry's
+                  kind without following links.
+                justification: |
+                  Listing by handle keeps the listing on the folder that was checked.
+                tests:
+                  - "windows@WindowsPrimitives_ListNames_ReportsKinds"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Pinning
+                title: >-
+                  On Windows the WindowsPrimitives unit shall open folders without delete sharing so that a held
+                  folder cannot be renamed or replaced while the walk holds it.
+                justification: |
+                  Pinning closes the window between opening a folder and opening its child.
+                tests:
+                  - "windows@WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed"

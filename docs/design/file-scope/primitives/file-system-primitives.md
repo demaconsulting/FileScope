@@ -1,0 +1,76 @@
+### FileSystemPrimitives
+
+#### Purpose
+
+The FileSystemPrimitives unit (`Primitives/FileSystemPrimitives.cs`) defines the contract of the Primitives
+subsystem: the internal `IFileSystemPrimitives` interface, the owned handle `FsHandle`, the result and fact types the
+operations return, the capability flags, and the selection of the implementation for the current platform. It contains
+no operating-system calls of its own; the platform units implement the interface.
+
+#### Data Model
+
+- **`IFileSystemPrimitives`** - the policy-free operations listed in *Primitives Subsystem Design*, plus three
+  properties: `Capabilities` (the race-safe operations the implementation provides), `HardLinkPathsAmbiguous` (true
+  when the real path of a hard-linked file may name another of its links), and `Rules` (the `PathRules` of the file
+  system, used by the walker to interpret link targets).
+- **`FsHandle`** - a sealed `IDisposable` class. A native handle records the raw value (a Windows `HANDLE` or a POSIX
+  file descriptor) in a private field when it is created and wraps it in an owning `SafeFileHandle` (`Native`). A
+  managed handle stores the path it was opened by (`Path`), a `SafeFileHandle` for a file, `null` for a folder, and the
+  raw value -1. `IsDisposed` is true once the handle was disposed or its ownership was transferred to a stream.
+- **`ChildResult(FsHandle? Handle, ChildStatus Status)`** - `Handle` is set only when `Status` is `Opened`;
+  `ChildStatus` is `Opened`, `Link`, `NotFound`, `NotDirectory`, or `AccessDenied`.
+- **`KernelResult(FsHandle? Handle, KernelStatus Status)`** - `KernelStatus` is `Opened`, `Refused`, or `Defer`; the
+  static `KernelResult.Defer` is the common deferral.
+- **`OpenIntent`** - `ReadFile`, `ReadFolder`, `WriteFile` (opened read-only for its facts in this version), and
+  `Facts`.
+- **`EntryKind`** - `File`, `Folder`, `Link`, or `Other` (device, pipe, socket).
+- **`FileIdentity(ulong Volume, UInt128 FileId)`** - equal identities mean the same file object.
+- **`EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)`** - the facts the policy
+  decides on.
+- **`DirectoryEntry(string Name, EntryKind Kind)`** - one listed entry; a link is reported as `Link`, never followed.
+- **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
+  `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing
+  subsystem), `KernelResolve` (performance only), and the composites `RaceSafeRead` (`NoFollowOpen | HandleIdentity |
+  HandleEnumeration`) and `RaceSafe` (`RaceSafeRead` plus the three relative write operations).
+
+Invariants: a handle refers to the entry it opened, whatever later happens to its name; a result never carries a
+handle for anything but `Opened`; a kernel result never carries a handle outside the folder it was resolved beneath.
+
+#### Key Methods
+
+- **`FileSystemPrimitives.ForCurrentPlatform()`** returns one shared instance, created once by a
+  `Lazy<IFileSystemPrimitives>` in `ExecutionAndPublication` mode. Windows gets `WindowsPrimitives`. Linux and macOS
+  get `LinuxPrimitives` and `MacPrimitives` only when the process architecture is x64 or Arm64, the architectures
+  whose flag values and structure layouts the POSIX units encode. Every other platform or architecture gets
+  `ManagedPrimitives.Instance`.
+- **`FsHandle.Use<T>(Func<nint, T> call)`** calls a native function with the recorded raw value while holding a
+  reference on the `SafeFileHandle` (`DangerousAddRef` and `DangerousRelease`), so a concurrent dispose cannot close
+  and recycle the handle during the call. The raw value is never extracted from the safe handle.
+- **`FsHandle.OpenReadStream()`** returns a `FileStream` over the native handle with no buffering and marks the
+  handle disposed: ownership moves to the stream, which reads the entry that was opened, not whatever its path names
+  now.
+- **`FsHandle.Dispose()`** closes the native handle once; later calls do nothing.
+
+#### Error Handling
+
+`Use` throws `InvalidOperationException` for a handle without a native handle (a managed folder handle) and
+`ObjectDisposedException` (from `DangerousAddRef`) after the handle was closed. `OpenReadStream` throws
+`InvalidOperationException` when there is no native handle. Platform selection never throws: a platform without a
+native implementation receives the managed one, which reports no capability, so a contained scope fails closed in the
+Policy subsystem (decision D5). Operation errors are defined by the interface contract and mapped by each
+implementation (see their sections).
+
+#### Dependencies
+
+- `PathRules` from the Paths subsystem (see *PathSyntax*), the type of `Rules`
+- `LinkMode` from the Policy subsystem, a parameter of `TryKernelResolve`
+- The platform units it selects: WindowsPrimitives, LinuxPrimitives, MacPrimitives, and ManagedPrimitives
+- The .NET base class library: `SafeFileHandle`, `FileStream`, `Lazy<T>`, `OperatingSystem`, and `RuntimeInformation`
+
+#### Callers
+
+- **RootSet**, **PathWalker**, and **AccessEvaluator** in the Policy subsystem, which receive an
+  `IFileSystemPrimitives` instance and check `Capabilities` before opening a contained scope
+- **FsPath** in the Paths subsystem, which uses `ForCurrentPlatform()` and `ListNames` for the on-disk spelling lookup
+- Every platform unit, which implements the interface and returns its types
+- The test project, whose `FaultInjectingPrimitives` and `ScriptedPrimitives` implement the interface

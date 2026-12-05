@@ -1,0 +1,48 @@
+---
+# Software Unit Requirements for MacPrimitives
+#
+# These requirements describe the design-level behavior of the MacPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: MacPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-MacPrimitives-Probe
+                title: >-
+                  On macOS the MacPrimitives unit shall probe O_NOFOLLOW_ANY at run time and report kernel resolution
+                  when the kernel honors it.
+                justification: |
+                  O_NOFOLLOW_ANY exists from macOS 11; the probe detects silent ignoring by older kernels.
+                tests:
+                  - "macos@MacPrimitives_Probe_NoFollowAny_ReportsKernelResolve"
+
+              - id: FileScope-Primitives-MacPrimitives-NoFollowAny
+                title: >-
+                  On macOS the MacPrimitives unit shall resolve a relative path in block mode with O_NOFOLLOW_ANY,
+                  refusing any link, and defer to the component walk in within mode.
+                justification: |
+                  macOS has no beneath flag, so the fast path serves block mode only.
+                tests:
+                  - "macos@MacPrimitives_TryKernelResolve_BlockAndWithin_OpenRefuseDefer"
+
+              - id: FileScope-Primitives-MacPrimitives-RealPath
+                title: >-
+                  On macOS the MacPrimitives unit shall report the real path of an open handle with its on-disk
+                  spelling.
+                justification: |
+                  The real path of what was opened, not of what was named.
+                tests:
+                  - "macos@MacPrimitives_GetRealPath_ProcPidFdInfo_ReportsRealSpelling"
+
+              - id: FileScope-Primitives-MacPrimitives-AmbiguousHardLinks
+                title: >-
+                  On macOS the MacPrimitives unit shall report that the real path of a hard-linked file may name
+                  another of its links.
+                justification: |
+                  The TOCTOU spike observed this; the policy then relies on the handle walk alone.
+                tests:
+                  - "macos@MacPrimitives_HardLinkPathsAmbiguous_IsTrue"
