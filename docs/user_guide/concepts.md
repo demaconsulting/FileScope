@@ -117,12 +117,15 @@ whatever its server reports. In a container, place the roots on a bind-mounted v
 by their real file system.
 
 The same `AcceptReducedGuarantees` option accepts such roots, folders, and files. The native operations are kept, so a
-link swapped in by a local process is still detected, but `HasRaceSafety` is false and these protections are lost:
+link swapped in by a local process is still detected. `HasRaceSafety` is false when a root is not on a local file
+system. When every root is local it stays true, but a folder or file met during a walk on a file system that is not
+local (for example a share mounted inside a root) is still classified and then allowed, so `HasRaceSafety` alone does
+not show that every file used was local. For every root, folder, or file that is not local, these protections are lost:
 
 - Another computer can add or remove a hard link without FileScope seeing it, so the hard-link and removed-name
   refusals can be defeated, and a cached link count may be stale.
 - The file identity, kind, and link count are reported by the server or the file-system program and may be false.
-- A file system mounted inside a root is entered without being checked.
+- A file system mounted inside a root is classified when the walk enters it, but it is allowed whatever its type.
 
 Do not accept reduced guarantees for untrusted content that relies on these refusals (the FileScope Software Design
 document, threat model R15 and R16).

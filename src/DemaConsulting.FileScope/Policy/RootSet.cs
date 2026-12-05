@@ -100,8 +100,9 @@ internal sealed class RootSet : IDisposable
     /// <param name="mode">The link mode.</param>
     /// <param name="acceptReducedGuarantees">
     ///     True to accept a contained scope on primitives that lack race-safe reads (the scope then uses the managed
-    ///     primitives) or with roots, folders, and entries not on a known local file system; the scope then reports
-    ///     <see cref="HasRaceSafety"/> as false.
+    ///     primitives) or with roots, folders, and entries not on a known local file system. The scope reports
+    ///     <see cref="HasRaceSafety"/> as false when the primitives lack race-safe reads or a root is not local; a
+    ///     folder or entry that is not local met during a walk is allowed without changing it.
     /// </param>
     /// <returns>The open root set.</returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>

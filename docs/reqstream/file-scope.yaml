@@ -225,8 +225,10 @@ sections:
           system (FUSE, overlayfs, a failed query) reports whatever it likes, so the guarantees hold only on an
           allowlist of local file systems (second independent security review of pull request 4). A file system
           can be mounted inside a local root, so every handle a contained walk opens is classified, and the kernel
-          fast paths never cross a mount point. With the opt-in the native walk is kept and the scope reports no
-          race safety; the guarantees lost are listed in the threat model (residual risk R15).
+          fast paths never cross a mount point. With the opt-in the native walk is kept, such roots, folders, and
+          entries are classified and then allowed, and the scope reports no race safety only when a root is not
+          local (a folder or entry met during a walk does not change it); the guarantees lost are listed in the
+          threat model (residual risk R15).
         children:
           - FileScope-Policy-LocalFileSystems
           - FileScope-Primitives-FileSystemLocality

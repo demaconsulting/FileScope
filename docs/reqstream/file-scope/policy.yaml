@@ -69,7 +69,7 @@ sections:
               In the within and block modes, unless reduced guarantees were accepted, the Policy subsystem shall refuse
               with NetworkRefused a root, a written network path, and every folder and entry a walk or its name
               confirmation opens that is not on a known local file system; with reduced guarantees accepted it shall
-              keep the native walk and report that the scope has no race safety.
+              keep the native walk, allow them, and report that the scope has no race safety when a root is not local.
             justification: |
               Decomposes FileScope-System-LocalFileSystems (CanvasPilot refuses UNC; CanvasNet refuses links to
               shares). One fault for every refusal of a file system that is not trusted lets a host tell it apart from

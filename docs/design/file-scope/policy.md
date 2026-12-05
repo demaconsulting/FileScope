@@ -85,7 +85,8 @@ arrive with the planned `Scope` facade.
 component walk from a held root handle that follows links only by walking their targets, and it decides on the opened
 handle before returning it, from the handle's facts, its real path, and (in the contained modes) its facts read again.
 In the contained modes it classifies the file system of every folder it opens, of the opened entry, and of every folder
-of the settled chain, so a file system mounted inside a root is never trusted unless it is local.
+of the settled chain, so a file system mounted inside a root is used only when it is local or reduced guarantees were
+accepted.
 See *PathWalker* below.
 
 #### Scope (Planned)
