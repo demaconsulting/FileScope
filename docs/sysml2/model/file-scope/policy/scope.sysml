@@ -9,6 +9,7 @@ package FileScope_Scope {
     private import FileScope_TreeDeleter::TreeDeleter;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_PathErrors::PathErrors;
+    private import FileScope_PathWalker::PathWalker;
     private import SoftwareItemMetadata::*;
 
     part def Scope {
@@ -32,4 +33,5 @@ package FileScope_Scope {
     dependency Scope to TreeDeleter;
     dependency Scope to FileSystemPrimitives;
     dependency Scope to PathErrors;
+    dependency Scope to PathWalker;
 }

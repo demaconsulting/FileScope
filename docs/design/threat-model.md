@@ -96,9 +96,9 @@ actually opened, never on path text alone.
   and a swap after the open is irrelevant because the handle already refers to the checked file.
 - **Writes, creations, and deletions** start from a handle to the root that the scope opened when it was created and
   walk one folder at a time, opening each child relative to its parent handle without following links. In block mode a
-  link in the chain is refused; in within mode it is opened, its real path is checked, and the walk continues from the
-  checked handle. The final operation (exclusive create, rename, delete) is performed relative to the last folder
-  handle, so no name is ever resolved twice.
+  link in the chain is refused; in within mode its target is read and re-walked from a held handle (an absolute target
+  from a root's handle), so the walk can only reach entries under a root. The final operation (exclusive create, rename,
+  delete) is performed relative to the last folder handle, so no name is ever resolved twice.
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
 - **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder
@@ -143,38 +143,64 @@ variants cannot avoid them.
   follow mode names outside them are listed by design.
 - **R8 - Data provenance.** Content copied into the roots from outside is inside the roots. FileScope controls
   file-system access, not where data came from.
+- **R9 - Pinned folders on Windows.** While a contained operation holds a folder, other processes cannot rename or
+  delete it, and a contained operation fails with a sharing violation when another process holds delete access. This
+  is a deliberate trade of availability for safety.
+- **R10 - Absolute links with another spelling.** A within-mode link whose absolute target names a root by a different
+  spelling is refused. Use relative links inside workspaces.
 
 ## Platform Matrix
 
-The contained modes need the operations in the matrix below. The planned primitive on each platform comes from prior
-art (CanvasNet `RealPath`) and the design of the Primitives subsystem.
-
-> **Pending spike results.** The TOCTOU spike on branch `spike/toctou-primitives` is proving these primitives in
-> parallel with this design. Its findings (which calls work, on which versions, and with which fallbacks) were not
-> available when this document was written. Every cell below is *planned, unverified*; the spike's results replace the
-> Status column and may change the planned primitive.
+The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
+2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple
+Arm64, APFS), for every target framework (`net481` on Windows too), and locally on Windows 11 as a standard user and on
+Linux kernel 6.6. A concurrent attacker swapped directories, files, and links (atomic exchange on Linux and macOS,
+rename cycles and junction toggles on Windows). A naive check-then-open control escaped on every platform (295, 55,
+and 7 secret reads per 1,000 attempts on Windows, Linux, and macOS); the handle-based operations in the within and block
+modes never read or listed a secret or changed the outside folder.
 
 | Operation | Windows | Linux | macOS |
 | --- | --- | --- | --- |
-| Open, final name not followed | `NtCreateFile`, `FILE_OPEN_REPARSE_POINT` | `openat`, `O_NOFOLLOW` | Same as Linux |
-| Walk refusing every link | Component walk, parent-relative | `openat2` (see note 1) | `O_NOFOLLOW_ANY` (see note 2) |
-| Real path of a handle | `GetFinalPathNameByHandleW` | `/proc/self/fd/<fd>` | `fcntl(F_GETPATH)` |
-| Kind, identity, link count | `GetFileInformationByHandleEx` | `fstat` | `fstat` |
-| List an open folder | `NtQueryDirectoryFile` | `getdents64` | `getattrlistbulk` |
-| Create exclusively beneath | `NtCreateFile`, `FILE_CREATE` | `openat`, `O_CREAT`, `O_EXCL` | Same as Linux |
-| Replace a name beneath | `FileRenameInfoEx`, root handle | `renameat` | `renameat` |
-| Delete beneath | `FileDispositionInfoEx` | `unlinkat` | `unlinkat` |
-| Network location | `FileRemoteProtocolInfo` | `fstatfs` | `fstatfs` |
+| Open child, not followed | `NtCreateFile`, `FILE_OPEN_REPARSE_POINT` | `openat`, `O_NOFOLLOW` | Same as Linux |
+| Kernel fast path | None (shared walker) | `openat2` (note 1) | `O_NOFOLLOW_ANY` (note 2) |
+| Classify a link | `FileAttributeTagInfo` tag | `ELOOP` (note 3) | `ELOOP` |
+| Real path of a handle | `GetFinalPathNameByHandleW` | `/proc/self/fd/<fd>` | `proc_pidfdinfo` (note 4) |
+| Identity, link count | Volume serial and file index | `fstat` | `fstat` |
+| List an open folder | `FileFullDirectoryInfo` | `fdopendir` | `fdopendir` |
+| Create exclusively | `NtCreateFile`, `FILE_CREATE` | `openat`, `O_CREAT`, `O_EXCL`, `O_NOFOLLOW` | Same as Linux |
+| Replace a name beneath | `FileRenameInformation`, bare name | `renameat` after `fsync` | Same as Linux |
+| Delete beneath | `FileDispositionInformation` | `unlinkat` | `unlinkat` |
+| Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
+| Network location | Planned, not tested | Planned, not tested | Planned, not tested |
+
+All rows except the last are proven in the block and within modes, including the race tests; nothing in scope was found
+not achievable.
 
 Notes:
 
-1. On Linux the walk uses `openat2` with `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS`, and `RESOLVE_NO_MAGICLINKS` (kernel
-   5.6 and later). Where `openat2` is missing or blocked (`ENOSYS`, or `EPERM` from a seccomp filter), it falls back to
-   a component walk of `openat` with `O_NOFOLLOW`, which is equally safe and slower.
-2. On macOS the walk uses `O_NOFOLLOW_ANY` (macOS 11 and later; it must not be combined with `O_NOFOLLOW`), with the
-   same component-walk fallback.
-3. Windows relative opens pass the parent folder handle as the root directory of the object attributes; the lowest
-   supported version is Windows 10.
-4. Every relative open is followed by the kind and identity queries, so a fallback never weakens a decision.
-The Primitives subsystem hides these calls behind one interface, so the spike's results change only the platform
-implementations, not the policy, traversal, or writing logic (see *Primitives Subsystem Design*).
+1. Probed once with `syscall(437)`; `ENOSYS` (kernel before 5.6) or `EPERM` (seccomp) uses the shared walker, which CI
+   forced in every test. Block uses `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`; within uses
+   `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS` and defers to the walker on `EXDEV`, because `RESOLVE_BENEATH` rejects
+   every absolute link, even one into the root.
+2. `O_NOFOLLOW_ANY` must be passed alone (with `O_NOFOLLOW` it fails on macOS 26) and is detected by probing `/etc`
+   (must fail with `ELOOP`) and `hosts` relative to `/private/etc` (must open). Within always walks.
+3. Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`; the walker reclassifies
+   without `O_DIRECTORY`.
+4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is
+   walk-only on macOS. Linux and Windows report the name used to open the file.
+
+### Caveats Found by the Spike
+
+- **Hard links** are not links to the policy: a hard link inside a root reads the outside data on every operating
+  system, and only the link count reveals it. This confirms the hard-link refusal of the contained modes.
+- **Absolute link targets** are mapped onto the roots by text and re-walked from a root handle, so a mismatched
+  spelling (short names, `/var` versus `/private/var`, another volume) is refused: a false refusal, never an escape.
+- **Windows pinning**: folder handles held without delete sharing block concurrent renames and deletes by other
+  processes, which then fail with a sharing violation instead of racing.
+- **Race tests count, they do not prove**: the evidence is zero escapes over thousands of attempts against an attack
+  that defeats path-based code, together with the deterministic hook tests of the verification plan. A looped
+  `RENAME_EXCHANGE` in a large ext4 directory corrupted a WSL2 kernel 6.6 file system, so race fixtures keep folders
+  small.
+
+The Primitives subsystem hides these calls behind one policy-free interface, and the policy lives in one shared walker
+(see *Primitives Subsystem Design* and *Policy Subsystem Design*).

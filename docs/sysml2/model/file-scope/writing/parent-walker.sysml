@@ -2,6 +2,7 @@ package FileScope_ParentWalker {
     private import FileScope_AccessEvaluator::AccessEvaluator;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_PathErrors::PathErrors;
+    private import FileScope_PathWalker::PathWalker;
     private import SoftwareItemMetadata::*;
 
     part def ParentWalker {
@@ -18,4 +19,5 @@ package FileScope_ParentWalker {
     dependency ParentWalker to AccessEvaluator;
     dependency ParentWalker to FileSystemPrimitives;
     dependency ParentWalker to PathErrors;
+    dependency ParentWalker to PathWalker;
 }

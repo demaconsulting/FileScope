@@ -50,6 +50,7 @@ package FileScopeDesignViews {
         doc /* The access decision and the race-safe operations it relies on. PathErrors, used by most units, is omitted. */
         expose FileScope_AccessEvaluator::AccessEvaluator;
         expose FileScope_RootSet::RootSet;
+        expose FileScope_PathWalker::PathWalker;
         expose FileScope_ScopeOptions::ScopeOptions;
         expose FileScope_PatternList::PatternList;
         expose FileScope_TreeWalker::TreeWalker;

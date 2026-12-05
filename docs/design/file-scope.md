@@ -297,8 +297,8 @@ and the following segregation controls the security risks identified in the *Thr
 1. **Input**: the path as the caller wrote it.
 2. **Lexical check**: Paths classifies and normalizes it; forms refused in the mode end here with a fault.
 3. **Pre-check**: `AccessEvaluator` checks the written path against the roots and deny patterns.
-4. **Open**: Primitives walks from the held root handle to the parent folder and opens the final name without
-   following it (in within mode a link component is opened, verified, and continued from).
+4. **Open**: `PathWalker` walks from the held root handle, using a kernel fast path where available, and opens the
+   final name without following it (in within mode a link target is re-walked from a held handle).
 5. **Decision**: `AccessEvaluator` checks the handle's real path, kind, link count, and network location.
 6. **Output**: a `ScopedFile` wrapping the handle, or a refusal after the handle is closed.
 
@@ -337,9 +337,9 @@ until the first implementation step.
 - **One implementation per platform for every mode** - the follow mode uses the same platform implementation as the
   contained modes, opening with link following, so identities and diagnostics are the same in every mode.
 - **Managed fallback** - a platform without a native implementation gets the `System.IO` implementation, which supports
-  the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees.- **Source-generated
-  interop** - native calls use `LibraryImport` so the library stays trimming- and AOT-compatible, with `SafeHandle`
-  types for every handle.
+  the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees.- **Native interop** -
+  native calls use `DllImport`, which the TOCTOU spike proved on every target framework and on x64 and Apple Arm64, with
+  `SafeHandle` types for every handle.
 - **Same tests on every platform** - the race and link suites run on Windows, Linux, and macOS in CI; tests that need
   a capability the runner lacks report it instead of passing silently.
 

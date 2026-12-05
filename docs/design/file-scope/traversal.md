@@ -40,8 +40,8 @@ long path never needs to be expanded as text:
 2. List the open folder. For each entry, compute its relative path and ask the pattern list whether anything below can
    match (`CouldMatchBelow`); skip it otherwise.
 3. Open each candidate folder beneath its parent without following. A link is entered only when link following is
-   enabled or the segment is a literal segment of the pattern, and only after `AccessEvaluator` accepts the opened
-   target in the scope's link mode; otherwise a `LinkNotEntered` diagnostic is recorded.
+   enabled or the segment is a literal segment of the pattern, and only through `PathWalker`, which applies the
+   scope's link mode; otherwise a `LinkNotEntered` diagnostic is recorded.
 4. Add the folder's identity to the `VisitedSet`; if it is already present, record `CycleSkipped` and do not enter.
 5. Report files to the caller with their relative path; in the contained modes each file's facts come from its handle.
 6. An entry that cannot be opened or listed produces an `Unreadable` diagnostic with the path and the reason, and the

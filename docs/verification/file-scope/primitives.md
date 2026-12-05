@@ -12,8 +12,9 @@ verified too. Tests reside in `Primitives/`; scenarios are source-filtered to th
 
 ### Test Environment
 
-Windows with Developer Mode; Linux kernel 5.6 or later (the fallback run covers older kernels); macOS 11 or later
-(the fallback run covers the walk without `O_NOFOLLOW_ANY`). The spike's findings define the exact version floors.
+Windows CI runners as administrator (symbolic links available); Linux with `openat2` (kernel 5.6 or later) and a
+second run with it forced off; macOS 11 or later with `O_NOFOLLOW_ANY` and a second run with it forced off. The spike
+passed this environment on Windows Server 2025, Ubuntu with kernel 7.0, and macOS 26 on Apple Arm64.
 
 ### Acceptance Criteria
 
@@ -36,3 +37,7 @@ Each item is a planned test name and what it checks:
 - `PrimitivesSubsystem_DeleteBeneath_Junction_TargetUntouched`.
 - `PrimitivesSubsystem_List_FolderWithLinks_ReportsLinkKind`.
 - `PrimitivesSubsystem_Capabilities_NativeImplementation_ReportsRaceSafe`.
+- `PrimitivesSubsystem_KernelProbe_Unavailable_KernelResolveCleared` - `ENOSYS` and `EPERM` on Linux; the `/etc` probe
+  on macOS.
+- `PrimitivesSubsystem_OpenChild_FinalSymlinkWithDirectoryIntent_ReportsLink` (Linux `ENOTDIR` before `ELOOP`).
+- `PrimitivesSubsystem_HardLinkPathsAmbiguous_TrueOnlyOnMac`.

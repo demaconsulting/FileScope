@@ -71,14 +71,23 @@ then asserts that:
 Every race scenario runs against every platform implementation available on the runner, at every hook point of the
 operation under test, and for both link kinds the platform can create (symbolic link, and junction on Windows).
 
+The deterministic scenarios are complemented by concurrent-attacker tests carried over from the TOCTOU spike: a
+background thread swaps the entry under test (atomic exchange on Linux and macOS, rename cycles, junction toggles, and
+junction target flips on Windows) while the operation runs thousands of times. Each test passes only with zero secret
+reads, no outside entry listed, and a byte-identical outside folder; liveness (both states observed) is reported, not
+asserted. A naive check-then-open control runs in the same harness and must escape, which proves the attack is real on
+the runner. Race fixtures keep folders small, because a looped exchange in a large ext4 folder corrupted a WSL2 kernel
+6.6 file system during the spike.
+
 ### Cross-Platform CI
 
-All tests run on `windows-latest`, `ubuntu-latest`, and `macos-latest` for every target framework. Requirements that
-are platform-specific link their tests with source filters (`windows@`, `ubuntu@`, `macos@`), so only results from
-that platform count. Windows runners enable Developer Mode so that symbolic-link tests run; junction tests never need
-it. The Linux job also runs the primitive tests with the `openat2` fast path disabled, and the macOS job with
-`O_NOFOLLOW_ANY` disabled, so both the fast paths and the fallback walks are proven. A test that needs a capability
-the runner lacks fails rather than skips in CI, so missing evidence cannot pass silently.
+All tests run on `windows-latest`, `ubuntu-latest`, and `macos-latest` for every target framework. Requirements that are
+platform-specific link their tests with source filters (`windows@`, `ubuntu@`, `macos@`), so only results from that
+platform count. Windows CI runners run as administrator, so symbolic-link tests run there (the TOCTOU spike confirmed
+this); local runs without Developer Mode cannot create symbolic links (error 1314). Junction and hard-link tests never
+need it. The Linux job also runs the primitive tests with the `openat2` fast path disabled, and the macOS job with
+`O_NOFOLLOW_ANY` disabled, so both the fast paths and the fallback walks are proven. A test that needs a capability the
+runner lacks fails rather than skips in CI, so missing evidence cannot pass silently.
 
 ### Conformance Suite
 

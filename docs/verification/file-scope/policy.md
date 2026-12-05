@@ -32,7 +32,13 @@ Each item is a planned test name and what it checks:
 - `PolicySubsystem_Roots_MissingRoot_ThrowsNotFound` and `PolicySubsystem_Roots_LinkedRoot_CapturedAsRealPath`.
 - `PolicySubsystem_Roots_AncestorReplacedAfterCreation_WalkStartsFromHeldHandle`.
 - `PolicySubsystem_DecideOnHandle_RefusedOpen_HandleClosed` - the decorator confirms the handle was released unread.
-- `PolicySubsystem_HardLinks_AllowHardLinksOption_Permits`.
+- `PolicySubsystem_HardLinks_AllowHardLinksOption_Permits`, and on macOS
+  `PolicySubsystem_HardLinks_AmbiguousRealPath_WalkOnlyAccepted`.
+- `PathWalker_Within_RelativeAndAbsoluteInRootLinks_Resolved` - including `..` in link targets via the handle stack.
+- `PathWalker_Within_AbsoluteTargetOtherSpelling_Refused` - short names, `/var` versus `/private/var`, network and
+  device targets.
+- `PathWalker_Within_MoreThan40Links_Refused`.
+- `PathWalker_KernelFastPath_RefusesOrDefersNeverWidens` - each fast-path result compared with the forced walker.
 - `PolicySubsystem_NetworkRoots_LocalLinkToShare_ThrowsNetworkRefused` (Windows).
 - `PolicySubsystem_FailClosed_AcceptReducedGuarantees_UsesManagedPrimitives`.
 - `PolicySubsystem_CommandLine_EveryValueAndAlias_ParsedOrRejectedWithMessage`.

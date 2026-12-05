@@ -46,8 +46,10 @@ files:
 # Project-specific technical terms and tool names
 words:
   - Allman
+  - APFS
   - CLOEXEC
   - DEMA
+  - dirfd
   - Deleter
   - fcntl
   - fdopendir
@@ -60,7 +62,11 @@ words:
   - MAGICLINKS
   - openat
   - pathlib
+  - pidfdinfo
+  - PIDFDVNODEPATHINFO
+  - readlinkat
   - REMOVEDIR
+  - rootfd
   - renameat
   - seccomp
   - unlinkat
@@ -72,6 +78,7 @@ words:
   - lintmark
   - ncipollo
   - nestings
+  - NONALERT
   - ntdll
   - netstandard
   - PROGRA

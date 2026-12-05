@@ -57,10 +57,22 @@ sections:
           - id: FileScope-Policy-DecideOnHandle
             title: >-
               In the within and block modes the Policy subsystem shall make its read decision after opening the
-              entry, from the real path, kind, and link count of the open handle, and release the handle when it
-              refuses.
+              entry, from the kind, identity, and link count of the open handle and from its real path where the
+              platform reports an unambiguous one, and release the handle when it refuses.
             justification: |
-              Decomposes FileScope-System-RaceSafeReads.
+              Decomposes FileScope-System-RaceSafeReads. The TOCTOU spike found that macOS may report another
+              link's path for a hard-linked file, so the real-path check is defense in depth and the handle walk
+              is the guarantee.
+
+          - id: FileScope-Policy-LinkResolution
+            title: >-
+              In the within mode the Policy subsystem shall follow a link only by walking its target from a held
+              folder handle, mapping an absolute target onto a root and refusing it when it names no root, and
+              shall refuse a walk that follows more than 40 links.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads and FileScope-System-RaceSafeWrites. The TOCTOU spike
+              proved this walk on Windows, Linux, and macOS; a mismatched spelling causes a false refusal, never
+              an escape.
 
           - id: FileScope-Policy-HardLinks
             title: >-

@@ -6,7 +6,7 @@
 # operation guarantees; the design states which system calls provide it on each platform.
 #
 # STATUS: proposed; tests are linked when the subsystem is implemented. The TOCTOU spike
-# (branch spike/toctou-primitives) proves the platform calls.
+# (branch spike/toctou-primitives) proved the platform calls on Windows, Linux, and macOS.
 
 sections:
   - title: FileScope Requirements
@@ -23,7 +23,8 @@ sections:
 
           - id: FileScope-Primitives-FinalPath
             title: >-
-              The Primitives subsystem shall report the real path of an open file or folder handle.
+              The Primitives subsystem shall report the real path of an open file or folder handle, or report that it
+              is unavailable or may name another link of a hard-linked file.
             justification: |
               Decomposes FileScope-System-RaceSafeReads: decisions are made on what was opened.
 
@@ -36,9 +37,9 @@ sections:
 
           - id: FileScope-Primitives-BeneathWalk
             title: >-
-              The Primitives subsystem shall open a relative path beneath an open folder one segment at a time, or
-              in one operation where the platform guarantees the same result, refusing a '..' segment and refusing
-              or reporting each link according to the caller's choice.
+              Where the platform provides it, the Primitives subsystem shall resolve a relative path beneath an open
+              folder in one operation that either opens an entry beneath that folder, refuses a link, or defers to
+              the caller's component walk, and shall never open an entry outside that folder.
             justification: |
               Decomposes FileScope-System-RaceSafeWrites.
 
@@ -72,6 +73,7 @@ sections:
 
           - id: FileScope-Primitives-Capabilities
             title: >-
-              The Primitives subsystem shall report which race-safe operations the current platform provides.
+              The Primitives subsystem shall report which race-safe operations the current platform provides,
+              detecting optional kernel resolution by a run-time probe.
             justification: |
               Decomposes FileScope-System-FailClosed: the policy refuses contained scopes it cannot honor.

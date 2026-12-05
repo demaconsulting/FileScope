@@ -2,6 +2,7 @@ package FileScope_PolicySubsystem {
     public import FileScope_ScopeOptions::*;
     public import FileScope_RootSet::*;
     public import FileScope_AccessEvaluator::*;
+    public import FileScope_PathWalker::*;
     public import FileScope_Scope::*;
     public import FileScope_FileAccessCommandLine::*;
     private import FileScope_Interfaces::*;
@@ -21,6 +22,7 @@ package FileScope_PolicySubsystem {
         part scopeOptions : ScopeOptions;
         part rootSet : RootSet;
         part accessEvaluator : AccessEvaluator;
+        part pathWalker : PathWalker;
         part scope : Scope;
         part fileAccessCommandLine : FileAccessCommandLine;
     }

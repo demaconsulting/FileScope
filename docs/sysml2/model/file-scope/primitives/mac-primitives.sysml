@@ -4,7 +4,7 @@ package FileScope_MacPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def MacPrimitives {
-        doc /* macOS implementation using O_NOFOLLOW_ANY with a component-walk fallback, F_GETPATH, and fstat. (Planned; documented in the Primitives subsystem design until it is implemented.) */
+        doc /* macOS implementation using O_NOFOLLOW_ANY with a component-walk fallback, proc_pidfdinfo, and fstat. (Planned; documented in the Primitives subsystem design until it is implemented.) */
 
         metadata info : SoftwareInfo {
             designFiles = ("docs/design/file-scope/primitives.md");

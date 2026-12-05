@@ -76,7 +76,7 @@ The planned source folder structure mirrors the software structure:
 src/DemaConsulting.FileScope/
 ├── Paths/            — PathSyntax, PathNormalizer, PathIdentity, PathErrors, FsPath, PortableName, ConfigLocator,
 │                       VariableExpander
-├── Policy/           — ScopeOptions, RootSet, AccessEvaluator, Scope, FileAccessCommandLine
+├── Policy/           — ScopeOptions, RootSet, AccessEvaluator, PathWalker, Scope, FileAccessCommandLine
 ├── Primitives/       — FileSystemPrimitives, WindowsPrimitives, LinuxPrimitives, MacPrimitives, ManagedPrimitives
 ├── Glob/             — GlobPattern, PatternList, PatternSplitter
 ├── Traversal/        — VisitedSet, TreeWalker, GlobEnumerator
@@ -217,9 +217,10 @@ Consulting tool that reads, lists, or writes files named by its user.
   `net8.0` assets: SysML2Tools.Core and the CanvasNet libraries (`net8.0;net9.0;net10.0;net11.0`), AgentKit
   (`net8.0;net9.0;net10.0`), and HelpCards (`net8.0` to `net11.0`). `net8.0` stays as a compatibility floor and is
   dropped in 2.0 (a breaking change); `net9.0` adds nothing and .NET 9 applications use the `net8.0` asset.
-- **Why not (c)**: `LinkTarget`, `CreateTempSubdirectory`, `UnixFileMode`, and source-generated P/Invoke are .NET 6 and
-  7 features; .NET Standard 2.0 would need polyfills for each, and its only remaining consumers (two MSBuild tasks)
-  keep their own minimal code. The project file still lists the template's targets; the first implementation step
+- **Why not (c)**: `LinkTarget`, `CreateTempSubdirectory`, and `UnixFileMode` are .NET 6 and 7 features that .NET
+  Standard 2.0 would need polyfills for, and its only remaining consumers (two MSBuild tasks) keep their own minimal
+  code. The TOCTOU spike showed that the native layer itself is not the obstacle: its `DllImport` primitives passed on
+  `net481` as well as .NET 8 to 11. The project file still lists the template's targets; the first implementation step
   changes them.
 
 ### CodeQL `cs/path-combine` End State
@@ -242,13 +243,22 @@ Consulting tool that reads, lists, or writes files named by its user.
 - **Options**: (a) refuse reading and in-place rewriting of a file with more than one hard link; (b) allow it; (c)
   refuse only writes.
 - **Recommendation**: (a), with a scope option to allow it for hosts that knowingly use hard-linked trees.
-- **Why**: A hard link is invisible to every path check and can bring a file from outside the roots inside them.
+- **Why**: A hard link is invisible to every path check and can bring a file from outside the roots inside them. The
+  TOCTOU spike confirmed this on all three operating systems: a hard link inside a root read the outside data, and only
+  the link count (`st_nlink`, `nNumberOfLinks`) revealed it, while refusal by link count held in every race. On macOS
+  the handle path of a hard-linked file may name any of its links, so with (b) path verification of such files would be
+  walk-only there; (a) avoids relying on it. Generated outputs are unaffected: atomic replacement replaces the name, and
+  the spike showed that it never writes through a hard link.
 
 ### Contained Modes on Platforms Without Race-Safe Operations
 
 - **Options**: (a) fail closed: refuse to create the scope; (b) degrade silently to name-based checks; (c) degrade with
   an explicit caller opt-in.
 - **Recommendation**: (a) by default with (c) available as an explicit option.
+- **Settled by the TOCTOU spike**: Windows, Linux, and macOS all provide the race-safe operations. Optional kernel fast
+  paths (`openat2` on Linux, `O_NOFOLLOW_ANY` on macOS) are detected by run-time probes and only change performance;
+  when they are missing (older kernels, seccomp filters), the shared walker gives the same guarantee, which CI forced in
+  every test. Fail-closed therefore applies only to platforms without a native implementation.
 
 ### Visibility of the Primitive Layer
 

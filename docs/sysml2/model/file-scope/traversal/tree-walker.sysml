@@ -3,6 +3,7 @@ package FileScope_TreeWalker {
     private import FileScope_AccessEvaluator::AccessEvaluator;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_PathErrors::PathErrors;
+    private import FileScope_PathWalker::PathWalker;
     private import SoftwareItemMetadata::*;
 
     part def TreeWalker {
@@ -20,4 +21,5 @@ package FileScope_TreeWalker {
     dependency TreeWalker to AccessEvaluator;
     dependency TreeWalker to FileSystemPrimitives;
     dependency TreeWalker to PathErrors;
+    dependency TreeWalker to PathWalker;
 }

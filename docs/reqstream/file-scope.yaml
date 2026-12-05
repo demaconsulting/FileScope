@@ -176,6 +176,7 @@ sections:
           safety is a 1.0 requirement because agent hosts use the library as a security boundary.
         children:
           - FileScope-Policy-DecideOnHandle
+          - FileScope-Policy-LinkResolution
           - FileScope-Primitives-OpenNoFollow
           - FileScope-Primitives-FinalPath
 
@@ -188,6 +189,7 @@ sections:
           A link planted in the parent chain of an output redirects the write outside the boundary
           (AgentKit diagram save_as). Handle-relative creation removes the window between check and use.
         children:
+          - FileScope-Policy-LinkResolution
           - FileScope-Primitives-BeneathWalk
           - FileScope-Primitives-CreateBeneath
           - FileScope-Writing-ContainedWrites

@@ -29,12 +29,11 @@ It contains these planned units:
 #### ParentWalker
 
 In the contained modes the walk starts at the held handle of the root that contains the target (`RootSet.RootFor`) and
-opens each folder segment beneath the previous one without following. A missing folder is created beneath its parent
-when `createMissing` is set (then opened without following, so a folder swapped in after creation is detected). A link
-segment is refused in block mode, and in within mode opened with following and accepted only after
-`AccessEvaluator.CheckOpened`. Each intermediate handle is closed once its child is open; the result is the handle of
-the parent folder and the final name. In the follow mode the parent is opened by path, following links, and missing
-folders are created with `Directory.CreateDirectory`.
+resolves the parent folder with `PathWalker`, which applies the link mode to every segment. A missing folder is created
+beneath its parent when `createMissing` is set (then opened without following, so a folder swapped in after creation is
+detected), and the walk continues from it. The result is the verified handle of the parent folder and the final name;
+every change is then made relative to that handle. In the follow mode the parent is opened by path, following links, and
+missing folders are created with `Directory.CreateDirectory`.
 
 #### OutputWriter
 
