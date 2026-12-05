@@ -49,7 +49,7 @@ the permissions of the user that runs the host. The trusted mode assumes the sam
 | T1 | Concurrent mutation between a check and a use | Swap `docs/` for a junction to `C:\Users\me` |
 | T2 | Planting symbolic links | `notes.md -> /home/me/.ssh/id_ed25519` |
 | T3 | Planting junctions and mount points (no privilege needed) | `work\out -> C:\Windows` |
-| T4 | Planting hard links to files the attacker can write | `report.md` as a second name of a file outside the roots |
+| T4 | Planting hard links to outside files | `report.md` as a second name of a file outside the roots |
 | T5 | Short (8.3) names | `SECRET~1.TXT` to dodge a deny pattern on `secrets.txt` |
 | T6 | Alternate data streams | `readme.md:payload` |
 | T7 | Path prefix and form games | `\\?\C:\r\..\x`, `\\.\PhysicalDrive0`, `C:x`, `\x`, `\\host\share` |
@@ -194,11 +194,15 @@ A hard link cannot be told apart from the original name, and it may name a file 
 modes FileScope refuses to read or rewrite in place a file whose link count is greater than one. Outputs are never
 written through: an output is written to a new file and renamed over the destination name, which replaces the name and
 leaves every other name of the old file untouched. Creating a hard link to a file needs write access to that file on
-Windows and, with `protected_hardlinks` enabled, ownership or read and write access on Linux, so the attacker can only
-plant hard links to files they could already change. Removing the inside name after the open would hide the second
-link, so a file whose opened name was removed is refused as changed (see *Between the Open and the Decision*). The
-refusal needs the link count of the open handle, which the managed fallback cannot read: with reduced guarantees
-accepted it does not apply (R11).
+Windows and, with `protected_hardlinks` enabled (the default on major distributions), ownership or read and write
+access on Linux. **On macOS** `link(2)` needs only search access along the source path and write access to the
+destination folder: no ownership of the file and no access to it. An attacker who can write inside a root can
+therefore plant a hard link to any file on the same volume whose path they can traverse, including files they cannot
+read, which the host then reads with its own rights. On macOS it is the link-count refusal, the change stamp, and the
+name confirmation that protect the host, not a restriction on creating the link. Removing the inside name after the
+open would hide the second link, so a file whose opened name was removed is refused as changed (see *Between the Open
+and the Decision*). The refusal needs the link count of the open handle, which the managed fallback cannot read: with
+reduced guarantees accepted it does not apply (R11).
 
 ### Name and Form Hazards
 
@@ -252,11 +256,12 @@ variants cannot avoid them.
   removed, so the refusal of the remove, re-create, and remove toggle rests on the inode change time advancing between
   the two fact readings. A link and an unlink that both fall within one tick of the file system's clock, or a system
   clock set back by an administrator (out of scope), could leave the change time equal. APFS stores nanoseconds, and
-  each of those operations is a separate system call, so no such case was observed; the real race test reports the
-  macOS counts on every CI run. Creating the hard link still needs write access to the outside file (see *Hard
-  Links*), so the attacker can only reach files they could already change. The same check refuses, as `Changed`, a
-  contained read of a file whose metadata or content another process changes between the two fact readings: a false
-  refusal the caller may retry.
+  each of those operations is a separate system call, so no such case was observed; the real race test reports the macOS
+  counts on every CI run. macOS does not restrict creating hard links (see *Hard Links*), so the exposure of R12 is any
+  file on the same volume whose path the attacker can traverse, not only files they could already change. The residual
+  needs a link and an unlink within one clock tick, or a clock set back, while the name confirmation in the settled
+  folder holds at the same moment. The same check refuses, as `Changed`, a contained read of a file whose metadata or
+  content another process changes between the two fact readings: a false refusal the caller may retry.
 - **R13 - Linux names that end with " (deleted)".** On Linux a file whose real path ends with ` (deleted)` cannot be
   told apart from a file whose opened name was removed, so the contained modes refuse it as changed: a false refusal,
   never an escape. A real path longer than the 4 KiB read buffer is refused the same way.
@@ -269,7 +274,18 @@ variants cannot avoid them.
   with `RENAME_SWAP` on macOS) no longer helps: the name confirmation in the settled folder refuses a decoy folder,
   because it holds no name with the handle's identity unless a hard link to the same file was planted there, which the
   link count or the change stamp then reveals. What remains relies on the kernel lock argument for the removal of the
-  name itself. The real race test reports the Linux and macOS counts on every CI run.
+  name itself. Planting the hard link needs write access to the outside file only on Linux with `protected_hardlinks`;
+  on macOS it needs no access to the file (see *Hard Links*). The owner of the folder can widen the in-kernel removal
+  window from microseconds to a journal commit by marking it synchronous (`chattr +D`, or a file system mounted with
+  `dirsync`); the lock argument still holds, because the folder read waits for the removal however long it takes. The
+  real race test reports the Linux and macOS counts on every CI run.
+- **R15 - Network roots.** Settling a folder relies on the local kernel's folder lock, which does not serialize a
+  removal made by another NFS or SMB client. A remote removal leaves the local name cache entry hashed (no
+  ` (deleted)` marker), and the link count may come from the client's attribute cache. The name confirmation opens the
+  name, which revalidates it with an NFS server under the default close-to-open consistency (not with `nocto`); SMB
+  clients revalidate subject to their caching leases. The contained modes accept network entries only under a root the
+  caller declared on a network share (*Contained Modes*, T12), which is the opt-in. Hosts should not declare network
+  roots for untrusted content that relies on the hard-link refusal.
 
 ## Platform Matrix
 

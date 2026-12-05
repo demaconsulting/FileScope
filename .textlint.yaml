@@ -48,6 +48,7 @@ words:
   - afpfs
   - Allman
   - APFS
+  - chattr
   - cifs
   - CLOEXEC
   - closedir
@@ -55,12 +56,14 @@ words:
   - ctimespec
   - DEMA
   - dirfd
+  - dirsync
   - Deleter
   - FDCWD
   - fcntl
   - fdinfowithpath
   - fdopendir
   - FILESCOPE
+  - fstatat
   - fstatfs
   - fstypename
   - fxstat
@@ -73,6 +76,7 @@ words:
   - Harddisk
   - hardlinks
   - MAGICLINKS
+  - nocto
   - mkfifo
   - Newtonsoft
   - nsec

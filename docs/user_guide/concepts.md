@@ -116,6 +116,10 @@ reach outside the ordinary file system; others are refused only in the contained
 | Alternate data stream | `a.md:secret` | Refused | Refused |
 | Short (8.3) name | `PROGRA~1\a.md` | Allowed | Refused |
 
+A network root is accepted only when the caller declares it. On a network root a removal made by another computer may
+not be settled before a contained read decides, so do not declare network roots for untrusted content that relies on
+the hard-link refusal (the FileScope Software Design document, threat model R15).
+
 `.` and `..` segments are collapsed by FileScope itself, including in extended-length paths, where the operating system
 does not collapse them. A name that contains two dots, such as `a..b.txt` or `..data`, is an ordinary name.
 
