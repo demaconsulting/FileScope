@@ -94,4 +94,47 @@ public class FileSystemPrimitivesTests
         Assert.True(root.IsDisposed);
         Assert.Throws<ObjectDisposedException>(() => primitives.GetInfo(root));
     }
+
+    /// <summary>
+    ///     Validates that a step that fails on a newly opened handle closes the handle and rethrows the failure.
+    /// </summary>
+    [Fact]
+    public void FileSystemPrimitives_FsHandle_CloseOnFailure_StepThrows_ClosesAndRethrows()
+    {
+        // Arrange: a newly opened file handle and a classification step that fails
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var path = tree.R("f.txt");
+        var handle = new FsHandle(path, File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+        var failure = new IOException("classification failed");
+
+        // Act
+        var thrown = Assert.Throws<IOException>(() => handle.CloseOnFailure<int>(_ => throw failure));
+
+        // Assert: the same exception reaches the caller and the native handle is closed, not left to finalization
+        Assert.Same(failure, thrown);
+        Assert.True(handle.IsDisposed);
+        Assert.True(handle.Native!.IsClosed);
+    }
+
+    /// <summary>
+    ///     Validates that a step that succeeds returns its result and leaves the handle open.
+    /// </summary>
+    [Fact]
+    public void FileSystemPrimitives_FsHandle_CloseOnFailure_StepSucceeds_KeepsHandleOpen()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var path = tree.R("f.txt");
+        using var handle = new FsHandle(path, File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+
+        // Act
+        var result = handle.CloseOnFailure(opened => opened.Path);
+
+        // Assert: the step's result is returned and the handle is still usable
+        Assert.Equal(path, result);
+        Assert.False(handle.IsDisposed);
+        Assert.False(handle.Native!.IsClosed);
+    }
 }

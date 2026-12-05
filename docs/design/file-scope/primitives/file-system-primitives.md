@@ -46,9 +46,14 @@ handle for anything but `Opened`; a kernel result never carries a handle outside
 - **`FsHandle.Use<T>(Func<nint, T> call)`** calls a native function with the recorded raw value while holding a
   reference on the `SafeFileHandle` (`DangerousAddRef` and `DangerousRelease`), so a concurrent dispose cannot close
   and recycle the handle during the call. The raw value is never extracted from the safe handle.
+- **`FsHandle.CloseOnFailure<T>(Func<FsHandle, T> step)`** runs a step on a newly created handle (for example
+  classifying the opened entry) and, when the step throws, disposes the handle and rethrows the same exception. Every
+  platform unit runs the steps between opening a handle and returning it through this method, so a failing query never
+  leaves a handle open until finalization.
 - **`FsHandle.OpenReadStream()`** returns a `FileStream` over the native handle with no buffering and marks the
   handle disposed: ownership moves to the stream, which reads the entry that was opened, not whatever its path names
-  now.
+  now. The buffer size is 0, which since .NET 6 selects the unbuffered strategy (only a negative size is rejected), so
+  every read goes straight to the opened handle.
 - **`FsHandle.Dispose()`** closes the native handle once; later calls do nothing.
 
 #### Error Handling

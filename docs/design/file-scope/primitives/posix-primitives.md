@@ -56,7 +56,10 @@ every other error to an `IOException` whose message and `HResult` carry the erro
 other errors throw `IOException`. `ReadLink` returns `null` for `EINVAL` and `ENOENT` (the name was replaced by a
 non-link or removed since it was classified) and throws `IOException` otherwise. `GetRealPath` returns `null` when
 `dup` fails. `ListNames` throws `IOException` when the fresh descriptor or the directory stream cannot be opened,
-closing whatever it opened. A failing `fstat` in the derived `Stat` throws `IOException`.
+closing whatever it opened, and the fresh descriptor is also closed when opening the stream throws (for example a
+missing `fdopendir` entry point). A failing `fstat` in the derived `Stat` throws `IOException`. A handle opened
+before a failing classification (the `fstat` of `OpenChild` and of the `ENOTDIR` reclassification) is closed
+through `FsHandle.CloseOnFailure` before the exception propagates, so no descriptor waits for finalization.
 
 #### Dependencies
 

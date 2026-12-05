@@ -187,23 +187,26 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         }
 
         ThrowIfFailed(status, name);
-        var handle = new FsHandle(raw);
 
-        // A name-surrogate reparse point (symbolic link or junction) is a link: report it, never use it
-        var (attributes, tag) = QueryTag(handle);
-        if (IsLink(attributes, tag))
+        // Classify the opened entry, closing the handle if the attribute query fails
+        return new FsHandle(raw).CloseOnFailure(handle =>
         {
-            handle.Dispose();
-            return new ChildResult(null, ChildStatus.Link);
-        }
+            // A name-surrogate reparse point (symbolic link or junction) is a link: report it, never use it
+            var (attributes, tag) = QueryTag(handle);
+            if (IsLink(attributes, tag))
+            {
+                handle.Dispose();
+                return new ChildResult(null, ChildStatus.Link);
+            }
 
-        if (intent == OpenIntent.ReadFolder && (attributes & FileAttributeDirectory) == 0)
-        {
-            handle.Dispose();
-            return new ChildResult(null, ChildStatus.NotDirectory);
-        }
+            if (intent == OpenIntent.ReadFolder && (attributes & FileAttributeDirectory) == 0)
+            {
+                handle.Dispose();
+                return new ChildResult(null, ChildStatus.NotDirectory);
+            }
 
-        return new ChildResult(handle, ChildStatus.Opened);
+            return new ChildResult(handle, ChildStatus.Opened);
+        });
     }
 
     /// <inheritdoc/>

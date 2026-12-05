@@ -17,9 +17,9 @@ safe.
 
 #### Acceptance Criteria
 
-All four tests pass on every platform: the selection returns one shared instance of the platform's type, the
+All six tests pass on every platform: the selection returns one shared instance of the platform's type, the
 race-safe read composite is exactly the three read operations, a read stream reads the opened entry after its name was
-moved, and a disposed handle cannot be used.
+moved, a disposed handle cannot be used, and a step that fails on a newly opened handle closes it.
 
 #### Test Scenarios
 
@@ -35,3 +35,8 @@ moved, and a disposed handle cannot be used.
     ownership was transferred (boundary: the race between open and read).
   - `FileSystemPrimitives_FsHandle_Disposed_CannotBeUsed` - after `Dispose` the handle reports disposed and `GetInfo`
     throws `ObjectDisposedException` (error path).
+  - `FileSystemPrimitives_FsHandle_CloseOnFailure_StepThrows_ClosesAndRethrows` - a step that throws on a newly
+    opened handle rethrows the same exception, and the handle reports disposed with its native handle closed (error
+    path: a classification query failing after the open).
+  - `FileSystemPrimitives_FsHandle_CloseOnFailure_StepSucceeds_KeepsHandleOpen` - a step that succeeds returns its
+    result and the handle stays open (normal operation).

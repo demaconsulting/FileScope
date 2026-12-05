@@ -35,9 +35,14 @@ sections:
               - id: FileScope-Primitives-FileSystemPrimitives-Handle
                 title: >-
                   The FileSystemPrimitives unit shall provide an owned handle that reads the opened entry even after
-                  its name changes and refuses use after disposal.
+                  its name changes, refuses use after disposal, and closes a newly opened handle when a step before
+                  it reaches the caller fails.
                 justification: |
-                  A decision made on a handle is only safe when the data comes from that same handle.
+                  A decision made on a handle is only safe when the data comes from that same handle. A handle that
+                  fails classification after it was opened must be closed at once, not left to finalization, so a
+                  failing file system cannot exhaust handles or keep a pinned folder held.
                 tests:
                   - FileSystemPrimitives_OpenReadStream_RenamedAfterOpen_ReadsOpenedEntry
                   - FileSystemPrimitives_FsHandle_Disposed_CannotBeUsed
+                  - FileSystemPrimitives_FsHandle_CloseOnFailure_StepThrows_ClosesAndRethrows
+                  - FileSystemPrimitives_FsHandle_CloseOnFailure_StepSucceeds_KeepsHandleOpen

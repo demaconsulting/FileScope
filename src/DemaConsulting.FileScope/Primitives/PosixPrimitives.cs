@@ -153,15 +153,17 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             };
         }
 
-        // Classify what was actually opened
-        var handle = new FsHandle(fd);
-        if (wantFolder && GetInfo(handle).Kind != EntryKind.Folder)
+        // Classify what was actually opened, closing the handle if classifying it fails
+        return new FsHandle(fd).CloseOnFailure(handle =>
         {
-            handle.Dispose();
-            return new ChildResult(null, ChildStatus.NotDirectory);
-        }
+            if (wantFolder && GetInfo(handle).Kind != EntryKind.Folder)
+            {
+                handle.Dispose();
+                return new ChildResult(null, ChildStatus.NotDirectory);
+            }
 
-        return new ChildResult(handle, ChildStatus.Opened);
+            return new ChildResult(handle, ChildStatus.Opened);
+        });
     }
 
     /// <inheritdoc/>
@@ -239,7 +241,18 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             throw Error(Marshal.GetLastPInvokeError(), "openat", ".");
         }
 
-        var stream = OpenDirectoryStream(fd);
+        // fdopendir takes ownership of the descriptor only when it succeeds: close it on any failure
+        nint stream;
+        try
+        {
+            stream = OpenDirectoryStream(fd);
+        }
+        catch
+        {
+            Native.Close(fd);
+            throw;
+        }
+
         if (stream == 0)
         {
             var errno = Marshal.GetLastPInvokeError();
@@ -394,15 +407,17 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                 : new ChildResult(null, ChildStatus.NotDirectory);
         }
 
-        // The entry may have changed since the first open: classify what was actually opened
-        var handle = new FsHandle(fd);
-        if (GetInfo(handle).Kind == EntryKind.Folder)
+        // The entry may have changed since the first open: classify what was actually opened, closing it on failure
+        return new FsHandle(fd).CloseOnFailure(handle =>
         {
-            return new ChildResult(handle, ChildStatus.Opened);
-        }
+            if (GetInfo(handle).Kind == EntryKind.Folder)
+            {
+                return new ChildResult(handle, ChildStatus.Opened);
+            }
 
-        handle.Dispose();
-        return new ChildResult(null, ChildStatus.NotDirectory);
+            handle.Dispose();
+            return new ChildResult(null, ChildStatus.NotDirectory);
+        });
     }
 
     /// <summary>

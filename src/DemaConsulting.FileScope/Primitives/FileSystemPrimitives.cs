@@ -192,6 +192,27 @@ internal sealed class FsHandle : IDisposable
     }
 
     /// <summary>
+    ///     Runs a step on a newly created handle and closes the handle when the step throws, so a failure between
+    ///     opening a handle and handing it to the caller never leaks it.
+    /// </summary>
+    /// <typeparam name="T">The result type.</typeparam>
+    /// <param name="step">The step, for example classifying the opened entry.</param>
+    /// <returns>The result of the step; the handle stays open unless the step disposed it.</returns>
+    public T CloseOnFailure<T>(Func<FsHandle, T> step)
+    {
+        try
+        {
+            return step(this);
+        }
+        catch
+        {
+            // Close now instead of waiting for finalization, then let the caller see the original failure
+            Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     ///     Opens a read-only stream over the entry, transferring ownership of the native handle to the stream.
     /// </summary>
     /// <remarks>

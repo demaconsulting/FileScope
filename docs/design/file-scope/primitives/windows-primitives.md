@@ -56,7 +56,8 @@ to `UnauthorizedAccessException`, and other errors to `IOException`. `OpenChild`
 `STATUS_ACCESS_DENIED` to `AccessDenied`; every other failing status throws `IOException` with the error converted by
 `RtlNtStatusToDosError` (`UnauthorizedAccessException` for access denied in `ReopenDirectory`). `ReadLink` returns
 `null` when the name can no longer be opened, is not a link, or its reparse data cannot be read. A failing attribute or
-information query throws `IOException`. `GetRealPath` returns `null` when the query fails or the path does not fit.
+information query throws `IOException`; in `OpenChild` a handle opened before a failing attribute query is closed
+through `FsHandle.CloseOnFailure` before the exception propagates. `GetRealPath` returns `null` when the query fails or the path does not fit.
 `ListNames` throws `IOException` for every error except the end of the listing.
 
 #### Dependencies
