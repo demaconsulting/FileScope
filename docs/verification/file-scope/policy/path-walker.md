@@ -13,7 +13,8 @@ Design*) over these primitives:
   guarantees (`managed`). Tests that depend on link counts or race safety use only the two native rows.
 - **Scripted primitives** - `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` uses a private fake built on
   `Support/ScriptedPrimitives.cs` that classifies every child as a link whose target cannot be read, a race no real
-  file system can be made to repeat on demand.
+  file system can be made to repeat on demand, and `PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged` uses
+  one whose facts report a different link count on every reading.
 - **Fault-injecting primitives** (`Support/FaultInjectingPrimitives.cs`) - wrap the platform primitives, log every
   handle they return, and run hooks before and after each operation.
 
@@ -21,15 +22,18 @@ Races are verified in two complementary ways:
 
 - **Deterministic race injection** - a `Before` hook of `FaultInjectingPrimitives` swaps an entry on the calling thread
   at the exact point under test (before the kernel fast path or the component walk reaches a parent folder, after a
-  parent folder is held, or before the final name is opened), replacing it with a folder link or a hard link to the
-  outside. Each test asserts that the hook fired, that the outcome is a refusal or a read of the original inside
+  parent folder is held, before the final name is opened, or after it was opened and before its facts are read),
+  replacing it with a folder link or a hard link to the outside, or removing the inside name of a hard link to an
+  outside file. Each test asserts that the hook fired, that the outcome is a refusal or a read of the original inside
   content, that the outside folder is unchanged where content could leak, and that no handle other than the held root
   is left open (`Leaked`).
 - **Real races** - `RaceHarness` starts an attacker thread that keeps swapping while the test thread reads in a loop:
   an atomic name exchange (`renameat2` with `RENAME_EXCHANGE` on Linux, the `RENAME_SWAP` rename on macOS) of a folder
   and a link to the outside, or a four-step rename cycle where no exchange exists (Windows); on Windows also a junction
   toggle (the same folder turned into a junction to the outside and back) and a junction target flip (one junction
-  re-pointed between an inside folder and the outside). Race outcomes are counts, not proofs, so the tests assert
+  re-pointed between an inside folder and the outside); and on every platform a hard-link flip (a hard link to an
+  outside file created inside the root and removed again, so a walk can open it and lose its inside name before it
+  decides). Race outcomes are counts, not proofs, so the tests assert
   safety only - the walker never read outside content and the outside folder is unchanged - and report the attacker's
   cycles and conflicts, the walker's outcome counts, and a naive `File.ReadAllText` control in the test output instead
   of asserting them. Each run performs 300 iterations by default, raised with the `FILESCOPE_RACE_ITERATIONS`
@@ -111,6 +115,16 @@ Each requirement is followed by the tests that verify it.
   opened is refused, and the outside folder is unchanged.
 - `PathWalkerRace_FinalNameSwappedToHardLink_Refused` - a final file replaced by a hard link to an outside file just
   before it is opened is refused with `HardLinkRefused`, with no leaked handle.
+- `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - one read reads the facts, the real path, and the facts
+  again in within and block mode, and the facts and the real path once in the follow mode.
+- `PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged` - facts whose link count differs between the two
+  readings are refused with `Changed`, and the refused handle is closed.
+- `PathWalkerRace_HardLinkNameRemovedAfterOpen_Refused` - the inside name of a hard link to an outside file is removed
+  after the walk opened it and before its facts are read; the read is refused in both contained modes, with and without
+  the fast path, with no leaked handle. On Linux the refusal is `Changed` (the real path carries the ` (deleted)`
+  marker); on Windows the removal fails because the handle pins the name, and the file is refused with
+  `HardLinkRefused`; on macOS any refusal is accepted and the outcome is written to the test output. Before the fix
+  (commit `24074be`) within mode read `SECRET` on Linux.
 
 **FileScope-Policy-PathWalker-Races** - no outside read under real concurrency:
 
@@ -118,6 +132,10 @@ Each requirement is followed by the tests that verify it.
   contained modes, with and without the fast path.
 - `PathWalkerRace_JunctionToggleAttack_NeverReadsOutside` (Windows) - junction toggle attack in both contained modes.
 - `PathWalkerRace_JunctionTargetFlipAttack_NeverReadsOutside` (Windows) - junction target flip attack in within mode.
+- `PathWalkerRace_HardLinkUnlinkAttack_NeverReadsOutside` - hard-link flip attack in both contained modes, with and
+  without the fast path; the output reports `refused:Changed` (the attack hit the window between the open and the
+  decision), `refused:HardLinkRefused`, and `refused:NotFound` counts. Before the fix (commit `24074be`) the walker read
+  `SECRET` in 65 of 300 within-mode attempts on WSL.
 
 **FileScope-Policy-PathWalker-Follow** - the follow mode lets the operating system follow links and checks the kind:
 

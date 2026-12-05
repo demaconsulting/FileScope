@@ -41,15 +41,19 @@ is selected on.
   before 2.33 the older versioned stat entry point is called with `_STAT_VER` 1 on x64 and 0 on Arm64.
 - **`IsNetwork(fd)`**: `fstatfs`, comparing `f_type` at offset 0 with the magic numbers of NFS, the SMB family
   (three values), AFS, Coda, and NCP.
-- **`GetRealPathOfDescriptor(fd)`**: `readlink("/proc/self/fd/<fd>")`, the magic link naming the path the file was
-  opened by.
+- **`GetRealPathOfDescriptor(fd)`**: `readlink("/proc/self/fd/<fd>")` into a 4,096-byte buffer, the magic link
+  naming the path the file was opened by. Two results are reported as unavailable (`null`): a link text that fills the
+  buffer, which may be truncated, and a text ending with ` (deleted)`, the marker the kernel appends once the opened
+  name was removed. The marker is permanent for the descriptor, so a removed name can never pass for a live name under
+  a root; a live file whose name really ends with ` (deleted)` is refused too (threat model R13).
 
 #### Error Handling
 
 The probes never throw; a failed probe only removes a capability. The fast path never throws for a resolution error:
 it refuses or defers, so it can never widen access. `fstat` failure throws `IOException` with the error number.
-`fstatfs` failure reports the entry as local, and a failed `/proc` read reports the real path as unavailable
-(`null`), which makes post-walk verification walk-only in the Policy subsystem.
+`fstatfs` failure reports the entry as local, and a failed, truncated, or deleted-marked `/proc` read reports the
+real path as unavailable (`null`), which the Policy subsystem refuses as changed in the contained modes. Without
+`/proc` the real-path probe fails, `HandleRealPath` is absent, and a contained scope fails closed when it is created.
 
 #### Dependencies
 

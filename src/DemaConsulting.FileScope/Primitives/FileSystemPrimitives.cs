@@ -91,8 +91,16 @@ internal interface IFileSystemPrimitives
     /// <summary>
     ///     Reports the real path of an open handle.
     /// </summary>
+    /// <remarks>
+    ///     The path must name the entry the handle holds through a name that still exists: when the name the handle
+    ///     was opened by has been removed, or the reported path cannot be confirmed to name this entry, no path is
+    ///     reported, so callers that verify containment fail closed instead of trusting a stale name.
+    /// </remarks>
     /// <param name="handle">The open handle.</param>
-    /// <returns>The real path, or <see langword="null"/> when the platform cannot report it.</returns>
+    /// <returns>
+    ///     The real path, or <see langword="null"/> when the platform cannot report it, the opened name was removed, or
+    ///     the path cannot be confirmed.
+    /// </returns>
     string? GetRealPath(FsHandle handle);
 
     /// <summary>
@@ -353,7 +361,18 @@ internal readonly record struct FileIdentity(ulong Volume, UInt128 FileId);
 /// <param name="LinkCount">The number of hard links to the entry.</param>
 /// <param name="Identity">The file-system identity.</param>
 /// <param name="IsNetwork">True when the entry is on a network share.</param>
-internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork);
+internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)
+{
+    /// <summary>
+    ///     Gets a value indicating whether the name the handle was opened by has been removed or is being removed (a
+    ///     link count of zero, or a pending deletion on Windows).
+    /// </summary>
+    /// <remarks>
+    ///     A removed name cannot come back for the same handle, so it is a signal an attacker cannot undo: a handle
+    ///     whose name was removed after it was opened can no longer prove that it was reached inside a root.
+    /// </remarks>
+    public bool NameRemoved { get; init; }
+}
 
 /// <summary>
 ///     One entry of a folder listing.
@@ -395,8 +414,11 @@ internal enum PrimitiveCapabilities
     /// <summary>The kernel fast path passed its probe (openat2 on Linux, O_NOFOLLOW_ANY on macOS); performance only.</summary>
     KernelResolve = 128,
 
-    /// <summary>Every operation a contained read needs.</summary>
-    RaceSafeRead = NoFollowOpen | HandleIdentity | HandleEnumeration,
+    /// <summary>
+    ///     Every operation a contained read needs: without the real path of a handle, containment of an opened entry
+    ///     cannot be verified, so a platform that cannot report it fails closed when a contained scope is created.
+    /// </summary>
+    RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration,
 
     /// <summary>Every operation a contained scope needs, including writing.</summary>
     RaceSafe = RaceSafeRead | RelativeCreate | RelativeReplace | RelativeDelete,

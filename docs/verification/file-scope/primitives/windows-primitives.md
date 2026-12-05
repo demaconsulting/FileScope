@@ -41,6 +41,8 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_GetInfo_HardLink_ReportsCountAndIdentity` - a hard link has kind `File`, a link count of two,
     the identity of its other name, and is not on a network share.
   - `WindowsPrimitives_GetInfo_LocalFile_NotNetwork` - a local file is not on a network share.
+  - `WindowsPrimitives_GetInfo_DeletePending_ReportsNameRemoved` - a file opened by another handle that shares deletion
+    reports no removed name, and after it is deleted reports a removed name.
 - `FileScope-Primitives-WindowsPrimitives-RealPath` (Windows):
   - `WindowsPrimitives_GetRealPath_CaseVariant_ReportsDiskSpelling` - a file opened as `folder/FILE.TXT` reports the
     on-disk spelling `Folder/File.txt`.
@@ -50,6 +52,8 @@ supplementary network test passes or skips.
 - `FileScope-Primitives-WindowsPrimitives-Pinning` (Windows):
   - `WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed` - while a child folder is held, `Directory.Move` of it
     fails and the folder stays in place.
+  - `WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved` - while an inside hard link to an outside file is
+    held, deleting or renaming the name it was opened by fails, the name stays, and the handle reports no removed name.
 - Supplementary, not linked to a requirement (Windows):
   - `WindowsPrimitives_GetInfo_AdministrativeShare_ReportsNetwork` - a file reached through the loopback
     administrative share of its drive is reported as on a network share; skipped when no such share is reachable.

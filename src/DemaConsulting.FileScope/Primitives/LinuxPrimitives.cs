@@ -5,7 +5,7 @@ namespace DemaConsulting.FileScope;
 
 /// <summary>
 ///     The Linux primitives: the shared POSIX walk operations, <c>openat2</c> as the kernel fast path, the real path
-///     from <c>/proc/self/fd</c>, and network detection with <c>fstatfs</c>.
+///     from <c>/proc/self/fd</c> (never for a removed or truncated name), and network detection with <c>fstatfs</c>.
 /// </summary>
 /// <remarks>
 ///     <c>openat2</c> (Linux 5.6 and later) resolves a whole relative path beneath a folder in one call and never
@@ -59,6 +59,9 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
 
     /// <summary>The NCP super magic of statfs f_type.</summary>
     private const uint NcpMagic = 0x564C;
+
+    /// <summary>The marker the kernel appends to a /proc/self/fd link whose opened name was removed.</summary>
+    private const string DeletedMarker = " (deleted)";
 
     /// <summary>True on Arm64, whose O_NOFOLLOW, O_DIRECTORY, and struct stat differ from x64.</summary>
     private readonly bool _arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
@@ -193,7 +196,17 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
         var buffer = new byte[4096];
         var link = "/proc/self/fd/" + fd.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var length = (long)Native.ReadLink(link, buffer, buffer.Length);
-        return length <= 0 ? null : Encoding.UTF8.GetString(buffer, 0, (int)length);
+
+        // A link text that fills the buffer may be truncated: a partial path is never reported
+        if (length <= 0 || length >= buffer.Length)
+        {
+            return null;
+        }
+
+        // The kernel appends " (deleted)" once the opened name was removed; that name no longer exists, so no path
+        // is reported (fail closed: a live file whose name really ends with " (deleted)" is refused too)
+        var path = Encoding.UTF8.GetString(buffer, 0, (int)length);
+        return path.EndsWith(DeletedMarker, StringComparison.Ordinal) ? null : path;
     }
 
     /// <summary>

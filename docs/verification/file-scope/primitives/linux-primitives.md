@@ -33,3 +33,6 @@ reported.
 - `FileScope-Primitives-LinuxPrimitives-RealPath` (Ubuntu):
   - `LinuxPrimitives_GetRealPath_ProcSelfFd_ReportsOpenedName` - `HandleRealPath` is reported and the real path of
     an opened file is its full path.
+  - `LinuxPrimitives_GetRealPath_NameRemoved_ReturnsNull` - an opened file and an opened inside hard link to an outside
+    file report no real path after their opened names were removed (the kernel marks them ` (deleted)`). Before the
+    fix (commit `24074be`) the removed name was reported with the marker.

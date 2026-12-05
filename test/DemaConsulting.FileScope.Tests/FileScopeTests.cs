@@ -450,6 +450,54 @@ public class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a hard link inside the root to an outside file whose inside name is removed at each point of
+    ///     a contained read is refused, never read, and that the outside is unchanged.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside()
+    {
+        foreach (var hook in Hooks("hl.txt"))
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var before = tree.OutsideSnapshot();
+                var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+                using var scope = tree.Open(mode, primitives);
+
+                // The hook is armed after the scope is created, so it fires inside the read only
+                var fired = false;
+                primitives.Before = (operation, argument) =>
+                {
+                    if (!fired && operation == hook.Operation && (hook.Argument is null || hook.Argument == argument))
+                    {
+                        fired = true;
+                        try
+                        {
+                            File.Delete(tree.R("hl.txt"));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            // Pinned: the open handle does not share deletion (Windows)
+                        }
+                    }
+                };
+
+                // Act
+                var outcome = scope.Outcome("hl.txt");
+
+                // Assert: every outcome is a refusal; the outside file is never read or changed and no handle leaked
+                var label = $"{mode} at {hook.Operation}({hook.Argument}): {outcome}";
+                Assert.True(outcome.StartsWith("refused:", StringComparison.Ordinal), label);
+                Assert.Equal(before, tree.OutsideSnapshot());
+                Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a contained read of a file with two hard links throws HardLinkRefused.
     /// </summary>
     [Fact]
@@ -745,9 +793,11 @@ public class FileScopeTests
         var outcome = scope.Outcome(path);
         var label = $"{mode} at {hook.Operation}({hook.Argument}): {outcome}";
         // A block-mode read of an entry renamed after it was opened is refused as an alias (its real path no longer spells
-        // the requested names); every outcome other than the original content is a refusal
+        // the requested names), and an entry whose name was removed after it was opened is refused as changed; every
+        // outcome other than the original content is a refusal
         Assert.True(
-            outcome is "read:INSIDE" or "refused:OutsideRoots" or "refused:LinkRefused" or "refused:NotFound" or "refused:ShortName",
+            outcome is "read:INSIDE" or "refused:OutsideRoots" or "refused:LinkRefused" or "refused:NotFound" or "refused:ShortName" or
+                "refused:Changed",
             label);
         Assert.Equal(before, tree.OutsideSnapshot());
         Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));

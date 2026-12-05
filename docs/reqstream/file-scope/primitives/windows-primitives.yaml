@@ -40,12 +40,15 @@ sections:
               - id: FileScope-Primitives-WindowsPrimitives-Facts
                 title: >-
                   On Windows the WindowsPrimitives unit shall report a file's link count and its volume and file
-                  identity, and report a local file as not on a network share.
+                  identity, report a local file as not on a network share, and report a pending deletion as a removed
+                  name.
                 justification: |
-                  Kind, link count, and identity drive the hard-link refusal and cycle detection.
+                  Kind, link count, and identity drive the hard-link refusal and cycle detection; a removed name is
+                  refused as changed.
                 tests:
                   - "windows@WindowsPrimitives_GetInfo_HardLink_ReportsCountAndIdentity"
                   - "windows@WindowsPrimitives_GetInfo_LocalFile_NotNetwork"
+                  - "windows@WindowsPrimitives_GetInfo_DeletePending_ReportsNameRemoved"
 
               - id: FileScope-Primitives-WindowsPrimitives-RealPath
                 title: >-
@@ -67,9 +70,11 @@ sections:
 
               - id: FileScope-Primitives-WindowsPrimitives-Pinning
                 title: >-
-                  On Windows the WindowsPrimitives unit shall open folders without delete sharing so that a held
-                  folder cannot be renamed or replaced while the walk holds it.
+                  On Windows the WindowsPrimitives unit shall open folders and files without delete sharing so that the
+                  name a held entry was opened by cannot be removed, renamed, or replaced while the walk holds it.
                 justification: |
-                  Pinning closes the window between opening a folder and opening its child.
+                  Pinning closes the window between opening a folder and opening its child, and between opening a file
+                  and deciding on it.
                 tests:
                   - "windows@WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed"
+                  - "windows@WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved"

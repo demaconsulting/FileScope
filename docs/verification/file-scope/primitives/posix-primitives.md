@@ -22,11 +22,11 @@ fails it in CI. On Linux and macOS symbolic links are always available.
 
 #### Acceptance Criteria
 
-The five platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
+The six platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
 links are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is
 not found, link targets are read as written, a named pipe opens without blocking and is reported as another kind,
-hard-link counts are reported, listings report every kind without following links, and a failed directory read is an
-error instead of a short listing.
+hard-link counts and removed names are reported, listings report every kind without following links, and a failed
+directory read is an error instead of a short listing.
 
 #### Test Scenarios
 
@@ -41,6 +41,8 @@ error instead of a short listing.
 - `FileScope-Primitives-PosixPrimitives-Facts` (Ubuntu and macOS):
   - `PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount` - a named pipe opens without blocking and is `Other`;
     a hard-linked file has a link count of two and is not on a network share.
+  - `PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved` - an opened single-link file reports no removed name; after
+    its name is removed it reports a link count of zero and a removed name.
 - `FileScope-Primitives-PosixPrimitives-List` (Ubuntu and macOS):
   - `PosixPrimitives_ListNames_ReportsKinds` - a file, a folder, a symbolic link, and a named pipe are listed as
     `File`, `Folder`, `Link`, and `Other`.

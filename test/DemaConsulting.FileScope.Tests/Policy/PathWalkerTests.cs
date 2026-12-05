@@ -242,6 +242,64 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a contained open reads the handle's facts before and after its real path, so the decision
+    ///     uses the last observation, while the follow mode reads the facts once.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath()
+    {
+        foreach (var (mode, expected) in new[]
+                 {
+                     (LinkMode.Within, "GetInfo,GetRealPath,GetInfo"), (LinkMode.Block, "GetInfo,GetRealPath,GetInfo"),
+                     (LinkMode.Follow, "GetInfo,GetRealPath"),
+                 })
+        {
+            // Arrange: record the fact and real-path observations of one read, after the scope is created
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            using var scope = tree.Open(mode, primitives);
+            var observed = new List<string>();
+            primitives.Before = (operation, _) =>
+            {
+                if (operation is PrimitiveOperation.GetInfo or PrimitiveOperation.GetRealPath)
+                {
+                    observed.Add(operation.ToString());
+                }
+            };
+
+            // Act
+            var outcome = scope.Outcome("f.txt");
+
+            // Assert
+            Assert.Equal("read:INSIDE", outcome);
+            Assert.Equal(expected, string.Join(",", observed));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that facts that differ between the observations before and after the real path are refused as
+    ///     changed, and that the handle is closed.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged()
+    {
+        // Arrange: primitives whose link count changes on every fact read, as when a link is added concurrently
+        var primitives = new ShiftingFactsPrimitives();
+        primitives.Inner.Existing.Add("/root");
+        using var roots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, false);
+        var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: false);
+
+        // Act
+        var result = walker.TryOpen(".", OpenIntent.ReadFolder);
+
+        // Assert
+        Assert.Equal(PathFault.Changed, result.Decision.Fault);
+        Assert.Null(result.Handle);
+        Assert.True(primitives.LastDecided?.IsDisposed, "the refused handle was not closed");
+    }
+
+    /// <summary>
     ///     Expects the same outcome for a path in a mode over every primitives row.
     /// </summary>
     /// <param name="tree">The tree.</param>
@@ -300,6 +358,63 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public EntryFacts GetInfo(FsHandle handle) => Inner.GetInfo(handle);
+
+        /// <inheritdoc/>
+        public string? GetRealPath(FsHandle handle) => Inner.GetRealPath(handle);
+
+        /// <inheritdoc/>
+        public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder) => Inner.ListNames(folder);
+    }
+
+    /// <summary>
+    ///     Primitives (POSIX rules) whose facts report a different link count on every read, and which remember the
+    ///     last handle whose facts were read.
+    /// </summary>
+    private sealed class ShiftingFactsPrimitives : IFileSystemPrimitives
+    {
+        /// <summary>The number of fact reads so far, used as the reported link count.</summary>
+        private int _reads;
+
+        /// <summary>
+        ///     Gets the scripted primitives handling everything else.
+        /// </summary>
+        public ScriptedPrimitives Inner { get; } = new() { Rules = PathRules.Posix };
+
+        /// <summary>
+        ///     Gets the last handle whose facts were read.
+        /// </summary>
+        public FsHandle? LastDecided { get; private set; }
+
+        /// <inheritdoc/>
+        public PrimitiveCapabilities Capabilities => Inner.Capabilities;
+
+        /// <inheritdoc/>
+        public bool HardLinkPathsAmbiguous => false;
+
+        /// <inheritdoc/>
+        public PathRules Rules => Inner.Rules;
+
+        /// <inheritdoc/>
+        public FsHandle OpenRoot(string fullyQualifiedPath) => Inner.OpenRoot(fullyQualifiedPath);
+
+        /// <inheritdoc/>
+        public FsHandle ReopenDirectory(FsHandle folder) => Inner.ReopenDirectory(folder);
+
+        /// <inheritdoc/>
+        public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent) => Inner.OpenChild(folder, name, intent);
+
+        /// <inheritdoc/>
+        public string? ReadLink(FsHandle folder, string name) => null;
+
+        /// <inheritdoc/>
+        public KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) => KernelResult.Defer;
+
+        /// <inheritdoc/>
+        public EntryFacts GetInfo(FsHandle handle)
+        {
+            LastDecided = handle;
+            return Inner.GetInfo(handle) with { LinkCount = ++_reads };
+        }
 
         /// <inheritdoc/>
         public string? GetRealPath(FsHandle handle) => Inner.GetRealPath(handle);

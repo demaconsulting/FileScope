@@ -32,7 +32,9 @@ names a folder; duplicate and nested roots are kept.
    working directory is never used); normalize it.
 2. In the follow mode, refuse any root with `InvalidOption` and return an empty set with `HasRaceSafety` true.
 3. In the contained modes, refuse an empty root list with `InvalidOption`.
-4. Fail closed: when the primitives lack `RaceSafeRead`, throw `Unsupported` unless `acceptReducedGuarantees` is set;
+4. Fail closed: when the primitives lack `RaceSafeRead` (which includes `HandleRealPath`, because containment of an
+   opened entry cannot be verified without the real path of its handle), throw `Unsupported` unless
+   `acceptReducedGuarantees` is set;
    with the opt-in, switch to `ManagedPrimitives` and record `HasRaceSafety` as false. The managed primitives report a
    link count of 1 and kind `File` for every non-folder entry, so the hard-link and regular-file checks of
    *AccessEvaluator* are not effective with the opt-in (threat model residual risk R11).

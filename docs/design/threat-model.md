@@ -90,10 +90,11 @@ fault and nothing outside the roots is touched.
 The core mitigation for T1 to T4 is that, in the contained modes, every decision is made on what the operating system
 actually opened, never on path text alone.
 
-- **Reads** open the entry with no link following on the final name, query the real path, kind, identity, and link
-  count of the open handle, and decide on those facts. If the decision is a refusal, the handle is closed unread. A
-  link swapped in before the open is either not followed (block) or produces a real path outside the roots (within),
-  and a swap after the open is irrelevant because the handle already refers to the checked file.
+- **Reads** open the entry with no link following on the final name, query the kind, identity, and link count of the
+  open handle, then its real path, then its facts again, and decide on those facts. If the decision is a refusal, the
+  handle is closed unread. A link swapped in before the open is either not followed (block) or produces a real path
+  outside the roots (within), and a swap after the open is irrelevant because the handle already refers to the checked
+  file. What can still change after the open is covered in *Between the Open and the Decision*.
 - **Writes, creations, and deletions** start from a handle to the root that the scope opened when it was created and
   walk one folder at a time, opening each child relative to its parent handle without following links. In block mode a
   link in the chain is refused; in within mode its target is read and re-walked from a held handle (an absolute target
@@ -104,6 +105,49 @@ actually opened, never on path text alone.
 - **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder
   above a root later cannot move the boundary.
 
+### Between the Open and the Decision
+
+A handle refers to one file for its whole life, but not everything observed through it is fixed. Each observation the
+decision uses falls in one of two classes:
+
+- **Fixed for the handle**: the identity, the kind, the network location, and the data the handle reads. An attacker
+  cannot change these after the open.
+- **Changed by others at any time**: the link count (a link added or removed through any name of the file) and the
+  name the real path reports (the opened name renamed or removed).
+
+The cross-vendor review of pull request 4 found an attack on the second class. The attacker plants a hard link to an
+outside file inside a root, lets the walk open it, and removes the inside name before the facts are read. The file then
+reports one link, and on Linux its real path still reads as the removed inside name with the kernel's ` (deleted)`
+marker appended, which looked like a name under the root: within mode read the outside file. The general rule that
+closes this class is:
+
+1. **Observe only the held handle.** Facts and the real path are read from the handle, never by path, because a path
+   can be re-pointed between two observations.
+2. **Read the facts, then the real path, then the facts again**, and refuse with `Changed` when kind, identity, or link
+   count differ. The decision uses the last observation.
+3. **Refuse what cannot be confirmed.** A removed name (link count zero, or a pending deletion on Windows), or a real
+   path that is unknown, truncated, marked as deleted, or that no longer names the handle's file, is refused with
+   `Changed`. The contained modes therefore need the real path of a handle on every platform: it is part of the
+   race-safe read operations, and a platform without it fails closed when the scope is created (R2).
+
+Why this is enough where the platform gives an irreversible signal: when the first facts report one link and the real
+path read afterwards still names a live name under a root, that name was live when the facts were read (a removed name
+never comes back for the same handle), so the single link then was the inside name and the file had no outside name.
+Its content was inside content. The only way to keep one link while the inside name stays live is to remove the
+outside name, which moves the file into the roots (R8). Re-checking the link count after the real path, or confirming
+the name by path, would not be enough on its own, because an attacker can re-create the inside name between two
+observations; only a signal the attacker cannot undo is race-free.
+
+Per platform:
+
+- **Linux** marks the real path of a handle whose opened name was removed with ` (deleted)`; that marker is permanent
+  for the handle, and the real path is then reported as unknown. A link count of zero is a removed name too.
+- **Windows** opens every handle without sharing deletion, so the name a handle was opened by can be neither removed nor
+  renamed while the walk holds it, and the attack cannot start. Another name of the same file can still be removed; that
+  moves the file into the roots (R8). A pending deletion is reported as a removed name as defense in depth.
+- **macOS** reports a cached name that can be stale after removal; it is used only when `lstat` confirms that it names
+  the same device and inode as the handle. macOS has no permanent removed-name signal, which leaves R12.
+
 ### Hard Links
 
 A hard link cannot be told apart from the original name, and it may name a file outside the roots. In the contained
@@ -111,8 +155,10 @@ modes FileScope refuses to read or rewrite in place a file whose link count is g
 written through: an output is written to a new file and renamed over the destination name, which replaces the name and
 leaves every other name of the old file untouched. Creating a hard link to a file needs write access to that file on
 Windows and, with `protected_hardlinks` enabled, ownership or read and write access on Linux, so the attacker can only
-plant hard links to files they could already change. The refusal needs the link count of the open handle, which the
-managed fallback cannot read: with reduced guarantees accepted it does not apply (R11).
+plant hard links to files they could already change. Removing the inside name after the open would hide the second
+link, so a file whose opened name was removed is refused as changed (see *Between the Open and the Decision*). The
+refusal needs the link count of the open handle, which the managed fallback cannot read: with reduced guarantees
+accepted it does not apply (R11).
 
 ### Name and Form Hazards
 
@@ -129,7 +175,8 @@ variants cannot avoid them.
   in a report. This is deliberate: follow is today's behavior and the user's choice. CI jobs that run tools on untrusted
   pull requests should select `--file-access within`.
 - **R2 - Platforms without race-safe operations.** A platform that lacks the operations in the platform matrix cannot
-  offer the contained modes. The scope refuses to be created (fail closed) unless the caller explicitly accepts
+  offer the contained modes. The real path of a handle is one of them, so, for example, a Linux system without a
+  mounted `/proc` needs the opt-in. The scope refuses to be created (fail closed) unless the caller explicitly accepts
   reduced, name-based guarantees; R11 lists what those reduced guarantees do not detect.
 - **R3 - Mounts are not links.** Bind mounts and mounted volumes inside a root are entered like folders. Creating a
   mount needs administrator or root rights, which is out of scope.
@@ -161,6 +208,17 @@ variants cannot avoid them.
     without blocking.
   - Identity is derived from the real path, so a race between a check and an open is not detected.
   Agent hosts on such platforms should not accept reduced guarantees.
+- **R12 - macOS names are not permanent.** macOS gives no permanent signal that the name a handle was opened by was
+  removed. An attacker who removes the inside name of a hard link to an outside file before the first facts are read,
+  re-creates it before the real path is read, and removes it again before the second facts are read, all within the few
+  system calls between the open and the decision, can still make a within-mode read of the outside file succeed.
+  The identity confirmation of the real path and the second reading of the facts make the window three precisely timed
+  steps wide; it has the same root cause as the ambiguous hard-link paths of the spike (caveat on hard links). Creating
+  the hard link still needs write access to the outside file (see *Hard Links*), so the attacker can only reach files
+  they could already change.
+- **R13 - Linux names that end with " (deleted)".** On Linux a file whose real path ends with ` (deleted)` cannot be
+  told apart from a file whose opened name was removed, so the contained modes refuse it as changed: a false refusal,
+  never an escape. A real path longer than the 4 KiB read buffer is refused the same way.
 
 ## Platform Matrix
 
@@ -200,7 +258,8 @@ Notes:
 3. Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`; the walker reclassifies
    without `O_DIRECTORY`.
 4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is
-   walk-only on macOS. Linux and Windows report the name used to open the file.
+   walk-only on macOS. Linux and Windows report the name used to open the file. A reported name is used only when it
+   still names the handle's file: Linux refuses a name marked ` (deleted)`, and macOS confirms the name with `lstat`.
 5. Implemented but not proven against a real share in CI: Windows is tested on a loopback administrative share where one
    is reachable; Linux compares the `fstatfs` magic number with a list of network file systems; macOS compares the
    file-system type name (for example `smbfs` or `nfs`) instead of the `MNT_LOCAL` flag the design first named.
@@ -217,6 +276,10 @@ Notes:
   that defeats path-based code, together with the deterministic hook tests of the verification plan. A looped
   `RENAME_EXCHANGE` in a large ext4 directory corrupted a WSL2 kernel 6.6 file system, so race fixtures keep folders
   small.
+- **Unlink after open** (found later, by the cross-vendor review of pull request 4): removing the inside name of a hard
+  link after the walk opened it hid the second link from the link count, and the Linux real path still read as a name
+  under the root. The pre-fix code read the outside file in 65 of 300 within-mode attempts of the real race test on
+  WSL; *Between the Open and the Decision* describes the fix.
 
 The Primitives subsystem hides these calls behind one policy-free interface, and the policy lives in one shared walker
 (see *Primitives Subsystem Design* and *Policy Subsystem Design*).

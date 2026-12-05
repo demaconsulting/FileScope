@@ -7,8 +7,10 @@ namespace DemaConsulting.FileScope;
 ///     Keeping every decision here means that walks and later operations never compare paths against roots
 ///     themselves, so the rules are reviewed and tested in one unit. Decisions are made twice in the contained modes:
 ///     once on the written path before any I/O, and again on the facts of the open handle, which is what makes reads
-///     safe against links created or swapped after the first check. Deny patterns and read-only scopes are planned with
-///     the <c>Scope</c> facade. Immutable and thread-safe.
+///     safe against links created or swapped after the first check. Every fact of the second decision is observed on
+///     the open handle and the facts are read again after the real path, so nothing that can change between the open
+///     and the decision is trusted unconfirmed; whatever cannot be confirmed is refused. Deny patterns and read-only
+///     scopes are planned with the <c>Scope</c> facade. Immutable and thread-safe.
 /// </remarks>
 internal sealed class AccessEvaluator
 {
@@ -100,17 +102,48 @@ internal sealed class AccessEvaluator
         Roots.Mode == LinkMode.Block ? PathDecision.Refuse(PathFault.LinkRefused, input) : PathDecision.Allow(input);
 
     /// <summary>
+    ///     Decides whether two observations of the facts of one open handle, taken before and after its real path was
+    ///     read, describe the same entry.
+    /// </summary>
+    /// <remarks>
+    ///     The link count of a file can change at any time, through any of its names, and the real path is read
+    ///     between the two observations. Requiring the kind, identity, and link count to be unchanged means the real
+    ///     path was read while the facts the decision uses held, and makes the last observation the one decided on.
+    ///     The follow mode trusts links and does not verify the opened entry, so it allows any change.
+    /// </remarks>
+    /// <param name="first">The facts read before the real path.</param>
+    /// <param name="second">The facts read after the real path, from the same handle.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>Refused with <see cref="PathFault.Changed"/> in the contained modes when the facts differ; allowed otherwise.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public PathDecision CheckUnchanged(EntryFacts first, EntryFacts second, string input)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        ArgumentNullException.ThrowIfNull(input);
+
+        var unchanged = first.Kind == second.Kind && first.Identity == second.Identity && first.LinkCount == second.LinkCount;
+        return !Roots.IsContained || unchanged ? PathDecision.Allow(input) : PathDecision.Refuse(PathFault.Changed, input);
+    }
+
+    /// <summary>
     ///     Decides on the facts of an opened entry.
     /// </summary>
     /// <remarks>
-    ///     In order: the entry's kind must match the intent; in the contained modes, its real path (when available and
-    ///     unambiguous) must be under a root and a network entry under a network root; a file with more than one hard
-    ///     link is refused for reading and rewriting unless allowed; and in block mode the real path must spell the
-    ///     requested segments, which catches short names and other aliases. On macOS the real path of a hard-linked
-    ///     file may name any of its links, so for such a file the check is walk-only: the handle walk is the guarantee.
+    ///     In order: the entry's kind must match the intent; in the contained modes, the name the handle was opened by
+    ///     must still exist (not removed, at least one link) and the real path must be known, or the entry is refused
+    ///     as changed, because containment can no longer be verified; the real path (when unambiguous) must be under a
+    ///     root and a network entry under a network root; a file with more than one hard link is refused for reading
+    ///     and rewriting unless allowed; and in block mode the real path must spell the requested segments, which
+    ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
+    ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. Every fact
+    ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
-    /// <param name="realPath">The real path of the open handle, or <see langword="null"/> when unavailable.</param>
+    /// <param name="realPath">
+    ///     The real path of the open handle, or <see langword="null"/> when unavailable (refused as changed in the
+    ///     contained modes).
+    /// </param>
     /// <param name="walkRoot">The root the walk started from, or <see langword="null"/> in the follow mode.</param>
     /// <param name="requested">The requested segments below <paramref name="walkRoot"/>, or <see langword="null"/>.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
@@ -144,10 +177,17 @@ internal sealed class AccessEvaluator
             return PathDecision.Allow(input);
         }
 
-        // The real path is checked only when it is known and names this entry unambiguously
+        // A removed name cannot prove the entry was reached inside a root (a hard link to an outside file whose inside
+        // name was removed after the open reports one link), and without a real path containment cannot be verified
+        if (facts.NameRemoved || facts.LinkCount < 1 || realPath is null)
+        {
+            return PathDecision.Refuse(PathFault.Changed, input);
+        }
+
+        // The real path is checked only when it names this entry unambiguously
         var hardLinked = facts.LinkCount > 1;
-        var realKnown = realPath is not null && !(hardLinked && Roots.Primitives.HardLinkPathsAmbiguous);
-        var realRoot = realKnown ? Roots.RootForRealPath(realPath!) : null;
+        var realKnown = !(hardLinked && Roots.Primitives.HardLinkPathsAmbiguous);
+        var realRoot = realKnown ? Roots.RootForRealPath(realPath) : null;
         if (realKnown && realRoot is null)
         {
             return PathDecision.Refuse(PathFault.OutsideRoots, input);
@@ -169,7 +209,7 @@ internal sealed class AccessEvaluator
 
         // In block mode the entry must be spelled as requested (other than case): an alias reached it otherwise
         if (Roots.Mode == LinkMode.Block && realKnown && walkRoot is not null && requested is not null &&
-            !SpelledAsRequested(realPath!, walkRoot, requested))
+            !SpelledAsRequested(realPath, walkRoot, requested))
         {
             return PathDecision.Refuse(PathFault.ShortName, input);
         }

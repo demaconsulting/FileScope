@@ -96,11 +96,11 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that an opened entry whose real path is outside every root is refused, and that an unknown real
-    ///     path makes the check walk-only.
+    ///     Validates that an opened entry whose real path is outside every root is refused, and one under a root is
+    ///     allowed.
     /// </summary>
     [Fact]
-    public void AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly()
+    public void AccessEvaluator_CheckOpened_RealPath_OutsideRefused()
     {
         // Arrange
         using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
@@ -108,7 +108,76 @@ public class AccessEvaluatorTests
         // Act / Assert
         Assert.Equal(PathFault.OutsideRoots, within.CheckOpened(File1, "/elsewhere/f.txt", null, null, OpenIntent.ReadFile, "f.txt").Fault);
         Assert.True(within.CheckOpened(File1, "/root/f.txt", null, null, OpenIntent.ReadFile, "f.txt").IsAllowed);
-        Assert.True(within.CheckOpened(File1, null, null, null, OpenIntent.ReadFile, "f.txt").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that the contained modes refuse an opened entry whose real path could not be determined, because
+    ///     containment can then not be verified, while the follow mode allows it.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_RealPathUnavailable_RefusedChanged()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+
+        // Act
+        var followDecision = follow.CheckOpened(File1, null, null, null, OpenIntent.ReadFile, "f.txt");
+        var withinDecision = within.CheckOpened(File1, null, null, null, OpenIntent.ReadFile, "f.txt");
+        var blockDecision = block.CheckOpened(File1, null, block.Roots.Roots[0], ["f.txt"], OpenIntent.ReadFile, "f.txt");
+
+        // Assert
+        Assert.True(followDecision.IsAllowed);
+        Assert.Equal(PathFault.Changed, withinDecision.Fault);
+        Assert.Equal(PathFault.Changed, blockDecision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the contained modes refuse an opened entry whose opened name was removed (marked removed, or
+    ///     with no link left) as changed, while the follow mode allows it.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_NameRemoved_RefusedChanged()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var removed = File1 with { NameRemoved = true };
+        var noLink = File1 with { LinkCount = 0 };
+
+        // Act / Assert
+        Assert.True(follow.CheckOpened(removed, "/root/f.txt", null, null, OpenIntent.ReadFile, "f.txt").IsAllowed);
+        Assert.Equal(PathFault.Changed, within.CheckOpened(removed, "/root/f.txt", null, null, OpenIntent.ReadFile, "f.txt").Fault);
+        Assert.Equal(PathFault.Changed, within.CheckOpened(noLink, "/root/f.txt", null, null, OpenIntent.ReadFile, "f.txt").Fault);
+        Assert.Equal(
+            PathFault.Changed,
+            block.CheckOpened(removed, "/root/f.txt", block.Roots.Roots[0], ["f.txt"], OpenIntent.ReadFile, "f.txt").Fault);
+    }
+
+    /// <summary>
+    ///     Validates that two observations of one handle that differ in kind, identity, or link count are refused as
+    ///     changed in the contained modes, and that equal observations, or any observations in the follow mode, are
+    ///     allowed.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckUnchanged_FactsDiffer_RefusedChanged()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        var differing = new[]
+        {
+            File1 with { Kind = EntryKind.Folder },
+            File1 with { Identity = new FileIdentity(1, 3) },
+            File1 with { LinkCount = 2 },
+        };
+
+        // Act / Assert
+        Assert.All(differing, second => Assert.Equal(PathFault.Changed, within.Evaluator.CheckUnchanged(File1, second, "f.txt").Fault));
+        Assert.True(within.Evaluator.CheckUnchanged(File1, new EntryFacts(EntryKind.File, 1, new FileIdentity(1, 2), false), "f.txt").IsAllowed);
+        Assert.All(differing, second => Assert.True(follow.Evaluator.CheckUnchanged(File1, second, "f.txt").IsAllowed));
     }
 
     /// <summary>

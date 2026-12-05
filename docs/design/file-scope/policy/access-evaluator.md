@@ -33,6 +33,12 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
 **`CheckLink(string input)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in block mode, allowed
 (to be walked) in within mode. The follow mode never reaches it, because it opens by path.
 
+**`CheckUnchanged(EntryFacts first, EntryFacts second, string input)`** - decides whether two observations of
+the facts of one handle, read before and after its real path, describe the same entry. In the contained modes a
+difference in kind, identity, or link count is refused with `Changed`; the follow mode allows any change. The link count
+can change at any time through any name of the file, so this makes the last observation the one decided on (see the
+threat model, *Between the Open and the Decision*).
+
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
 intent, string input)`** - decides on the facts of an open handle, in this order:
 
@@ -40,14 +46,17 @@ intent, string input)`** - decides on the facts of an open handle, in this order
    reading a device or pipe can block a tool forever); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
    accepts any kind.
 2. In the follow mode, allow.
-3. The real path is *known* when it is not `null` and, for a file with more than one hard link, the primitives do not
-   report hard-link real paths as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`;
-   otherwise the check is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
-4. A network entry is refused with `NetworkRefused` unless the root of its real path (or the walk root) is a network
+3. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
+   `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
+   after the open would otherwise pass as a single-link file inside a root.
+4. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
+   as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one the check
+   is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
+5. A network entry is refused with `NetworkRefused` unless the root of its real path (or the walk root) is a network
    root.
-5. A regular file with more than one hard link opened as `ReadFile` or `WriteFile` is refused with `HardLinkRefused`
+6. A regular file with more than one hard link opened as `ReadFile` or `WriteFile` is refused with `HardLinkRefused`
    unless `AllowHardLinks` is set.
-6. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
+7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
    requested segments ignoring case and Unicode normalization; otherwise `ShortName` (an alias reached the entry).
 
 #### Error Handling
@@ -61,9 +70,9 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 - `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`).
 - **Paths** - `PathSyntax`, `PathNormalizer` (`FaultOf`, `CollapseSegments`), `PathIdentity`, `FsPath`, `IdentityRules`,
   `PathDecision`, `PathFault`, and `PathHazards`.
-- **Primitives** - `EntryFacts`, `EntryKind`, and `OpenIntent`.
+- **Primitives** - `EntryFacts` (including `NameRemoved`), `FileIdentity`, `EntryKind`, and `OpenIntent`.
 
 #### Callers
 
-`PathWalker` calls all three methods. Later steps add `GlobEnumerator`, `TreeWalker`, the Writing units, and the `Scope`
+`PathWalker` calls all four methods. Later steps add `GlobEnumerator`, `TreeWalker`, the Writing units, and the `Scope`
 facade, which reach entries through `PathWalker` and so through the same decisions.

@@ -75,11 +75,17 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   is opened, and before the facts and real path of the opened handle are read - in the within and block modes; the
   read is refused or returns the original content, the outside is unchanged, and no handle leaks. A swap after the
   entry was opened leaves the handle on the original entry; in block mode its changed real path is then refused as an
-  alias (`ShortName`), a false refusal rather than an escape.
+  alias (`ShortName`), and on Linux a final file removed after it was opened is refused as `Changed`; both are false
+  refusals rather than escapes.
   `FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside` runs a real attacker thread (atomic exchange on
   Linux and macOS, rename cycle on Windows) while the scope reads in a loop.
 - **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`,
-  `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`. Both run on the native primitives of each
+  `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`, and
+  `FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside`, which removes the inside name of a hard
+  link to an outside file at each hook point of a contained read (before the kernel fast path, before the name is
+  opened, and before the facts and the real path of the opened handle are read) in the within and block modes and
+  requires a refusal every time, with the outside unchanged and no handle leaked; before the fix (commit `24074be`) the
+  within-mode read at the facts hook returned `SECRET` on Linux. All three run on the native primitives of each
   operating system; the reduced-guarantee fallback has no link count, which the requirement excludes and the
   ManagedPrimitives facts scenario pins.
 - **NameHazards**: `FileScope_ContainedRead_AlternateStream_ThrowsAlternateStream` (Windows),

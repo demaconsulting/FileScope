@@ -40,7 +40,10 @@ x64.
   file-system type name at offset 72 and looking it up in the network list.
 - **`GetRealPathOfDescriptor(fd)`**: `proc_pidfdinfo` for the own process with the flavor
   `PROC_PIDFDVNODEPATHINFO` and a 1,200-byte buffer, reading the NUL-terminated path at offset 176 of the returned
-  vnode path structure.
+  vnode path structure. The name is cached for the vnode and may be stale after the opened name was removed, so it is
+  reported only when `lstat` (or `lstat$INODE64` on x64) of the path, without following a final link, gives the same
+  device and inode as `fstat` of the descriptor; otherwise the real path is unavailable (`null`). The check only
+  confirms a name, it never grants access. macOS still has no permanent removed-name signal (threat model R12).
 - **`OpenDirectoryStream` and `ReadDirectoryEntry`**: the `$INODE64` forms on x64, the shared forms on Arm64.
 
 #### Error Handling
@@ -48,13 +51,14 @@ x64.
 The probes never throw: an `IOException`, `UnauthorizedAccessException`, or missing entry point removes the
 capability. The fast path refuses or defers and never widens access. `fstat` failure throws `IOException` with the
 error number. A failed `fstatfs` reports the entry as local, and a `proc_pidfdinfo` result no longer than the path
-offset reports the real path as unavailable (`null`).
+offset, a path that `lstat` cannot read, and a path that names another file all report the real path as unavailable
+(`null`), which the Policy subsystem refuses as changed in the contained modes.
 
 #### Dependencies
 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
-- The macOS C library through source-generated `LibraryImport`: `fstat`, `fstatfs`, their `$INODE64` forms,
+- The macOS C library through source-generated `LibraryImport`: `fstat`, `lstat`, `fstatfs`, their `$INODE64` forms,
   `fdopendir$INODE64`, `readdir$INODE64`, the process identifier call, `proc_pidfdinfo`, and the shared POSIX
   entry points
 

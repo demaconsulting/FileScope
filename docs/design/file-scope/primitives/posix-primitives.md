@@ -39,7 +39,8 @@ The C library entry points are declared once in a nested `Native` class with sou
   `NotDirectory`.
 - **`ReadLink(folder, name)`**: `readlinkat` into a 4,096-byte buffer, decoded as UTF-8.
 - **`GetInfo(handle)`**: the derived `Stat` gives the kind (from the `st_mode` type bits), the link count, and the
-  identity (`st_dev`, `st_ino`); `IsNetwork` gives the network flag.
+  identity (`st_dev`, `st_ino`); `IsNetwork` gives the network flag. A link count of zero sets `NameRemoved`: every
+  name of the entry was removed after it was opened.
 - **`GetRealPath(handle)`**: duplicates the descriptor with `dup` and passes the duplicate to the derived
   `GetRealPathOfDescriptor`, closing it afterwards.
 - **`ListNames(folder)`**: `fdopendir` takes ownership of its descriptor, so a fresh descriptor of the same folder is
@@ -58,13 +59,13 @@ The C library entry points are declared once in a nested `Native` class with sou
 other error to an `IOException` whose message and `HResult` carry the error number. `OpenChild` maps `ELOOP` to `Link`,
 `ENOENT` to `NotFound`, `EACCES` to `AccessDenied`, and `ENOTDIR` without the folder intent to `NotFound`; other errors
 throw `IOException`. `ReadLink` returns `null` for `EINVAL` and `ENOENT` (the name was replaced by a non-link or removed
-since it was classified) and throws `IOException` otherwise. `GetRealPath` returns `null` when `dup` fails. `ListNames`
-throws `IOException` when `readdir` fails, so a listing is never silently short, and when the fresh descriptor or the
-directory stream cannot be opened, closing whatever it opened, and the fresh descriptor is also closed when opening the
-stream throws (for example a missing `fdopendir` entry point). A failing `fstat` in the derived `Stat` throws
-`IOException`. A handle opened before a failing classification (the `fstat` of `OpenChild` and of the `ENOTDIR`
-reclassification) is closed through `FsHandle.CloseOnFailure` before the exception propagates, so no descriptor waits
-for finalization.
+since it was classified) and throws `IOException` otherwise. `GetRealPath` returns `null` when `dup` fails or the
+derived query reports no confirmed path. `ListNames` throws `IOException` when `readdir` fails, so a listing is never
+silently short, and when the fresh descriptor or the directory stream cannot be opened, closing whatever it opened, and
+the fresh descriptor is also closed when opening the stream throws (for example a missing `fdopendir` entry point). A
+failing `fstat` in the derived `Stat` throws `IOException`. A handle opened before a failing classification (the `fstat`
+of `OpenChild` and of the `ENOTDIR` reclassification) is closed through `FsHandle.CloseOnFailure` before the exception
+propagates, so no descriptor waits for finalization.
 
 #### Dependencies
 

@@ -28,7 +28,7 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
     of type `WindowsPrimitives`, `LinuxPrimitives`, or `MacPrimitives` on those operating systems.
 - `FileScope-Primitives-FileSystemPrimitives-Capabilities`:
   - `FileSystemPrimitives_Capabilities_RaceSafeRead_IsCompositeOfReadOperations` - `RaceSafeRead` equals
-    `NoFollowOpen | HandleIdentity | HandleEnumeration` and is contained in `RaceSafe`.
+    `NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration` and is contained in `RaceSafe`.
 - `FileScope-Primitives-FileSystemPrimitives-Handle`:
   - `FileSystemPrimitives_OpenReadStream_RenamedAfterOpen_ReadsOpenedEntry` - a file is opened, moved away, and
     replaced by a planted file under the same name; the stream reads the original content and the handle reports its

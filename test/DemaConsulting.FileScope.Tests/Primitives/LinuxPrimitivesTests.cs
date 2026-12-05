@@ -69,4 +69,33 @@ public class LinuxPrimitivesTests
         Assert.True((primitives.Capabilities & PrimitiveCapabilities.HandleRealPath) != 0);
         Assert.Equal(tree.R("f.txt"), primitives.GetRealPath(file));
     }
+
+    /// <summary>
+    ///     Validates that the real path of a file whose opened name was removed is not reported: /proc reports the
+    ///     removed name with a " (deleted)" marker, which would otherwise pass for a name under the root.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetRealPath_NameRemoved_ReturnsNull()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: an inside file and an inside hard link to an outside file, both opened and then unlinked
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        using var hardLink = primitives.OpenChild(root, "hl.txt", OpenIntent.ReadFile).Handle!;
+        File.Delete(tree.R("f.txt"));
+        File.Delete(tree.R("hl.txt"));
+
+        // Act
+        var fileReal = primitives.GetRealPath(file);
+        var hardLinkReal = primitives.GetRealPath(hardLink);
+
+        // Assert
+        Assert.Null(fileReal);
+        Assert.Null(hardLinkReal);
+    }
 }

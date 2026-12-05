@@ -194,6 +194,54 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that while a hard-linked file is held open, the name it was opened by can be neither deleted nor
+    ///     renamed, because the handle does not share deletion: an attacker cannot remove the inside name of a held
+    ///     file before its facts are read.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: hold root/hl.txt, a hard link to outside/secret.txt
+        using var tree = new TestTree();
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var held = primitives.OpenChild(root, "hl.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act / Assert: deleting or renaming the opened name fails while the handle is held, and the name remains
+        Assert.ThrowsAny<IOException>(() => File.Delete(tree.R("hl.txt")));
+        Assert.ThrowsAny<IOException>(() => File.Move(tree.R("hl.txt"), tree.R("moved.txt")));
+        Assert.True(File.Exists(tree.R("hl.txt")));
+        Assert.False(primitives.GetInfo(held).NameRemoved);
+    }
+
+    /// <summary>
+    ///     Validates that a file being deleted through a handle that shares deletion is reported with a removed name.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_GetInfo_DeletePending_ReportsNameRemoved()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: open the file sharing deletion (FileScope's own handles never do), then delete it
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new WindowsPrimitives();
+        using var file = LinkFactory.OpenSharingDelete(tree.R("f.txt"));
+        var before = primitives.GetInfo(file);
+        File.Delete(tree.R("f.txt"));
+
+        // Act
+        var after = primitives.GetInfo(file);
+
+        // Assert
+        Assert.False(before.NameRemoved);
+        Assert.True(after.NameRemoved);
+    }
+
+    /// <summary>
     ///     Validates that a local file is not reported as a network entry.
     /// </summary>
     [Fact]

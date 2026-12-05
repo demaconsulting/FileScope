@@ -126,6 +126,31 @@ public class RootSetTests
     }
 
     /// <summary>
+    ///     Validates that a contained root set is refused on primitives that cannot report the real path of a handle,
+    ///     because containment of an opened entry could not be verified, unless reduced guarantees are accepted.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced()
+    {
+        // Arrange: every other race-safe read operation is available
+        using var tree = new TestTree();
+        var primitives = new ScriptedPrimitives
+        {
+            Capabilities = PrimitiveCapabilities.NoFollowOpen | PrimitiveCapabilities.HandleIdentity |
+                           PrimitiveCapabilities.HandleEnumeration,
+        };
+
+        // Act
+        var error = Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Base, [tree.Root], LinkMode.Within, false));
+        using var accepted = RootSet.Open(primitives, tree.Base, [tree.Root], LinkMode.Within, acceptReducedGuarantees: true);
+
+        // Assert
+        Assert.Equal(PathFault.Unsupported, error.Fault);
+        Assert.False(accepted.HasRaceSafety);
+        Assert.Same(ManagedPrimitives.Instance, accepted.Primitives);
+    }
+
+    /// <summary>
     ///     Validates that the explicit opt-in accepts reduced guarantees by switching to the managed primitives.
     /// </summary>
     [Fact]

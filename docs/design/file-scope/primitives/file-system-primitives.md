@@ -26,15 +26,19 @@ no operating-system calls of its own; the platform units implement the interface
 - **`EntryKind`** - `File`, `Folder`, `Link`, or `Other` (device, pipe, socket).
 - **`FileIdentity(ulong Volume, UInt128 FileId)`** - equal identities mean the same file object.
 - **`EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)`** - the facts the policy
-  decides on.
+  decides on, with the init-only `NameRemoved` (default false): true when the name the handle was opened by has been
+  removed or is being removed (a link count of zero, or a pending deletion on Windows).
 - **`DirectoryEntry(string Name, EntryKind Kind)`** - one listed entry; a link is reported as `Link`, never followed.
 - **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
   `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing
-  subsystem), `KernelResolve` (performance only), and the composites `RaceSafeRead` (`NoFollowOpen | HandleIdentity |
-  HandleEnumeration`) and `RaceSafe` (`RaceSafeRead` plus the three relative write operations).
+  subsystem), `KernelResolve` (performance only), and the composites `RaceSafeRead` (`NoFollowOpen | HandleRealPath |
+  HandleIdentity | HandleEnumeration`; without the real path of a handle containment cannot be verified) and
+  `RaceSafe` (`RaceSafeRead` plus the three relative write operations).
 
-Invariants: a handle refers to the entry it opened, whatever later happens to its name; a result never carries a
-handle for anything but `Opened`; a kernel result never carries a handle outside the folder it was resolved beneath.
+Invariants: a handle refers to the entry it opened, whatever later happens to its name; `GetRealPath` reports a path
+only while it still names the handle's entry, and `null` when the opened name was removed or the path cannot be
+confirmed; a result never carries a handle for anything but `Opened`; a kernel result never carries a handle outside the
+folder it was resolved beneath.
 
 #### Key Methods
 

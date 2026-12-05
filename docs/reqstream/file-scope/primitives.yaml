@@ -31,9 +31,11 @@ sections:
           - id: FileScope-Primitives-FinalPath
             title: >-
               The Primitives subsystem shall report the real path of an open file or folder handle, or report that it
-              is unavailable or may name another link of a hard-linked file.
+              is unavailable (including when the name the handle was opened by is gone) or may name another link of a
+              hard-linked file.
             justification: |
-              Decomposes FileScope-System-RaceSafeReads: decisions are made on what was opened.
+              Decomposes FileScope-System-RaceSafeReads: decisions are made on what was opened, and a stale name
+              must never pass for a live name under a root.
             children:
               - FileScope-Primitives-LinuxPrimitives-RealPath
               - FileScope-Primitives-MacPrimitives-RealPath
@@ -45,7 +47,8 @@ sections:
           - id: FileScope-Primitives-FileFacts
             title: >-
               The Primitives subsystem shall report for an open handle its kind (regular file, folder, link, or
-              other), its hard-link count, its file-system identity, and whether it is on a network share.
+              other), its hard-link count, its file-system identity, whether it is on a network share, and whether the
+              name it was opened by has been removed.
             justification: |
               Decomposes FileScope-System-HardLinks; identity also serves cycle detection.
             children:

@@ -204,7 +204,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             TypeLink => EntryKind.Link,
             _ => EntryKind.Other,
         };
-        return new EntryFacts(kind, links, new FileIdentity(device, inode), handle.Use(IsNetwork));
+
+        // A link count of zero means every name of the entry was removed after it was opened
+        return new EntryFacts(kind, links, new FileIdentity(device, inode), handle.Use(IsNetwork)) { NameRemoved = links == 0 };
     }
 
     /// <inheritdoc/>

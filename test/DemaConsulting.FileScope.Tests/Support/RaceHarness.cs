@@ -65,6 +65,26 @@ internal static class RaceHarness
     }
 
     /// <summary>
+    ///     Builds an attacker that keeps creating root/hl.txt as a hard link to outside/secret.txt and removing it
+    ///     again, so a walk can open the inside name and lose it before deciding (the unlink-after-open attack).
+    /// </summary>
+    /// <remarks>
+    ///     Hard links need no privilege on any platform. The attacker stops after a removal, so the tree ends without
+    ///     the link and the outside file is never changed. On Windows a removal fails while any reader holds the file.
+    /// </remarks>
+    /// <param name="tree">The tree.</param>
+    /// <returns>The attacker, not yet started.</returns>
+    public static Swapper HardLinkFlipper(TestTree tree)
+    {
+        var link = tree.R("hl.txt");
+        var secret = tree.O("secret.txt");
+        return new Swapper(() => LinkFactory.CreateHardLink(link, secret), () => File.Delete(link))
+        {
+            Mechanism = "hard-link-flip",
+        };
+    }
+
+    /// <summary>
     ///     Flips two entries: an atomic exchange where available, else a four-step rename cycle through a hold name.
     /// </summary>
     /// <param name="real">The real folder.</param>

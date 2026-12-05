@@ -97,6 +97,32 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a file whose only name was removed after it was opened reports no link and a removed name.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: open a single-link file, then unlink it
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        var before = primitives.GetInfo(file);
+        File.Delete(tree.R("f.txt"));
+
+        // Act
+        var after = primitives.GetInfo(file);
+
+        // Assert
+        Assert.False(before.NameRemoved);
+        Assert.Equal(0, after.LinkCount);
+        Assert.True(after.NameRemoved);
+    }
+
+    /// <summary>
     ///     Validates that listing reports files, folders, links, and other entries with their kinds.
     /// </summary>
     [Fact]
@@ -184,4 +210,5 @@ public class PosixPrimitivesTests
         // Assert
         Assert.Equal([new DirectoryEntry("e1", EntryKind.File), new DirectoryEntry("e3", EntryKind.File)], entries);
     }
+
 }

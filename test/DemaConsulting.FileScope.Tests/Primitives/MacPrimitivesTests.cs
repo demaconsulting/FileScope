@@ -72,6 +72,35 @@ public class MacPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the real path of a file whose opened name was removed is never the removed name: it is not
+    ///     reported, or it names a remaining link of the same file.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetRealPath_NameRemoved_ReturnsNullOrRemainingLink()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: an inside file and an inside hard link to an outside file, both opened and then unlinked
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        using var hardLink = primitives.OpenChild(root, "hl.txt", OpenIntent.ReadFile).Handle!;
+        File.Delete(tree.R("f.txt"));
+        File.Delete(tree.R("hl.txt"));
+
+        // Act
+        var fileReal = primitives.GetRealPath(file);
+        var hardLinkReal = primitives.GetRealPath(hardLink);
+
+        // Assert: the removed names are never reported; the hard link may report its remaining outside name
+        Assert.Null(fileReal);
+        Assert.True(hardLinkReal is null || hardLinkReal == tree.O("secret.txt"), hardLinkReal);
+    }
+
+    /// <summary>
     ///     Validates that the implementation reports hard-link real paths as ambiguous.
     /// </summary>
     [Fact]

@@ -30,7 +30,7 @@ the caller) with its `EntryFacts` and real path, or a refusal `PathDecision` wit
 2. Run `CheckWritten`; a refusal is returned before any I/O (including `..` that climbs above every root, which
    resolves outside the roots).
 3. In the follow mode, open the resolved path with `OpenRoot`, letting the operating system follow links, and decide
-   with `CheckOpened` (a missing entry or parent folder, reported as `FileNotFoundException` or
+   on the opened handle (a missing entry or parent folder, reported as `FileNotFoundException` or
    `DirectoryNotFoundException`, becomes `NotFound`).
 4. In the contained modes, find the start with `RootSet.RootFor` and call `Resolve`.
 
@@ -56,8 +56,10 @@ refusal).
    a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
    UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
    refused with `OutsideRoots`: false refusals, never escapes.
-6. Decide on the final handle with `CheckOpened` (facts, real path, the root the walk ended under, and the requested
-   segments); a refused handle is closed before the refusal is returned.
+6. Decide on the final handle from observations on that handle only: read its facts, then its real path, then (in
+   the contained modes) its facts again; `CheckUnchanged` refuses with `Changed` when the two fact readings differ, and
+   `CheckOpened` then decides on the last facts, the real path, the root the walk ended under, and the requested
+   segments. A refused handle is closed before the refusal is returned. The follow mode reads the facts once.
 
 #### Error Handling
 

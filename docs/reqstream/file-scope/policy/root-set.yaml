@@ -59,10 +59,12 @@ sections:
               - id: FileScope-Policy-RootSet-FailClosed
                 title: >-
                   The RootSet unit shall refuse a contained root set with the Unsupported fault when the primitives
-                  lack race-safe reads, and with an explicit opt-in use the managed primitives and report no race
-                  safety.
+                  lack race-safe reads (including the real path of a handle), and with an explicit opt-in use the
+                  managed primitives and report no race safety.
                 justification: |
-                  Fail closed: a contained scope never silently degrades to name-based checks.
+                  Fail closed: a contained scope never silently degrades to name-based checks, and a platform that
+                  cannot report the real path of a handle cannot verify containment of what it opened.
                 tests:
                   - RootSet_Open_NoRaceSafety_ThrowsUnsupported
+                  - RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced
                   - RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety

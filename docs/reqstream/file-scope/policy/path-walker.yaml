@@ -76,23 +76,30 @@ sections:
 
               - id: FileScope-Policy-PathWalker-PostCheck
                 title: >-
-                  The PathWalker unit shall decide on the opened handle's facts and real path and close the handle
-                  when it refuses.
+                  The PathWalker unit shall decide on the opened handle's facts and real path, observed on the handle
+                  in the order facts, real path, and (in the contained modes) facts again, and close the handle when it
+                  refuses.
                 justification: |
-                  The decision is made on what was opened, which no later swap can change.
+                  The decision is made on what was opened, which no later swap can change. Reading the facts again
+                  after the real path makes the last observation the one decided on, so a link added or a name removed
+                  between the open and the decision is seen or refused as changed.
                 tests:
                   - PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed
+                  - PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath
+                  - PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged
                   - PathWalkerRace_FinalNameSwappedToLink_Refused
                   - PathWalkerRace_FinalNameSwappedToHardLink_Refused
+                  - PathWalkerRace_HardLinkNameRemovedAfterOpen_Refused
 
               - id: FileScope-Policy-PathWalker-Races
                 title: >-
                   The PathWalker unit shall never read an entry outside the roots while another thread swaps folders
-                  with links or re-points junctions during the walk.
+                  with links, re-points junctions, or plants and removes hard links during the walk.
                 justification: |
                   The race tests ported from the TOCTOU spike prove the guarantee under real concurrency.
                 tests:
                   - PathWalkerRace_FolderSwapAttack_NeverReadsOutside
+                  - PathWalkerRace_HardLinkUnlinkAttack_NeverReadsOutside
                   - "windows@PathWalkerRace_JunctionToggleAttack_NeverReadsOutside"
                   - "windows@PathWalkerRace_JunctionTargetFlipAttack_NeverReadsOutside"
 

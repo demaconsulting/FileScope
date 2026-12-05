@@ -181,6 +181,90 @@ public class PathWalkerRaceTests
     }
 
     /// <summary>
+    ///     Validates that a hard link to an outside file whose inside name is removed after the walk opened it, and
+    ///     before its facts are read, is refused and never read (deterministic race injection).
+    /// </summary>
+    /// <remarks>
+    ///     This is the unlink-after-open attack: once the inside name is gone the file reports one link, and on Linux
+    ///     its real path still names the removed inside name with a " (deleted)" marker. Windows opens every entry
+    ///     without sharing deletion, so the removal fails there and the file is refused as hard-linked.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_HardLinkNameRemovedAfterOpen_Refused()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/hl.txt is a hard link to outside/secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var primitives = new FaultInjectingPrimitives(platform);
+                using var scope = tree.Open(mode, primitives, fast);
+
+                // The hook is armed after the scope is created (opening the root reads facts too); it removes the
+                // inside name after the walk opened the file and before its facts are read
+                var fired = false;
+                var removed = false;
+                primitives.Before = (operation, _) =>
+                {
+                    if (!fired && operation == PrimitiveOperation.GetInfo)
+                    {
+                        fired = true;
+                        try
+                        {
+                            File.Delete(tree.R("hl.txt"));
+                            removed = !File.Exists(tree.R("hl.txt"));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            // Pinned: the open handle does not share deletion (Windows)
+                        }
+                    }
+                };
+
+                // Act
+                var outcome = scope.Outcome("hl.txt");
+
+                // Assert: refused, never read; the platform mechanism is pinned where it is known
+                _output.WriteLine($"{name}/{mode}: removed={removed} outcome={outcome}");
+                Assert.True(fired, $"{name}/{mode}: injection point not reached");
+                Assert.True(outcome.StartsWith("refused:", StringComparison.Ordinal), $"{name}/{mode}: {outcome}");
+                Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+                if (OperatingSystem.IsLinux())
+                {
+                    Assert.True(removed, $"{name}/{mode}: the inside name was not removed");
+                    Assert.True(outcome == "refused:Changed", $"{name}/{mode}: {outcome}");
+                }
+                else if (OperatingSystem.IsWindows())
+                {
+                    Assert.False(removed, $"{name}/{mode}: an open file was deleted");
+                    Assert.True(outcome == "refused:HardLinkRefused", $"{name}/{mode}: {outcome}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a real attacker creating a hard link inside the root to an outside file and removing it again
+    ///     never makes the walker read outside content, in both contained modes and with and without the kernel fast
+    ///     path (real race).
+    /// </summary>
+    [Fact]
+    public void PathWalkerRace_HardLinkUnlinkAttack_NeverReadsOutside()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                using var tree = new TestTree();
+                using var attacker = RaceHarness.HardLinkFlipper(tree);
+                RunRace($"{name}/{mode}", tree, attacker, "hl.txt", mode, platform, fast);
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a real attacker swapping a folder with a link to the outside never makes the walker read
     ///     outside content, in both contained modes and with and without the kernel fast path (real race).
     /// </summary>

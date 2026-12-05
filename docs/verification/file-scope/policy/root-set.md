@@ -63,5 +63,8 @@ Each requirement is followed by the tests that verify it.
 
 - `RootSet_Open_NoRaceSafety_ThrowsUnsupported` - primitives reporting no race-safe reads refuse a within or block root
   set with `Unsupported`, while a follow-mode root set is created and reports race safety.
+- `RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced` - primitives that provide every race-safe read operation
+  except the real path of a handle refuse a within root set with `Unsupported`; with the opt-in the root set is created
+  over the managed primitives and reports no race safety.
 - `RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety` - with the opt-in, a block root set over a real
   temporary tree uses the managed primitives, stays contained, and reports `HasRaceSafety` as false.

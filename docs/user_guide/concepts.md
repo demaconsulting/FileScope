@@ -66,6 +66,8 @@ In the contained modes FileScope makes every decision on the file or folder it a
   a link during the walk is detected instead of followed.
 - A file that has more than one hard link is refused for reading and for in-place rewriting, because a hard link can
   make a file outside the roots appear inside them (except with reduced guarantees; see below).
+- A file whose name was removed, or whose location could not be confirmed, after it was opened is refused with
+  `Changed`: removing the inside name of a hard link would otherwise hide the second link.
 
 The FileScope Software Design document describes these mechanisms, the attacks they stop, and what remains possible on
 each operating system.
@@ -74,7 +76,8 @@ each operating system.
 
 FileScope has native, race-safe implementations for Windows, and for Linux and macOS on x64 and Arm64. On any other
 platform a contained scope (`within` or `block`) refuses to be created and reports `Unsupported`: it fails closed
-instead of offering a boundary it cannot keep.
+instead of offering a boundary it cannot keep. The same happens where the real location of an open file cannot be
+read, for example on Linux without a mounted `/proc` file system.
 
 A caller can set the explicit `AcceptReducedGuarantees` option to create a contained scope anyway. FileScope then uses
 only `System.IO`, checks paths by name, and reports `HasRaceSafety` as false. With reduced guarantees:
@@ -194,7 +197,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `NotRegularFile` | A device, pipe, or socket where a regular file is expected |
 | `NotFound`, `NoMatch`, `Ambiguous` | A missing file, an empty literal pattern, or an ambiguous spelling |
 | `Exists` | A file that must be new already exists (including as a link) |
-| `Changed` | A file that changed between being read and being rewritten |
+| `Changed` | A file that changed while in use (after it was read, or after it was opened in a contained mode) |
 | `UndefinedVariable`, `InvalidOption` | An undefined `${NAME}`, or a wrong command-line option value |
 | `Unsupported` | A contained scope on a platform without the race-safe operations |
 

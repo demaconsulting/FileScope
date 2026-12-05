@@ -32,8 +32,12 @@ sections:
 
               - id: FileScope-Primitives-LinuxPrimitives-RealPath
                 title: >-
-                  On Linux the LinuxPrimitives unit shall report the real path of an open handle from /proc/self/fd.
+                  On Linux the LinuxPrimitives unit shall report the real path of an open handle from /proc/self/fd,
+                  and report no real path when the opened name was removed (the kernel's " (deleted)" marker) or the
+                  link text may be truncated.
                 justification: |
-                  The real path of what was opened, not of what was named.
+                  The real path of what was opened, not of what was named. A removed name still reads as a path
+                  under its old folder with a marker appended, which must never pass for a live name under a root.
                 tests:
                   - "ubuntu@LinuxPrimitives_GetRealPath_ProcSelfFd_ReportsOpenedName"
+                  - "ubuntu@LinuxPrimitives_GetRealPath_NameRemoved_ReturnsNull"

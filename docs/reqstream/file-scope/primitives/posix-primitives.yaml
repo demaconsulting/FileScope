@@ -28,13 +28,17 @@ sections:
 
               - id: FileScope-Primitives-PosixPrimitives-Facts
                 title: >-
-                  On Linux and macOS the PosixPrimitives unit shall report a named pipe as another kind and a hard-
-                  linked file's link count and identity from fstat on the open handle.
+                  On Linux and macOS the PosixPrimitives unit shall report a named pipe as another kind, a hard-
+                  linked file's link count and identity, and a link count of zero as a removed name, from fstat on the
+                  open handle.
                 justification: |
-                  Kind and link count drive the regular-file and hard-link refusals.
+                  Kind and link count drive the regular-file and hard-link refusals; a removed name is refused as
+                  changed.
                 tests:
                   - "ubuntu@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
                   - "macos@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
+                  - "ubuntu@PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved"
+                  - "macos@PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved"
 
               - id: FileScope-Primitives-PosixPrimitives-List
                 title: >-

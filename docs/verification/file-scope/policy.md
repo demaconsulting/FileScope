@@ -62,7 +62,8 @@ Each requirement is followed by the test that verifies it.
   forced, an absolute link target inside the root is mapped and read, a target outside is refused with `OutsideRoots`,
   and a link loop is refused with `LinkRefused`.
 - **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadAndRewriteRefused`: a file hard-linked to an outside
-  file is refused with `HardLinkRefused` for reading and for rewriting in place.
+  file is refused with `HardLinkRefused` for reading and for rewriting in place. The refusal of a file whose opened
+  name was removed after the open is verified by the unit tests of *AccessEvaluator* and *PathWalker*.
 - **FileScope-Policy-NameHazards** - `PolicySubsystem_NameHazards_StreamAndShortNameRefused`: under Windows rules an
   alternate data stream name and a short-name alias are refused in block mode, while the long name is allowed.
 - **FileScope-Policy-RegularFiles** - `PolicySubsystem_RegularFiles_FolderAsFileRefused`: a folder opened for reading

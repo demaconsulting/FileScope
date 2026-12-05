@@ -206,6 +206,25 @@ internal static partial class LinkFactory
     }
 
     /// <summary>
+    ///     Opens a file sharing reading, writing, and deletion, as another program might, so the file can be deleted
+    ///     while the returned handle holds it (Windows only; FileScope's own handles never share deletion).
+    /// </summary>
+    /// <param name="path">The file.</param>
+    /// <returns>The handle, owned by the caller.</returns>
+    /// <exception cref="IOException">Thrown when the file cannot be opened.</exception>
+    public static FsHandle OpenSharingDelete(string path)
+    {
+        // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        var raw = Native.CreateFile(path, GenericRead, 0x1 | 0x2 | 0x4, 0, OpenExisting, 0, 0);
+        if (raw == -1)
+        {
+            throw new IOException($"Opening '{path}' sharing deletion failed with error {Marshal.GetLastPInvokeError()}.");
+        }
+
+        return new FsHandle(raw);
+    }
+
+    /// <summary>
     ///     Opens an entry itself (a link is not followed) with no sharing, so every other open of it fails with a
     ///     sharing violation until the returned handle is disposed (Windows only).
     /// </summary>

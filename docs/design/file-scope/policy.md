@@ -32,10 +32,10 @@ omitted.
 - **Exposes internally** `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
   an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
-  `AccessEvaluator.CheckLink(string)`, and `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?,
-  IReadOnlyList<string>?, OpenIntent, string)`; and `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path,
-  intent)`, and `PathWalker.Resolve(root, relative, intent, input)`, which Traversal and Writing will use to reach
-  entries.
+  `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, and
+  `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
+  `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, and
+  `PathWalker.Resolve(root, relative, intent, input)`, which Traversal and Writing will use to reach entries.
 - **Consumes** Paths (parsing, normalization, identity, faults) and the primitives today; Glob (`PatternList` for deny
   patterns), Traversal (`GlobEnumerator`, `TreeWalker`), and Writing (`OutputWriter`, `InPlaceRewriter`, `TreeDeleter`)
   once the facade lands.
@@ -54,7 +54,8 @@ the planned `ScopeOptions` unit:
 - `Block` - every link is refused, and every path must be under an allowed root.
 
 Hard links are not links in this sense; the contained modes (`Within` and `Block`) refuse files with more than one hard
-link separately (decision D2).
+link separately (decision D2), and refuse as changed a file whose opened name was removed before the decision, which
+would otherwise hide a second link.
 
 `ScopeOptions` (planned) is a record holding `BaseDirectory` (required, fully qualified), `LinkMode` (default
 `Follow`), `Roots`, `ReadOnly`, `DenyPatterns`, `AllowHardLinks`, and `AcceptReducedGuarantees`. `Scope.Create` will
@@ -64,20 +65,23 @@ is `Create` with only the base; `Scope.Contained(base, roots, mode)` is `Create`
 #### RootSet
 
 `RootSet` opens each root through the primitives, captures its real path, and holds its handle in the contained modes,
-and it refuses a contained scope on primitives without race-safe reads unless reduced guarantees are accepted. See
+and it refuses a contained scope on primitives without race-safe reads (including the real path of a handle) unless
+reduced guarantees are accepted. See
 *RootSet* below.
 
 #### AccessEvaluator
 
-`AccessEvaluator` decides on written paths before any I/O, on links met by the walk, and on the facts of opened
-handles. See *AccessEvaluator* below. The deny-pattern and read-only rules (`Denied`) arrive with the planned `Scope`
-facade.
+`AccessEvaluator` decides on written paths before any I/O, on links met by the walk, and on the facts of opened handles,
+refusing as changed what it cannot confirm (a removed name, an unknown real path, or facts that changed between two
+readings of the same handle). See *AccessEvaluator* below. The deny-pattern and read-only rules (`Denied`) arrive with
+the planned `Scope` facade.
 
 #### PathWalker
 
 `PathWalker` opens a written path: by path in the follow mode, and in the contained modes by a kernel fast path or a
 component walk from a held root handle that follows links only by walking their targets, and it decides on the opened
-handle before returning it. See *PathWalker* below.
+handle before returning it, from the handle's facts, its real path, and (in the contained modes) its facts read again.
+See *PathWalker* below.
 
 #### Scope (Planned)
 

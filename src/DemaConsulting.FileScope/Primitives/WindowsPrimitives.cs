@@ -69,6 +69,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>The name-surrogate bit of a reparse tag: the entry stands for another named entry.</summary>
     private const uint ReparseNameSurrogate = 0x20000000;
 
+    /// <summary>The FILE_STANDARD_INFO information class.</summary>
+    private const int FileStandardInfo = 1;
+
     /// <summary>The FILE_ATTRIBUTE_TAG_INFO information class.</summary>
     private const int FileAttributeTagInfo = 9;
 
@@ -257,7 +260,10 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             kind = EntryKind.Link;
         }
 
-        return new EntryFacts(kind, links, GetIdentity(handle, info), IsNetwork(handle));
+        return new EntryFacts(kind, links, GetIdentity(handle, info), IsNetwork(handle))
+        {
+            NameRemoved = links == 0 || IsDeletePending(handle),
+        };
     }
 
     /// <inheritdoc/>
@@ -527,6 +533,31 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         var index = ((ulong)BitConverter.ToUInt32(byHandleInfo, 44) << 32) | BitConverter.ToUInt32(byHandleInfo, 48);
         return new FileIdentity(BitConverter.ToUInt32(byHandleInfo, 28), index);
+    }
+
+    /// <summary>
+    ///     Decides whether the entry a handle holds is being deleted (a deletion is pending on it).
+    /// </summary>
+    /// <remarks>
+    ///     Handles this unit opens do not share deletion, so no other process can delete or rename a held entry; the
+    ///     check is defense in depth for handles opened elsewhere, and a failed query is an error rather than "not
+    ///     pending", so it can never hide a removal.
+    /// </remarks>
+    /// <param name="handle">The handle.</param>
+    /// <returns>True when a deletion is pending.</returns>
+    /// <exception cref="IOException">Thrown when the query fails.</exception>
+    private static bool IsDeletePending(FsHandle handle)
+    {
+        // FILE_STANDARD_INFO: AllocationSize i64 @0, EndOfFile i64 @8, NumberOfLinks u32 @16, DeletePending u8 @20,
+        // Directory u8 @21 (24 bytes with padding)
+        var info = new byte[24];
+        if (handle.Use(h => WindowsNative.GetFileInformationByHandleEx(h, FileStandardInfo, info, 24)) == 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            throw new IOException($"GetFileInformationByHandleEx(FileStandardInfo) failed with error {error}.", error);
+        }
+
+        return info[20] != 0;
     }
 
     /// <summary>

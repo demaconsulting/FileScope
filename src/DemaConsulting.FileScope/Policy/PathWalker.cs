@@ -10,8 +10,9 @@ namespace DemaConsulting.FileScope;
 ///     without following links. A link is refused (block) or followed only by walking its target from a held handle
 ///     (within), so every entry it opens was reached from inside a root. A kernel fast path is used where the
 ///     primitives offer one; it may open, refuse, or defer to the walk, but never widen access. After the walk the
-///     opened handle's facts are decided by <see cref="AccessEvaluator"/> as defense in depth. Each call is
-///     independent; the walker is thread-safe while its root set is open.
+///     opened handle's facts are decided by <see cref="AccessEvaluator"/> as defense in depth, from observations on
+///     the handle only: facts, real path, and facts again, so a name removed after the open is never trusted. Each
+///     call is independent; the walker is thread-safe while its root set is open.
 /// </remarks>
 internal sealed class PathWalker
 {
@@ -194,6 +195,12 @@ internal sealed class PathWalker
     /// <summary>
     ///     Decides on an opened handle and closes it when refused.
     /// </summary>
+    /// <remarks>
+    ///     Every observation is taken on the held handle, never by path. In the contained modes the facts are read,
+    ///     then the real path, then the facts again: a name removed or a link added between the open and the decision
+    ///     is then either seen by the real path or the second facts, or the facts differ and the entry is refused as
+    ///     changed. The decision uses the last observation. The follow mode reads the facts once.
+    /// </remarks>
     /// <param name="handle">The opened handle.</param>
     /// <param name="root">The root the walk ended under, or <see langword="null"/> in the follow mode.</param>
     /// <param name="requested">The requested segments below the root, or <see langword="null"/>.</param>
@@ -204,9 +211,22 @@ internal sealed class PathWalker
     {
         try
         {
+            // Facts, then the real path, then (contained modes) the facts again, all on the same handle
             var facts = Primitives.GetInfo(handle);
             var realPath = Primitives.GetRealPath(handle);
-            var decision = Evaluator.CheckOpened(facts, realPath, root, requested, intent, input);
+            var decision = PathDecision.Allow(input);
+            if (Roots.IsContained)
+            {
+                var again = Primitives.GetInfo(handle);
+                decision = Evaluator.CheckUnchanged(facts, again, input);
+                facts = again;
+            }
+
+            if (decision.IsAllowed)
+            {
+                decision = Evaluator.CheckOpened(facts, realPath, root, requested, intent, input);
+            }
+
             if (!decision.IsAllowed)
             {
                 handle.Dispose();

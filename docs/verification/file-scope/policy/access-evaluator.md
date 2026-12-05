@@ -43,8 +43,8 @@ Each requirement is followed by the tests that verify it.
 
 - `AccessEvaluator_CheckWritten_OutsideRoots_Refused` - in block mode `../other/x` and `/etc/passwd` are refused with
   `OutsideRoots`, while `a/../b` stays inside and is allowed.
-- `AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly` - a real path outside the root is refused with
-  `OutsideRoots`, one inside is allowed, and an unknown (`null`) real path is allowed for the walk to decide.
+- `AccessEvaluator_CheckOpened_RealPath_OutsideRefused` - a real path outside the root is refused with
+  `OutsideRoots`, and one inside is allowed.
 
 **FileScope-Policy-AccessEvaluator-Network** - network access needs a network root:
 
@@ -68,7 +68,20 @@ Each requirement is followed by the tests that verify it.
 
 - `AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly` - with primitives that report ambiguous hard-link real
   paths and hard links allowed, a two-link file whose reported real path is outside the root is allowed.
-- `AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly` - also listed above, for the unknown real path.
+
+**FileScope-Policy-AccessEvaluator-Unverified** - what cannot be confirmed is refused in the contained modes:
+
+- `AccessEvaluator_CheckOpened_RealPathUnavailable_RefusedChanged` - an unknown (`null`) real path is refused with
+  `Changed` in within and block mode and allowed in the follow mode. Before the fix (commit `24074be`) within mode
+  allowed it.
+- `AccessEvaluator_CheckOpened_NameRemoved_RefusedChanged` - a file whose facts report a removed name, or a link count
+  of zero, is refused with `Changed` in within and block mode, even with a real path under the root, and allowed in
+  the follow mode.
+
+**FileScope-Policy-AccessEvaluator-Unchanged** - two readings of one handle must agree:
+
+- `AccessEvaluator_CheckUnchanged_FactsDiffer_RefusedChanged` - a second reading that differs in kind, identity, or link
+  count is refused with `Changed` in within mode; equal readings are allowed, and the follow mode allows every case.
 
 **FileScope-Policy-AccessEvaluator-Links** - the link mode decides a met link:
 

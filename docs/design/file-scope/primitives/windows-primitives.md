@@ -10,13 +10,16 @@ kernel fast path, so every contained resolution uses the component walk.
 
 #### Data Model
 
-The unit holds no state. `Capabilities` is the constant `NoFollowOpen | HandleRealPath | HandleIdentity |
-HandleEnumeration`, `HardLinkPathsAmbiguous` is false (`GetFinalPathNameByHandleW` reports the name used to open the
-file), and `Rules` is `PathRules.Windows`. Every handle is opened with `GENERIC_READ | SYNCHRONIZE` and the share mode
-`FILE_SHARE_READ | FILE_SHARE_WRITE` **without** `FILE_SHARE_DELETE`, so a held folder cannot be renamed, deleted, or
-replaced while it is in use (pinning). The native structures `UNICODE_STRING`, `OBJECT_ATTRIBUTES`, and
-`IO_STATUS_BLOCK` are declared with sequential layout. `ntdll.dll` and `kernel32.dll` are imported with
-source-generated `LibraryImport` and `DllImportSearchPath.System32`, so they are loaded from the system folder only.
+The unit holds no state. `Capabilities` is the constant
+`NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration`, `HardLinkPathsAmbiguous` is false
+(`GetFinalPathNameByHandleW` reports the name used to open the file), and `Rules` is `PathRules.Windows`. Every handle
+is opened with `GENERIC_READ | SYNCHRONIZE` and the share mode `FILE_SHARE_READ | FILE_SHARE_WRITE` **without**
+`FILE_SHARE_DELETE`, so a held folder cannot be renamed, deleted, or replaced while it is in use, and the name a held
+file was opened by cannot be removed or renamed (pinning). Another hard link of a held file can still be removed (local
+tests on Windows 11 confirmed it); that moves the file into the roots and is the provenance risk R8 of the threat model,
+not an escape. The native structures `UNICODE_STRING`, `OBJECT_ATTRIBUTES`, and `IO_STATUS_BLOCK` are declared with
+sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-generated `LibraryImport` and
+`DllImportSearchPath.System32`, so they are loaded from the system folder only.
 
 #### Key Methods
 
@@ -39,6 +42,9 @@ source-generated `LibraryImport` and `DllImportSearchPath.System32`, so they are
   128-bit `FileIdInfo` (volume serial number and file identifier, which ReFS needs), falling back to the volume serial
   number and 64-bit file index when that query fails. The network flag is true when
   `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` succeeds, which it does only for remote files.
+  `NameRemoved` is set when the link count is zero or `GetFileInformationByHandleEx(FileStandardInfo)` reports
+  `DeletePending` (the byte at offset 20 of `FILE_STANDARD_INFO`). Pinning keeps this from happening to a handle this
+  unit opened; it is defense in depth, and a failed query throws rather than reading as "not pending".
 - **`GetRealPath(handle)`**: `GetFinalPathNameByHandleW` into a 32,768-character buffer, reported in the ordinary form
   (`\\?\C:\x` becomes `C:\x` and `\\?\UNC\server\share` becomes `\\server\share`), so short names in the temporary
   folder do not matter.
@@ -64,7 +70,8 @@ its reparse point was removed (`ERROR_NOT_A_REPARSE_POINT` from `FSCTL_GET_REPAR
 or junction (for example a WSL symbolic link) reads as `null`, which the walker refuses as `Changed` after its retries
 (fail closed). A failing attribute or information query throws `IOException`; in `OpenChild` a handle opened before a
 failing attribute query is closed through `FsHandle.CloseOnFailure` before the exception propagates. `GetRealPath`
-returns `null` when the query fails or the path does not fit. `ListNames` throws `IOException` for every error except
+returns `null` when the query fails or the path does not fit, which the Policy subsystem refuses as changed in the
+contained modes. `ListNames` throws `IOException` for every error except
 the end of the listing.
 
 #### Dependencies
@@ -72,7 +79,8 @@ the end of the listing.
 - FileSystemPrimitives (interface and types)
 - `PathRules.Windows` from the Paths subsystem (see *PathSyntax*) and `LinkMode` from the Policy subsystem
 - `ntdll.dll` (`NtCreateFile`, `RtlNtStatusToDosError`) and `kernel32.dll` (`CreateFileW`,
-  `GetFileInformationByHandle`, `GetFileInformationByHandleEx`, `GetFinalPathNameByHandleW`, `DeviceIoControl`)
+  `GetFileInformationByHandle`, `GetFileInformationByHandleEx` with the `FileAttributeTagInfo`, `FileStandardInfo`,
+  `FileIdInfo`, `FileRemoteProtocolInfo`, and full-directory classes, `GetFinalPathNameByHandleW`, `DeviceIoControl`)
 
 #### Callers
 

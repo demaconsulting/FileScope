@@ -78,18 +78,21 @@ sections:
           - id: FileScope-Policy-DecideOnHandle
             title: >-
               In the within and block modes the Policy subsystem shall make its read decision after opening the entry,
-              from the kind, identity, and link count of the open handle and from its real path where the platform
-              reports an unambiguous one, and release the handle when it refuses.
+              from the kind, identity, and link count of the open handle and from its real path, which must be
+              reported for every contained open, and release the handle when it refuses.
             justification: |
-              Decomposes FileScope-System-RaceSafeReads. The TOCTOU spike found that macOS may report another
-              link's path for a hard-linked file, so the real-path check is defense in depth and the handle walk
-              is the guarantee.
+              Decomposes FileScope-System-RaceSafeReads. Every observation between the open and the decision is
+              taken on the held handle, never by path, and whatever cannot be confirmed is refused. The TOCTOU
+              spike found that macOS may report another link's path for a hard-linked file, so for such a file the
+              real-path check is defense in depth and the handle walk is the guarantee.
             children:
               - FileScope-Policy-PathWalker-FastPath
               - FileScope-Policy-PathWalker-ComponentWalk
               - FileScope-Policy-PathWalker-PostCheck
               - FileScope-Policy-PathWalker-Races
               - FileScope-Policy-AccessEvaluator-WalkOnly
+              - FileScope-Policy-AccessEvaluator-Unverified
+              - FileScope-Policy-AccessEvaluator-Unchanged
             tests:
               - PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased
 
@@ -111,11 +114,15 @@ sections:
           - id: FileScope-Policy-HardLinks
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
-              existing file with more than one hard link when it is opened for reading or for rewriting in place.
+              existing file with more than one hard link when it is opened for reading or for rewriting in place, and
+              with the Changed fault a file whose opened name was removed after it was opened.
             justification: |
-              Decomposes FileScope-System-HardLinks.
+              Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
+              after the open drops its link count to one, so a removed name is refused as well.
             children:
               - FileScope-Policy-AccessEvaluator-HardLinks
+              - FileScope-Policy-AccessEvaluator-Unverified
+              - FileScope-Policy-AccessEvaluator-Unchanged
             tests:
               - PolicySubsystem_HardLinks_ReadAndRewriteRefused
 

@@ -45,7 +45,7 @@ internal interface IFileSystemPrimitives
     KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent); // fast path
 
     EntryFacts GetInfo(FsHandle handle);                                            // kind, identity, link count
-    string? GetRealPath(FsHandle handle);                                           // null when unavailable
+    string? GetRealPath(FsHandle handle);                                           // null when unavailable or gone
     IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);
 
     // Planned with the Writing subsystem:
@@ -77,7 +77,10 @@ internal enum OpenIntent { ReadFile, ReadFolder, WriteFile, Facts }
 
 internal readonly record struct FileIdentity(ulong Volume, UInt128 FileId);
 
-internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork);
+internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)
+{
+    public bool NameRemoved { get; init; }   // link count zero, or a deletion pending (Windows)
+}
 
 internal sealed record DirectoryEntry(string Name, EntryKind Kind);
 
@@ -93,15 +96,18 @@ internal enum PrimitiveCapabilities
     RelativeReplace = 32,      // replace a name beneath a folder handle (planned)
     RelativeDelete = 64,       // delete beneath a folder handle (planned)
     KernelResolve = 128,       // openat2 (Linux) or O_NOFOLLOW_ANY (macOS) passed its probe; performance only
-    RaceSafeRead = NoFollowOpen | HandleIdentity | HandleEnumeration,
+    RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration,
     RaceSafe = RaceSafeRead | RelativeCreate | RelativeReplace | RelativeDelete
 }
 ```
 
 `FileSystemPrimitives.ForCurrentPlatform()` returns the singleton implementation for the current platform. The Policy
-subsystem requires `RaceSafeRead` for a contained scope in this step (`RaceSafe` once writing is implemented). A
-missing `HandleRealPath`, or a real path that is ambiguous for a hard-linked file, makes post-walk verification
-*walk-only* rather than a refusal: the handle walk is the guarantee, and the handle-path check is defense in depth.
+subsystem requires `RaceSafeRead` for a contained scope in this step (`RaceSafe` once writing is implemented).
+`RaceSafeRead` includes `HandleRealPath`: without the real path of a handle containment of an opened entry cannot be
+verified, so a platform that cannot report it fails closed when the scope is created. `GetRealPath` returns `null` when
+the name the handle was opened by is gone or the reported path cannot be confirmed, which the policy refuses as changed.
+Only a real path that is ambiguous for a hard-linked file (macOS) makes post-walk containment verification *walk-only*:
+the handle walk is the guarantee, and the handle-path check is defense in depth.
 
 ### Design
 
@@ -159,16 +165,18 @@ relies on:
 - **Non-surrogate Windows reparse points** (cloud placeholders, deduplicated files) are read through the handle
   opened with `FILE_OPEN_REPARSE_POINT`; the entry is not opened a second time.
 - **Contained scopes check `RaceSafeRead`**, because the write operations (`RelativeCreate`, `RelativeReplace`, and
-  `RelativeDelete`) are planned with the Writing subsystem.
+  `RelativeDelete`) are planned with the Writing subsystem. `RaceSafeRead` includes `HandleRealPath` since the
+  cross-vendor review of pull request 4: a contained decision without a real path is refused.
 
 #### TOCTOU Spike Findings
 
 The spike (branch `spike/toctou-primitives`, draft PR #3) proved the call sequences above on all three operating
-systems, including concurrent-attacker races in which a naive check-then-open control escaped on every platform and
-the handle-based operations never did. Its findings changed this subsystem in three ways: the interface became
-policy-free (link decisions moved to the shared walker), kernel resolution became an optional fast path that may only
-refuse or defer, and real-path verification became walk-only where the path is unavailable or ambiguous. The spike code
-is throwaway; its link factory and race harness are carried into the test project.
+systems, including concurrent-attacker races in which a naive check-then-open control escaped on every platform and the
+handle-based operations never did. Its findings changed this subsystem in three ways: the interface became policy-free
+(link decisions moved to the shared walker), kernel resolution became an optional fast path that may only refuse or
+defer, and real-path verification became walk-only where the path is ambiguous (an unavailable path was walk-only too
+until the cross-vendor review of pull request 4 made it a refusal). The spike code is throwaway; its link factory and
+race harness are carried into the test project.
 
 #### Test Seam
 

@@ -39,7 +39,7 @@ sections:
                   Both the written form and what was opened must be inside.
                 tests:
                   - AccessEvaluator_CheckWritten_OutsideRoots_Refused
-                  - AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly
+                  - AccessEvaluator_CheckOpened_RealPath_OutsideRefused
 
               - id: FileScope-Policy-AccessEvaluator-Network
                 title: >-
@@ -71,13 +71,35 @@ sections:
 
               - id: FileScope-Policy-AccessEvaluator-WalkOnly
                 title: >-
-                  The AccessEvaluator unit shall skip the real-path check when the real path is unknown or may name
+                  The AccessEvaluator unit shall skip the real-path containment check only when the real path may name
                   another link of a hard-linked file.
                 justification: |
-                  The handle walk is the guarantee; the real-path check is defense in depth.
+                  On macOS the real path of a hard-linked file may name any of its links; for such a file the handle
+                  walk is the guarantee. Every other real path is checked.
                 tests:
                   - AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly
-                  - AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly
+
+              - id: FileScope-Policy-AccessEvaluator-Unverified
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with Changed an opened entry whose real
+                  path could not be determined or whose opened name was removed (link count zero or deletion pending).
+                justification: |
+                  A hard link inside a root to an outside file whose inside name is removed after the open reports one
+                  link and, on Linux, a real path under the root marked as deleted. Without a live name and a real path
+                  containment cannot be verified, so the entry is refused (fail closed).
+                tests:
+                  - AccessEvaluator_CheckOpened_RealPathUnavailable_RefusedChanged
+                  - AccessEvaluator_CheckOpened_NameRemoved_RefusedChanged
+
+              - id: FileScope-Policy-AccessEvaluator-Unchanged
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with Changed two observations of the
+                  facts of one handle that differ in kind, identity, or link count.
+                justification: |
+                  The facts are read before and after the real path; a difference means the entry changed while it was
+                  being verified, so neither observation can be trusted.
+                tests:
+                  - AccessEvaluator_CheckUnchanged_FactsDiffer_RefusedChanged
 
               - id: FileScope-Policy-AccessEvaluator-Links
                 title: >-

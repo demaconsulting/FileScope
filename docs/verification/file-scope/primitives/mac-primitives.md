@@ -33,5 +33,8 @@ spelling; and hard-link real paths are reported as ambiguous.
 - `FileScope-Primitives-MacPrimitives-RealPath` (macOS):
   - `MacPrimitives_GetRealPath_ProcPidFdInfo_ReportsRealSpelling` - `HandleRealPath` is reported and the real path of
     an opened file equals the tree path in its real (`/private/var`) spelling.
+  - `MacPrimitives_GetRealPath_NameRemoved_ReturnsNullOrRemainingLink` - after the opened names of a file and of an
+    inside hard link to an outside file were removed, the file reports no real path and the hard link reports no real
+    path or its remaining outside name, never a removed name.
 - `FileScope-Primitives-MacPrimitives-AmbiguousHardLinks` (macOS):
   - `MacPrimitives_HardLinkPathsAmbiguous_IsTrue` - the unit reports `HardLinkPathsAmbiguous`.
