@@ -46,22 +46,52 @@ files:
 # Project-specific technical terms and tool names
 words:
   - Allman
+  - APFS
+  - CLOEXEC
   - DEMA
+  - dirfd
+  - Deleter
+  - fcntl
+  - fdopendir
+  - fstatfs
+  - FSCTL
+  - getattrlistbulk
+  - getdents
+  - GETPATH
+  - hardlinks
+  - MAGICLINKS
+  - openat
+  - pathlib
+  - pidfdinfo
+  - PIDFDVNODEPATHINFO
+  - readlinkat
+  - REMOVEDIR
+  - rootfd
+  - renameat
+  - seccomp
+  - unlinkat
   - demaconsulting
   - distinguishability
   - gmock
+  - GLOBALROOT
+  - libc
   - lintmark
   - ncipollo
   - nestings
+  - NONALERT
+  - ntdll
   - netstandard
+  - PROGRA
   - SARIF
   - Sensmetry
+  - slnx
   - Setext
   - shopt
   - snupkg
   - sonarscanner
   - Syside
   - thirdparty
+  - TOCTOU
   - unidirectionality
   - venv
   - Werror

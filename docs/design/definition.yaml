@@ -8,8 +8,16 @@ embed-resources: true
 input-files:
   - docs/design/title.txt
   - docs/design/introduction.md
+  - docs/design/threat-model.md
   - docs/design/file-scope.md
+  - docs/design/file-scope/paths.md
+  - docs/design/file-scope/policy.md
+  - docs/design/file-scope/primitives.md
+  - docs/design/file-scope/glob.md
+  - docs/design/file-scope/traversal.md
+  - docs/design/file-scope/writing.md
   - docs/design/file-scope/demo.md
+  - docs/design/file-scope-testing.md
   - docs/design/ots.md
   - docs/design/ots/tools/buildmark.md
   - docs/design/ots/tools/canvasnet.md

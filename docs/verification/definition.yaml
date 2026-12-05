@@ -6,7 +6,14 @@ input-files:
   - docs/verification/title.txt
   - docs/verification/introduction.md
   - docs/verification/file-scope.md
+  - docs/verification/file-scope/paths.md
+  - docs/verification/file-scope/policy.md
+  - docs/verification/file-scope/primitives.md
+  - docs/verification/file-scope/glob.md
+  - docs/verification/file-scope/traversal.md
+  - docs/verification/file-scope/writing.md
   - docs/verification/file-scope/demo.md
+  - docs/verification/file-scope-testing.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/buildmark.md
   - docs/verification/ots/tools/canvasnet.md
