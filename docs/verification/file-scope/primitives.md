@@ -63,6 +63,8 @@ operation opens an entry outside the folder it was given.
   - `PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity` - a hard link inside the root to an outside
     file reports kind `File`, a link count of two, the identity of the outside file, and a local file system; the root
     reports kind `Folder`.
+  - `PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime` - a five-byte file whose last write time was set
+    in the past reports length five and that time in UTC, on the platform and the managed implementations.
 - `FileScope-Primitives-FileSystemLocality`:
   - `PrimitivesSubsystem_GetLocality_TempFolder_Local` - the platform primitives classify the temporary folder the
     tests use (ext4 on Ubuntu, APFS on macOS, NTFS on Windows, tmpfs for the local WSL runs), a folder in it, and a file
@@ -82,4 +84,18 @@ operation opens an entry outside the folder it was given.
     the handle reports a removed name and no real path.
 - `FileScope-Primitives-Capabilities`:
   - `PrimitivesSubsystem_Capabilities_Platform_RaceSafeReadAndProbe` - the platform implementation reports
-    `RaceSafeRead` and `HandleRealPath`, and Windows reports no `KernelResolve`.
+    `RaceSafeRead`, `RaceSafe`, and `HandleRealPath`, and Windows reports no `KernelResolve`.
+- `FileScope-Primitives-CreateBeneath` (each test runs on the platform and the managed implementations):
+  - `PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed` - a new name is created and written
+    through its handle; an existing file and a folder link at the name are reported as `Exists` with no handle; the
+    existing file and the outside folder are unchanged.
+  - `PrimitivesSubsystem_CreateFolder_NewAndExisting_CreatedOrExists` - a new folder is created and then opens as a
+    folder; creating it again, or at a folder link's name, is `Exists`.
+- `FileScope-Primitives-RenameBeneath`:
+  - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` - a written temporary file replaces a
+    hard link to an outside file (and a symbolic link where one can be created) as a name: the destination holds the
+    new content as a regular file, the temporary name is gone, and the outside files are unchanged.
+- `FileScope-Primitives-DeleteBeneath`:
+  - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` - a file and a folder link are
+    removed (the link's target and its files are kept), a folder is reported as `IsFolder` and kept, and a missing
+    name is `NotFound`.

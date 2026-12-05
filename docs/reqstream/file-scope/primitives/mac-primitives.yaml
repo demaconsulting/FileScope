@@ -71,3 +71,13 @@ sections:
                   - MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown
                   - MacPrimitives_ClassifyFileSystem_NetworkType_Network
                   - "macos@MacPrimitives_GetLocality_TempFolder_Local"
+
+              - id: FileScope-Primitives-MacPrimitives-CreateMode
+                title: >-
+                  On macOS the MacPrimitives unit shall pass the mode of a created file to the variadic openat as its
+                  first stack argument on Arm64, so a file is created with exactly the requested mode.
+                justification: |
+                  Apple Arm64 passes variadic arguments on the stack, so a fixed-arity import would lose the mode; the
+                  created mode is verified on macOS CI.
+                tests:
+                  - "macos@MacPrimitives_CreateFile_VariadicMode_CreatedWithRequestedMode"

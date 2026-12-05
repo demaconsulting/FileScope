@@ -67,3 +67,20 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_GetInfo_AdministrativeShare_ReportsNetwork` - a file reached through the loopback
     administrative share of its drive, whose server reports NTFS on a disk device, is classified `Network`; skipped
     when no such share is reachable.
+- `FileScope-Primitives-WindowsPrimitives-Create`:
+  - `WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly` - creating a file or a folder at a junction's name is
+    `Exists` (NTFS reports a folder for the file case) and creates nothing in the target.
+  - `PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed` (Windows) - exclusive creation with
+    `FILE_CREATE`.
+- `FileScope-Primitives-WindowsPrimitives-Rename`:
+  - `WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused` - a destination held without delete sharing makes the
+    rename throw `IOException` and leaves both names in place.
+  - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` (Windows) - the open handle replaces a
+    hard link as a name.
+- `FileScope-Primitives-WindowsPrimitives-Delete`:
+  - `WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly` - a junction is deleted as the link and the outside
+    folder is unchanged.
+  - `WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused` - a read-only file is reported as `AccessDenied` and
+    kept.
+  - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` (Windows) - a folder is reported as
+    `IsFolder`.

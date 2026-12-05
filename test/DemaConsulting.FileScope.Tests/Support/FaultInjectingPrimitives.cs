@@ -36,6 +36,24 @@ internal enum PrimitiveOperation
 
     /// <summary>Waiting for name changes in progress in a folder.</summary>
     SynchronizeFolder,
+
+    /// <summary>Creating a file exclusively in a folder.</summary>
+    CreateFile,
+
+    /// <summary>Creating a folder in a folder.</summary>
+    CreateFolder,
+
+    /// <summary>Replacing a name with another entry of the same folder.</summary>
+    ReplaceName,
+
+    /// <summary>Removing a name from a folder.</summary>
+    DeleteChild,
+
+    /// <summary>Reading the permission bits of a handle.</summary>
+    GetPermissions,
+
+    /// <summary>Setting the permission bits of a handle.</summary>
+    SetPermissions,
 }
 
 /// <summary>
@@ -193,6 +211,59 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.SynchronizeFolder, null);
         _inner.SynchronizeFolder(folder);
         After?.Invoke(PrimitiveOperation.SynchronizeFolder, null);
+    }
+
+    /// <inheritdoc/>
+    public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
+    {
+        Before?.Invoke(PrimitiveOperation.CreateFile, name);
+        var result = _inner.CreateFile(folder, name, permissions);
+        Log(result.Handle);
+        After?.Invoke(PrimitiveOperation.CreateFile, name);
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus CreateFolder(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.CreateFolder, name);
+        var status = _inner.CreateFolder(folder, name);
+        After?.Invoke(PrimitiveOperation.CreateFolder, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName)
+    {
+        Before?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
+        _inner.ReplaceName(folder, source, sourceName, destinationName);
+        After?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteChild(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.DeleteChild, name);
+        var status = _inner.DeleteChild(folder, name);
+        After?.Invoke(PrimitiveOperation.DeleteChild, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    public UnixFileMode? GetPermissions(FsHandle handle)
+    {
+        Before?.Invoke(PrimitiveOperation.GetPermissions, null);
+        var mode = _inner.GetPermissions(handle);
+        After?.Invoke(PrimitiveOperation.GetPermissions, null);
+        return mode;
+    }
+
+    /// <inheritdoc/>
+    public void SetPermissions(FsHandle handle, UnixFileMode mode)
+    {
+        Before?.Invoke(PrimitiveOperation.SetPermissions, null);
+        _inner.SetPermissions(handle, mode);
+        After?.Invoke(PrimitiveOperation.SetPermissions, null);
     }
 
     /// <summary>

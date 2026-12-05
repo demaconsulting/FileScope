@@ -69,6 +69,7 @@ words:
   - fcntl
   - fdinfowithpath
   - fdopendir
+  - FILETIME
   - FILESCOPE
   - FSKit
   - fstatat
@@ -90,7 +91,10 @@ words:
   - msdos
   - NILFS
   - nocto
+  - mkdirat
   - mkfifo
+  - mtim
+  - mtimespec
   - Newtonsoft
   - nsec
   - NTSTATUS

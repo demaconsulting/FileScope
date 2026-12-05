@@ -70,6 +70,13 @@ x64.
   compares the change stamp (threat model R12).
 - **`OpenDirectoryStream` and `ReadDirectoryEntry`**: the `$INODE64` forms on x64, the shared forms on Arm64.
 
+**Write side** - the shared POSIX calls with the macOS flag values `O_CREAT` 0x200 and `O_EXCL` 0x800. On Apple Arm64
+the variadic arguments of `openat` are passed on the stack, so `OpenCreate` uses an import whose five unused arguments
+fill the remaining argument registers and whose mode, passed as a 64-bit value, lands in the first stack slot, where
+`va_arg` reads it; x64 uses the fixed-arity import. The shared creation still clears any bit beyond the requested mode.
+`Stat` reads `st_mtimespec` at offset 48 and `st_size` at offset 96. The capabilities include `RelativeCreate`,
+`RelativeReplace`, and `RelativeDelete`.
+
 #### Error Handling
 
 The probes never throw: an `IOException`, `UnauthorizedAccessException`, or missing entry point removes the capability.

@@ -126,8 +126,9 @@ public class WindowsPrimitivesTests
         // Act
         var facts = primitives.GetInfo(link);
 
-        // Assert
-        Assert.Equal(new EntryFacts(EntryKind.File, 2, primitives.GetInfo(target).Identity, FileSystemLocality.Local), facts);
+        // Assert: the length and time are those of the shared content
+        Assert.Equal(new EntryFacts(EntryKind.File, 2, primitives.GetInfo(target).Identity, FileSystemLocality.Local), facts with { Length = 0, LastWriteTimeUtc = default });
+        Assert.Equal(TestTree.Secret.Length, facts.Length);
     }
 
     /// <summary>
@@ -352,5 +353,72 @@ public class WindowsPrimitivesTests
 
         // Act / Assert
         Assert.Equal(FileSystemLocality.Network, primitives.GetInfo(file).Locality);
+    }
+
+    /// <summary>
+    ///     Validates that replacing a destination that another process holds open without sharing deletion fails with an
+    ///     I/O error and leaves both names in place, and that a read-only file is not deleted (access denied).
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: root/held.txt held exclusively, root/readonly.txt read-only
+        using var tree = new TestTree();
+        tree.Write("held.txt", "OLD");
+        tree.Write("readonly.txt");
+        File.SetAttributes(tree.R("readonly.txt"), FileAttributes.ReadOnly);
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
+        temporary.WriteAndFlush("NEW"u8);
+
+        // Act
+        IOException? replaceError;
+        using (LinkFactory.HoldExclusively(tree.R("held.txt")))
+        {
+            replaceError = Assert.Throws<IOException>(() => primitives.ReplaceName(root, temporary, "tmp", "held.txt"));
+        }
+
+        var deleted = primitives.DeleteChild(root, "readonly.txt");
+        File.SetAttributes(tree.R("readonly.txt"), FileAttributes.Normal);
+
+        // Assert
+        Assert.NotNull(replaceError);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("held.txt")));
+        Assert.True(File.Exists(tree.R("tmp")));
+        Assert.Equal(ChangeStatus.AccessDenied, deleted);
+        Assert.True(File.Exists(tree.R("readonly.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a junction is deleted as the link it is and that creating a file at a junction's name is
+    ///     reported as existing, never creating anything in its target.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        var before = tree.OutsideSnapshot();
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var created = primitives.CreateFile(root, "j", CreatePermissions.Default);
+        var folder = primitives.CreateFolder(root, "j");
+        var deleted = primitives.DeleteChild(root, "j");
+
+        // Assert
+        Assert.Equal(ChangeStatus.Exists, created.Status);
+        Assert.Equal(ChangeStatus.Exists, folder);
+        Assert.Equal(ChangeStatus.Done, deleted);
+        Assert.False(Directory.Exists(tree.R("j")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.Null(primitives.GetPermissions(root));
     }
 }

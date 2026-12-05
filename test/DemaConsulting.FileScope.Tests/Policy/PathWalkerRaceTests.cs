@@ -936,5 +936,24 @@ public class PathWalkerRaceTests
 
         /// <inheritdoc/>
         public void SynchronizeFolder(FsHandle folder) => inner.SynchronizeFolder(folder);
+
+        /// <inheritdoc/>
+        public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions) => inner.CreateFile(folder, name, permissions);
+
+        /// <inheritdoc/>
+        public ChangeStatus CreateFolder(FsHandle folder, string name) => inner.CreateFolder(folder, name);
+
+        /// <inheritdoc/>
+        public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName) =>
+            inner.ReplaceName(folder, source, sourceName, destinationName);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteChild(FsHandle folder, string name) => inner.DeleteChild(folder, name);
+
+        /// <inheritdoc/>
+        public UnixFileMode? GetPermissions(FsHandle handle) => inner.GetPermissions(handle);
+
+        /// <inheritdoc/>
+        public void SetPermissions(FsHandle handle, UnixFileMode mode) => inner.SetPermissions(handle, mode);
     }
 }

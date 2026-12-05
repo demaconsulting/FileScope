@@ -53,3 +53,7 @@ spelling; and hard-link real paths are reported as ambiguous.
   - `MacPrimitives_GetLocality_TempFolder_Local` - the test tree root (APFS) and a file in it are `Local`.
 - `FileScope-Primitives-MacPrimitives-AmbiguousHardLinks` (macOS):
   - `MacPrimitives_HardLinkPathsAmbiguous_IsTrue` - the unit reports `HardLinkPathsAmbiguous`.
+- `FileScope-Primitives-MacPrimitives-CreateMode`:
+  - `MacPrimitives_CreateFile_VariadicMode_CreatedWithRequestedMode` (macOS) - an owner-only file is created with mode
+    0600 exactly, and a default file with the mode the runtime gives a new file (0666 reduced by the umask), which
+    shows that the mode reached the variadic `openat` on Apple Arm64. Runs on macOS CI only.

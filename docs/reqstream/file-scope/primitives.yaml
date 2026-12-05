@@ -47,16 +47,19 @@ sections:
           - id: FileScope-Primitives-FileFacts
             title: >-
               The Primitives subsystem shall report for an open handle its kind (regular file, folder, link, or
-              other), its hard-link count, its file-system identity, the locality of the file system that holds it, and
-              whether the name it was opened by has been removed.
+              other), its hard-link count, its file-system identity, the locality of the file system that holds it,
+              whether the name it was opened by has been removed, its length, and its last write time.
             justification: |
-              Decomposes FileScope-System-HardLinks; identity also serves cycle detection.
+              Decomposes FileScope-System-HardLinks; identity also serves cycle detection. The length and the last
+              write time also decompose FileScope-System-EntryMetadata, which reports them from the opened handle.
             children:
               - FileScope-Primitives-PosixPrimitives-Facts
+              - FileScope-Primitives-PosixPrimitives-Permissions
               - FileScope-Primitives-WindowsPrimitives-Facts
               - FileScope-Primitives-ManagedPrimitives-Facts
             tests:
               - PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity
+              - PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime
 
           - id: FileScope-Primitives-BeneathWalk
             title: >-
@@ -133,8 +136,55 @@ sections:
             children:
               - FileScope-Primitives-FileSystemPrimitives-Selection
               - FileScope-Primitives-FileSystemPrimitives-Capabilities
+              - FileScope-Primitives-FileSystemPrimitives-RaceSafe
               - FileScope-Primitives-LinuxPrimitives-Probe
               - FileScope-Primitives-MacPrimitives-Probe
               - FileScope-Primitives-ManagedPrimitives-NoCapabilities
             tests:
               - PrimitivesSubsystem_Capabilities_Platform_RaceSafeReadAndProbe
+
+          - id: FileScope-Primitives-CreateBeneath
+            title: >-
+              The Primitives subsystem shall create a file that must not exist, or a folder, by name beneath an open
+              folder without following links, giving a temporary file that will replace an existing file owner-only
+              permissions on Linux and macOS until that file's permissions are applied.
+            justification: |
+              Decomposes FileScope-System-RaceSafeWrites and FileScope-System-CreateNew. The approved design gave every
+              new temporary file owner-only permissions; a temporary file whose destination does not exist is created
+              with the default permissions it would get anyway, because no race-free way to read the umask exists on
+              macOS.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-WriteHandle
+              - FileScope-Primitives-PosixPrimitives-Create
+              - FileScope-Primitives-MacPrimitives-CreateMode
+              - FileScope-Primitives-WindowsPrimitives-Create
+              - FileScope-Primitives-ManagedPrimitives-WriteSide
+            tests:
+              - PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed
+              - PrimitivesSubsystem_CreateFolder_NewAndExisting_CreatedOrExists
+
+          - id: FileScope-Primitives-RenameBeneath
+            title: >-
+              The Primitives subsystem shall replace a name in an open folder with another entry of the same folder
+              in one step, replacing a link or hard link at the destination name rather than its target.
+            justification: |
+              Decomposes FileScope-System-AtomicOutputs.
+            children:
+              - FileScope-Primitives-PosixPrimitives-Rename
+              - FileScope-Primitives-WindowsPrimitives-Rename
+              - FileScope-Primitives-ManagedPrimitives-WriteSide
+            tests:
+              - PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName
+
+          - id: FileScope-Primitives-DeleteBeneath
+            title: >-
+              The Primitives subsystem shall remove a named entry beneath an open folder, removing a link itself and
+              never its target.
+            justification: |
+              Decomposes FileScope-System-DeleteEntry; the planned tree deletion will reuse it.
+            children:
+              - FileScope-Primitives-PosixPrimitives-Delete
+              - FileScope-Primitives-WindowsPrimitives-Delete
+              - FileScope-Primitives-ManagedPrimitives-WriteSide
+            tests:
+              - PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept

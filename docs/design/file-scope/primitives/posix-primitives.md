@@ -66,6 +66,15 @@ The C library entry points are declared once in a nested `Native` class with sou
   R15).
 - **`OpenBeneath(root, relative, flags)`**: a helper for the derived fast paths, `openat` of a whole relative path.
 
+**Write side** - `CreateFile` calls `openat(dir, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)` with
+mode 0666 (`Default`) or 0600 (`OwnerOnly`) through the overridable `OpenCreate`; `EEXIST` (also for a dangling link)
+is `Exists`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied`. The created mode is then read with
+`fstat`, and any bit beyond the requested mode is cleared with `fchmod` before the handle is returned. `CreateFolder`
+calls `mkdirat(dir, name, 0777)`. `ReplaceName` calls `renameat(dir, source, dir, destination)`. `DeleteChild` calls
+`unlinkat(dir, name, 0)`; `EISDIR` (Linux) or `EPERM` (macOS) is classified by opening the name without following it,
+`IsFolder` for a folder and `AccessDenied` otherwise. `GetPermissions` reads `st_mode & 07777`; `SetPermissions` calls
+`fchmod`. `GetInfo` also reports `st_size` and `st_mtime` through the `StatResult` of the derived class.
+
 #### Error Handling
 
 `OpenRoot` maps `ENOENT` and `ENOTDIR` to `FileNotFoundException`, `EACCES` to `UnauthorizedAccessException`, and every

@@ -136,7 +136,14 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
 
         // Identity is derived from the real path, which is the only identity System.IO offers on every platform
         var path = PathOf(handle);
-        return new EntryFacts(KindOf(path), 1, IdentityOf(path), LocalityOf(path));
+        var kind = KindOf(path);
+        var length = kind == EntryKind.File ? new FileInfo(path).Length : 0;
+        var lastWrite = kind == EntryKind.Folder ? Directory.GetLastWriteTimeUtc(path) : File.GetLastWriteTimeUtc(path);
+        return new EntryFacts(kind, 1, IdentityOf(path), LocalityOf(path))
+        {
+            Length = length,
+            LastWriteTimeUtc = lastWrite,
+        };
     }
 
     /// <inheritdoc/>
@@ -173,6 +180,178 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     ///     its name-based checks could wait for.
     /// </remarks>
     public void SynchronizeFolder(FsHandle folder) => ArgumentNullException.ThrowIfNull(folder);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <see cref="FileMode.CreateNew"/> by joined path: exclusive (an existing name, including a link, fails), but the
+    ///     folder is named again, so a folder swapped for a link after the walk redirects the creation (reduced
+    ///     guarantees, threat model R11). The file is opened sharing deletion so that its name can be replaced while it is
+    ///     held.
+    /// </remarks>
+    public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var path = Path.Join(PathOf(folder), name);
+        if (NameExists(path))
+        {
+            return new CreateResult(null, ChangeStatus.Exists);
+        }
+
+        try
+        {
+            var native = File.OpenHandle(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            var handle = new FsHandle(path, native);
+            if (permissions == CreatePermissions.OwnerOnly)
+            {
+                handle.CloseOnFailure(created =>
+                {
+                    SetPermissions(created, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                    return created;
+                });
+            }
+
+            return new CreateResult(handle, ChangeStatus.Done);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return new CreateResult(null, ChangeStatus.NotFound);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new CreateResult(null, ChangeStatus.AccessDenied);
+        }
+        catch (IOException) when (NameExists(path))
+        {
+            return new CreateResult(null, ChangeStatus.Exists);
+        }
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus CreateFolder(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var parent = PathOf(folder);
+        var path = Path.Join(parent, name);
+        if (!Directory.Exists(parent))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (NameExists(path))
+        {
+            return ChangeStatus.Exists;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(path);
+            return ChangeStatus.Done;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <see cref="File.Move(string, string, bool)"/> with overwrite by joined paths; a link at the destination is
+    ///     replaced as a name.
+    /// </remarks>
+    public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(sourceName);
+        ArgumentNullException.ThrowIfNull(destinationName);
+
+        var parent = PathOf(folder);
+        File.Move(Path.Join(parent, sourceName), Path.Join(parent, destinationName), overwrite: true);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     A link is removed as the link (<see cref="Directory.Delete(string)"/> for a folder link on Windows,
+    ///     <see cref="File.Delete"/> otherwise, neither of which follows it); a folder that is not a link is not removed.
+    /// </remarks>
+    public ChangeStatus DeleteChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var path = Path.Join(PathOf(folder), name);
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        if (!NameExists(path))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (info is DirectoryInfo && info.LinkTarget is null)
+        {
+            return ChangeStatus.IsFolder;
+        }
+
+        try
+        {
+            if (info is DirectoryInfo && OperatingSystem.IsWindows())
+            {
+                Directory.Delete(path);
+            }
+            else
+            {
+                File.Delete(path);
+            }
+
+            return ChangeStatus.Done;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+    }
+
+    /// <inheritdoc/>
+    public UnixFileMode? GetPermissions(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        if (OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        return handle.Native is { } native ? File.GetUnixFileMode(native) : File.GetUnixFileMode(PathOf(handle));
+    }
+
+    /// <inheritdoc/>
+    public void SetPermissions(FsHandle handle, UnixFileMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        if (handle.Native is { } native)
+        {
+            File.SetUnixFileMode(native, mode);
+        }
+        else
+        {
+            File.SetUnixFileMode(PathOf(handle), mode);
+        }
+    }
+
+    /// <summary>
+    ///     Decides whether any entry, including a link (even a dangling one), has a path.
+    /// </summary>
+    /// <param name="path">The path.</param>
+    /// <returns>True when a file, folder, or link exists at the path.</returns>
+    private static bool NameExists(string path) =>
+        File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
     /// <summary>
     ///     Classifies an entry by path, following links.

@@ -69,3 +69,19 @@ directory read is an error instead of a short listing.
   - `PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException` - a synchronization whose `readdir` fails with error
     5 (`EIO`), injected through the `ReadDirectoryEntry` seam, reads once and throws `IOException` with `HResult` 5
     (error path).
+- `FileScope-Primitives-PosixPrimitives-Create`:
+  - `PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip` (Ubuntu and macOS) - an owner-only file is
+    created with mode 0600; a default file has no bit beyond 0666 and is readable and writable by its owner.
+  - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - creating a file at
+    a dangling symbolic link's name is `Exists` and creates nothing at the link's target.
+- `FileScope-Primitives-PosixPrimitives-Rename`:
+  - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` (Ubuntu and macOS) - `renameat`
+    replaces a hard link and a symbolic link at the destination as names.
+- `FileScope-Primitives-PosixPrimitives-Delete`:
+  - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - a symbolic link to
+    an outside file is removed and the file keeps its content; a folder is reported as `IsFolder` and kept.
+- `FileScope-Primitives-PosixPrimitives-Permissions`:
+  - `PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip` (Ubuntu and macOS) - permissions set with
+    `fchmod` are read back with `fstat`.
+  - `PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime` (Ubuntu and macOS) - `st_size` and `st_mtime` are
+    reported as the length and the last write time.

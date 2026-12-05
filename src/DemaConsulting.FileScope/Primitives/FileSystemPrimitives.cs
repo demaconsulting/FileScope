@@ -154,6 +154,93 @@ internal interface IFileSystemPrimitives
     /// <param name="folder">The open folder.</param>
     /// <exception cref="IOException">Thrown for operating-system errors.</exception>
     void SynchronizeFolder(FsHandle folder);
+
+    /// <summary>
+    ///     Creates a new regular file by name relative to an open folder, exclusively and without following a link.
+    /// </summary>
+    /// <remarks>
+    ///     The create fails with <see cref="ChangeStatus.Exists"/> when any entry already has the name, including a
+    ///     symbolic link (even a dangling one) or junction, so a link planted at the name can never redirect the new
+    ///     file. The returned handle is open for reading and writing; it holds the new file whatever later happens to
+    ///     its name. With <see cref="CreatePermissions.OwnerOnly"/> the file is created readable and writable by its
+    ///     owner only on Linux and macOS, for a temporary file that will replace an existing file before that file's
+    ///     permissions are applied; Windows inherits the folder's access-control list in either case.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <param name="permissions">The permissions of the new file on Linux and macOS.</param>
+    /// <returns>
+    ///     The open handle with <see cref="ChangeStatus.Done"/>, or no handle with <see cref="ChangeStatus.Exists"/>,
+    ///     <see cref="ChangeStatus.NotFound"/> (the folder was removed), or <see cref="ChangeStatus.AccessDenied"/>.
+    /// </returns>
+    /// <exception cref="IOException">Thrown for other operating-system errors (for example a full disk).</exception>
+    CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions);
+
+    /// <summary>
+    ///     Creates a new folder by name relative to an open folder, without following a link.
+    /// </summary>
+    /// <remarks>
+    ///     The new folder is not opened: the caller opens it with <see cref="OpenChild"/>, without following a link, so
+    ///     a link swapped in after the creation is seen as the link it is.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/>, <see cref="ChangeStatus.Exists"/> (any entry, including a link, has the
+    ///     name), <see cref="ChangeStatus.NotFound"/> (the folder was removed), or
+    ///     <see cref="ChangeStatus.AccessDenied"/>.
+    /// </returns>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    ChangeStatus CreateFolder(FsHandle folder, string name);
+
+    /// <summary>
+    ///     Replaces a name in an open folder with another entry of the same folder in one step.
+    /// </summary>
+    /// <remarks>
+    ///     The destination name is replaced as a name: a file, a symbolic link, or a hard link at the destination is
+    ///     unlinked and its target is never written or followed. Windows renames the open source handle itself
+    ///     (relative to <paramref name="folder"/>), so the source name is not resolved again; Linux and macOS rename
+    ///     the source name relative to the folder descriptor, so the caller confirms afterwards that the destination is
+    ///     the source entry.
+    /// </remarks>
+    /// <param name="folder">The open folder that holds both names.</param>
+    /// <param name="source">The open handle of the source entry (a file created with <see cref="CreateFile"/>).</param>
+    /// <param name="sourceName">The source entry's name in the folder.</param>
+    /// <param name="destinationName">The name to replace.</param>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the change.</exception>
+    /// <exception cref="IOException">
+    ///     Thrown for other operating-system errors, for example a folder at the destination or, on Windows, a
+    ///     destination that another process holds open without sharing deletion.
+    /// </exception>
+    void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName);
+
+    /// <summary>
+    ///     Removes one name from an open folder without following it: a link is removed as the link, never its target.
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/>, <see cref="ChangeStatus.NotFound"/>, <see cref="ChangeStatus.IsFolder"/>
+    ///     (the name is a folder that is not a link; nothing was removed), or <see cref="ChangeStatus.AccessDenied"/>.
+    /// </returns>
+    /// <exception cref="IOException">Thrown for other operating-system errors, for example a sharing violation.</exception>
+    ChangeStatus DeleteChild(FsHandle folder, string name);
+
+    /// <summary>
+    ///     Reads the permission bits of an open entry on Linux and macOS.
+    /// </summary>
+    /// <param name="handle">The open handle.</param>
+    /// <returns>The permission bits, or <see langword="null"/> on Windows, which uses access-control lists.</returns>
+    /// <exception cref="IOException">Thrown for operating-system errors.</exception>
+    UnixFileMode? GetPermissions(FsHandle handle);
+
+    /// <summary>
+    ///     Sets the permission bits of an open entry on Linux and macOS; does nothing on Windows.
+    /// </summary>
+    /// <param name="handle">The open handle.</param>
+    /// <param name="mode">The permission bits.</param>
+    /// <exception cref="IOException">Thrown for operating-system errors.</exception>
+    void SetPermissions(FsHandle handle, UnixFileMode mode);
 }
 
 /// <summary>
@@ -287,6 +374,48 @@ internal sealed class FsHandle : IDisposable
     }
 
     /// <summary>
+    ///     Opens a write-only stream over the entry, transferring ownership of the native handle to the stream.
+    /// </summary>
+    /// <remarks>
+    ///     Used for a file created exclusively, whose handle the caller receives as a stream; the stream writes the
+    ///     entry this handle refers to, not whatever its name names now. After this call the handle must not be used.
+    /// </remarks>
+    /// <returns>A buffered stream positioned at the start of the file; disposing it closes the handle.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the handle holds no native handle.</exception>
+    public Stream OpenWriteStream()
+    {
+        if (Native is null)
+        {
+            throw new InvalidOperationException("The handle has no native file handle to write to.");
+        }
+
+        IsDisposed = true;
+        return new FileStream(Native, FileAccess.Write);
+    }
+
+    /// <summary>
+    ///     Writes the whole content at the start of the entry through the handle and flushes it to storage.
+    /// </summary>
+    /// <remarks>
+    ///     Used for the temporary file of an atomic replace before its name replaces the destination: writing through
+    ///     the handle never resolves a name, and the flush (<c>FlushFileBuffers</c> or <c>fsync</c>) makes the content
+    ///     durable before the rename publishes it, so a crash never leaves a renamed but empty output.
+    /// </remarks>
+    /// <param name="content">The content.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the handle holds no native handle.</exception>
+    /// <exception cref="IOException">Thrown when writing or flushing fails, for example on a full disk.</exception>
+    public void WriteAndFlush(ReadOnlySpan<byte> content)
+    {
+        if (Native is null)
+        {
+            throw new InvalidOperationException("The handle has no native file handle to write to.");
+        }
+
+        RandomAccess.Write(Native, content, fileOffset: 0);
+        RandomAccess.FlushToDisk(Native);
+    }
+
+    /// <summary>
     ///     Closes the native handle.
     /// </summary>
     public void Dispose()
@@ -325,6 +454,46 @@ internal enum ChildStatus
 
     /// <summary>The operating system denied access.</summary>
     AccessDenied,
+}
+
+/// <summary>
+///     The outcome of creating a file relative to a folder.
+/// </summary>
+/// <param name="Handle">The open handle of the new file when <paramref name="Status"/> is <see cref="ChangeStatus.Done"/>.</param>
+/// <param name="Status">What happened.</param>
+internal readonly record struct CreateResult(FsHandle? Handle, ChangeStatus Status);
+
+/// <summary>
+///     What happened when a name in a folder was created or removed.
+/// </summary>
+internal enum ChangeStatus
+{
+    /// <summary>The change was made.</summary>
+    Done,
+
+    /// <summary>An entry, possibly a link, already has the name; nothing was created.</summary>
+    Exists,
+
+    /// <summary>The name, or the folder, does not exist.</summary>
+    NotFound,
+
+    /// <summary>The name is a folder that is not a link; nothing was removed.</summary>
+    IsFolder,
+
+    /// <summary>The operating system denied the change.</summary>
+    AccessDenied,
+}
+
+/// <summary>
+///     The permissions a new file is created with on Linux and macOS.
+/// </summary>
+internal enum CreatePermissions
+{
+    /// <summary>The default permissions of a new file (read and write for everyone, reduced by the umask).</summary>
+    Default,
+
+    /// <summary>Read and write for the owner only, for a temporary file that will receive another file's permissions.</summary>
+    OwnerOnly,
 }
 
 /// <summary>
@@ -376,7 +545,11 @@ internal enum OpenIntent
 /// <summary>
 ///     The kind of a file-system entry.
 /// </summary>
-internal enum EntryKind
+/// <remarks>
+///     Reported by scope listings and metadata queries; a link is reported as a link and never resolved. Values may be
+///     added; existing values are never renumbered or removed.
+/// </remarks>
+public enum EntryKind
 {
     /// <summary>A regular file.</summary>
     File,
@@ -448,6 +621,16 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     ///     platforms whose real path gives no permanent removed-name signal (macOS).
     /// </remarks>
     public long ChangeStamp { get; init; }
+
+    /// <summary>
+    ///     Gets the length of the entry in bytes (zero for a folder when the platform reports none).
+    /// </summary>
+    public long Length { get; init; }
+
+    /// <summary>
+    ///     Gets the time the entry's content was last written, in UTC.
+    /// </summary>
+    public DateTime LastWriteTimeUtc { get; init; }
 }
 
 /// <summary>
@@ -478,13 +661,13 @@ internal enum PrimitiveCapabilities
     /// <summary>List an open folder.</summary>
     HandleEnumeration = 8,
 
-    /// <summary>Create exclusively beneath a folder handle (planned with the Writing subsystem).</summary>
+    /// <summary>Create exclusively beneath a folder handle, files and folders, without following links.</summary>
     RelativeCreate = 16,
 
-    /// <summary>Replace a name beneath a folder handle (planned with the Writing subsystem).</summary>
+    /// <summary>Replace a name beneath a folder handle with another entry of the same folder in one step.</summary>
     RelativeReplace = 32,
 
-    /// <summary>Delete beneath a folder handle (planned with the Writing subsystem).</summary>
+    /// <summary>Delete one name beneath a folder handle without following it.</summary>
     RelativeDelete = 64,
 
     /// <summary>The kernel fast path passed its probe (openat2 on Linux, O_NOFOLLOW_ANY on macOS); performance only.</summary>
@@ -496,7 +679,10 @@ internal enum PrimitiveCapabilities
     /// </summary>
     RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration,
 
-    /// <summary>Every operation a contained scope needs, including writing.</summary>
+    /// <summary>
+    ///     Every operation a contained scope needs, including creating, replacing, and deleting: a platform that lacks
+    ///     any of them fails closed when a contained scope is created.
+    /// </summary>
     RaceSafe = RaceSafeRead | RelativeCreate | RelativeReplace | RelativeDelete,
 }
 

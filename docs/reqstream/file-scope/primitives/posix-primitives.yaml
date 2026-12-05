@@ -77,3 +77,52 @@ sections:
                   - "macos@PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen"
                   - "ubuntu@PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException"
                   - "macos@PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException"
+
+              - id: FileScope-Primitives-PosixPrimitives-Create
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall create a file with openat and O_CREAT, O_EXCL, and
+                  O_NOFOLLOW (an existing name, including a dangling link, is reported as existing), create a folder
+                  with mkdirat, and clear any permission bit of a created file beyond the requested mode (0600 for an
+                  owner-only file, 0666 reduced by the umask otherwise).
+                justification: |
+                  Exclusive creation relative to the verified folder never follows a link at the name. A temporary
+                  file that will replace an existing file stays owner-only until that file's permissions are applied.
+                tests:
+                  - "ubuntu@PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip"
+                  - "macos@PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip"
+                  - "ubuntu@PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept"
+                  - "macos@PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept"
+
+              - id: FileScope-Primitives-PosixPrimitives-Rename
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall replace a name with another name of the same open
+                  folder with renameat relative to that folder's descriptor.
+                justification: |
+                  renameat replaces the destination as a name in one step and never follows a link at either name.
+                tests:
+                  - "ubuntu@PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName"
+                  - "macos@PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName"
+
+              - id: FileScope-Primitives-PosixPrimitives-Delete
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall remove a name with unlinkat relative to the open
+                  folder, removing a symbolic link itself, and report a folder as a folder without removing it.
+                justification: |
+                  unlinkat without AT_REMOVEDIR never follows a link and never removes a folder; Linux and macOS report
+                  a folder with different error numbers, so the name is classified without following it.
+                tests:
+                  - "ubuntu@PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept"
+                  - "macos@PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept"
+
+              - id: FileScope-Primitives-PosixPrimitives-Permissions
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall read the permission bits of an open handle with
+                  fstat and set them with fchmod, and report the length and the last write time from fstat.
+                justification: |
+                  A replaced output keeps the permissions of the file it replaces; metadata queries report the length
+                  and time of the opened entry.
+                tests:
+                  - "ubuntu@PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip"
+                  - "macos@PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip"
+                  - "ubuntu@PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime"
+                  - "macos@PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime"

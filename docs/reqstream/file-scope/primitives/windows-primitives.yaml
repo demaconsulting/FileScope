@@ -94,3 +94,40 @@ sections:
                 tests:
                   - "windows@WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed"
                   - "windows@WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Create
+                title: >-
+                  On Windows the WindowsPrimitives unit shall create a file or a folder with NtCreateFile relative to
+                  the open folder with FILE_CREATE and FILE_OPEN_REPARSE_POINT, reporting any existing entry, including
+                  a junction or symbolic link, as existing.
+                justification: |
+                  Exclusive creation relative to the verified folder never follows a link at the name; NTFS reports a
+                  folder where a file is created by its kind, which is still an existing entry.
+                tests:
+                  - "windows@WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly"
+                  - "windows@PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Rename
+                title: >-
+                  On Windows the WindowsPrimitives unit shall rename the open source handle over a name of the open
+                  folder with NtSetInformationFile (FileRenameInformationEx with replace and POSIX semantics, falling
+                  back to FileRenameInformation), and report a destination held without delete sharing as an I/O error.
+                justification: |
+                  Renaming the open handle never resolves the source name again, and the destination is replaced as a
+                  name; a destination another process holds is left in place (threat model R9).
+                tests:
+                  - "windows@WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused"
+                  - "windows@PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Delete
+                title: >-
+                  On Windows the WindowsPrimitives unit shall delete a name by opening it with DELETE and
+                  FILE_OPEN_REPARSE_POINT relative to the open folder and marking that handle for deletion, removing a
+                  junction or symbolic link itself, reporting a folder as a folder, and reporting a read-only file as
+                  denied.
+                justification: |
+                  The decision and the deletion use one handle, so the name cannot be swapped between them.
+                tests:
+                  - "windows@WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly"
+                  - "windows@WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused"
+                  - "windows@PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept"

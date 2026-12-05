@@ -278,4 +278,34 @@ public class MacPrimitivesTests
         // Assert
         Assert.Equal(KernelStatus.Defer, result.Status);
     }
+
+    /// <summary>
+    ///     Validates that a file is created with exactly the requested mode on macOS, where the mode of the variadic
+    ///     <c>openat</c> is passed on the stack on Arm64: owner-only is 0600, and a default file gets the same mode as
+    ///     a file created by the .NET runtime (0666 reduced by the umask).
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_CreateFile_VariadicMode_CreatedWithRequestedMode()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: a reference file created by the runtime shows the umask in effect
+        using var tree = new TestTree();
+        tree.Write("reference.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        UnixFileMode? expectedDefault;
+        using (var reference = primitives.OpenChild(root, "reference.txt", OpenIntent.Facts).Handle!)
+        {
+            expectedDefault = primitives.GetPermissions(reference);
+        }
+
+        // Act
+        using var owner = primitives.CreateFile(root, "owner.txt", CreatePermissions.OwnerOnly).Handle!;
+        using var plain = primitives.CreateFile(root, "plain.txt", CreatePermissions.Default).Handle!;
+
+        // Assert
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, primitives.GetPermissions(owner));
+        Assert.Equal(expectedDefault, primitives.GetPermissions(plain));
+    }
 }

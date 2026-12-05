@@ -48,3 +48,14 @@ sections:
                   - ManagedPrimitives_GetLocality_AnyPath_NeverLocal
                   - "ubuntu@ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile"
                   - "macos@ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile"
+
+              - id: FileScope-Primitives-ManagedPrimitives-WriteSide
+                title: >-
+                  The ManagedPrimitives unit shall create files exclusively and folders, replace names, delete entries
+                  (a link as the link), and read and set permissions by joined path with System.IO, while reporting no
+                  race-safe capability.
+                justification: |
+                  Contained scopes that accepted reduced guarantees on a platform without native primitives still
+                  write; every change is name based (threat model R11).
+                tests:
+                  - ManagedPrimitives_WriteSide_ByJoinedPath_CreatesReplacesDeletes

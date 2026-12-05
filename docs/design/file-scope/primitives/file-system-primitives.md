@@ -67,6 +67,17 @@ only for a positively identified local file system.
   every read goes straight to the opened handle.
 - **`FsHandle.Dispose()`** closes the native handle once; later calls do nothing.
 
+**Write side** - `CreateFile(folder, name, permissions)` creates a regular file exclusively and returns its handle in a
+`CreateResult` (`ChangeStatus.Done`), or reports `Exists` (any entry, including a link, has the name), `NotFound` (the
+folder was removed), or `AccessDenied`. `CreateFolder` does the same for a folder without opening it, so the caller
+reaches it again without following a link. `ReplaceName(folder, source, sourceName, destinationName)` replaces the
+destination name with the source entry of the same folder in one step, as a name. `DeleteChild(folder, name)` removes
+one name without following it and reports `IsFolder` for a folder that is not a link. `GetPermissions` and
+`SetPermissions` read and set the permission bits (Linux and macOS). `FsHandle.WriteAndFlush` writes content at the
+start of the entry with `RandomAccess.Write` and flushes it with `RandomAccess.FlushToDisk`; `FsHandle.OpenWriteStream`
+returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite adds `RelativeCreate`,
+`RelativeReplace`, and `RelativeDelete` to `RaceSafeRead`.
+
 #### Error Handling
 
 `Use` throws `InvalidOperationException` for a handle without a native handle (a managed folder handle) and

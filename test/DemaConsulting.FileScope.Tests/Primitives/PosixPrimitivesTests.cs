@@ -282,6 +282,71 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the permissions of created files: an owner-only file is created with mode 0600, a default file with
+    ///     no permission beyond 0666 (the umask may remove some), and permissions read and set through a handle round-trip.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        const UnixFileMode everyoneReadWrite = ownerOnly | UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+                                              UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+
+        // Act
+        using var owner = primitives.CreateFile(root, "owner.txt", CreatePermissions.OwnerOnly).Handle!;
+        using var plain = primitives.CreateFile(root, "plain.txt", CreatePermissions.Default).Handle!;
+        var ownerMode = primitives.GetPermissions(owner);
+        var plainMode = primitives.GetPermissions(plain);
+        primitives.SetPermissions(owner, ownerOnly | UnixFileMode.GroupRead);
+        var changed = primitives.GetPermissions(owner);
+
+        // Assert
+        Assert.Equal(ownerOnly, ownerMode);
+        Assert.Equal(UnixFileMode.None, plainMode!.Value & ~everyoneReadWrite);
+        Assert.Equal(ownerOnly, plainMode.Value & ownerOnly);
+        Assert.Equal(ownerOnly | UnixFileMode.GroupRead, changed);
+    }
+
+    /// <summary>
+    ///     Validates that deleting a name never follows a symbolic link (the link is removed and its target kept), and that a
+    ///     folder is reported as a folder and kept.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: root/file-link points at outside/secret.txt; root/d is a folder
+        using var tree = new TestTree();
+        tree.SymbolicLink("file-link", tree.O("secret.txt"));
+        tree.Write("d/f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var link = primitives.DeleteChild(root, "file-link");
+        var folder = primitives.DeleteChild(root, "d");
+        var dangling = primitives.CreateFile(root, "dangling", CreatePermissions.Default);
+        File.CreateSymbolicLink(tree.R("dangling-link"), tree.R("nowhere"));
+        var throughDangling = primitives.CreateFile(root, "dangling-link", CreatePermissions.Default);
+        dangling.Handle?.Dispose();
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, link);
+        Assert.Equal(ChangeStatus.IsFolder, folder);
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+        Assert.True(File.Exists(tree.R("d/f.txt")));
+        Assert.Equal(ChangeStatus.Exists, throughDangling.Status);
+        Assert.False(File.Exists(tree.R("nowhere")));
+    }
+
+    /// <summary>
     ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
     ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
     /// </summary>
@@ -328,6 +393,12 @@ public class PosixPrimitivesTests
         protected override int ONonBlock => MacOS ? 0x4 : 0x800;
 
         /// <inheritdoc/>
+        protected override int OCreat => MacOS ? 0x200 : 0x40;
+
+        /// <inheritdoc/>
+        protected override int OExcl => MacOS ? 0x800 : 0x80;
+
+        /// <inheritdoc/>
         protected override int ELoop => MacOS ? 62 : 40;
 
         /// <inheritdoc/>
@@ -350,7 +421,7 @@ public class PosixPrimitivesTests
         }
 
         /// <inheritdoc/>
-        protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd) =>
+        protected override StatResult Stat(nint fd) =>
             throw new NotSupportedException("not reached by the listing");
 
         /// <inheritdoc/>

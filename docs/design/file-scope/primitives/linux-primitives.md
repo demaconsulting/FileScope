@@ -70,6 +70,11 @@ the only architectures it is selected on.
   name was removed. The marker is permanent for the descriptor, so a removed name can never pass for a live name under
   a root; a live file whose name really ends with ` (deleted)` is refused too (threat model R13).
 
+**Write side** - the shared POSIX calls with the Linux flag values `O_CREAT` 0x40 and `O_EXCL` 0x80 (x64 and Arm64);
+the fixed-arity `openat` import passes the mode correctly, because Linux passes variadic arguments like fixed ones.
+`Stat` reads `st_size` at offset 48 and `st_mtim` at offset 88 on both architectures. The capabilities include
+`RelativeCreate`, `RelativeReplace`, and `RelativeDelete`.
+
 #### Error Handling
 
 The probes never throw; a failed probe only removes a capability. The fast path never throws for a resolution error: it

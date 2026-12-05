@@ -47,3 +47,23 @@ sections:
                   - FileSystemPrimitives_FsHandle_Disposed_CannotBeUsed
                   - FileSystemPrimitives_FsHandle_CloseOnFailure_StepThrows_ClosesAndRethrows
                   - FileSystemPrimitives_FsHandle_CloseOnFailure_StepSucceeds_KeepsHandleOpen
+
+              - id: FileScope-Primitives-FileSystemPrimitives-RaceSafe
+                title: >-
+                  The FileSystemPrimitives unit shall define the race-safe operations of a contained scope as race-safe
+                  reading combined with creation, replacement, and deletion relative to an open folder.
+                justification: |
+                  A contained scope writes as well as reads; a platform that lacks any relative change operation
+                  cannot keep writes inside the roots, so the policy checks this composite when a scope is created.
+                tests:
+                  - FileSystemPrimitives_Capabilities_RaceSafe_IsCompositeOfReadAndWriteOperations
+
+              - id: FileScope-Primitives-FileSystemPrimitives-WriteHandle
+                title: >-
+                  The FileSystemPrimitives unit shall write and flush content through an owned handle, and provide a
+                  write stream that takes ownership of the handle, both writing the entry the handle refers to.
+                justification: |
+                  A file created relative to a verified folder must be written through its own handle, never by name,
+                  and flushed before its name replaces an output so a crash never publishes a partial file.
+                tests:
+                  - FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry

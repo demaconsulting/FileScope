@@ -685,6 +685,25 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public void SynchronizeFolder(FsHandle folder) => Inner.SynchronizeFolder(folder);
+
+        /// <inheritdoc/>
+        public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions) => Inner.CreateFile(folder, name, permissions);
+
+        /// <inheritdoc/>
+        public ChangeStatus CreateFolder(FsHandle folder, string name) => Inner.CreateFolder(folder, name);
+
+        /// <inheritdoc/>
+        public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName) =>
+            Inner.ReplaceName(folder, source, sourceName, destinationName);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteChild(FsHandle folder, string name) => Inner.DeleteChild(folder, name);
+
+        /// <inheritdoc/>
+        public UnixFileMode? GetPermissions(FsHandle handle) => Inner.GetPermissions(handle);
+
+        /// <inheritdoc/>
+        public void SetPermissions(FsHandle handle, UnixFileMode mode) => Inner.SetPermissions(handle, mode);
     }
 
     /// <summary>
@@ -751,5 +770,24 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public void SynchronizeFolder(FsHandle folder) => Inner.SynchronizeFolder(folder);
+
+        /// <inheritdoc/>
+        public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions) => Inner.CreateFile(folder, name, permissions);
+
+        /// <inheritdoc/>
+        public ChangeStatus CreateFolder(FsHandle folder, string name) => Inner.CreateFolder(folder, name);
+
+        /// <inheritdoc/>
+        public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName) =>
+            Inner.ReplaceName(folder, source, sourceName, destinationName);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteChild(FsHandle folder, string name) => Inner.DeleteChild(folder, name);
+
+        /// <inheritdoc/>
+        public UnixFileMode? GetPermissions(FsHandle handle) => Inner.GetPermissions(handle);
+
+        /// <inheritdoc/>
+        public void SetPermissions(FsHandle handle, UnixFileMode mode) => Inner.SetPermissions(handle, mode);
     }
 }

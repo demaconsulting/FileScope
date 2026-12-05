@@ -76,6 +76,21 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
   decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle.
 - **`IsLink` and `KindOf`**: internal static helpers that implement the name-surrogate rule on attributes and tags.
 
+**Write side** - `CreateFile` calls `NtCreateFile` relative to the folder with `GENERIC_READ | GENERIC_WRITE | DELETE`,
+`FILE_CREATE`, `FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT`; `STATUS_OBJECT_NAME_COLLISION`, and
+`STATUS_FILE_IS_A_DIRECTORY` for a folder or junction at the name, are `Exists`. `CreateFolder` does the same with
+`FILE_DIRECTORY_FILE` (`STATUS_NOT_A_DIRECTORY` for a file at the name is `Exists`) and closes the new handle.
+`ReplaceName` calls `NtSetInformationFile` on the open source handle with `FileRenameInformationEx`
+(`REPLACE_IF_EXISTS | POSIX_SEMANTICS`) and the folder handle as the root directory of the new name, falling back to
+`FileRenameInformation` with `ReplaceIfExists` when the class or the flags are not supported. The
+`FILE_RENAME_INFORMATION` layout is computed from the pointer size: flags at 0, `RootDirectory` at one pointer,
+`FileNameLength` at two pointers, and the name after it. `DeleteChild` opens the name with `DELETE |
+FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, refuses a folder that is not a name surrogate (`IsFolder`), and
+marks that handle for deletion with `FileDispositionInformationEx` (`DELETE | POSIX_SEMANTICS`, falling back to
+`FileDispositionInformation`); `STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`. `GetPermissions` returns `null`
+and `SetPermissions` does nothing: a new file inherits its folder's access-control list (threat model R5). `GetInfo`
+reports the size and the last write time from `BY_HANDLE_FILE_INFORMATION`.
+
 #### Error Handling
 
 `OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED` to

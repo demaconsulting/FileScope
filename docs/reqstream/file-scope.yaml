@@ -189,6 +189,24 @@ sections:
           - FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal
           - FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside
 
+      - id: FileScope-System-RaceSafeWrites
+        title: >-
+          In the contained link modes the library shall create, write, and delete files by walking from an allowed root
+          one folder at a time on open handles and changing names only relative to the verified folder, so that a
+          folder replaced by a link during the walk is refused.
+        tags: [system, security]
+        justification: |
+          A link planted in the parent chain of an output redirects the write outside the boundary
+          (AgentKit diagram save_as). Handle-relative creation, replacement, and deletion remove the window
+          between check and use; deletion is included because a redirected deletion is as harmful as a
+          redirected write.
+        children:
+          - FileScope-Policy-LinkResolution
+          - FileScope-Primitives-BeneathWalk
+          - FileScope-Primitives-CreateBeneath
+          - FileScope-Primitives-RenameBeneath
+          - FileScope-Primitives-DeleteBeneath
+
       - id: FileScope-System-HardLinks
         title: >-
           In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
