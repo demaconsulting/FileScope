@@ -8,7 +8,9 @@ tests in `Primitives/PosixPrimitivesTests.cs` run the shared operations on real 
 with real symbolic links, hard links, and named pipes from `LinkFactory`. Nothing is mocked: the behavior under test is
 the response of the kernel to the `openat` family. The exception is the directory-read loop `ReadEntries`, which is
 tested on its own with scripted read functions that return entries and set the last P/Invoke error, because a failing
-`readdir` (for example `EIO`) cannot be produced on demand on a real file system.
+`readdir` (for example `EIO`) cannot be produced on demand on a real file system; and `ListNames` itself is tested with
+a failing `readdir` injected through the protected `ReadDirectoryEntry` seam of a test-only subclass, which lists a real
+folder descriptor with the platform's open flags.
 
 #### Test Environment
 
@@ -22,7 +24,7 @@ fails it in CI. On Linux and macOS symbolic links are always available.
 
 #### Acceptance Criteria
 
-The six platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
+The seven platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
 links are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is
 not found, link targets are read as written, a named pipe opens without blocking and is reported as another kind,
 hard-link counts and removed names are reported, listings report every kind without following links, and a failed
@@ -51,3 +53,7 @@ directory read is an error instead of a short listing.
     returning the one entry (error path).
   - `PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries` (every operating system) - three entries, one rejected
     by the conversion, then NULL with the error cleared; the two converted entries are returned (normal operation).
+  - `PosixPrimitives_ListNames_ReadFails_ThrowsIOException` - `ListNames` itself lists a real folder through primitives
+    whose `readdir` fails with error 5 (EIO), injected through the protected `ReadDirectoryEntry` seam; the call throws
+    `IOException` with `HResult` 5 naming `readdir` instead of returning a short listing. On the code before the fix
+    (commit `3bc941f^`) it returned an empty listing and the test failed.

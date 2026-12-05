@@ -152,6 +152,30 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that listing a folder whose read fails reports the failure through <c>ListNames</c> itself instead
+    ///     of returning a short (here empty) listing.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ListNames_ReadFails_ThrowsIOException()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a real folder handle, listed by primitives whose readdir fails with errno 5 (EIO)
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var failing = new FailingReadPrimitives();
+
+        // Act
+        var ex = Assert.Throws<IOException>(() => failing.ListNames(root));
+
+        // Assert: the error number is carried and names the failing call
+        Assert.Equal(5, ex.HResult);
+        Assert.Contains("readdir", ex.Message, StringComparison.Ordinal);
+        Assert.True(failing.Reads > 0, "readdir was not called");
+    }
+
+    /// <summary>
     ///     Validates that a directory read that fails part-way is reported as an error instead of a short listing.
     /// </summary>
     [Fact]
@@ -211,4 +235,82 @@ public class PosixPrimitivesTests
         Assert.Equal([new DirectoryEntry("e1", EntryKind.File), new DirectoryEntry("e3", EntryKind.File)], entries);
     }
 
+    /// <summary>
+    ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
+    ///     <c>ListNames</c> itself is exercised on a real folder descriptor.
+    /// </summary>
+    /// <remarks>
+    ///     The open flags are the platform's values, as <c>LinuxPrimitives</c> and <c>MacPrimitives</c> define them,
+    ///     because <c>ListNames</c> opens a separate descriptor of the folder before reading it. Operations the listing
+    ///     does not reach are not supported.
+    /// </remarks>
+    private sealed class FailingReadPrimitives : PosixPrimitives
+    {
+        /// <summary>True on macOS, whose flag values differ from Linux.</summary>
+        private static readonly bool MacOS = OperatingSystem.IsMacOS();
+
+        /// <summary>True on Linux Arm64, whose O_NOFOLLOW and O_DIRECTORY differ from x64.</summary>
+        private static readonly bool LinuxArm64 = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+        /// <summary>The Linux O_NOFOLLOW value of the current architecture.</summary>
+        private static readonly int LinuxNoFollow = LinuxArm64 ? 0x8000 : 0x20000;
+
+        /// <summary>The Linux O_DIRECTORY value of the current architecture.</summary>
+        private static readonly int LinuxDirectory = LinuxArm64 ? 0x4000 : 0x10000;
+
+        /// <summary>
+        ///     Gets the number of readdir calls made.
+        /// </summary>
+        public int Reads { get; private set; }
+
+        /// <inheritdoc/>
+        public override PrimitiveCapabilities Capabilities => PrimitiveCapabilities.HandleEnumeration;
+
+        /// <inheritdoc/>
+        public override bool HardLinkPathsAmbiguous => false;
+
+        /// <inheritdoc/>
+        protected override int ONoFollow => MacOS ? 0x100 : LinuxNoFollow;
+
+        /// <inheritdoc/>
+        protected override int ODirectory => MacOS ? 0x100000 : LinuxDirectory;
+
+        /// <inheritdoc/>
+        protected override int OCloExec => MacOS ? 0x1000000 : 0x80000;
+
+        /// <inheritdoc/>
+        protected override int ONonBlock => MacOS ? 0x4 : 0x800;
+
+        /// <inheritdoc/>
+        protected override int ELoop => MacOS ? 62 : 40;
+
+        /// <inheritdoc/>
+        protected override int DirentTypeOffset => MacOS ? 20 : 18;
+
+        /// <inheritdoc/>
+        protected override int DirentNameOffset => MacOS ? 21 : 19;
+
+        /// <inheritdoc/>
+        public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) =>
+            KernelResult.Defer;
+
+        /// <inheritdoc/>
+        protected override nint ReadDirectoryEntry(nint stream)
+        {
+            // A failing readdir returns NULL and sets errno, which the generated stub stores as the last P/Invoke error
+            Reads++;
+            Marshal.SetLastPInvokeError(5);
+            return 0;
+        }
+
+        /// <inheritdoc/>
+        protected override (int Mode, ulong Device, ulong Inode, long Links) Stat(nint fd) =>
+            throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override bool IsNetwork(nint fd) => false;
+
+        /// <inheritdoc/>
+        protected override string? GetRealPathOfDescriptor(int fd) => null;
+    }
 }

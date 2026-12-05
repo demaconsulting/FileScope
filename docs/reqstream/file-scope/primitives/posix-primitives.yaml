@@ -54,3 +54,5 @@ sections:
                   - "macos@PosixPrimitives_ListNames_ReportsKinds"
                   - PosixPrimitives_ReadEntries_ReadFails_ThrowsIOException
                   - PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries
+                  - "ubuntu@PosixPrimitives_ListNames_ReadFails_ThrowsIOException"
+                  - "macos@PosixPrimitives_ListNames_ReadFails_ThrowsIOException"
