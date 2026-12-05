@@ -30,6 +30,26 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a link that cannot be opened for a reason other than its removal (here a sharing violation)
+    ///     is reported as an error, not as a name that is no longer a link.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_ReadLink_LinkHeldExclusively_ThrowsIOException()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: a junction held open by another handle that shares nothing
+        using var tree = new TestTree();
+        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var exclusive = LinkFactory.HoldExclusively(tree.R("j"));
+
+        // Act / Assert: the sharing violation surfaces instead of a null that means "no longer a link"
+        Assert.Throws<IOException>(() => primitives.ReadLink(root, "j"));
+    }
+
+    /// <summary>
     ///     Validates that a junction is reported as a link by a no-follow child open.
     /// </summary>
     [Fact]

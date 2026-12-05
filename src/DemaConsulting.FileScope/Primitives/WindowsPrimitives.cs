@@ -96,6 +96,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>Access is denied (ERROR_ACCESS_DENIED).</summary>
     private const int ErrorAccessDenied = 5;
 
+    /// <summary>The entry is not a reparse point (ERROR_NOT_A_REPARSE_POINT).</summary>
+    private const int ErrorNotAReparsePoint = 4390;
+
     /// <summary>The name does not exist (STATUS_OBJECT_NAME_NOT_FOUND).</summary>
     private const int StatusObjectNameNotFound = unchecked((int)0xC0000034);
 
@@ -176,7 +179,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         // Open the single name relative to the held folder, opening a reparse point itself
         var status = OpenRelative(folder, name, GenericRead | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
-        if (status is StatusObjectNameNotFound or StatusObjectPathNotFound or StatusNoSuchFile or StatusDeletePending)
+        if (IsGone(status))
         {
             return new ChildResult(null, ChildStatus.NotFound);
         }
@@ -216,15 +219,17 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         ArgumentNullException.ThrowIfNull(name);
 
         var status = OpenRelative(folder, name, GenericRead | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
-        if (status < 0)
+        if (IsGone(status))
         {
             // Removed since it was classified: the caller classifies again
             return null;
         }
 
+        // Any other failure (for example a sharing violation or access denied) is an error, not a removed link
+        ThrowIfFailed(status, name);
         using var handle = new FsHandle(raw);
         var (attributes, tag) = QueryTag(handle);
-        return IsLink(attributes, tag) ? ReadReparseTarget(handle) : null;
+        return IsLink(attributes, tag) ? ReadReparseTarget(handle, name) : null;
     }
 
     /// <inheritdoc/>
@@ -416,6 +421,14 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
+    ///     Decides whether an NTSTATUS means the name no longer exists (or is being deleted).
+    /// </summary>
+    /// <param name="status">The NTSTATUS of an open.</param>
+    /// <returns>True for the not-found and delete-pending statuses.</returns>
+    private static bool IsGone(int status) =>
+        status is StatusObjectNameNotFound or StatusObjectPathNotFound or StatusNoSuchFile or StatusDeletePending;
+
+    /// <summary>
     ///     Throws for a failed NTSTATUS.
     /// </summary>
     /// <param name="status">The NTSTATUS.</param>
@@ -458,14 +471,26 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     Reads the target of a symbolic link or junction from its own handle.
     /// </summary>
     /// <param name="handle">A handle opened on the link itself.</param>
-    /// <returns>The substitute name (for example '\??\C:\target' or '..\target'), or null when unreadable.</returns>
-    private static string? ReadReparseTarget(FsHandle handle)
+    /// <param name="name">The link's name, for the error message.</param>
+    /// <returns>
+    ///     The substitute name (for example '\??\C:\target' or '..\target'), or null when the entry is no longer a
+    ///     reparse point or is a name surrogate other than a symbolic link or junction.
+    /// </returns>
+    /// <exception cref="IOException">Thrown when the reparse data cannot be read for any other reason.</exception>
+    private static string? ReadReparseTarget(FsHandle handle, string name)
     {
         var buffer = new byte[16 * 1024];
         var ok = handle.Use(h => WindowsNative.DeviceIoControl(h, FsctlGetReparsePoint, null, 0, buffer, (uint)buffer.Length, out _, 0));
         if (ok == 0)
         {
-            return null;
+            // The reparse point was removed through the shared write access: the name is no longer a link
+            var error = Marshal.GetLastPInvokeError();
+            if (error == ErrorNotAReparsePoint)
+            {
+                return null;
+            }
+
+            throw new IOException($"Reading the link target of '{name}' failed with error {error}.", error);
         }
 
         // REPARSE_DATA_BUFFER: tag @0, substitute offset @8, substitute length @10; path buffer @20 for symbolic

@@ -50,15 +50,19 @@ source-generated `LibraryImport` and `DllImportSearchPath.System32`, so they are
 
 #### Error Handling
 
-`OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED`
-to `UnauthorizedAccessException`, and other errors to `IOException`. `OpenChild` maps `STATUS_OBJECT_NAME_NOT_FOUND`,
+`OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED` to
+`UnauthorizedAccessException`, and other errors to `IOException`. `OpenChild` maps `STATUS_OBJECT_NAME_NOT_FOUND`,
 `STATUS_OBJECT_PATH_NOT_FOUND`, `STATUS_NO_SUCH_FILE`, and `STATUS_DELETE_PENDING` to `NotFound` and
 `STATUS_ACCESS_DENIED` to `AccessDenied`; every other failing status throws `IOException` with the error converted by
 `RtlNtStatusToDosError` (`UnauthorizedAccessException` for access denied in `ReopenDirectory`). `ReadLink` returns
-`null` when the name can no longer be opened, is not a link, or its reparse data cannot be read. A failing attribute or
-information query throws `IOException`; in `OpenChild` a handle opened before a failing attribute query is closed
-through `FsHandle.CloseOnFailure` before the exception propagates. `GetRealPath` returns `null` when the query fails or the path does not fit.
-`ListNames` throws `IOException` for every error except the end of the listing.
+`null` when the name no longer exists (the `OpenChild` not-found and delete-pending statuses), is no longer a link, or
+its reparse point was removed (`ERROR_NOT_A_REPARSE_POINT` from `FSCTL_GET_REPARSE_POINT`); every other failure throws
+(`UnauthorizedAccessException` for access denied, otherwise `IOException`). A name surrogate other than a symbolic link
+or junction (for example a WSL symbolic link) reads as `null`, which the walker refuses as `Changed` after its retries
+(fail closed). A failing attribute or information query throws `IOException`; in `OpenChild` a handle opened before a
+failing attribute query is closed through `FsHandle.CloseOnFailure` before the exception propagates. `GetRealPath`
+returns `null` when the query fails or the path does not fit. `ListNames` throws `IOException` for every error except
+the end of the listing.
 
 #### Dependencies
 

@@ -14,14 +14,18 @@ sections:
               - id: FileScope-Primitives-WindowsPrimitives-OpenNoFollow
                 title: >-
                   On Windows the WindowsPrimitives unit shall open a child relative to an open folder with
-                  NtCreateFile and FILE_OPEN_REPARSE_POINT, report a junction or symbolic link as a link, and read its
-                  target with FSCTL_GET_REPARSE_POINT.
+                  NtCreateFile and FILE_OPEN_REPARSE_POINT, report a junction or symbolic link as a link, read its
+                  target with FSCTL_GET_REPARSE_POINT, and report a failure to open or read a link, other than its
+                  removal, as an error.
                 justification: |
-                  Handle-relative opens are the Windows equivalent of openat with O_NOFOLLOW.
+                  Handle-relative opens are the Windows equivalent of openat with O_NOFOLLOW. A failure such as a
+                  sharing violation or denied access must not look like a removed link, because the walker would then
+                  classify the name again and report a misleading fault.
                 tests:
                   - "windows@WindowsPrimitives_OpenChild_Junction_ReportsLink"
                   - "windows@WindowsPrimitives_OpenChild_SymbolicLink_ReportsLink"
                   - "windows@WindowsPrimitives_ReadLink_Junction_ReturnsNtTarget"
+                  - "windows@WindowsPrimitives_ReadLink_LinkHeldExclusively_ThrowsIOException"
 
               - id: FileScope-Primitives-WindowsPrimitives-Classification
                 title: >-

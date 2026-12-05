@@ -6,7 +6,8 @@ The WindowsPrimitives unit is verified by unit tests in `Primitives/WindowsPrimi
 rule is tested as a pure function (`WindowsPrimitives.KindOf`) with synthetic attributes and reparse tags, including a
 cloud-files tag that cannot be created on a CI runner. Every other test constructs the unit directly and runs it on
 real temporary folders built by `TestTree`, with junctions (created without a privilege by `LinkFactory`), symbolic
-links, and hard links. Nothing is mocked.
+links, and hard links. Nothing is mocked; a sharing violation is produced by holding an entry with
+`LinkFactory.HoldExclusively`, which opens it with no sharing.
 
 #### Test Environment
 
@@ -19,7 +20,7 @@ skips when no loopback administrative share is reachable and is not linked to a 
 
 #### Acceptance Criteria
 
-All nine requirement-linked tests pass on Windows, and the classification test passes on every platform. The
+All ten requirement-linked tests pass on Windows, and the classification test passes on every platform. The
 supplementary network test passes or skips.
 
 #### Test Scenarios
@@ -30,6 +31,9 @@ supplementary network test passes or skips.
     `Link`.
   - `WindowsPrimitives_ReadLink_Junction_ReturnsNtTarget` - a junction's target reads as `\??\` plus the target folder;
     a plain folder reads as `null`.
+  - `WindowsPrimitives_ReadLink_LinkHeldExclusively_ThrowsIOException` - while another handle holds a junction with no
+    sharing, reading its target throws `IOException` for the sharing violation instead of returning `null` (error
+    path).
 - `FileScope-Primitives-WindowsPrimitives-Classification` (every platform):
   - `WindowsPrimitives_KindOf_ReparseTags_OnlyNameSurrogatesAreLinks` - symbolic-link and junction tags are `Link`, a
     cloud-files tag is a `File` or `Folder`, and a tag without the reparse-point attribute is ignored (boundary).

@@ -16,6 +16,9 @@ internal static partial class LinkFactory
     /// <summary>The junction reparse tag (IO_REPARSE_TAG_MOUNT_POINT).</summary>
     private const uint ReparseTagMountPoint = 0xA0000003;
 
+    /// <summary>Read access (GENERIC_READ).</summary>
+    private const uint GenericRead = 0x80000000;
+
     /// <summary>Write access (GENERIC_WRITE).</summary>
     private const uint GenericWrite = 0x40000000;
 
@@ -200,6 +203,28 @@ internal static partial class LinkFactory
         {
             throw new IOException($"Cannot create a symbolic link at '{link}'.");
         }
+    }
+
+    /// <summary>
+    ///     Opens an entry itself (a link is not followed) with no sharing, so every other open of it fails with a
+    ///     sharing violation until the returned handle is disposed (Windows only).
+    /// </summary>
+    /// <param name="path">The entry, for example a junction.</param>
+    /// <returns>The exclusive handle.</returns>
+    /// <exception cref="IOException">Thrown when the entry cannot be opened.</exception>
+    public static Microsoft.Win32.SafeHandles.SafeFileHandle HoldExclusively(string path)
+    {
+        var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle(
+            Native.CreateFile(path, GenericRead, 0, 0, OpenExisting, OpenReparseFlags, 0),
+            ownsHandle: true);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            throw new IOException($"Opening '{path}' exclusively failed with error {error}.");
+        }
+
+        return handle;
     }
 
     /// <summary>
