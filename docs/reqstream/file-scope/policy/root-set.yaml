@@ -1,0 +1,68 @@
+---
+# Software Unit Requirements for RootSet
+#
+# These requirements describe the design-level behavior of the RootSet unit of the Policy
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: RootSet Requirements
+            requirements:
+              - id: FileScope-Policy-RootSet-RealPath
+                title: >-
+                  The RootSet unit shall open each root when the scope is created and capture the real path of the
+                  opened folder alongside the requested spelling.
+                justification: |
+                  A root given through a link is bounded by the folder it named at creation.
+                tests:
+                  - RootSet_Open_RootThroughLink_CapturesRealPath
+
+              - id: FileScope-Policy-RootSet-Missing
+                title: >-
+                  The RootSet unit shall refuse a root that does not exist or is not a folder with the NotFound fault.
+                justification: |
+                  A missing root is a configuration error reported before any input is read.
+                tests:
+                  - RootSet_Open_MissingOrFileRoot_ThrowsNotFound
+
+              - id: FileScope-Policy-RootSet-Arguments
+                title: >-
+                  The RootSet unit shall refuse a base folder that is not fully qualified with the Unsupported fault,
+                  roots in the follow mode, and a contained mode without roots with the InvalidOption fault.
+                justification: |
+                  The base is always explicit and the follow mode has no boundary to enforce.
+                tests:
+                  - RootSet_Open_InvalidArguments_Refused
+
+              - id: FileScope-Policy-RootSet-Held
+                title: >-
+                  The RootSet unit shall hold an open handle for each root in the contained modes until the root set
+                  is disposed.
+                justification: |
+                  Every walk starts from a held handle, so renaming an ancestor cannot move the boundary.
+                tests:
+                  - RootSet_Open_ContainedMode_HoldsHandlesUntilDispose
+
+              - id: FileScope-Policy-RootSet-RootFor
+                title: >-
+                  The RootSet unit shall find the deepest root containing a resolved path by its requested or real
+                  spelling, and the deepest root containing a real path.
+                justification: |
+                  Nested roots and roots given through links must select the most specific boundary.
+                tests:
+                  - RootSet_RootFor_NestedRootsAndSpellings_DeepestWins
+                  - RootSet_RootForRealPath_OutsideAndInside_Resolved
+
+              - id: FileScope-Policy-RootSet-FailClosed
+                title: >-
+                  The RootSet unit shall refuse a contained root set with the Unsupported fault when the primitives
+                  lack race-safe reads, and with an explicit opt-in use the managed primitives and report no race
+                  safety.
+                justification: |
+                  Fail closed: a contained scope never silently degrades to name-based checks.
+                tests:
+                  - RootSet_Open_NoRaceSafety_ThrowsUnsupported
+                  - RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety

@@ -12,6 +12,7 @@ package FileScope_PolicySubsystem {
         doc /* Scopes: base folder, roots, link mode, access rules, the access decision, and the shared command-line options. */
 
         metadata info : SoftwareInfo {
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Policy/PolicySubsystemTests.cs");
             designFiles = ("docs/design/file-scope/policy.md");
             verificationFiles = ("docs/verification/file-scope/policy.md");
             requirementFiles = ("docs/reqstream/file-scope/policy.yaml");

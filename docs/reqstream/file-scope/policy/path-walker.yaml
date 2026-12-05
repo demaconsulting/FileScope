@@ -1,0 +1,116 @@
+---
+# Software Unit Requirements for PathWalker
+#
+# These requirements describe the design-level behavior of the PathWalker unit of the Policy
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: PathWalker Requirements
+            requirements:
+              - id: FileScope-Policy-PathWalker-LexicalCheck
+                title: >-
+                  The PathWalker unit shall make the lexical decision on the written path before any I/O, refusing a
+                  path that climbs above every root.
+                justification: |
+                  Refusing early avoids touching entries outside the roots at all.
+                tests:
+                  - PathWalker_TryOpen_DotDotAboveRoot_RefusedOutsideRoots
+
+              - id: FileScope-Policy-PathWalker-FastPath
+                title: >-
+                  The PathWalker unit shall try the primitives' kernel resolution first where available, using its
+                  opened handle, turning its refusal into LinkRefused, and walking components when it defers.
+                justification: |
+                  The kernel fast path is atomic and cheap; it never widens access.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained
+                  - PathWalkerRace_ParentSwappedBeforeOpen_Refused
+
+              - id: FileScope-Policy-PathWalker-ComponentWalk
+                title: >-
+                  The PathWalker unit shall walk a path one name at a time from a held root handle with no-follow
+                  opens, holding each folder handle until its child is open, reopening the root for the caller, and
+                  closing every handle it does not return.
+                justification: |
+                  A swap of an already opened folder cannot redirect the walk.
+                tests:
+                  - PathWalker_TryOpen_PlainFile_ReadInEveryMode
+                  - PathWalker_TryOpen_MissingAndWrongKind_Refused
+                  - PathWalker_TryOpen_RootFolder_ReopenedForCaller
+                  - PathWalker_TryOpen_Refusals_LeakNoHandles
+                  - PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder
+
+              - id: FileScope-Policy-PathWalker-Block
+                title: >-
+                  In block mode the PathWalker unit shall refuse any link met on the walk with LinkRefused.
+                justification: |
+                  Block mode accepts no links at all.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
+                  - PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained
+
+              - id: FileScope-Policy-PathWalker-Within
+                title: >-
+                  In within mode the PathWalker unit shall walk a link's target from the held folder handle, continue
+                  a relative target from the link's folder, map an absolute target onto a root, refuse a target that
+                  names no root with OutsideRoots, and refuse a name that keeps changing between a link and a non-link
+                  with Changed.
+                justification: |
+                  Links are followed only by walking their targets, so every step stays under a held handle.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
+                  - PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused
+                  - PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged
+
+              - id: FileScope-Policy-PathWalker-LinkLimit
+                title: >-
+                  The PathWalker unit shall refuse a walk that follows more than 40 links with LinkRefused.
+                justification: |
+                  A link loop must end in a refusal, not a hang.
+                tests:
+                  - PathWalker_TryOpen_LinkLoop_RefusedAfterBudget
+
+              - id: FileScope-Policy-PathWalker-PostCheck
+                title: >-
+                  The PathWalker unit shall decide on the opened handle's facts and real path and close the handle
+                  when it refuses.
+                justification: |
+                  The decision is made on what was opened, which no later swap can change.
+                tests:
+                  - PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed
+                  - PathWalkerRace_FinalNameSwappedToLink_Refused
+                  - PathWalkerRace_FinalNameSwappedToHardLink_Refused
+
+              - id: FileScope-Policy-PathWalker-Races
+                title: >-
+                  The PathWalker unit shall never read an entry outside the roots while another thread swaps folders
+                  with links or re-points junctions during the walk.
+                justification: |
+                  The race tests ported from the TOCTOU spike prove the guarantee under real concurrency.
+                tests:
+                  - PathWalkerRace_FolderSwapAttack_NeverReadsOutside
+                  - "windows@PathWalkerRace_JunctionToggleAttack_NeverReadsOutside"
+                  - "windows@PathWalkerRace_JunctionTargetFlipAttack_NeverReadsOutside"
+
+              - id: FileScope-Policy-PathWalker-Follow
+                title: >-
+                  In the follow mode the PathWalker unit shall open the resolved path letting the operating system
+                  follow links and still check the opened entry's kind.
+                justification: |
+                  The trusted mode keeps today's behavior of the tools.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained
+                  - PathWalker_TryOpen_MissingAndWrongKind_Refused
+
+              - id: FileScope-Policy-PathWalker-Errors
+                title: >-
+                  The PathWalker unit shall return a refusal as a decision from its decision-returning open and throw
+                  the matching exception from its throwing open.
+                justification: |
+                  Callers choose between decisions and exceptions with the same fault and message.
+                tests:
+                  - PathWalker_Open_RefusalAndSuccess_ThrowOrReturn

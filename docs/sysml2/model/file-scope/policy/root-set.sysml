@@ -1,21 +1,33 @@
 package FileScope_RootSet {
+    private import FileScope_ScopeOptions::ScopeOptions;
+    private import FileScope_PathSyntax::PathSyntax;
+    private import FileScope_PathNormalizer::PathNormalizer;
     private import FileScope_FsPath::FsPath;
     private import FileScope_PathIdentity::PathIdentity;
+    private import FileScope_PathErrors::PathErrors;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
+    private import FileScope_ManagedPrimitives::ManagedPrimitives;
     private import SoftwareItemMetadata::*;
 
     part def RootSet {
-        doc /* Roots captured as real paths and held open for the lifetime of a scope. (Planned; documented in the Policy subsystem design until it is implemented.) */
+        doc /* Roots captured as real paths and held open for the lifetime of a scope; fails closed on primitives without race-safe reads. */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/policy.md");
-            verificationFiles = ("docs/verification/file-scope/policy.md");
-            requirementFiles = ("docs/reqstream/file-scope/policy.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Policy/RootSet.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Policy/RootSetTests.cs");
+            designFiles = ("docs/design/file-scope/policy/root-set.md");
+            verificationFiles = ("docs/verification/file-scope/policy/root-set.md");
+            requirementFiles = ("docs/reqstream/file-scope/policy/root-set.yaml");
         }
     }
 
-    // Collaborators that the decision or entry point delegates to.
+    // Collaborators that opening the roots and finding a path's root delegate to.
+    dependency RootSet to ScopeOptions;
+    dependency RootSet to PathSyntax;
+    dependency RootSet to PathNormalizer;
     dependency RootSet to FsPath;
     dependency RootSet to PathIdentity;
+    dependency RootSet to PathErrors;
     dependency RootSet to FileSystemPrimitives;
+    dependency RootSet to ManagedPrimitives;
 }

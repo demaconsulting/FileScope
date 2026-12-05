@@ -1,0 +1,81 @@
+### PathWalker
+
+#### Purpose
+
+`PathWalker` (internal, `src/DemaConsulting.FileScope/Policy/PathWalker.cs`) is the single handle-based resolution walk
+that applies the link mode on every operating system. A check of a path followed by an open of the same path is a
+time-of-check to time-of-use race, so in the contained modes the walker never opens a path: it starts from a held root
+handle and opens one name at a time relative to the folder handle it already holds, without following links. Every
+entry it returns was reached from inside a root and has been decided on by `AccessEvaluator`.
+
+#### Data Model
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `Roots` | `RootSet` | The roots, link mode, base folder, and primitives. |
+| `Evaluator` | `AccessEvaluator` | The decision unit. |
+| `UseKernelFastPath` | `bool` | False to always walk component by component (tests and diagnosis). |
+| `MaxLinks` | `const int` | 40, the most links one walk follows (the Linux symbolic-link limit). |
+| `MaxRetries` | `const int` | 8, how often a name that stops being a link is classified again. |
+
+A walk keeps a stack of held folder handles below the current root and a queue of remaining names; both are local to the
+call, so the walker is thread-safe while its root set is open. The result is a `WalkResult`: the open handle (owned by
+the caller) with its `EntryFacts` and real path, or a refusal `PathDecision` with no handle.
+
+#### Key Methods
+
+**`TryOpen(string path, OpenIntent intent)`** - the decision-returning entry point:
+
+1. Parse the path and, when its form is usable, resolve it against `BaseDirectory`; a parse fault becomes a refusal.
+2. Run `CheckWritten`; a refusal is returned before any I/O (including `..` that climbs above every root, which
+   resolves outside the roots).
+3. In the follow mode, open the resolved path with `OpenRoot`, letting the operating system follow links, and decide
+   with `CheckOpened` (a missing entry or parent folder, reported as `FileNotFoundException` or
+   `DirectoryNotFoundException`, becomes `NotFound`).
+4. In the contained modes, find the start with `RootSet.RootFor` and call `Resolve`.
+
+**`Open(string path, OpenIntent intent)`** - calls `TryOpen` and returns the handle, or throws the refusal's exception
+(`PathException` for an input fault, `FileNotFoundException` for `NotFound`, and `PathAccessException` for an access
+refusal).
+
+**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input)`**:
+
+1. With no segments, reopen the root handle so the caller owns what is returned.
+2. When `UseKernelFastPath` is set and the primitives report `KernelResolve`, call `TryKernelResolve`: `Opened` is
+   decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path can never
+   widen access.
+3. Walk component by component. For each name, `.` and empty names are skipped; `..` pops the folder stack (and is
+   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); otherwise `OpenChild`
+   opens the name without following it (`ReadFolder` for intermediate names, the caller's intent for the last).
+   `NotFound` and `NotDirectory` become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`.
+4. On a link, ask `CheckLink` (block refuses with `LinkRefused`), read the target with `ReadLink`, and splice it into
+   the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then
+   refused with `Changed`. The 41st link is refused with `LinkRefused` and a hint to remove the loop.
+5. Splicing: a relative target continues from the link's folder; an absolute target is mapped by text onto a root's
+   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so
+   a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
+   UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
+   refused with `OutsideRoots`: false refusals, never escapes.
+6. Decide on the final handle with `CheckOpened` (facts, real path, the root the walk ended under, and the requested
+   segments); a refused handle is closed before the refusal is returned.
+
+#### Error Handling
+
+Decisions are returned, not thrown, from `TryOpen` and `Resolve`. Operating-system errors that are not decisions
+propagate: `UnauthorizedAccessException` when the operating system denies access, and `IOException` otherwise. Every
+handle the walk does not return is closed in a `finally` block, including on exceptions, so a refusal leaks no handle.
+Null arguments throw `ArgumentNullException`.
+
+#### Dependencies
+
+- `RootSet`, `HeldRoot`, and `AccessEvaluator`.
+- **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
+  conversion of `PathErrors`.
+- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, and
+  `GetRealPath`. On Windows held folder handles are opened without delete sharing, so the folders of an active walk
+  cannot be renamed; on Linux and macOS the `*at` calls never re-resolve a path.
+
+#### Callers
+
+In this release the Policy subsystem tests drive the walker directly. Later steps call it from the planned `Scope`
+facade, the Traversal subsystem, and the Writing subsystem.

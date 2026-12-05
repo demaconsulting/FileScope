@@ -1,0 +1,89 @@
+---
+# Software Unit Requirements for AccessEvaluator
+#
+# These requirements describe the design-level behavior of the AccessEvaluator unit of the Policy
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: AccessEvaluator Requirements
+            requirements:
+              - id: FileScope-Policy-AccessEvaluator-Forms
+                title: >-
+                  The AccessEvaluator unit shall refuse device namespace, drive-relative, root-relative, and alternate
+                  data stream paths in every mode.
+                justification: |
+                  These forms bypass normal path handling or resolve against hidden state.
+                tests:
+                  - AccessEvaluator_CheckWritten_RefusedForms_EveryMode
+
+              - id: FileScope-Policy-AccessEvaluator-ShortName
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse a written short-name segment with
+                  ShortName and a trailing dot or space with InvalidName, and in block mode refuse an opened entry
+                  whose real path spells other names than requested with ShortName.
+                justification: |
+                  An alias reaches content under a spelling other than the one checked.
+                tests:
+                  - AccessEvaluator_CheckWritten_NameHazards_ContainedOnly
+                  - AccessEvaluator_CheckOpened_BlockAlias_RefusedAsShortName
+
+              - id: FileScope-Policy-AccessEvaluator-OutsideRoots
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with OutsideRoots a written path that
+                  resolves under no root and an opened entry whose known real path is under no root.
+                justification: |
+                  Both the written form and what was opened must be inside.
+                tests:
+                  - AccessEvaluator_CheckWritten_OutsideRoots_Refused
+                  - AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly
+
+              - id: FileScope-Policy-AccessEvaluator-Network
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with NetworkRefused a written network
+                  path that is not under a network root and an opened entry on a network share under a local root.
+                justification: |
+                  Network shares are a different trust boundary.
+                tests:
+                  - AccessEvaluator_CheckWritten_NetworkPath_NeedsNetworkRoot
+                  - AccessEvaluator_CheckOpened_NetworkEntryUnderLocalRoot_Refused
+
+              - id: FileScope-Policy-AccessEvaluator-HardLinks
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with HardLinkRefused a file with more
+                  than one link opened for reading or rewriting, unless hard links are allowed.
+                justification: |
+                  A hard link inside a root can name a file outside every root.
+                tests:
+                  - AccessEvaluator_CheckOpened_HardLink_RefusedUnlessAllowed
+
+              - id: FileScope-Policy-AccessEvaluator-RegularFile
+                title: >-
+                  The AccessEvaluator unit shall refuse with NotRegularFile an entry that is not a regular file when
+                  it is opened for reading or rewriting, and refuse a non-folder opened as a folder with NotFound.
+                justification: |
+                  Reading a device or pipe can block a tool forever.
+                tests:
+                  - AccessEvaluator_CheckOpened_KindMismatch_Refused
+
+              - id: FileScope-Policy-AccessEvaluator-WalkOnly
+                title: >-
+                  The AccessEvaluator unit shall skip the real-path check when the real path is unknown or may name
+                  another link of a hard-linked file.
+                justification: |
+                  The handle walk is the guarantee; the real-path check is defense in depth.
+                tests:
+                  - AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly
+                  - AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly
+
+              - id: FileScope-Policy-AccessEvaluator-Links
+                title: >-
+                  The AccessEvaluator unit shall refuse a met link with LinkRefused in block mode and allow it to be
+                  walked in within mode.
+                justification: |
+                  The link mode decides what a met link means.
+                tests:
+                  - AccessEvaluator_CheckLink_BlockRefusesWithinAllows

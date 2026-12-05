@@ -1,0 +1,131 @@
+### PathWalker Unit Verification Design
+
+#### Verification Approach
+
+`PathWalker` is verified by the unit tests in `test/DemaConsulting.FileScope.Tests/Policy/PathWalkerTests.cs` and the
+race tests in `test/DemaConsulting.FileScope.Tests/Policy/PathWalkerRaceTests.cs`. The walker runs with its real
+`RootSet` and `AccessEvaluator` (the decision rules are verified in isolation in *AccessEvaluator Unit Verification
+Design*) over these primitives:
+
+- **The primitive matrix** (`Support/RaceHarness.cs`, `PrimitiveMatrix`) - most walk tests run the same case over three
+  rows and expect the same outcome from each: the platform primitives with the kernel fast path (`native`), the same
+  primitives forced to walk component by component (`native-walker`), and the managed primitives with reduced
+  guarantees (`managed`). Tests that depend on link counts or race safety use only the two native rows.
+- **Scripted primitives** - `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` uses a private fake built on
+  `Support/ScriptedPrimitives.cs` that classifies every child as a link whose target cannot be read, a race no real
+  file system can be made to repeat on demand.
+- **Fault-injecting primitives** (`Support/FaultInjectingPrimitives.cs`) - wrap the platform primitives, log every
+  handle they return, and run hooks before and after each operation.
+
+Races are verified in two complementary ways:
+
+- **Deterministic race injection** - a `Before` hook of `FaultInjectingPrimitives` swaps an entry on the calling thread
+  at the exact point under test (before the kernel fast path or the component walk reaches a parent folder, after a
+  parent folder is held, or before the final name is opened), replacing it with a folder link or a hard link to the
+  outside. Each test asserts that the hook fired, that the outcome is a refusal or a read of the original inside
+  content, that the outside folder is unchanged where content could leak, and that no handle other than the held root
+  is left open (`Leaked`).
+- **Real races** - `RaceHarness` starts an attacker thread that keeps swapping while the test thread reads in a loop:
+  an atomic name exchange (`renameat2` with `RENAME_EXCHANGE` on Linux, the `RENAME_SWAP` rename on macOS) of a folder
+  and a link to the outside, or a four-step rename cycle where no exchange exists (Windows); on Windows also a junction
+  toggle (the same folder turned into a junction to the outside and back) and a junction target flip (one junction
+  re-pointed between an inside folder and the outside). Race outcomes are counts, not proofs, so the tests assert
+  safety only - the walker never read outside content and the outside folder is unchanged - and report the attacker's
+  cycles and conflicts, the walker's outcome counts, and a naive `File.ReadAllText` control in the test output instead
+  of asserting them. Each run performs 300 iterations by default, raised with the `FILESCOPE_RACE_ITERATIONS`
+  environment variable.
+
+#### Test Environment
+
+The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS. `Support/TestTree.cs`
+creates a unique temporary folder with a `root` (the allowed tree) and an `outside` folder whose files hold the text
+`SECRET`, uses the handle-reported spelling of the base folder, and removes the tree without following links; scopes
+are disposed before the tree because held root handles pin folders on Windows. `Support/LinkFactory.cs` creates folder
+links as junctions on Windows (no privilege needed) and symbolic links elsewhere, hard links, and atomic exchanges.
+Tests that need symbolic links on Windows (`PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused`) are
+gated by `Support/Capability.cs`: skipped on a machine without Developer Mode or administrator rights, and failed in CI
+(`GITHUB_ACTIONS` or `CI` set). The junction attacks are skipped on Linux and macOS and are linked to their requirement
+with the `windows@` source filter.
+
+#### Acceptance Criteria
+
+The unit passes when every test below passes on each operating system: each walk produces the expected read content or
+refusal fault on every primitive row it runs on, no walk ever reads `SECRET` through a contained scope, the outside
+folder is never changed, and no refused or completed walk leaves a handle open other than the held roots.
+
+#### Test Scenarios
+
+Each requirement is followed by the tests that verify it.
+
+**FileScope-Policy-PathWalker-LexicalCheck** - lexical decisions come before any I/O:
+
+- `PathWalker_TryOpen_DotDotAboveRoot_RefusedOutsideRoots` - `../outside/f.txt` and `sub/../../outside/f.txt` are
+  refused with `OutsideRoots`, while `sub/../sub/f.txt` is read.
+
+**FileScope-Policy-PathWalker-FastPath** - the kernel fast path opens, refuses, or defers and never widens access:
+
+- `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - a folder link to the outside is refused with
+  `LinkRefused` (block) and `OutsideRoots` (within) on every row, and read in the follow mode.
+- `PathWalkerRace_ParentSwappedBeforeOpen_Refused` - a parent folder replaced by a link to the outside just before the
+  fast path or the walk reaches it is refused (`OutsideRoots` within, `LinkRefused` block) with no leaked handle.
+
+**FileScope-Policy-PathWalker-ComponentWalk** - one name at a time from a held handle, closing what is not returned:
+
+- `PathWalker_TryOpen_PlainFile_ReadInEveryMode` - a plain file is read in every mode on every row.
+- `PathWalker_TryOpen_MissingAndWrongKind_Refused` - missing files and folders and a file used as a folder are refused
+  with `NotFound`; a folder read as a file is refused with `NotRegularFile` in block and follow modes.
+- `PathWalker_TryOpen_RootFolder_ReopenedForCaller` - opening `.` returns a separate folder handle, and closing it
+  leaves the held root open.
+- `PathWalker_TryOpen_Refusals_LeakNoHandles` - a link escape, a hard link, a missing name, and a folder read as a file
+  are refused in both contained modes, with and without the fast path, and leave no handle open.
+- `PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder` - a parent swapped for a link after the walker holds it
+  still yields the original inside file in within mode; in block mode the moved folder's real path no longer spells
+  the requested names, so the read is refused as an alias (`ShortName`). On Windows the held handle pins the folder
+  against the swap and both modes read the original file.
+
+**FileScope-Policy-PathWalker-Block** - block mode refuses every link:
+
+- `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - a folder link to an inside folder is refused with
+  `LinkRefused` in block mode.
+- `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - also listed above.
+
+**FileScope-Policy-PathWalker-Within** - links are followed only by walking their targets:
+
+- `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - the same inside link is followed in within mode
+  (absolute target mapped onto the root).
+- `PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused` - a relative file link to `../real/f.txt` is read,
+  a relative folder link to `../../outside` is refused with `OutsideRoots`, and block mode refuses the file link.
+- `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` - a name that is classified as a link but never yields a
+  target is refused with `Changed` after the retries.
+
+**FileScope-Policy-PathWalker-LinkLimit** - a link loop ends in a refusal:
+
+- `PathWalker_TryOpen_LinkLoop_RefusedAfterBudget` - two folder links pointing at each other are refused with
+  `LinkRefused` on the native rows (the managed row may report the loop as not found).
+
+**FileScope-Policy-PathWalker-PostCheck** - the opened handle is decided on and closed when refused:
+
+- `PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed` - a hard link to an outside file is refused with
+  `HardLinkRefused` in both contained modes and read when hard links are allowed.
+- `PathWalkerRace_FinalNameSwappedToLink_Refused` - a final file replaced by a link to the outside just before it is
+  opened is refused, and the outside folder is unchanged.
+- `PathWalkerRace_FinalNameSwappedToHardLink_Refused` - a final file replaced by a hard link to an outside file just
+  before it is opened is refused with `HardLinkRefused`, with no leaked handle.
+
+**FileScope-Policy-PathWalker-Races** - no outside read under real concurrency:
+
+- `PathWalkerRace_FolderSwapAttack_NeverReadsOutside` - folder swap attack (atomic exchange or rename cycle) in both
+  contained modes, with and without the fast path.
+- `PathWalkerRace_JunctionToggleAttack_NeverReadsOutside` (Windows) - junction toggle attack in both contained modes.
+- `PathWalkerRace_JunctionTargetFlipAttack_NeverReadsOutside` (Windows) - junction target flip attack in within mode.
+
+**FileScope-Policy-PathWalker-Follow** - the follow mode lets the operating system follow links and checks the kind:
+
+- `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - the outside file is read through the link.
+- `PathWalker_TryOpen_MissingAndWrongKind_Refused` - a folder read as a file is refused with `NotRegularFile`.
+
+**FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
+
+- `PathWalker_Open_RefusalAndSuccess_ThrowOrReturn` - `Open` returns a readable handle when allowed and throws
+  `PathAccessException` (`OutsideRoots`), `FileNotFoundException` (missing file), and `PathException` (`InvalidName`
+  for an embedded null) for refusals.
