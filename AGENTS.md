@@ -11,14 +11,15 @@
 - **languages**: C#
 - **technologies**: .NET
 - **packages**: NuGet package `DemaConsulting.FileScope` (a library; no tool command)
-- **dotnet**: targets `netstandard2.0`, `net8.0`, `net9.0`, `net10.0` and `net11.0`; users need a .NET Standard 2.0
-  runtime (tested on .NET Framework 4.8.1 and .NET 8 to 11)
-- **tests**: xUnit v3 on Microsoft.Testing.Platform (`global.json` `test.runner`), multi-targeted `net481` (Windows
-  only), `net8.0`, `net9.0`, `net10.0` and `net11.0`, in `test/DemaConsulting.FileScope.Tests/`; main files
-  `FileScopeTests.cs` (system tests) and `DemoTests.cs` (unit tests of the placeholder `Demo` unit)
-- **naming**: requirement IDs `FileScope-{Item}-{Feature}` (e.g., `FileScope-Lib-Greeting`, `FileScope-Demo-Prefix`,
-  `FileScope-OTS-xUnit-Execute`); test names `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix
-  `FileScope` (system) or the class name (unit, e.g., `Demo`)
+- **dotnet**: targets `net10.0` and `net11.0` only (design decision D3); users need the .NET 10 or 11 runtime
+- **tests**: xUnit v3 on Microsoft.Testing.Platform (`global.json` `test.runner`), multi-targeted `net10.0` and
+  `net11.0`, in `test/DemaConsulting.FileScope.Tests/`; `FileScopeTests.cs` (system tests), one folder per subsystem
+  (`Paths/`, `Policy/`, `Primitives/`) with `{Subsystem}SubsystemTests.cs` and `{Unit}Tests.cs`, and local test
+  support in `Support/`; `Path.Combine` is banned by `BannedSymbols.txt` in source and tests
+- **naming**: requirement IDs `FileScope-{Item}-{Feature}` (e.g., `FileScope-System-Join`, `FileScope-Paths-Join`,
+  `FileScope-Paths-FsPath-Join`, `FileScope-OTS-xUnit-Execute`); test names
+  `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix `FileScope` (system), `{Subsystem}Subsystem`
+  (subsystem), or the class name (unit, e.g., `FsPath`)
 - **self-hosted-tool**: none
 
 # Project Structure

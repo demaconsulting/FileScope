@@ -1,112 +1,322 @@
 ---
 # Software System Requirements for FileScope
 #
-# These requirements describe the externally visible behavior of the library
-# from the perspective of its consumers, without specifying implementation details.
+# These requirements describe the externally visible behavior of the DemaConsulting.FileScope library
+# from the perspective of its consumers (command-line tools, agent hosts, and tests), without specifying
+# implementation details. They are derived from the path-handling audit of the DEMA Consulting
+# repositories (REQUIREMENTS.md, contract decisions C1-C12, decided by the owner on 2026-12-04);
+# requirements that follow a decision name it in their justification.
+#
+# Only the requirements this release implements are included; the remaining approved system
+# requirements (see the design introduction) are added with the pull requests that implement them.
 
 sections:
-  - title: Library API
+  - title: FileScope Requirements
     requirements:
-      - id: FileScope-Lib-Greeting
-        title: The library shall generate a greeting string when given a name.
+      - id: FileScope-System-ExplicitBase
+        title: >-
+          The library shall resolve a relative path against a base folder supplied by the caller and shall never use
+          the process working directory unless the caller passes it as the base.
         tags: [system]
         justification: |
-          Placeholder system behavior carried over from the project template until
-          the FileScope design defines the real library requirements.
+          Tools resolve command-line and configuration paths against different bases, and several
+          self-tests change the process working directory only to fake a base, which forces serial
+          test execution. An explicit base gives one rule and lets tests run in parallel.
         children:
-          - FileScope-Demo-Greeting
+          - FileScope-Paths-Resolve
         tests:
-          - FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting
-          - FileScope_SystemCustomization_CustomPrefix_ReturnsExpectedGreeting
+          - FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory
 
-      - id: FileScope-Lib-GreetingFormat
-        title: The library shall return a greeting string in the format "{prefix}, {name}!".
+      - id: FileScope-System-Join
+        title: >-
+          The library shall join path segments without dropping earlier segments, and shall refuse a later segment
+          that is fully qualified, drive-relative, or root-relative.
         tags: [system]
         justification: |
-          The format is the core observable contract of the library: callers depend on this
-          specific structure in documentation examples and integration code.
+          Path.Combine silently discards the base when a later argument is rooted, which lets a
+          configuration entry escape its base; the audit found three different workarounds for this.
+          A single joining rule removes the hazard and the code-scanning findings it causes.
         children:
-          - FileScope-Demo-Greeting
+          - FileScope-Paths-Join
         tests:
-          - FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting
-          - FileScope_SystemCustomization_CustomPrefix_ReturnsExpectedGreeting
+          - FileScope_Join_RootedLaterSegment_ThrowsRooted
+          - FileScope_Join_RelativeSegments_KeepsAllSegments
 
-      - id: FileScope-Lib-DefaultPrefix
-        title: The library shall use "Hello" as the default greeting prefix.
+      - id: FileScope-System-Normalize
+        title: >-
+          The library shall normalize paths lexically by unifying separators, collapsing '.' and '..' segments, and
+          removing duplicate separators, without accessing the file system.
         tags: [system]
         justification: |
-          Callers constructing the library without a prefix argument need a predictable default
-          greeting to rely on in documentation and examples.
+          Glob matching, containment checks, and path-list normalization all need one lexical form that
+          can be computed for paths that do not exist yet.
         children:
-          - FileScope-Demo-DefaultPrefix
+          - FileScope-Paths-Normalize
         tests:
-          - FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting
+          - FileScope_Normalize_MixedSeparatorsAndDots_ReturnsCanonicalForm
 
-      - id: FileScope-Lib-CustomPrefix
-        title: The library shall support a customizable greeting prefix.
+      - id: FileScope-System-WindowsPathForms
+        title: >-
+          The library shall treat extended-length paths as their ordinary form, shall refuse device-namespace, drive-
+          relative, and root-relative paths with a specific reason, and shall classify network paths.
         tags: [system]
         justification: |
-          Consumers may need to produce greetings with a prefix other than the
-          default, so the library must allow the prefix to be specified at
-          construction time.
+          GetFullPath does not collapse '..' in extended-length paths and resolves drive-relative paths
+          against a hidden per-drive working directory; both let a path reach a different location than
+          the one that was checked (probes P5, P6, P8; AgentKit B3).
         children:
-          - FileScope-Demo-AcceptCustomPrefix
-          - FileScope-Demo-Prefix
+          - FileScope-Paths-ExtendedLength
+          - FileScope-Paths-DeviceNamespace
+          - FileScope-Paths-DriveRelative
+          - FileScope-Paths-Network
         tests:
-          - FileScope_SystemCustomization_CustomPrefix_ReturnsExpectedGreeting
+          - "windows@FileScope_Resolve_ExtendedLengthWithParent_CollapsesParent"
+          - "windows@FileScope_Resolve_DriveRelative_ThrowsDriveRelative"
+          - "windows@FileScope_Resolve_DevicePath_ThrowsDeviceNamespace"
+          - "windows@FileScope_Classify_UncPath_ReturnsNetwork"
 
-      - id: FileScope-Lib-Prefix
-        title: The library shall expose the configured greeting prefix via a read-only property.
+      - id: FileScope-System-PathIdentity
+        title: >-
+          The library shall compare paths for equality and containment ignoring case on Windows and macOS and exactly
+          on Linux, and shall use that rule for every comparison it makes.
         tags: [system]
         justification: |
-          Callers may need to inspect the prefix configured at construction time without
-          re-specifying it or relying on the greeting output format to infer it.
+          Nine conflicting case rules were found across the repositories, causing duplicate processing,
+          dropped files on Linux, and include-cycle misses on Windows.
         children:
-          - FileScope-Demo-Prefix
+          - FileScope-Paths-Identity
         tests:
-          - FileScope_SystemIntegration_CustomPrefix_ExposesPrefix
+          - "windows@FileScope_PathIdentity_CaseVariant_EqualOnWindowsAndMac"
+          - "macos@FileScope_PathIdentity_CaseVariant_EqualOnWindowsAndMac"
+          - "ubuntu@FileScope_PathIdentity_CaseVariant_DistinctOnLinux"
 
-      - id: FileScope-Lib-ValidationNull-DemoMethod
-        title: The library shall reject a null name argument to DemoMethod with ArgumentNullException.
+      - id: FileScope-System-OnDiskCase
+        title: >-
+          The library shall return the on-disk spelling of an existing path and shall refuse a path whose case-
+          insensitive spelling matches more than one entry.
         tags: [system]
         justification: |
-          Passing null to DemoMethod is a programming error. Throwing ArgumentNullException
-          immediately surfaces the mistake to callers and prevents obscure failures deeper in
-          the call stack.
+          Generated links and reports must use the real spelling so that they work on case-sensitive
+          systems; three existing implementations disagree on ambiguous matches.
         children:
-          - FileScope-Demo-ValidationNull-DemoMethod
+          - FileScope-Paths-OnDiskCase
+          - FileScope-Primitives-Enumerate
         tests:
-          - FileScope_SystemValidation_DemoMethodNullInput_ThrowsArgumentNullException
+          - FileScope_GetOnDiskCase_WrongCase_ReturnsDiskSpelling
+          - "ubuntu@FileScope_GetOnDiskCase_TwoCaseVariants_ThrowsAmbiguous"
 
-      - id: FileScope-Lib-ValidationNull-Constructor
-        title: The library shall reject a null prefix argument to the constructor with ArgumentNullException.
+      - id: FileScope-System-LexicalContainment
+        title: >-
+          The library shall decide whether a path is the same as or below a root folder lexically, and shall resolve
+          an untrusted relative path under a root or refuse it with the reason it escapes.
         tags: [system]
         justification: |
-          Passing null to the constructor is a programming error. Throwing ArgumentNullException
-          immediately surfaces the mistake and prevents invalid instances from being created.
+          Hand-written containment checks with a missing separator test accept sibling folders such as
+          'root-other', and substring checks for '..' reject legal names such as 'a..b.txt' (SpdxTool B2,
+          HelpCards B6). Zip and package extraction need a correct check for untrusted names.
         children:
-          - FileScope-Demo-ValidationNull-Constructor
+          - FileScope-Paths-IsUnder
+          - FileScope-Paths-ResolveUnder
         tests:
-          - FileScope_SystemValidation_ConstructorNullPrefix_ThrowsArgumentNullException
+          - FileScope_IsUnder_SiblingWithSamePrefix_ReturnsFalse
+          - FileScope_ResolveUnder_EscapingPath_ThrowsEscapes
+          - FileScope_ResolveUnder_NameWithDots_Accepted
 
-      - id: FileScope-Lib-ValidationEmpty-DemoMethod
-        title: The library shall reject an empty-string name argument to DemoMethod with ArgumentException.
+      - id: FileScope-System-PortableNames
+        title: >-
+          The library shall validate generated file names against one portable rule on every operating system, shall
+          map arbitrary text to a portable name, and shall validate package identifiers used as names.
         tags: [system]
         justification: |
-          Passing an empty string to DemoMethod is a programming error. Throwing ArgumentException
-          immediately surfaces the mistake and prevents malformed output such as "Hello, !".
+          Output names that are valid on Linux but not on Windows break generated documentation, and
+          unvalidated package identifiers in output paths allow escapes (SysML2Tools bug 12,
+          NuGetInstaller B4).
         children:
-          - FileScope-Demo-ValidationEmpty-DemoMethod
+          - FileScope-Paths-PortableName
+          - FileScope-Paths-ToPortableName
+          - FileScope-Paths-PackageSegment
         tests:
-          - FileScope_SystemValidation_DemoMethodEmptyInput_ThrowsArgumentException
+          - FileScope_PortableName_ReservedNameWithExtension_Rejected
+          - FileScope_PortableName_FromText_MapsDeterministically
+          - FileScope_PortableName_PackageSegmentWithSeparator_Rejected
 
-      - id: FileScope-Lib-ValidationEmpty-Constructor
-        title: The library shall reject an empty-string prefix argument to the constructor with ArgumentException.
+      - id: FileScope-System-LinkModes
+        title: >-
+          The library shall let the caller choose how symbolic links and junctions are treated: followed, allowed only
+          when their final target is under an allowed root, or refused.
         tags: [system]
         justification: |
-          Passing an empty string to the constructor is a programming error. Throwing ArgumentException
-          immediately surfaces the mistake and prevents malformed output such as ", World!".
+          The user of a tool, not the tool author, decides whether a link may be followed. The three
+          modes cover today's behavior (follow), workspaces that contain links (within), and security
+          boundaries (block).
         children:
-          - FileScope-Demo-ValidationEmpty-Constructor
+          - FileScope-Policy-LinkModes
+          - FileScope-Policy-LinkClassification
         tests:
-          - FileScope_SystemValidation_ConstructorEmptyPrefix_ThrowsArgumentException
+          - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
+
+      - id: FileScope-System-Roots
+        title: >-
+          In the contained link modes the library shall refuse any path, as written or as actually opened, that is not
+          under one of the allowed roots captured when the scope was created.
+        tags: [system]
+        justification: |
+          A boundary that checks only the written path is escaped by a link inside a grant (AgentKit #45);
+          roots captured as real paths at creation cannot be moved by a later link change above them.
+        children:
+          - FileScope-Policy-Roots
+          - FileScope-Policy-ContainmentCheck
+        tests:
+          - FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots
+          - FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged
+
+      - id: FileScope-System-RaceSafeReads
+        title: >-
+          In the contained link modes the library shall decide whether a read is allowed from the file that was
+          actually opened, so that a link created or swapped after the check cannot redirect the read.
+        tags: [system, security]
+        justification: |
+          Name-based checks followed by an open are a time-of-check to time-of-use race (core B11). TOCTOU
+          safety is a 1.0 requirement because agent hosts use the library as a security boundary.
+        children:
+          - FileScope-Policy-DecideOnHandle
+          - FileScope-Policy-LinkResolution
+          - FileScope-Primitives-OpenNoFollow
+          - FileScope-Primitives-FinalPath
+          - FileScope-Primitives-BeneathWalk
+        tests:
+          - FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal
+          - FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal
+          - FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside
+
+      - id: FileScope-System-HardLinks
+        title: >-
+          In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
+          refuse to read or rewrite in place an existing file that has more than one hard link, or whose name inside
+          the roots was removed after it was opened.
+        tags: [system, security]
+        justification: |
+          A hard link inside a root can name a file outside every root, and no path check can see it;
+          AgentKit text writes go through hard links (B4). Removing the inside name after the open hides the
+          second link, so a removed name is refused too (cross-vendor review of pull request 4). The
+          reduced-guarantee fallback has no link count to check, because System.IO exposes none (threat model
+          residual risk R11), so the refusal is required only on the native, race-safe primitives. The refusal
+          relies on the local kernel's folder lock and link counts, so it holds only on the local file systems that
+          FileScope-System-LocalFileSystems admits (threat model residual risk R15).
+        children:
+          - FileScope-Policy-HardLinks
+          - FileScope-Primitives-FileFacts
+          - FileScope-Primitives-SettleRemovals
+        tests:
+          - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
+          - FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused
+          - FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside
+
+      - id: FileScope-System-LocalFileSystems
+        title: >-
+          In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
+          refuse a root, and any folder or entry opened under a root, whose file system is not positively identified
+          as a known local file system.
+        tags: [system, security]
+        justification: |
+          The hard-link and removed-name refusals and the settled name confirmation rely on the local kernel
+          serializing name changes under the folder lock and reporting identities and link counts itself. Another
+          client of a network file system changes names without that lock, and a userspace or unrecognized file
+          system (FUSE, overlayfs, a failed query) reports whatever it likes, so the guarantees hold only on an
+          allowlist of local file systems (second independent security review of pull request 4). A file system
+          can be mounted inside a local root, so every handle a contained walk opens is classified, and the kernel
+          fast paths never cross a mount point. With the opt-in the native walk is kept, such roots, folders, and
+          entries are classified and then allowed, and the scope reports no race safety only when a root is not
+          local (a folder or entry met during a walk does not change it); the guarantees lost are listed in the
+          threat model (residual risk R15).
+        children:
+          - FileScope-Policy-LocalFileSystems
+          - FileScope-Primitives-FileSystemLocality
+        tests:
+          - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
+          - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
+          - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
+
+      - id: FileScope-System-NameHazards
+        title: >-
+          In the contained link modes the library shall refuse alternate data stream names, short (8.3) name aliases,
+          and files that are not regular files where a regular file is expected.
+        tags: [system, security]
+        justification: |
+          Alternate streams and short names reach content under a different spelling than the one checked
+          (probe P7), and devices, pipes, and sockets can block or leak data.
+        children:
+          - FileScope-Paths-NameHazards
+          - FileScope-Policy-NameHazards
+          - FileScope-Policy-RegularFiles
+        tests:
+          - "windows@FileScope_ContainedRead_AlternateStream_ThrowsAlternateStream"
+          - FileScope_ContainedRead_Folder_ThrowsNotRegularFile
+          - "windows@FileScope_ContainedRead_ShortName_ThrowsShortName"
+          - "ubuntu@FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile"
+          - "macos@FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile"
+
+      - id: FileScope-System-FailClosed
+        title: >-
+          The library shall refuse to create a contained scope on a platform that cannot provide the race-safe
+          operations, unless the caller explicitly accepts reduced guarantees.
+        tags: [system, security]
+        justification: |
+          A boundary that silently degrades to name-based checks gives a false sense of safety; the caller
+          must know when the guarantee is not available.
+        children:
+          - FileScope-Policy-FailClosed
+          - FileScope-Primitives-Capabilities
+        tests:
+          - FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported
+          - FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety
+
+      - id: FileScope-System-ErrorTypes
+        title: >-
+          The library shall report an invalid path input as an exception derived from ArgumentException and an access
+          refusal as an exception derived from UnauthorizedAccessException, each with a stable fault code and the path
+          as the caller wrote it.
+        tags: [system]
+        justification: |
+          Existing tools catch these two exception types; keeping them lets adoption happen without
+          rewriting error handling, and a stable code lets hosts react to the reason.
+        children:
+          - FileScope-Paths-Faults
+          - FileScope-Policy-Denials
+        tests:
+          - FileScope_Errors_InputFault_IsArgumentException
+          - FileScope_Errors_AccessRefusal_IsUnauthorizedAccessException
+
+      - id: FileScope-System-Messages
+        title: >-
+          The library shall phrase every refusal as one line of US English that names the input and the reason and,
+          where a fix exists, gives one fix.
+        tags: [system]
+        justification: |
+          Tools print the library's messages as their own errors; agent hosts pass them to a language
+          model that must be able to act on them.
+        children:
+          - FileScope-Paths-Faults
+          - FileScope-Policy-Denials
+        tests:
+          - FileScope_Messages_EveryFault_OneLineWithInput
+
+      - id: FileScope-System-NeverExits
+        title: >-
+          The library shall never end the calling process or write to the console.
+        tags: [system]
+        justification: |
+          Each tool owns its exit codes and output streams; a library that exits or prints would break
+          hosts and tests.
+        tests:
+          - FileScope_Library_NoConsoleOrExitReferences
+
+      - id: FileScope-System-NoDependencies
+        title: >-
+          The library package shall have no runtime package dependencies beyond the .NET Base Class Library.
+        tags: [system]
+        justification: |
+          The library is adopted by every DEMA Consulting tool; a dependency would enter every tool's
+          SBOM and review set. Build-time analyzers are not runtime dependencies.
+        tests:
+          - FileScope_Library_ReferencesOnlyFrameworkAssemblies

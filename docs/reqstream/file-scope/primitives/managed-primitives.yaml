@@ -1,0 +1,50 @@
+---
+# Software Unit Requirements for ManagedPrimitives
+#
+# These requirements describe the design-level behavior of the ManagedPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: ManagedPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-ManagedPrimitives-Contract
+                title: >-
+                  The ManagedPrimitives unit shall implement the primitives contract with name-based System.IO calls:
+                  report a link as a link, open files and folders, report real paths and facts through links, and list
+                  folders with kinds.
+                justification: |
+                  The fallback for platforms without native primitives and for callers who accept reduced guarantees.
+                tests:
+                  - ManagedPrimitives_OpenChild_LinkAndFile_ReportedAndOpened
+                  - ManagedPrimitives_GetRealPathAndInfo_ThroughLink_ResolveTarget
+                  - ManagedPrimitives_ListNames_ReportsKinds
+
+              - id: FileScope-Primitives-ManagedPrimitives-NoCapabilities
+                title: >-
+                  The ManagedPrimitives unit shall report no race-safe capability, always defer kernel resolution,
+                  report opened names as not pinned, and do nothing when asked to synchronize a folder.
+                justification: |
+                  Name-based calls race with concurrent changes, so the policy must fail closed unless the caller opts
+                  in; there is no race-safe guarantee for a synchronization to protect.
+                tests:
+                  - ManagedPrimitives_Capabilities_None
+                  - ManagedPrimitives_TryKernelResolve_AlwaysDefers
+                  - ManagedPrimitives_SynchronizeFolder_NotPinned_LeavesFolderUsable
+
+              - id: FileScope-Primitives-ManagedPrimitives-Facts
+                title: >-
+                  The ManagedPrimitives unit shall report a hard-link count of one for every entry, classify every
+                  existing entry that is neither a folder nor a link as a file, and never classify a file system as
+                  local, because System.IO exposes neither the link count, the file type, nor the file system.
+                justification: |
+                  Records the reduced guarantees that RootSet and the threat model (residual risk R11) rely on, so
+                  any change to them is deliberate.
+                tests:
+                  - ManagedPrimitives_GetInfo_HardLink_ReportsOneLink
+                  - ManagedPrimitives_GetLocality_AnyPath_NeverLocal
+                  - "ubuntu@ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile"
+                  - "macos@ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile"

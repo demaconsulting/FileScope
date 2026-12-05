@@ -1,0 +1,127 @@
+namespace DemaConsulting.FileScope.Tests.Paths;
+
+/// <summary>
+///     Unit tests of the PathErrors unit: exception types, the message catalog, and decisions.
+/// </summary>
+public class PathErrorsTests
+{
+    /// <summary>
+    ///     Validates that an input fault is an ArgumentException carrying the fault, input, and hint.
+    /// </summary>
+    [Fact]
+    public void PathErrors_PathException_IsArgumentExceptionWithFacts()
+    {
+        // Act: create an input fault
+        var ex = new PathException(PathFault.DriveRelative, "C:docs");
+
+        // Assert: type and facts
+        Assert.IsAssignableFrom<ArgumentException>(ex);
+        Assert.Equal(PathFault.DriveRelative, ex.Fault);
+        Assert.Equal("C:docs", ex.Input);
+        Assert.Equal("write 'C:/docs' or a relative path", ex.Hint);
+    }
+
+    /// <summary>
+    ///     Validates that an access refusal is an UnauthorizedAccessException carrying the fault and input.
+    /// </summary>
+    [Fact]
+    public void PathErrors_PathAccessException_IsUnauthorizedAccessExceptionWithFacts()
+    {
+        // Act: create an access refusal
+        var ex = new PathAccessException(PathFault.OutsideRoots, "../secret.txt");
+
+        // Assert: type and facts
+        Assert.IsAssignableFrom<UnauthorizedAccessException>(ex);
+        Assert.Equal(PathFault.OutsideRoots, ex.Fault);
+        Assert.Equal("../secret.txt", ex.Input);
+    }
+
+    /// <summary>
+    ///     Validates that a refused decision becomes the exception type of its fault category.
+    /// </summary>
+    [Fact]
+    public void PathErrors_ToException_MapsFaultCategory()
+    {
+        // Act / Assert: input fault, access refusal, and missing entry
+        Assert.IsType<PathException>(PathDecision.Refuse(PathFault.Escapes, "x").ToException());
+        Assert.IsType<PathAccessException>(PathDecision.Refuse(PathFault.LinkRefused, "x").ToException());
+        Assert.IsType<FileNotFoundException>(PathDecision.Refuse(PathFault.NotFound, "x").ToException());
+    }
+
+    /// <summary>
+    ///     Validates that the message of every fault is one line that quotes the input and ends with a period.
+    /// </summary>
+    [Fact]
+    public void PathErrors_Message_EveryFault_OneLineQuotedWithPeriod()
+    {
+        // Act / Assert: every catalog entry follows the template
+        Assert.Multiple(Enum.GetValues<PathFault>().Select(fault => (Action)(() =>
+        {
+            var message = new PathException(fault, "in/put").Message;
+            Assert.Contains("'in/put'", message, StringComparison.Ordinal);
+            Assert.DoesNotContain('\n', message);
+            Assert.EndsWith(".", message, StringComparison.Ordinal);
+        })).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that control characters in the input cannot break the message across lines.
+    /// </summary>
+    [Fact]
+    public void PathErrors_Message_ControlCharacters_Replaced()
+    {
+        // Act: build a message for an input with a newline
+        var message = new PathException(PathFault.InvalidName, "a\nb").Message;
+
+        // Assert: the newline is replaced
+        Assert.DoesNotContain('\n', message);
+        Assert.Contains("'a?b'", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Validates the documented example message for a drive-relative path.
+    /// </summary>
+    [Fact]
+    public void PathErrors_Message_DriveRelative_WhatWhyFix()
+    {
+        // Act / Assert: what, why, and one fix
+        Assert.Equal(
+            "Path 'C:docs' is drive-relative; write 'C:/docs' or a relative path.",
+            new PathException(PathFault.DriveRelative, "C:docs").Message);
+    }
+
+    /// <summary>
+    ///     Validates that the decision of an exception has the same fault, input, message, and hint.
+    /// </summary>
+    [Fact]
+    public void PathErrors_ToDecision_MatchesException()
+    {
+        // Arrange: an exception and the decision built for the same fault and input
+        var ex = new PathAccessException(PathFault.HardLinkRefused, "a.txt");
+        var refused = PathDecision.Refuse(PathFault.HardLinkRefused, "a.txt");
+
+        // Act
+        var decision = ex.ToDecision();
+
+        // Assert: both are refused with identical text
+        Assert.False(decision.IsAllowed);
+        Assert.Equal(refused, decision);
+        Assert.Equal(ex.Message, decision.Message);
+    }
+
+    /// <summary>
+    ///     Validates that an allowed decision has no fault, message, or hint.
+    /// </summary>
+    [Fact]
+    public void PathErrors_Allow_HasNoFault()
+    {
+        // Act
+        var decision = PathDecision.Allow("a.txt");
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(PathFault.None, decision.Fault);
+        Assert.Empty(decision.Message);
+        Assert.Null(decision.Hint);
+    }
+}

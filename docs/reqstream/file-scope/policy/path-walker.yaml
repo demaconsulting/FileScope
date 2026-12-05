@@ -1,0 +1,168 @@
+---
+# Software Unit Requirements for PathWalker
+#
+# These requirements describe the design-level behavior of the PathWalker unit of the Policy
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: PathWalker Requirements
+            requirements:
+              - id: FileScope-Policy-PathWalker-LexicalCheck
+                title: >-
+                  The PathWalker unit shall make the lexical decision on the written path before any I/O, refusing a
+                  path that climbs above every root.
+                justification: |
+                  Refusing early avoids touching entries outside the roots at all.
+                tests:
+                  - PathWalker_TryOpen_DotDotAboveRoot_RefusedOutsideRoots
+
+              - id: FileScope-Policy-PathWalker-FastPath
+                title: >-
+                  The PathWalker unit shall try the primitives' kernel resolution first where available, using its
+                  opened handle, turning its refusal into LinkRefused, and walking components when it defers.
+                justification: |
+                  The kernel fast path is atomic and cheap; it never widens access.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained
+                  - PathWalkerRace_ParentSwappedBeforeOpen_Refused
+
+              - id: FileScope-Policy-PathWalker-ComponentWalk
+                title: >-
+                  The PathWalker unit shall walk a path one name at a time from a held root handle with no-follow
+                  opens, holding each folder handle until its child is open, reopening the root for the caller, and
+                  closing every handle it does not return.
+                justification: |
+                  A swap of an already opened folder cannot redirect the walk.
+                tests:
+                  - PathWalker_TryOpen_PlainFile_ReadInEveryMode
+                  - PathWalker_TryOpen_MissingAndWrongKind_Refused
+                  - PathWalker_TryOpen_RootFolder_ReopenedForCaller
+                  - PathWalker_TryOpen_Refusals_LeakNoHandles
+                  - PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder
+
+              - id: FileScope-Policy-PathWalker-Block
+                title: >-
+                  In block mode the PathWalker unit shall refuse any link met on the walk with LinkRefused.
+                justification: |
+                  Block mode accepts no links at all.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
+                  - PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained
+
+              - id: FileScope-Policy-PathWalker-Within
+                title: >-
+                  In within mode the PathWalker unit shall walk a link's target from the held folder handle, continue
+                  a relative target from the link's folder, map an absolute target onto a root, refuse a target that
+                  names no root with OutsideRoots, and refuse a name that keeps changing between a link and a non-link
+                  with Changed.
+                justification: |
+                  Links are followed only by walking their targets, so every step stays under a held handle.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
+                  - PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused
+                  - PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged
+
+              - id: FileScope-Policy-PathWalker-LinkLimit
+                title: >-
+                  The PathWalker unit shall refuse a walk that follows more than 40 links with LinkRefused.
+                justification: |
+                  A link loop must end in a refusal, not a hang.
+                tests:
+                  - PathWalker_TryOpen_LinkLoop_RefusedAfterBudget
+
+              - id: FileScope-Policy-PathWalker-PostCheck
+                title: >-
+                  The PathWalker unit shall decide on the opened handle's facts and real path, observed on the handle
+                  in the order facts and real path, then (in the contained modes) facts and real path again after
+                  synchronizing the folder of the first real path when the decision relies on a link count of one and
+                  opened names are not pinned, refuse with Changed when such a decision sees two different real paths or
+                  the folder can no longer be reached as named, and close the handle when it refuses.
+                justification: |
+                  The decision is made on what was opened, which no later swap can change. Reading the facts and the
+                  real path again makes the last observation the one decided on, so a link added or a name removed
+                  between the open and the decision is seen or refused as changed. On Linux a removal drops the link
+                  count before the real path shows the name as deleted, and the kernel holds the folder's lock through
+                  both steps; reading the folder waits for that removal to finish, so the second real path shows it.
+                  The final name is then confirmed in that folder (FileScope-Policy-PathWalker-ConfirmName). Other
+                  decisions do not compare the real paths, because macOS may report any name of a file with several
+                  links, and the name it reports can move between two readings.
+                tests:
+                  - PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed
+                  - PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath
+                  - PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged
+                  - PathWalkerRace_FinalNameSwappedToLink_Refused
+                  - PathWalkerRace_FinalNameSwappedToHardLink_Refused
+                  - PathWalkerRace_HardLinkNameRemovedAfterOpen_Refused
+                  - PathWalkerRace_HardLinkNameToggledAroundRealPath_Refused
+                  - PathWalkerRace_RemovalInProgressAtFirstFacts_RefusedChanged
+                  - "macos@PathWalkerRace_StaleNameConfirmedWhileRecreated_RefusedChanged"
+                  - PathWalkerRace_HardLinkedRealPathMovesBetweenReadings_DecidesOnLast
+
+              - id: FileScope-Policy-PathWalker-ConfirmName
+                title: >-
+                  In the within and block modes, when a decision relies on a link count of one and opened names are
+                  not pinned, the PathWalker unit shall open the final name of the first real path relative to the
+                  synchronized folder of that path without following a link, and refuse with Changed unless the
+                  opened entry has the same identity as the handle.
+                justification: |
+                  A reported real path can name a removed name (macOS reports a cached name) or be confirmed through a
+                  folder that an attacker swapped for a link. A name looked up relative to a folder reached from a
+                  root without following any link, and found to be the handle's own file while both fact readings
+                  report one link and the same change stamp, proves the file's only name was inside the roots.
+                  Windows pins opened names, so the check is not needed there.
+                tests:
+                  - PathWalkerRace_StaleNameConfirmedThroughSwappedFolder_RefusedChanged
+                  - PathWalkerRace_NameReplacedInSettledFolder_RefusedChanged
+                  - PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath
+
+              - id: FileScope-Policy-PathWalker-Races
+                title: >-
+                  The PathWalker unit shall never read an entry outside the roots while another thread swaps folders
+                  with links, re-points junctions, or plants and removes hard links during the walk.
+                justification: |
+                  The race tests ported from the TOCTOU spike prove the guarantee under real concurrency.
+                tests:
+                  - PathWalkerRace_FolderSwapAttack_NeverReadsOutside
+                  - PathWalkerRace_HardLinkUnlinkAttack_NeverReadsOutside
+                  - "windows@PathWalkerRace_JunctionToggleAttack_NeverReadsOutside"
+                  - "windows@PathWalkerRace_JunctionTargetFlipAttack_NeverReadsOutside"
+
+              - id: FileScope-Policy-PathWalker-MountCrossing
+                title: >-
+                  In the contained modes, unless reduced guarantees were accepted, the PathWalker unit shall refuse with
+                  NetworkRefused a walk that opens a folder, or an entry, not on a known local file system, checking the
+                  opened entry before its confirmation and every folder of the settled chain again during it.
+                justification: |
+                  A file system mounted inside a local root can switch the file system at any folder, and can be
+                  mounted over a folder after the walk passed it; each handle is classified as it is opened, and the
+                  kernel fast paths defer at mount points so no folder escapes the check.
+                tests:
+                  - PathWalker_TryOpen_FolderOnFileSystemNotLocal_RefusedNetworkRefused
+                  - PathWalker_TryOpen_FolderNotLocalFileLocal_RefusedNetworkRefused
+                  - PathWalker_TryOpen_FolderNotLocalWithReducedGuarantees_Allowed
+                  - PathWalkerRace_FileSystemMountedOverSettledFolder_RefusedNetworkRefused
+                  - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
+                  - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
+
+              - id: FileScope-Policy-PathWalker-Follow
+                title: >-
+                  In the follow mode the PathWalker unit shall open the resolved path letting the operating system
+                  follow links and still check the opened entry's kind.
+                justification: |
+                  The trusted mode keeps today's behavior of the tools.
+                tests:
+                  - PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained
+                  - PathWalker_TryOpen_MissingAndWrongKind_Refused
+
+              - id: FileScope-Policy-PathWalker-Errors
+                title: >-
+                  The PathWalker unit shall return a refusal as a decision from its decision-returning open and throw
+                  the matching exception from its throwing open.
+                justification: |
+                  Callers choose between decisions and exceptions with the same fault and message.
+                tests:
+                  - PathWalker_Open_RefusalAndSuccess_ThrowOrReturn

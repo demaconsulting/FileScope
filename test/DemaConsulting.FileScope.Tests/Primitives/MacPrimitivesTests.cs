@@ -1,0 +1,281 @@
+namespace DemaConsulting.FileScope.Tests.Primitives;
+
+/// <summary>
+///     Unit tests of the MacPrimitives unit (macOS only): the O_NOFOLLOW_ANY probe and fast path, proc_pidfdinfo
+///     real paths, and ambiguous hard-link paths.
+/// </summary>
+public class MacPrimitivesTests
+{
+    /// <summary>
+    ///     Validates that the O_NOFOLLOW_ANY probe succeeds on macOS 11 and later and that the fast path can be disabled.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_Probe_NoFollowAny_ReportsKernelResolve()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Act
+        var enabled = new MacPrimitives();
+        var disabled = new MacPrimitives(useKernelResolve: false);
+
+        // Assert
+        Assert.True((enabled.Capabilities & PrimitiveCapabilities.KernelResolve) != 0);
+        Assert.Equal(PrimitiveCapabilities.None, disabled.Capabilities & PrimitiveCapabilities.KernelResolve);
+    }
+
+    /// <summary>
+    ///     Validates the O_NOFOLLOW_ANY fast path: a plain path opens, a link in block mode is refused, and the within
+    ///     mode always defers to the walk.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_TryKernelResolve_BlockAndWithin_OpenRefuseDefer()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        tree.SymbolicLink("in", tree.R("a"), folder: true);
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var plain = primitives.TryKernelResolve(root, "a/f.txt", LinkMode.Block, OpenIntent.ReadFile);
+        using var plainHandle = plain.Handle;
+        var blocked = primitives.TryKernelResolve(root, "in/f.txt", LinkMode.Block, OpenIntent.ReadFile);
+        var within = primitives.TryKernelResolve(root, "a/f.txt", LinkMode.Within, OpenIntent.ReadFile);
+
+        // Assert
+        Assert.Equal(KernelStatus.Opened, plain.Status);
+        Assert.Equal(KernelStatus.Refused, blocked.Status);
+        Assert.Equal(KernelStatus.Defer, within.Status);
+    }
+
+    /// <summary>
+    ///     Validates that the real path comes from proc_pidfdinfo in its '/private' spelling.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetRealPath_ProcPidFdInfo_ReportsRealSpelling()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act / Assert
+        Assert.True((primitives.Capabilities & PrimitiveCapabilities.HandleRealPath) != 0);
+        Assert.Equal(tree.R("f.txt"), primitives.GetRealPath(file));
+    }
+
+    /// <summary>
+    ///     Validates that the confirmation of a reported name does not follow a symbolic link in a folder component: a
+    ///     path through a link to the file's folder is not confirmed as naming the held file, while its real path is.
+    /// </summary>
+    /// <remarks>
+    ///     A confirmation that followed folder links would accept a stale name re-pointed by an attacker who swaps a
+    ///     parent folder with a link to the folder of an outside file.
+    /// </remarks>
+    [Fact]
+    public void MacPrimitives_NamesSameFile_FolderComponentIsLink_ReturnsFalse()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: root/real/f.txt, and root/alias, a symbolic link to root/real
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        tree.SymbolicLink("alias", tree.R("real"), folder: true);
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var real = primitives.OpenChild(root, "real", OpenIntent.ReadFolder).Handle!;
+        using var file = primitives.OpenChild(real, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var direct = file.Use(fd => primitives.NamesSameFile(tree.R("real/f.txt"), (int)fd));
+        var throughLink = file.Use(fd => primitives.NamesSameFile(tree.R("alias/f.txt"), (int)fd));
+
+        // Assert
+        Assert.True(direct, "the real path was not confirmed");
+        Assert.False(throughLink, "NamesSameFile returned true for a path through a folder link");
+    }
+
+    /// <summary>
+    ///     Validates that the real path of a file whose opened name was removed is never the removed name: it is not
+    ///     reported, or it names a remaining link of the same file.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetRealPath_NameRemoved_ReturnsNullOrRemainingLink()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: an inside file and an inside hard link to an outside file, both opened and then unlinked
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        using var hardLink = primitives.OpenChild(root, "hl.txt", OpenIntent.ReadFile).Handle!;
+        File.Delete(tree.R("f.txt"));
+        File.Delete(tree.R("hl.txt"));
+
+        // Act
+        var fileReal = primitives.GetRealPath(file);
+        var hardLinkReal = primitives.GetRealPath(hardLink);
+
+        // Assert: the removed names are never reported; the hard link may report its remaining outside name
+        Assert.Null(fileReal);
+        Assert.True(hardLinkReal is null || hardLinkReal == tree.O("secret.txt"), hardLinkReal);
+    }
+
+    /// <summary>
+    ///     Validates that the change stamp of an open file advances when a hard link to it is added and removed again,
+    ///     which is how the policy detects the remove, re-create, and remove toggle that the real path cannot reveal.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: an open single-link file
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        var before = primitives.GetInfo(file);
+
+        // Act: add a second name and remove it again, so the link count is back where it was
+        LinkFactory.CreateHardLink(tree.R("second.txt"), tree.R("f.txt"));
+        File.Delete(tree.R("second.txt"));
+        var after = primitives.GetInfo(file);
+
+        // Assert
+        Assert.Equal(before.LinkCount, after.LinkCount);
+        Assert.NotEqual(0, before.ChangeStamp);
+        Assert.True(after.ChangeStamp > before.ChangeStamp, $"{before.ChangeStamp} -> {after.ChangeStamp}");
+    }
+
+    /// <summary>
+    ///     Validates that the implementation reports hard-link real paths as ambiguous.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_HardLinkPathsAmbiguous_IsTrue()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Act / Assert
+        Assert.True(new MacPrimitives().HardLinkPathsAmbiguous);
+    }
+
+    /// <summary>
+    ///     Validates that APFS and HFS+ mounts flagged local by the kernel (MNT_LOCAL) are classified as local (pure:
+    ///     runs on every platform).
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    [Theory]
+    [InlineData("apfs")]
+    [InlineData("hfs")]
+    public void MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local(string typeName)
+    {
+        // Act
+        var locality = MacPrimitives.ClassifyFileSystem(typeName, 0x00001000, 0);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, locality);
+    }
+
+    /// <summary>
+    ///     Validates that neither the type name nor MNT_LOCAL alone makes a file system local: APFS without MNT_LOCAL,
+    ///     APFS served by FSKit, macFUSE with MNT_LOCAL (its "local" option), and the FAT family, devfs, and an empty
+    ///     name are unknown (pure: runs on every platform).
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    /// <param name="flags">The f_flags value.</param>
+    /// <param name="extendedFlags">The f_flags_ext value.</param>
+    [Theory]
+    [InlineData("apfs", 0u, 0u)]
+    [InlineData("apfs", 0x00001000u, 0x00000002u)]
+    [InlineData("macfuse", 0x00001000u, 0u)]
+    [InlineData("osxfuse", 0x00001000u, 0u)]
+    [InlineData("msdos", 0x00001000u, 0u)]
+    [InlineData("exfat", 0x00001000u, 0u)]
+    [InlineData("devfs", 0x00001000u, 0u)]
+    [InlineData("", 0x00001000u, 0u)]
+    public void MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown(string typeName, uint flags, uint extendedFlags)
+    {
+        // Act
+        var locality = MacPrimitives.ClassifyFileSystem(typeName, flags, extendedFlags);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
+    }
+
+    /// <summary>
+    ///     Validates that network file-system type names are classified as network whatever the flags say (pure: runs
+    ///     on every platform).
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    [Theory]
+    [InlineData("smbfs")]
+    [InlineData("nfs")]
+    [InlineData("afpfs")]
+    [InlineData("webdav")]
+    public void MacPrimitives_ClassifyFileSystem_NetworkType_Network(string typeName)
+    {
+        // Act
+        var locality = MacPrimitives.ClassifyFileSystem(typeName, 0x00001000, 0);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Network, locality);
+    }
+
+    /// <summary>
+    ///     Validates that the temporary folder the tests use (APFS on the CI runner) and a file in it are classified as
+    ///     local, through both the locality query and the facts.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetLocality_TempFolder_Local()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, rootLocality);
+        Assert.Equal(FileSystemLocality.Local, fileLocality);
+    }
+
+    /// <summary>
+    ///     Validates that the O_NOFOLLOW_ANY fast path never crosses a mount point: a path below '/' that enters the
+    ///     devfs mount defers to the walk instead of opening the entry.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_TryKernelResolve_CrossesMount_Defers()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: '/' as the folder; /dev is a separate devfs mount
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot("/");
+
+        // Act
+        var result = primitives.TryKernelResolve(root, "dev/null", LinkMode.Block, OpenIntent.Facts);
+        using var handle = result.Handle;
+
+        // Assert
+        Assert.Equal(KernelStatus.Defer, result.Status);
+    }
+}

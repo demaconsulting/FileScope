@@ -9,7 +9,24 @@ root-tags: [system, quality]
 includes:
   - docs/reqstream/quality.yaml
   - docs/reqstream/file-scope.yaml
-  - docs/reqstream/file-scope/demo.yaml
+  - docs/reqstream/file-scope/paths.yaml
+  - docs/reqstream/file-scope/paths/path-syntax.yaml
+  - docs/reqstream/file-scope/paths/path-normalizer.yaml
+  - docs/reqstream/file-scope/paths/path-identity.yaml
+  - docs/reqstream/file-scope/paths/path-errors.yaml
+  - docs/reqstream/file-scope/paths/fs-path.yaml
+  - docs/reqstream/file-scope/paths/portable-name.yaml
+  - docs/reqstream/file-scope/primitives.yaml
+  - docs/reqstream/file-scope/primitives/file-system-primitives.yaml
+  - docs/reqstream/file-scope/primitives/posix-primitives.yaml
+  - docs/reqstream/file-scope/primitives/linux-primitives.yaml
+  - docs/reqstream/file-scope/primitives/mac-primitives.yaml
+  - docs/reqstream/file-scope/primitives/windows-primitives.yaml
+  - docs/reqstream/file-scope/primitives/managed-primitives.yaml
+  - docs/reqstream/file-scope/policy.yaml
+  - docs/reqstream/file-scope/policy/root-set.yaml
+  - docs/reqstream/file-scope/policy/access-evaluator.yaml
+  - docs/reqstream/file-scope/policy/path-walker.yaml
   - docs/reqstream/file-scope/platform-requirements.yaml
   - docs/reqstream/ots/tools/xunit.yaml
   - docs/reqstream/ots/tools/reqstream.yaml

@@ -1,0 +1,183 @@
+---
+# Subsystem Requirements for Policy
+#
+# The Policy subsystem owns scopes: base folder, roots, link mode, and the race-safe access decision.
+# The trusted default, access rules, command-line options, and decision-returning scope methods are
+# added with the public Scope type.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        requirements:
+          - id: FileScope-Policy-LinkModes
+            title: >-
+              The Policy subsystem shall offer the link modes follow, within, and block, and apply the selected mode
+              to every read, listing, creation, and write made through the scope.
+            justification: |
+              Decomposes FileScope-System-LinkModes.
+            children:
+              - FileScope-Policy-PathWalker-Follow
+              - FileScope-Policy-PathWalker-Block
+              - FileScope-Policy-PathWalker-Within
+              - FileScope-Policy-AccessEvaluator-Links
+            tests:
+              - PolicySubsystem_LinkModes_LinkToOutside_AppliedToEveryIntent
+
+          - id: FileScope-Policy-LinkClassification
+            title: >-
+              The Policy subsystem shall treat symbolic links and junctions as links and every other reparse point as
+              an ordinary file or folder.
+            justification: |
+              Decomposes FileScope-System-LinkModes; treating cloud placeholders as links breaks synchronized
+              folders (CanvasPilot B9).
+            children:
+              - FileScope-Policy-PathWalker-Block
+            tests:
+              - PolicySubsystem_LinkClassification_LinksRefusedOtherReparsePointsOrdinary
+
+          - id: FileScope-Policy-Roots
+            title: >-
+              The Policy subsystem shall resolve each root to its real path when a scope is created and refuse a root
+              that does not exist or is not a folder.
+            justification: |
+              Decomposes FileScope-System-Roots.
+            children:
+              - FileScope-Policy-RootSet-RealPath
+              - FileScope-Policy-RootSet-Missing
+              - FileScope-Policy-RootSet-Arguments
+              - FileScope-Policy-RootSet-Held
+              - FileScope-Policy-RootSet-RootFor
+            tests:
+              - PolicySubsystem_Roots_RootThroughLinkAndMissingRoot
+
+          - id: FileScope-Policy-ContainmentCheck
+            title: >-
+              In the within and block modes the Policy subsystem shall refuse a path with the OutsideRoots fault when
+              either its normalized written form or the real path of the opened entry is not under a root.
+            justification: |
+              Decomposes FileScope-System-Roots.
+            children:
+              - FileScope-Policy-AccessEvaluator-OutsideRoots
+              - FileScope-Policy-PathWalker-LexicalCheck
+              - FileScope-Policy-PathWalker-PostCheck
+            tests:
+              - PolicySubsystem_ContainmentCheck_WrittenAndRealPathsChecked
+
+          - id: FileScope-Policy-LocalFileSystems
+            title: >-
+              In the within and block modes, unless reduced guarantees were accepted, the Policy subsystem shall refuse
+              with NetworkRefused a root, a written network path, and every folder and entry a walk or its name
+              confirmation opens that is not on a known local file system; with reduced guarantees accepted it shall
+              keep the native walk, allow them, and report that the scope has no race safety when a root is not local.
+            justification: |
+              Decomposes FileScope-System-LocalFileSystems (CanvasPilot refuses UNC; CanvasNet refuses links to
+              shares). One fault for every refusal of a file system that is not trusted lets a host tell it apart from
+              Unsupported, which concerns the platform.
+            children:
+              - FileScope-Policy-RootSet-LocalRoots
+              - FileScope-Policy-AccessEvaluator-Locality
+              - FileScope-Policy-PathWalker-MountCrossing
+            tests:
+              - PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted
+
+          - id: FileScope-Policy-DecideOnHandle
+            title: >-
+              In the within and block modes the Policy subsystem shall make its read decision after opening the entry,
+              from the kind, identity, and link count of the open handle and from its real path, which must be
+              reported for every contained open, and release the handle when it refuses.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads. Every observation between the open and the decision is
+              taken on the held handle, never by path, and whatever cannot be confirmed is refused. The TOCTOU
+              spike found that macOS may report another link's path for a hard-linked file, so for such a file the
+              real-path check is defense in depth and the handle walk is the guarantee.
+            children:
+              - FileScope-Policy-PathWalker-FastPath
+              - FileScope-Policy-PathWalker-ComponentWalk
+              - FileScope-Policy-PathWalker-PostCheck
+              - FileScope-Policy-PathWalker-Races
+              - FileScope-Policy-AccessEvaluator-WalkOnly
+              - FileScope-Policy-AccessEvaluator-Unverified
+              - FileScope-Policy-AccessEvaluator-Unchanged
+            tests:
+              - PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased
+
+          - id: FileScope-Policy-LinkResolution
+            title: >-
+              In the within mode the Policy subsystem shall follow a link only by walking its target from a held
+              folder handle, mapping an absolute target onto a root and refusing it when it names no root, and shall
+              refuse a walk that follows more than 40 links.
+            justification: |
+              Decomposes FileScope-System-RaceSafeReads and FileScope-System-RaceSafeWrites. The TOCTOU spike
+              proved this walk on Windows, Linux, and macOS; a mismatched spelling causes a false refusal, never
+              an escape.
+            children:
+              - FileScope-Policy-PathWalker-Within
+              - FileScope-Policy-PathWalker-LinkLimit
+            tests:
+              - PolicySubsystem_LinkResolution_MappedRefusedAndLoop
+
+          - id: FileScope-Policy-HardLinks
+            title: >-
+              In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
+              existing file with more than one hard link when it is opened for reading or for rewriting in place, and
+              with the Changed fault a file whose opened name was removed after it was opened.
+            justification: |
+              Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
+              after the open drops its link count to one, so a removed name is refused as well.
+            children:
+              - FileScope-Policy-AccessEvaluator-HardLinks
+              - FileScope-Policy-AccessEvaluator-Unverified
+              - FileScope-Policy-AccessEvaluator-Unchanged
+              - FileScope-Policy-AccessEvaluator-SingleLink
+              - FileScope-Policy-PathWalker-PostCheck
+              - FileScope-Policy-PathWalker-ConfirmName
+            tests:
+              - PolicySubsystem_HardLinks_ReadAndRewriteRefused
+
+          - id: FileScope-Policy-NameHazards
+            title: >-
+              In the within and block modes the Policy subsystem shall refuse paths containing alternate data stream
+              names or short name aliases.
+            justification: |
+              Decomposes FileScope-System-NameHazards.
+            children:
+              - FileScope-Policy-AccessEvaluator-Forms
+              - FileScope-Policy-AccessEvaluator-ShortName
+            tests:
+              - PolicySubsystem_NameHazards_StreamAndShortNameRefused
+
+          - id: FileScope-Policy-RegularFiles
+            title: >-
+              The Policy subsystem shall refuse with the NotRegularFile fault an entry that is not a regular file
+              where a file is read, rewritten, or replaced.
+            justification: |
+              Decomposes FileScope-System-NameHazards; reading a device or pipe can block a tool forever.
+            children:
+              - FileScope-Policy-AccessEvaluator-RegularFile
+            tests:
+              - PolicySubsystem_RegularFiles_FolderAsFileRefused
+
+          - id: FileScope-Policy-FailClosed
+            title: >-
+              The Policy subsystem shall refuse to create a within or block scope when the platform reports that a
+              race-safe operation is unavailable, unless the caller sets an explicit option accepting reduced
+              guarantees.
+            justification: |
+              Decomposes FileScope-System-FailClosed.
+            children:
+              - FileScope-Policy-RootSet-FailClosed
+            tests:
+              - PolicySubsystem_FailClosed_NoRaceSafetyRefusedUnlessAccepted
+
+          - id: FileScope-Policy-Denials
+            title: >-
+              The Policy subsystem shall report each refusal with the fault code, the path as the caller wrote it, a
+              one-line message naming the reason, and a fix hint where one exists.
+            justification: |
+              Decomposes FileScope-System-ErrorTypes and FileScope-System-Messages for access refusals.
+            children:
+              - FileScope-Policy-PathWalker-Errors
+              - FileScope-Paths-PathErrors-Message
+            tests:
+              - PolicySubsystem_Denials_ReportFaultInputMessageAndHint

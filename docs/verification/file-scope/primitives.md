@@ -1,0 +1,85 @@
+## Primitives Subsystem Verification Design
+
+This section describes the verification of the Primitives subsystem.
+
+### Verification Approach
+
+The subsystem is verified by integration tests in `Primitives/PrimitivesSubsystemTests.cs` that run the
+implementation selected for the platform (`FileSystemPrimitives.ForCurrentPlatform()`) against real file systems,
+with real symbolic links, junctions, and hard links. Every test runs unchanged on every operating system, so the
+native implementations are checked against one contract; where platforms legitimately differ (a kernel fast path
+that exists or not, ambiguous hard-link paths on macOS) the test accepts each permitted outcome and asserts the
+safety property that all of them share. Nothing is mocked at the subsystem boundary: the race-safe guarantees can only
+be observed on a real kernel. Each unit is verified in detail in its own section after this one.
+
+The selection gives three implementation tiers, each covered by these tests and the unit tests:
+
+| Tier | Implementations | Verified on |
+| --- | --- | --- |
+| Native with kernel fast path | LinuxPrimitives (`openat2`), MacPrimitives (block mode) | Ubuntu and macOS CI |
+| Native component walk | WindowsPrimitives; Linux and macOS when the fast path defers | All CI platforms |
+| Managed, no race safety | ManagedPrimitives | All CI platforms |
+
+The Linux and macOS unit tests construct their units with `useKernelResolve: false` to verify the walk-only tier, and
+the Policy subsystem tests run the walker with its fast path disabled.
+
+The test project also provides two substitutes for `IFileSystemPrimitives` in its `Support/` folder, used by the
+Policy subsystem tests that consume this subsystem:
+
+- **`FaultInjectingPrimitives`** wraps a real implementation with hooks before and after each operation and logs the
+  real path of every handle it returns, so a race (for example "before the final name is opened, replace it with a
+  link to the outside") happens deterministically at the exact point under test, and a test can prove that no outside
+  entry was opened and no handle leaked.
+- **`ScriptedPrimitives`** is a pure fake that returns scripted facts, real paths, listings, and capabilities, so
+  decisions such as fail-closed scopes, roots not on a local file system, and ambiguous hard-link paths can be tested on
+  any platform.
+
+### Test Environment
+
+The tests run under the standard test runner on the CI matrix: Windows (as administrator, so symbolic links are
+available), Ubuntu with a kernel that provides `openat2`, and macOS 11 or later with `O_NOFOLLOW_ANY`. The subsystem
+tests need no privilege: a folder link is a junction on Windows and a symbolic link elsewhere, and hard links need no
+privilege. Unit tests that need a symbolic link call `Capability.Require`, which skips the test on a developer machine
+without the capability and fails it in CI. Unit tests of one platform skip themselves elsewhere, and their
+requirements carry the `windows@`, `ubuntu@`, or `macos@` source filter, so their evidence is counted only from that
+platform's CI test results. macOS evidence comes from CI only. The TOCTOU spike passed this environment on Windows
+Server 2025, Ubuntu with kernel 7.0, and macOS 26 on Apple Arm64.
+
+### Acceptance Criteria
+
+Every subsystem test passes on every CI platform; every native implementation reports `RaceSafeRead` and
+`HandleRealPath`, Windows reports no kernel fast path, and the managed implementation reports `None` (unit tests); no
+operation opens an entry outside the folder it was given.
+
+### Test Scenarios
+
+- `FileScope-Primitives-OpenNoFollow`:
+  - `PrimitivesSubsystem_OpenChild_FolderLink_ReportedNotFollowed` - a link to an outside folder (a junction on
+    Windows) is reported as `Link` with no handle for the folder, file, and facts intents.
+- `FileScope-Primitives-FinalPath`:
+  - `PrimitivesSubsystem_GetRealPath_OpenedFile_ReportsRealPath` - a file opened through two handle-relative opens
+    reports its full real path, and `HardLinkPathsAmbiguous` is true on macOS only.
+- `FileScope-Primitives-FileFacts`:
+  - `PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity` - a hard link inside the root to an outside
+    file reports kind `File`, a link count of two, the identity of the outside file, and a local file system; the root
+    reports kind `Folder`.
+- `FileScope-Primitives-FileSystemLocality`:
+  - `PrimitivesSubsystem_GetLocality_TempFolder_Local` - the platform primitives classify the temporary folder the
+    tests use (ext4 on Ubuntu, APFS on macOS, NTFS on Windows, tmpfs for the local WSL runs), a folder in it, and a file
+    in that folder as local, so contained scopes over the test trees are accepted; skipped where only the managed
+    primitives exist.
+- `FileScope-Primitives-BeneathWalk`:
+  - `PrimitivesSubsystem_TryKernelResolve_OutsideLink_NeverOpensOutside` - a path through a link to the outside is
+    refused or deferred in block mode and deferred in within mode, never opened; a plain path is opened beneath the
+    root where a fast path exists (its real path is checked) or deferred where none exists (boundary: Windows and the
+    managed tier). The unit tests of the Linux and macOS fast paths add a path that crosses a mount point, which defers.
+- `FileScope-Primitives-Enumerate`:
+  - `PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing` - a file, a folder, and a folder link are
+    listed exactly once each as `File`, `Folder`, and `Link`; the link's target is not listed.
+- `FileScope-Primitives-SettleRemovals`:
+  - `PrimitivesSubsystem_SynchronizeFolder_HeldFileRemoved_PinnedOrSettled` - removing the name a held file was opened
+    by fails where opened names are pinned (Windows only); elsewhere it succeeds, and after the folder is synchronized
+    the handle reports a removed name and no real path.
+- `FileScope-Primitives-Capabilities`:
+  - `PrimitivesSubsystem_Capabilities_Platform_RaceSafeReadAndProbe` - the platform implementation reports
+    `RaceSafeRead` and `HandleRealPath`, and Windows reports no `KernelResolve`.

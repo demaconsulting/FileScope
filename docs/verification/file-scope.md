@@ -1,93 +1,148 @@
-# System Verification Design
+# FileScope System Verification Design
 
-This document describes the system-level verification strategy for FileScope.
+This chapter describes the system-level verification of the FileScope library.
 
 ## Verification Approach
 
-The FileScope system is verified through system-level integration tests that
-exercise the library as a whole from the perspective of a consumer. Tests instantiate the library
-using its public API and assert on observable outputs, without relying on knowledge of internal
-implementation details. No mocking or stubbing is required at the system level — the entire
-integrated system is exercised as it would be used by a real caller.
+The system is verified by system-level integration tests on real temporary file trees, from the perspective of a
+command-line tool and of an agent host. The path scenarios use only the public API (`FsPath`, `PathIdentity`,
+`PortableName`, `LinkMode`, and the error types). Until the public `Scope` type lands, the contained-mode scenarios
+drive the read core that `Scope` will wrap - `RootSet`, `AccessEvaluator`, and `PathWalker` over the platform
+primitives - with the same inputs and expected outcomes; they move to `Scope` unchanged in intent when it is
+implemented. No part of the library is substituted, except in the race scenarios, which wrap the platform primitives
+in the fault-injecting test seam described in the introduction, and in the fail-closed scenarios, which use scripted
+primitives that report no race-safe operations. Until the FileScope.Testing package exists, fixture trees, link
+factories, the seams, and the race harness are local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` within the
-`DemaConsulting.FileScope.Tests` project.
+System tests reside in `FileScopeTests.cs` in the `DemaConsulting.FileScope.Tests` project; test names use the prefix
+`FileScope`.
 
 ## Test Environment
 
-- **Framework**: xUnit v3 running under the .NET SDK
-- **Execution**: `dotnet test` invoked by `build.ps1` and the CI pipeline
-- **Dependencies**: No external services, databases, or network access required
-- **Isolation**: Each test method constructs its own `Demo` instance; no shared state between tests
-
-## External Interface Simulation
-
-The system has no external interfaces requiring simulation. It is a pure in-process .NET library
-with no I/O, network calls, or platform services. System tests call the public API directly
-with controlled inputs and verify returned values and thrown exceptions.
-
-## System-Level Test Scenarios
-
-### Integration: Provides Expected Functionality
-
-**Test**: `FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting`
-
-Exercises end-to-end system behavior: constructs a `Demo` instance using the default constructor
-and calls `DemoMethod` with a valid name. Asserts that the system produces the expected greeting
-string `"Hello, System!"`, confirming that all components integrate correctly under default
-configuration.
-
-### Customization: Handles Configuration Properly
-
-**Test**: `FileScope_SystemCustomization_CustomPrefix_ReturnsExpectedGreeting`
-
-Verifies that the system correctly propagates a custom prefix supplied at construction time.
-Constructs a `Demo` instance with prefix `"Welcome"`, calls `DemoMethod` with a valid name, and
-asserts the result is `"Welcome, Integration!"`. Confirms that the configuration path through all
-integrated components functions as expected.
-
-### Validation: DemoMethod Null Input Throws ArgumentNullException
-
-**Test**: `FileScope_SystemValidation_DemoMethodNullInput_ThrowsArgumentNullException`
-
-Verifies that the system rejects a `null` argument to `DemoMethod` with `ArgumentNullException`.
-Constructs a `Demo` instance with the default constructor and passes `null` to `DemoMethod`.
-Confirms that the system boundary enforces the null-rejection contract.
-
-### Validation: DemoMethod Empty Input Throws ArgumentException
-
-**Test**: `FileScope_SystemValidation_DemoMethodEmptyInput_ThrowsArgumentException`
-
-Verifies that the system rejects an empty-string argument to `DemoMethod` with `ArgumentException`.
-Constructs a `Demo` instance with the default constructor and passes `string.Empty` to `DemoMethod`.
-Confirms that the system boundary enforces the empty-string rejection contract.
-
-### Validation: Constructor Null Prefix Throws ArgumentNullException
-
-**Test**: `FileScope_SystemValidation_ConstructorNullPrefix_ThrowsArgumentNullException`
-
-Verifies that the system rejects a `null` prefix argument at construction time with
-`ArgumentNullException`. Attempts to construct a `Demo` instance with `null` as the prefix.
-Confirms that the system boundary prevents invalid configuration from being established.
-
-### Validation: Constructor Empty Prefix Throws ArgumentException
-
-**Test**: `FileScope_SystemValidation_ConstructorEmptyPrefix_ThrowsArgumentException`
-
-Verifies that the system rejects an empty-string prefix argument at construction time with
-`ArgumentException`. Attempts to construct a `Demo` instance with `string.Empty` as the prefix.
-Confirms that the system boundary prevents empty-string configuration from being established.
-
-### Integration: Exposes Configured Prefix
-
-**Test**: `FileScope_SystemIntegration_CustomPrefix_ExposesPrefix`
-
-Verifies that the `Prefix` property exposes the prefix supplied at construction time. Constructs
-a `Demo` instance with a custom prefix and reads the `Prefix` property. Confirms the system's
-public API correctly surfaces the configured prefix to callers.
+- **Framework**: xUnit v3 on Microsoft.Testing.Platform, run by `build.ps1` and the CI pipeline
+- **Platforms**: Windows, Linux, and macOS runners, on both target frameworks (`net10.0` and `net11.0`)
+- **File system**: a fresh temporary tree per test with a `root` folder and an `outside` canary folder holding files
+  whose content is `SECRET`
+- **Capabilities**: requirement evidence on Windows uses junctions and hard links, which need no privilege; symbolic
+  link scenarios are supplementary and are skipped locally (and fail in CI) when symbolic links cannot be created; no
+  network share is needed
+- **Platform filters**: scenarios whose result depends on the operating system skip elsewhere and are linked with a
+  `windows@`, `ubuntu@`, or `macos@` source filter
+- **Isolation**: tests never change the working directory and run in parallel
 
 ## Acceptance Criteria
 
-A system-level test run passes when all seven scenarios above pass without error or exception beyond
-those explicitly asserted. Any unexpected exception, wrong exception type, or wrong return value
-constitutes a failure.
+A system test run passes when every scenario below passes on every platform and target framework in the CI matrix,
+every race scenario is refused or completes on the original entry at every hook point, and no canary file outside the
+roots was read or changed. Any unexpected exception, wrong fault, or wrong message text is a failure. Real-race
+scenarios assert safety only; their outcome counts are reported, not asserted.
+
+## Test Scenarios
+
+The scenarios are grouped by system requirement; platform-filtered scenarios name their platform.
+
+### Paths
+
+- **ExplicitBase**: `FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory` - a relative path resolves under the
+  given base and the working directory is neither used nor changed. The platform requirements link this scenario
+  with `windows@`, `ubuntu@`, `macos@`, `net10.0@`, and `net11.0@` filters.
+- **Join**: `FileScope_Join_RootedLaterSegment_ThrowsRooted`, `FileScope_Join_RelativeSegments_KeepsAllSegments`.
+- **Normalize**: `FileScope_Normalize_MixedSeparatorsAndDots_ReturnsCanonicalForm`.
+- **WindowsPathForms** (Windows): `FileScope_Resolve_ExtendedLengthWithParent_CollapsesParent`,
+  `FileScope_Resolve_DriveRelative_ThrowsDriveRelative`, `FileScope_Resolve_DevicePath_ThrowsDeviceNamespace`,
+  `FileScope_Classify_UncPath_ReturnsNetwork`. Both rule sets are covered on every platform by the Paths subsystem
+  tests.
+- **PathIdentity**: `FileScope_PathIdentity_CaseVariant_EqualOnWindowsAndMac` (Windows and macOS),
+  `FileScope_PathIdentity_CaseVariant_DistinctOnLinux` (Linux).
+- **OnDiskCase**: `FileScope_GetOnDiskCase_WrongCase_ReturnsDiskSpelling`,
+  `FileScope_GetOnDiskCase_TwoCaseVariants_ThrowsAmbiguous` (Linux).
+- **LexicalContainment**: `FileScope_IsUnder_SiblingWithSamePrefix_ReturnsFalse`,
+  `FileScope_ResolveUnder_EscapingPath_ThrowsEscapes`, `FileScope_ResolveUnder_NameWithDots_Accepted`.
+- **PortableNames**: `FileScope_PortableName_ReservedNameWithExtension_Rejected`,
+  `FileScope_PortableName_FromText_MapsDeterministically`,
+  `FileScope_PortableName_PackageSegmentWithSeparator_Rejected`.
+
+### Policy and Containment
+
+- **LinkModes**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses`.
+- **Roots**: `FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots`,
+  `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged` - after the scope is created, the
+  ancestor of the root is moved away (Windows refuses: the held root pins it) and an impostor with outside content is
+  planted at the old path; the read returns the original content or is refused, never the impostor's.
+- **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal` and
+  `FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal` swap the final name or its parent folder
+  for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name
+  is opened, and before the facts and real path of the opened handle are read - in the within and block modes; the
+  read is refused or returns the original content, the outside is unchanged, and no handle leaks. A swap after the
+  entry was opened leaves the handle on the original entry; in block mode its changed real path is then refused as an
+  alias (`ShortName`), and on Linux a final file removed after it was opened is refused as `Changed`; both are false
+  refusals rather than escapes.
+  `FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside` runs a real attacker thread (atomic exchange on
+  Linux and macOS, rename cycle on Windows) while the scope reads in a loop.
+- **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`,
+  `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`, and
+  `FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside`, which removes the inside name of a hard
+  link to an outside file at each hook point of a contained read (before the kernel fast path, before the name is
+  opened, and before the facts and the real path of the opened handle are read) in the within and block modes and
+  requires a refusal every time, with the outside unchanged and no handle leaked; before the fix (commit `24074be`) the
+  within-mode read at the facts hook returned `SECRET` on Linux. All three run on the native primitives of each
+  operating system; the reduced-guarantee fallback has no link count, which the requirement excludes and the
+  ManagedPrimitives facts scenario pins.
+- **NameHazards**: `FileScope_ContainedRead_AlternateStream_ThrowsAlternateStream` (Windows),
+  `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
+  scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and
+  `FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile` (Linux and macOS).
+- **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported`,
+  `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety`.
+- **LocalFileSystems**: `FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused` reports every handle of a
+  real tree on an unknown, then a network, file system: creating a within or block scope throws
+  `PathAccessException` (an `UnauthorizedAccessException`) with `NetworkRefused` and leaks no handle, and with reduced
+  guarantees accepted the scope reports no race safety and reads the file. Before the fix (commit `9fac1ec`) both
+  scopes were created. `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Ubuntu) and
+  `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) refuse real procfs and devfs mounts
+  inside the local root `/`.
+
+### Errors and Packaging
+
+- **ErrorTypes**: `FileScope_Errors_InputFault_IsArgumentException`,
+  `FileScope_Errors_AccessRefusal_IsUnauthorizedAccessException`.
+- **Messages**: `FileScope_Messages_EveryFault_OneLineWithInput` (iterates every fault, with a control character in the
+  input).
+- **NeverExits**: `FileScope_Library_NoConsoleOrExitReferences` (reads the assembly metadata for references to
+  `System.Console`, `Environment.Exit`, and `Environment.FailFast`).
+- **NoDependencies**: `FileScope_Library_ReferencesOnlyFrameworkAssemblies` (every assembly the library references is
+  part of the shared framework).
+
+### Planned Scenarios
+
+The remaining system requirements are added with the pull requests that implement them, together with their
+scenarios:
+
+- **Configuration**: `FileScope_ConfigLocator_RepositoryRootStop_DoesNotSearchAbove`,
+  `FileScope_ConfigBase_RelativeEntry_ResolvesAgainstConfigFolder`, `FileScope_Expand_UndefinedVariable_Throws`.
+- **TrustedDefault**: `FileScope_Trusted_PathOutsideBase_IsReadable`.
+- **RaceSafeWrites**: `FileScope_ContainedWrite_ParentSwappedForLinkDuringWalk_Refused`,
+  `FileScope_ContainedCreate_MissingFolderSwappedAfterCreation_Refused`.
+- **AccessRules**: `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`,
+  `FileScope_ReadOnlyScope_Write_ThrowsDenied`.
+- **CommandLine**: `FileScope_CommandLine_AllowRootWithFollow_ThrowsWithSharedMessage`,
+  `FileScope_CommandLine_LegacyValues_MapToModes`.
+- **TryForms**: `FileScope_TryForms_EveryRefusal_SameFaultAndMessageAsThrowingForm`.
+- **GlobSyntax**, **GlobLists**, **GlobMatchingRules**, **GlobPatternForms**: the conformance suite run through
+  `Scope.Glob` (`FileScope_GlobConformance_Case_MatchesExpected`), plus
+  `FileScope_Glob_ExtendedLengthAbsolutePattern_QuestionMarkIsLiteral`.
+- **InMemoryMatching**: `FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem`.
+- **LinkRecursion**: `FileScope_Glob_LinkFoundDuringWalk_NotEntered`, `FileScope_Glob_LiteralLinkBase_Entered`.
+- **CycleSafety**: `FileScope_Glob_JunctionCycle_CompletesOnce`, `FileScope_Glob_TwoLinksToOneFolder_EnteredOnce`.
+- **DeterministicResults**: `FileScope_Glob_SameTree_SameOrderOnEveryPlatform`.
+- **Pruning**: `FileScope_Glob_ExcludedFolder_NeverListed`.
+- **GlobReporting**: `FileScope_Glob_UnreadableFolder_ReportsDiagnosticAndOtherMatches`,
+  `FileScope_Glob_MissingLiteral_Reported`.
+- **ContainedListing**: `FileScope_ContainedGlob_JunctionToOutside_NoOutsideNames`.
+- **AtomicOutputs**: `FileScope_WriteFile_LinkAtDestination_ReplacedTargetUnchanged`,
+  `FileScope_WriteFile_HardLinkAtDestination_OtherNameUnchanged`, `FileScope_WriteFile_MissingParents_Created`.
+- **CreateNew**: `FileScope_CreateNew_EntryCreatedBeforeCall_ThrowsExists`.
+- **ReplaceInPlace**: `FileScope_ReplaceInPlace_ThroughLink_TargetRewrittenLinkKept`,
+  `FileScope_ReplaceInPlace_ContentChanged_ThrowsChanged`.
+- **DeleteTree**: `FileScope_DeleteTree_ContainsJunctionToOutside_OutsideUntouched`.
+- **ScratchFolders**: `FileScope_Scratch_Dispose_FolderRemoved`.

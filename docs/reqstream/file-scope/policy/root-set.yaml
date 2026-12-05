@@ -1,0 +1,85 @@
+---
+# Software Unit Requirements for RootSet
+#
+# These requirements describe the design-level behavior of the RootSet unit of the Policy
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: RootSet Requirements
+            requirements:
+              - id: FileScope-Policy-RootSet-RealPath
+                title: >-
+                  The RootSet unit shall open each root when the scope is created and capture the real path of the
+                  opened folder alongside the requested spelling.
+                justification: |
+                  A root given through a link is bounded by the folder it named at creation.
+                tests:
+                  - RootSet_Open_RootThroughLink_CapturesRealPath
+
+              - id: FileScope-Policy-RootSet-Missing
+                title: >-
+                  The RootSet unit shall refuse a root that does not exist or is not a folder with the NotFound fault.
+                justification: |
+                  A missing root is a configuration error reported before any input is read.
+                tests:
+                  - RootSet_Open_MissingOrFileRoot_ThrowsNotFound
+
+              - id: FileScope-Policy-RootSet-Arguments
+                title: >-
+                  The RootSet unit shall refuse a base folder that is not fully qualified with the Unsupported fault,
+                  roots in the follow mode, and a contained mode without roots with the InvalidOption fault.
+                justification: |
+                  The base is always explicit and the follow mode has no boundary to enforce.
+                tests:
+                  - RootSet_Open_InvalidArguments_Refused
+
+              - id: FileScope-Policy-RootSet-Held
+                title: >-
+                  The RootSet unit shall hold an open handle for each root in the contained modes until the root set
+                  is disposed.
+                justification: |
+                  Every walk starts from a held handle, so renaming an ancestor cannot move the boundary.
+                tests:
+                  - RootSet_Open_ContainedMode_HoldsHandlesUntilDispose
+
+              - id: FileScope-Policy-RootSet-RootFor
+                title: >-
+                  The RootSet unit shall find the deepest root containing a resolved path by its requested or real
+                  spelling, and the deepest root containing a real path.
+                justification: |
+                  Nested roots and roots given through links must select the most specific boundary.
+                tests:
+                  - RootSet_RootFor_NestedRootsAndSpellings_DeepestWins
+                  - RootSet_RootForRealPath_OutsideAndInside_Resolved
+
+              - id: FileScope-Policy-RootSet-FailClosed
+                title: >-
+                  The RootSet unit shall refuse a contained root set with the Unsupported fault when the primitives
+                  lack race-safe reads (including the real path of a handle), and with an explicit opt-in use the
+                  managed primitives and report no race safety.
+                justification: |
+                  Fail closed: a contained scope never silently degrades to name-based checks, and a platform that
+                  cannot report the real path of a handle cannot verify containment of what it opened.
+                tests:
+                  - RootSet_Open_NoRaceSafety_ThrowsUnsupported
+                  - RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced
+                  - RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety
+
+              - id: FileScope-Policy-RootSet-LocalRoots
+                title: >-
+                  In the contained modes the RootSet unit shall refuse with NetworkRefused a root whose file system is
+                  not classified as local or that is written as a network path, closing every root already opened,
+                  unless reduced guarantees were accepted; with the opt-in it shall keep the given primitives and
+                  report no race safety when any root is not local.
+                justification: |
+                  A network or userspace root cannot honor the hard-link and removed-name refusals, and a network
+                  server may report any file-system name, so a written network path never counts as local. Keeping
+                  the native primitives with the opt-in still defeats local link swaps by the handle-relative walk.
+                tests:
+                  - RootSet_Open_RootOnUnknownFileSystem_ThrowsNetworkRefusedUnlessAccepted
+                  - RootSet_Open_NetworkRoot_ThrowsNetworkRefusedUnlessAccepted
+                  - RootSet_Open_NonLocalRootAccepted_KeepsNativePrimitivesWithoutRaceSafety

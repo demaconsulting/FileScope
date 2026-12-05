@@ -1,0 +1,211 @@
+### PathWalker Unit Verification Design
+
+#### Verification Approach
+
+`PathWalker` is verified by the unit tests in `test/DemaConsulting.FileScope.Tests/Policy/PathWalkerTests.cs` and the
+race tests in `test/DemaConsulting.FileScope.Tests/Policy/PathWalkerRaceTests.cs`. The walker runs with its real
+`RootSet` and `AccessEvaluator` (the decision rules are verified in isolation in *AccessEvaluator Unit Verification
+Design*) over these primitives:
+
+- **The primitive matrix** (`Support/RaceHarness.cs`, `PrimitiveMatrix`) - most walk tests run the same case over three
+  rows and expect the same outcome from each: the platform primitives with the kernel fast path (`native`), the same
+  primitives forced to walk component by component (`native-walker`), and the managed primitives with reduced
+  guarantees (`managed`). Tests that depend on link counts or race safety use only the two native rows.
+- **Scripted primitives** - `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` uses a private fake built on
+  `Support/ScriptedPrimitives.cs` that classifies every child as a link whose target cannot be read, a race no real
+  file system can be made to repeat on demand, and `PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged` uses
+  one whose facts report a different link count on every reading.
+- **Fault-injecting primitives** (`Support/FaultInjectingPrimitives.cs`) - wrap the platform primitives, log every
+  handle they return, and run hooks before and after each operation.
+
+Races are verified in two complementary ways:
+
+- **Deterministic race injection** - a `Before` hook of `FaultInjectingPrimitives` swaps an entry on the calling thread
+  at the exact point under test (before the kernel fast path or the component walk reaches a parent folder, after a
+  parent folder is held, before the final name is opened, or after it was opened and before its facts are read),
+  replacing it with a folder link or a hard link to the outside, or removing the inside name of a hard link to an
+  outside file. Each test asserts that the hook fired, that the outcome is a refusal or a read of the original inside
+  content, that the outside folder is unchanged where content could leak, and that no handle other than the held root
+  is left open (`Leaked`).
+- **Real races** - `RaceHarness` starts an attacker thread that keeps swapping while the test thread reads in a loop:
+  an atomic name exchange (`renameat2` with `RENAME_EXCHANGE` on Linux, the `RENAME_SWAP` rename on macOS) of a folder
+  and a link to the outside, or a four-step rename cycle where no exchange exists (Windows); on Windows also a junction
+  toggle (the same folder turned into a junction to the outside and back) and a junction target flip (one junction
+  re-pointed between an inside folder and the outside); and on every platform a hard-link flip (a hard link to an
+  outside file created inside the root and removed again, so a walk can open it and lose its inside name before it
+  decides). Race outcomes are counts, not proofs, so the tests assert
+  safety only - the walker never read outside content and the outside folder is unchanged - and report the attacker's
+  cycles and conflicts, the walker's outcome counts, and a naive `File.ReadAllText` control in the test output instead
+  of asserting them. Each run performs 300 iterations by default, raised with the `FILESCOPE_RACE_ITERATIONS`
+  environment variable.
+
+#### Test Environment
+
+The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS. `Support/TestTree.cs`
+creates a unique temporary folder with a `root` (the allowed tree) and an `outside` folder whose files hold the text
+`SECRET`, uses the handle-reported spelling of the base folder, and removes the tree without following links; scopes
+are disposed before the tree because held root handles pin folders on Windows. `Support/LinkFactory.cs` creates folder
+links as junctions on Windows (no privilege needed) and symbolic links elsewhere, hard links, and atomic exchanges.
+Tests that need symbolic links on Windows (`PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused`) are
+gated by `Support/Capability.cs`: skipped on a machine without Developer Mode or administrator rights, and failed in CI
+(`GITHUB_ACTIONS` or `CI` set). The junction attacks are skipped on Linux and macOS and are linked to their requirement
+with the `windows@` source filter.
+
+#### Acceptance Criteria
+
+The unit passes when every test below passes on each operating system: each walk produces the expected read content or
+refusal fault on every primitive row it runs on, no walk ever reads `SECRET` through a contained scope, the outside
+folder is never changed, and no refused or completed walk leaves a handle open other than the held roots.
+
+#### Test Scenarios
+
+Each requirement is followed by the tests that verify it.
+
+**FileScope-Policy-PathWalker-LexicalCheck** - lexical decisions come before any I/O:
+
+- `PathWalker_TryOpen_DotDotAboveRoot_RefusedOutsideRoots` - `../outside/f.txt` and `sub/../../outside/f.txt` are
+  refused with `OutsideRoots`, while `sub/../sub/f.txt` is read.
+
+**FileScope-Policy-PathWalker-FastPath** - the kernel fast path opens, refuses, or defers and never widens access:
+
+- `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - a folder link to the outside is refused with
+  `LinkRefused` (block) and `OutsideRoots` (within) on every row, and read in the follow mode.
+- `PathWalkerRace_ParentSwappedBeforeOpen_Refused` - a parent folder replaced by a link to the outside just before the
+  fast path or the walk reaches it is refused (`OutsideRoots` within, `LinkRefused` block) with no leaked handle.
+
+**FileScope-Policy-PathWalker-ComponentWalk** - one name at a time from a held handle, closing what is not returned:
+
+- `PathWalker_TryOpen_PlainFile_ReadInEveryMode` - a plain file is read in every mode on every row.
+- `PathWalker_TryOpen_MissingAndWrongKind_Refused` - missing files and folders and a file used as a folder are refused
+  with `NotFound`; a folder read as a file is refused with `NotRegularFile` in block and follow modes.
+- `PathWalker_TryOpen_RootFolder_ReopenedForCaller` - opening `.` returns a separate folder handle, and closing it
+  leaves the held root open.
+- `PathWalker_TryOpen_Refusals_LeakNoHandles` - a link escape, a hard link, a missing name, and a folder read as a file
+  are refused in both contained modes, with and without the fast path, and leave no handle open.
+- `PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder` - a parent swapped for a link after the walker holds it
+  still yields the original inside file in within mode; in block mode the moved folder's real path no longer spells
+  the requested names, so the read is refused as an alias (`ShortName`). On Windows the held handle pins the folder
+  against the swap and both modes read the original file.
+
+**FileScope-Policy-PathWalker-Block** - block mode refuses every link:
+
+- `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - a folder link to an inside folder is refused with
+  `LinkRefused` in block mode.
+- `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - also listed above.
+
+**FileScope-Policy-PathWalker-Within** - links are followed only by walking their targets:
+
+- `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - the same inside link is followed in within mode
+  (absolute target mapped onto the root).
+- `PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused` - a relative file link to `../real/f.txt` is read,
+  a relative folder link to `../../outside` is refused with `OutsideRoots`, and block mode refuses the file link.
+- `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` - a name that is classified as a link but never yields a
+  target is refused with `Changed` after the retries.
+
+**FileScope-Policy-PathWalker-LinkLimit** - a link loop ends in a refusal:
+
+- `PathWalker_TryOpen_LinkLoop_RefusedAfterBudget` - two folder links pointing at each other are refused with
+  `LinkRefused` on the native rows (the managed row may report the loop as not found).
+
+**FileScope-Policy-PathWalker-PostCheck** - the opened handle is decided on and closed when refused:
+
+- `PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed` - a hard link to an outside file is refused with
+  `HardLinkRefused` in both contained modes and read when hard links are allowed.
+- `PathWalkerRace_FinalNameSwappedToLink_Refused` - a final file replaced by a link to the outside just before it is
+  opened is refused, and the outside folder is unchanged.
+- `PathWalkerRace_FinalNameSwappedToHardLink_Refused` - a final file replaced by a hard link to an outside file just
+  before it is opened is refused with `HardLinkRefused`, with no leaked handle.
+- `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - one read reads the facts and the real path, synchronizes
+  the folder and opens the final name in it and reads its facts (unless the primitives pin opened names), and reads the
+  facts and the real path again in within and block mode, and reads the facts and the real path once in the follow
+  mode.
+- `PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged` - facts whose link count differs between the two
+  readings are refused with `Changed`, and the refused handle is closed.
+- `PathWalkerRace_HardLinkNameToggledAroundRealPath_Refused` - the inside name of a hard link to an outside file is
+  removed before the first facts, re-created before the real path, and removed again before the second facts; the read
+  is refused in both contained modes, with and without the fast path, with no leaked handle (on Windows the removals
+  fail because the handle pins the name).
+- `PathWalkerRace_StaleNameConfirmedWhileRecreated_RefusedChanged` (macOS) - the same toggle with the real-path query
+  replaced by what it reports when the name is re-created between `proc_pidfdinfo` and its path confirmation; both
+  fact readings report one link, and only the change stamp refuses the read with `Changed`. Without the change stamp
+  (commit `f0562da`, scratch CI run 47483156146) within mode read `SECRET` on macOS.
+- `PathWalkerRace_RemovalInProgressAtFirstFacts_RefusedChanged` - the first facts report one link while the inside name
+  is still live, as during a Linux removal in progress, and the removal completes when the folder is synchronized; the
+  read is refused with `Changed`, the folder is synchronized exactly when the primitives do not pin opened names, and
+  no handle leaks.
+- `PathWalkerRace_HardLinkedRealPathMovesBetweenReadings_DecidesOnLast` - a file with two inside names and hard links
+  allowed reports one name at the first reading and the other at the second, as macOS may; the read succeeds in both
+  contained modes, with and without the fast path. Comparing the real paths for every decision refused it with `Changed`
+  (commit `8a5409d`; macOS CI run 47484007804 failed `PolicySubsystem_HardLinks_ReadAndRewriteRefused` the same way).
+- `PathWalkerRace_HardLinkNameRemovedAfterOpen_Refused` - the inside name of a hard link to an outside file is removed
+  after the walk opened it and before its facts are read; the read is refused in both contained modes, with and without
+  the fast path, with no leaked handle. On Linux the refusal is `Changed` (the real path carries the ` (deleted)`
+  marker); on Windows the removal fails because the handle pins the name, and the file is refused with
+  `HardLinkRefused`; on macOS any refusal is accepted and the outcome is written to the test output. Before the fix
+  (commit `24074be`) within mode read `SECRET` on Linux.
+
+**FileScope-Policy-PathWalker-ConfirmName** - the final name is confirmed in its settled folder:
+
+- `PathWalkerRace_StaleNameConfirmedThroughSwappedFolder_RefusedChanged` - `root/a/hl.txt` is a hard link to an outside
+  file; its inside name is removed after the walk opened it and before the first facts, and both real-path readings
+  report the stale `root/a/hl.txt`, as `proc_pidfdinfo` and a path confirmation steered through a parent folder swapped
+  for a link would on macOS. The swap cannot be timed on demand, so the injection stands for it; a real `RENAME_SWAP`
+  race is not added because its window (between the name report and its confirmation, coinciding with a removal before
+  the first facts) is microseconds wide, so it would pass before and after the fix alike. The read is refused with
+  `Changed` on Linux and macOS (the name is absent from the real folder) and with `HardLinkRefused` on Windows (the
+  removal fails because the handle pins the name), in both contained modes, with and without the fast path, with no
+  leaked handle. Before the fix (commit `31b5471`) within mode read `SECRET` on Linux (WSL, and scratch CI run
+  47487582774 on Ubuntu): both fact readings report one link with equal stamps, the real paths are equal and under the
+  root, and the settle walk reaches `a`.
+- `PathWalkerRace_NameReplacedInSettledFolder_RefusedChanged` - the same setup, with the inside name re-created while
+  the folder is synchronized, as a new regular file (another identity) or as a symbolic link to the outside file (not
+  followed); the read is refused with `Changed`, or with `HardLinkRefused` on Windows, where nothing is synchronized.
+  Before the fix (commit `31b5471`) within mode read `SECRET` on Linux.
+- `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - the confirmation opens the final name and reads its
+  facts between the synchronization and the second readings, and only where opened names are not pinned.
+
+**FileScope-Policy-PathWalker-Races** - no outside read under real concurrency:
+
+- `PathWalkerRace_FolderSwapAttack_NeverReadsOutside` - folder swap attack (atomic exchange or rename cycle) in both
+  contained modes, with and without the fast path.
+- `PathWalkerRace_JunctionToggleAttack_NeverReadsOutside` (Windows) - junction toggle attack in both contained modes.
+- `PathWalkerRace_JunctionTargetFlipAttack_NeverReadsOutside` (Windows) - junction target flip attack in within mode.
+- `PathWalkerRace_HardLinkUnlinkAttack_NeverReadsOutside` - hard-link flip attack in both contained modes, with and
+  without the fast path; the output reports `refused:Changed` (the attack hit the window between the open and the
+  decision), `refused:HardLinkRefused`, and `refused:NotFound` counts. Before the fix (commit `24074be`) the walker read
+  `SECRET` in 65 of 300 within-mode attempts on WSL. Before the folder settling it read `SECRET` once on Ubuntu CI
+  (run 47481820622) and one to four times in 3,000 attempts per row on ext4 under WSL; with it, none in 48,000 ext4
+  attempts. The `FILESCOPE_RACE_ITERATIONS` environment variable raises the attempt count for such local runs.
+
+**FileScope-Policy-PathWalker-MountCrossing** - every folder and entry of a contained walk must be on a local file
+system:
+
+- `PathWalker_TryOpen_FolderOnFileSystemNotLocal_RefusedNetworkRefused` - with `root/mnt` and everything below it
+  reported on an unknown file system, `mnt/f.txt` is refused with `NetworkRefused` in within and block mode, with and
+  without the fast path, and no handle leaks. Before the fix (commit `9fac1ec`) it was read.
+- `PathWalker_TryOpen_FolderNotLocalFileLocal_RefusedNetworkRefused` - with only the folder `root/mnt` reported on an
+  unknown file system (boundary: the file reports a local one), `mnt/f.txt` is refused with `NetworkRefused`: by the
+  walk's folder check, or with the fast path by the settled chain's. Before the fix it was read.
+- `PathWalker_TryOpen_FolderNotLocalWithReducedGuarantees_Allowed` - the same tree is read in a scope that accepted
+  reduced guarantees.
+- `PathWalkerRace_FileSystemMountedOverSettledFolder_RefusedNetworkRefused` - `root/a` is local when the walk passes it
+  and unknown when the settled chain opens it again, as when a file system is mounted over it in between; the read is
+  refused with `NetworkRefused` on Linux and macOS, and read on Windows, which pins opened names and settles nothing.
+  Before the fix it was read on Linux.
+- `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Linux) - with `/` as the root (skipped when
+  `/` is not local), `proc/version`, on the procfs mount, is refused with `NetworkRefused` in within and block mode,
+  with and without the fast path. Before the fix it was read on WSL in every row.
+- `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) - with `/` as the root, the facts of
+  `dev/null`, on the devfs mount, are refused the same way. Runs on macOS CI only; before the fix it was allowed
+  (scratch CI evidence in the developer report).
+
+**FileScope-Policy-PathWalker-Follow** - the follow mode lets the operating system follow links and checks the kind:
+
+- `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - the outside file is read through the link.
+- `PathWalker_TryOpen_MissingAndWrongKind_Refused` - a folder read as a file is refused with `NotRegularFile`.
+
+**FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
+
+- `PathWalker_Open_RefusalAndSuccess_ThrowOrReturn` - `Open` returns a readable handle when allowed and throws
+  `PathAccessException` (`OutsideRoots`), `FileNotFoundException` (missing file), and `PathException` (`InvalidName`
+  for an embedded null) for refusals.

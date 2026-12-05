@@ -1,0 +1,26 @@
+package FileScope_ManagedPrimitives {
+    private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
+    private import FileScope_Interfaces::*;
+    private import SoftwareItemMetadata::*;
+
+    part def ManagedPrimitives {
+        doc /* Name-based implementation on System.IO for platforms without a native implementation and for contained scopes that explicitly accept reduced guarantees; reports no race-safe capability and never classifies a file system as local. */
+
+        metadata info : SoftwareInfo {
+            sourceFiles = ("src/DemaConsulting.FileScope/Primitives/ManagedPrimitives.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Primitives/ManagedPrimitivesTests.cs");
+            designFiles = ("docs/design/file-scope/primitives/managed-primitives.md");
+            verificationFiles = ("docs/verification/file-scope/primitives/managed-primitives.md");
+            requirementFiles = ("docs/reqstream/file-scope/primitives/managed-primitives.yaml");
+        }
+
+        port provided : PrimitivesApi;
+    }
+
+    // The interface this implementation provides.
+    dependency ManagedPrimitives to FileSystemPrimitives;
+
+    // The lexical rules of the current platform and the identity rule that derives an identity from the real path.
+    dependency ManagedPrimitives to FileScope_PathSyntax::PathSyntax;
+    dependency ManagedPrimitives to FileScope_PathIdentity::PathIdentity;
+}

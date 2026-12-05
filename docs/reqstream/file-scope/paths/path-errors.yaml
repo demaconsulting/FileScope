@@ -1,0 +1,47 @@
+---
+# Software Unit Requirements for PathErrors
+#
+# These requirements describe the design-level behavior of the PathErrors unit of the Paths
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        sections:
+          - title: PathErrors Requirements
+            requirements:
+              - id: FileScope-Paths-PathErrors-ExceptionTypes
+                title: >-
+                  The PathErrors unit shall report input faults as PathException (an ArgumentException) and access
+                  refusals as PathAccessException (an UnauthorizedAccessException), each carrying the fault, the input
+                  as written, and the hint, and a missing entry as FileNotFoundException.
+                justification: |
+                  Callers handle bad input and refused access differently and existing catch blocks for the base types
+                  keep
+                  working.
+                tests:
+                  - PathErrors_PathException_IsArgumentExceptionWithFacts
+                  - PathErrors_PathAccessException_IsUnauthorizedAccessExceptionWithFacts
+                  - PathErrors_ToException_MapsFaultCategory
+
+              - id: FileScope-Paths-PathErrors-Message
+                title: >-
+                  The PathErrors unit shall format every fault as one line that quotes the input, names the reason,
+                  ends with a period, and appends the fix hint, replacing control characters in the input.
+                justification: |
+                  Tools print the message as is; a newline in a file name must not forge a second output line.
+                tests:
+                  - PathErrors_Message_EveryFault_OneLineQuotedWithPeriod
+                  - PathErrors_Message_ControlCharacters_Replaced
+                  - PathErrors_Message_DriveRelative_WhatWhyFix
+
+              - id: FileScope-Paths-PathErrors-Decision
+                title: >-
+                  The PathErrors unit shall provide a decision value carrying the same fault, input, message, and hint
+                  as the matching exception, and an allowed decision with no fault.
+                justification: |
+                  Decision-returning forms must report exactly what the throwing forms report.
+                tests:
+                  - PathErrors_ToDecision_MatchesException
+                  - PathErrors_Allow_HasNoFault

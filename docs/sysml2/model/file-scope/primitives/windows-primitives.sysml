@@ -1,0 +1,25 @@
+package FileScope_WindowsPrimitives {
+    private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
+    private import FileScope_Interfaces::*;
+    private import SoftwareItemMetadata::*;
+
+    part def WindowsPrimitives {
+        doc /* Windows implementation: CreateFileW root opens, NtCreateFile relative opens with FILE_OPEN_REPARSE_POINT and pinning, name-surrogate link classification, final-path, identity, file-system locality (allowlisted file-system name, device type, remote checks), and listing queries on the handle. */
+
+        metadata info : SoftwareInfo {
+            sourceFiles = ("src/DemaConsulting.FileScope/Primitives/WindowsPrimitives.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Primitives/WindowsPrimitivesTests.cs");
+            designFiles = ("docs/design/file-scope/primitives/windows-primitives.md");
+            verificationFiles = ("docs/verification/file-scope/primitives/windows-primitives.md");
+            requirementFiles = ("docs/reqstream/file-scope/primitives/windows-primitives.yaml");
+        }
+
+        port provided : PrimitivesApi;
+    }
+
+    // The interface this implementation provides.
+    dependency WindowsPrimitives to FileSystemPrimitives;
+
+    // The Windows lexical rules it reports.
+    dependency WindowsPrimitives to FileScope_PathSyntax::PathSyntax;
+}

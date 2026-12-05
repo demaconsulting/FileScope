@@ -1,0 +1,49 @@
+---
+# Software Unit Requirements for FileSystemPrimitives
+#
+# These requirements describe the design-level behavior of the FileSystemPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: FileSystemPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-FileSystemPrimitives-Selection
+                title: >-
+                  The FileSystemPrimitives unit shall select one primitives implementation for the current platform
+                  once per process: Windows, Linux, or macOS native implementations where supported, and the managed
+                  implementation otherwise.
+                justification: |
+                  Every scope shares the probed implementation; unsupported platforms get an implementation that
+                  reports
+                  no race safety so the policy fails closed.
+                tests:
+                  - FileSystemPrimitives_ForCurrentPlatform_SelectsPlatformImplementationOnce
+
+              - id: FileScope-Primitives-FileSystemPrimitives-Capabilities
+                title: >-
+                  The FileSystemPrimitives unit shall define race-safe reading as the combination of no-follow child
+                  opens, the real path of a handle, handle facts, and folder listing.
+                justification: |
+                  The policy checks one composite capability before creating a contained scope; without the real path
+                  of a handle containment of an opened entry cannot be verified, so it is part of the composite.
+                tests:
+                  - FileSystemPrimitives_Capabilities_RaceSafeRead_IsCompositeOfReadOperations
+
+              - id: FileScope-Primitives-FileSystemPrimitives-Handle
+                title: >-
+                  The FileSystemPrimitives unit shall provide an owned handle that reads the opened entry even after
+                  its name changes, refuses use after disposal, and closes a newly opened handle when a step before
+                  it reaches the caller fails.
+                justification: |
+                  A decision made on a handle is only safe when the data comes from that same handle. A handle that
+                  fails classification after it was opened must be closed at once, not left to finalization, so a
+                  failing file system cannot exhaust handles or keep a pinned folder held.
+                tests:
+                  - FileSystemPrimitives_OpenReadStream_RenamedAfterOpen_ReadsOpenedEntry
+                  - FileSystemPrimitives_FsHandle_Disposed_CannotBeUsed
+                  - FileSystemPrimitives_FsHandle_CloseOnFailure_StepThrows_ClosesAndRethrows
+                  - FileSystemPrimitives_FsHandle_CloseOnFailure_StepSucceeds_KeepsHandleOpen

@@ -1,0 +1,24 @@
+package FileScope_LinuxPrimitives {
+    private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
+    private import FileScope_PosixPrimitives::PosixPrimitives;
+    private import FileScope_Interfaces::*;
+    private import SoftwareItemMetadata::*;
+
+    part def LinuxPrimitives {
+        doc /* Linux implementation: the shared POSIX operations, openat2 as the probed kernel fast path that never crosses a mount point, the real path from /proc/self/fd, and file-system locality classification by an fstatfs f_type allowlist. */
+
+        metadata info : SoftwareInfo {
+            sourceFiles = ("src/DemaConsulting.FileScope/Primitives/LinuxPrimitives.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Primitives/LinuxPrimitivesTests.cs");
+            designFiles = ("docs/design/file-scope/primitives/linux-primitives.md");
+            verificationFiles = ("docs/verification/file-scope/primitives/linux-primitives.md");
+            requirementFiles = ("docs/reqstream/file-scope/primitives/linux-primitives.yaml");
+        }
+
+        port provided : PrimitivesApi;
+    }
+
+    // The interface this implementation provides, and the shared POSIX base it derives from.
+    dependency LinuxPrimitives to FileSystemPrimitives;
+    dependency LinuxPrimitives to PosixPrimitives;
+}

@@ -1,0 +1,64 @@
+---
+# Software Unit Requirements for LinuxPrimitives
+#
+# These requirements describe the design-level behavior of the LinuxPrimitives unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: LinuxPrimitives Requirements
+            requirements:
+              - id: FileScope-Primitives-LinuxPrimitives-Probe
+                title: >-
+                  On Linux the LinuxPrimitives unit shall probe openat2 at run time and report kernel resolution when
+                  the kernel provides it.
+                justification: |
+                  openat2 exists from Linux 5.6; older kernels fall back to the component walk.
+                tests:
+                  - "ubuntu@LinuxPrimitives_Probe_ModernKernel_ReportsKernelResolve"
+
+              - id: FileScope-Primitives-LinuxPrimitives-KernelResolve
+                title: >-
+                  On Linux the LinuxPrimitives unit shall resolve a relative path with openat2, RESOLVE_BENEATH, and
+                  RESOLVE_NO_XDEV (plus RESOLVE_NO_SYMLINKS in block mode), opening a plain path, refusing a link in
+                  block mode, and deferring to the component walk otherwise, including at a mount point.
+                justification: |
+                  The kernel refuses every escape atomically; a deferral never widens access. RESOLVE_NO_XDEV makes a
+                  mount crossing fail with EXDEV, so a file system mounted inside a root is entered only by the walk,
+                  which classifies its folders.
+                tests:
+                  - "ubuntu@LinuxPrimitives_TryKernelResolve_PlainLinkAndAbsoluteLink_OpenRefuseDefer"
+                  - "ubuntu@LinuxPrimitives_TryKernelResolve_CrossesMount_Defers"
+
+              - id: FileScope-Primitives-LinuxPrimitives-RealPath
+                title: >-
+                  On Linux the LinuxPrimitives unit shall report the real path of an open handle from /proc/self/fd,
+                  and report no real path when the opened name was removed (the kernel's " (deleted)" marker) or the
+                  link text may be truncated.
+                justification: |
+                  The real path of what was opened, not of what was named. A removed name still reads as a path
+                  under its old folder with a marker appended, which must never pass for a live name under a root.
+                tests:
+                  - "ubuntu@LinuxPrimitives_GetRealPath_ProcSelfFd_ReportsOpenedName"
+                  - "ubuntu@LinuxPrimitives_GetRealPath_NameRemoved_ReturnsNull"
+
+              - id: FileScope-Primitives-LinuxPrimitives-Locality
+                title: >-
+                  On Linux the LinuxPrimitives unit shall classify a handle's file system from the full 64-bit statfs
+                  f_type as local only for ext2/ext3/ext4, XFS, Btrfs, F2FS, tmpfs, ramfs, and ZFS; as network for NFS,
+                  SMB, CIFS, SMB2, AFS, Coda, NCP, Ceph, and 9P; and as unknown for every other type, including FUSE and
+                  overlayfs, and when fstatfs fails.
+                justification: |
+                  The kernel sets f_type from the superblock, so a userspace file system cannot claim a local type.
+                  overlayfs changes identities and link counts on copy-up and its folder reads do not take the
+                  underlying folders' locks, FUSE answers lookups and attributes from user space, and the FAT family
+                  has no hard links and unstable identities; none of them supports the policy's guarantees.
+                tests:
+                  - LinuxPrimitives_ClassifyFileSystemType_AllowlistedType_Local
+                  - LinuxPrimitives_ClassifyFileSystemType_NetworkType_Network
+                  - LinuxPrimitives_ClassifyFileSystemType_UntrustedOrUnknownType_Unknown
+                  - "ubuntu@LinuxPrimitives_GetLocality_TempFolder_Local"
+                  - "ubuntu@LinuxPrimitives_GetLocality_ProcFileSystem_NotLocal"

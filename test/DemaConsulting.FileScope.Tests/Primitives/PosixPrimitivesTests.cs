@@ -1,0 +1,362 @@
+using System.Runtime.InteropServices;
+
+namespace DemaConsulting.FileScope.Tests.Primitives;
+
+/// <summary>
+///     Unit tests of the PosixPrimitives unit through the platform implementation (Linux and macOS only).
+/// </summary>
+public class PosixPrimitivesTests
+{
+    /// <summary>
+    ///     Validates that a final symbolic link is reported as a link for every intent, including the folder intent
+    ///     where Linux reports ENOTDIR before ELOOP.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_OpenChild_SymbolicLink_ReportsLinkForEveryIntent()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a link to a file and a link to a folder
+        using var tree = new TestTree();
+        tree.SymbolicLink("file-link", tree.O("secret.txt"));
+        tree.SymbolicLink("folder-link", tree.Outside, folder: true);
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var statuses = new[] { "file-link", "folder-link" }
+            .SelectMany(name => new[] { OpenIntent.ReadFile, OpenIntent.ReadFolder, OpenIntent.Facts }
+                .Select(intent => primitives.OpenChild(root, name, intent).Status))
+            .ToList();
+
+        // Assert
+        Assert.All(statuses, status => Assert.Equal(ChildStatus.Link, status));
+    }
+
+    /// <summary>
+    ///     Validates that a file opened with the folder intent is reported as not a folder, and a missing name as
+    ///     not found.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_OpenChild_FileForFolderAndMissing_Reported()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act / Assert
+        Assert.Equal(ChildStatus.NotDirectory, primitives.OpenChild(root, "f.txt", OpenIntent.ReadFolder).Status);
+        Assert.Equal(ChildStatus.NotFound, primitives.OpenChild(root, "missing", OpenIntent.ReadFile).Status);
+    }
+
+    /// <summary>
+    ///     Validates that a link's target text is read relative to the folder, and a non-link reads as null.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadLink_RelativeTarget_ReturnsText()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.SymbolicLink("rel", "../outside/secret.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act / Assert
+        Assert.Equal("../outside/secret.txt", primitives.ReadLink(root, "rel"));
+        Assert.Null(primitives.ReadLink(root, "f.txt"));
+    }
+
+    /// <summary>
+    ///     Validates the facts of a named pipe (opened without blocking) and of a hard-linked file.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        LinkFactory.CreateNamedPipe(tree.R("pipe"));
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var pipe = primitives.OpenChild(root, "pipe", OpenIntent.Facts).Handle!;
+        using var hardLink = primitives.OpenChild(root, "hl.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act / Assert
+        Assert.Equal(EntryKind.Other, primitives.GetInfo(pipe).Kind);
+        Assert.Equal(2, primitives.GetInfo(hardLink).LinkCount);
+        Assert.Equal(FileSystemLocality.Local, primitives.GetInfo(hardLink).Locality);
+    }
+
+    /// <summary>
+    ///     Validates that a file whose only name was removed after it was opened reports no link and a removed name.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: open a single-link file, then unlink it
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        var before = primitives.GetInfo(file);
+        File.Delete(tree.R("f.txt"));
+
+        // Act
+        var after = primitives.GetInfo(file);
+
+        // Assert
+        Assert.False(before.NameRemoved);
+        Assert.Equal(0, after.LinkCount);
+        Assert.True(after.NameRemoved);
+    }
+
+    /// <summary>
+    ///     Validates that synchronizing a folder reads it through a separate descriptor, so the caller's handle stays
+    ///     open and usable.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        primitives.SynchronizeFolder(root);
+
+        // Assert: opened names are not pinned, and the handle still lists the folder
+        Assert.False(primitives.OpenedNamesPinned);
+        Assert.False(root.IsDisposed);
+        Assert.Equal([new DirectoryEntry("f.txt", EntryKind.File)], primitives.ListNames(root));
+    }
+
+    /// <summary>
+    ///     Validates that a synchronization whose folder read fails reports the failure instead of returning as if the
+    ///     folder had settled.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a real folder handle, synchronized by primitives whose readdir fails with errno 5 (EIO)
+        using var tree = new TestTree();
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var failing = new FailingReadPrimitives();
+
+        // Act
+        var ex = Assert.Throws<IOException>(() => failing.SynchronizeFolder(root));
+
+        // Assert
+        Assert.Equal(5, ex.HResult);
+        Assert.Equal(1, failing.Reads);
+    }
+
+    /// <summary>
+    ///     Validates that listing reports files, folders, links, and other entries with their kinds.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ListNames_ReportsKinds()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("d/x.txt");
+        tree.SymbolicLink("l", tree.Outside, folder: true);
+        LinkFactory.CreateNamedPipe(tree.R("p"));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+
+        // Assert
+        Assert.Equal(
+            [
+                new DirectoryEntry("d", EntryKind.Folder), new DirectoryEntry("f.txt", EntryKind.File),
+                new DirectoryEntry("l", EntryKind.Link), new DirectoryEntry("p", EntryKind.Other),
+            ],
+            entries);
+    }
+
+    /// <summary>
+    ///     Validates that listing a folder whose read fails reports the failure through <c>ListNames</c> itself instead
+    ///     of returning a short (here empty) listing.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ListNames_ReadFails_ThrowsIOException()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a real folder handle, listed by primitives whose readdir fails with errno 5 (EIO)
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var failing = new FailingReadPrimitives();
+
+        // Act
+        var ex = Assert.Throws<IOException>(() => failing.ListNames(root));
+
+        // Assert: the error number is carried and names the failing call
+        Assert.Equal(5, ex.HResult);
+        Assert.Contains("readdir", ex.Message, StringComparison.Ordinal);
+        Assert.True(failing.Reads > 0, "readdir was not called");
+    }
+
+    /// <summary>
+    ///     Validates that a directory read that fails part-way is reported as an error instead of a short listing.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadEntries_ReadFails_ThrowsIOException()
+    {
+        // Arrange: one entry, then a NULL with errno 5 (EIO), as a failing readdir reports it
+        var calls = 0;
+        nint ReadNext()
+        {
+            calls++;
+            if (calls == 1)
+            {
+                return 1;
+            }
+
+            Marshal.SetLastPInvokeError(5);
+            return 0;
+        }
+
+        // Act
+        var ex = Assert.Throws<IOException>(
+            () => PosixPrimitives.ReadEntries(ReadNext, _ => new DirectoryEntry("a", EntryKind.File)));
+
+        // Assert: the error number is carried and the listing was not returned
+        Assert.Equal(5, ex.HResult);
+        Assert.Contains("readdir", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, calls);
+    }
+
+    /// <summary>
+    ///     Validates that the end of a folder (NULL with errno cleared) returns every converted entry and skips the
+    ///     entries the conversion rejects.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries()
+    {
+        // Arrange: three entries, the second skipped, then a NULL with errno 0 as the generated stub leaves it
+        var next = 0;
+        nint ReadNext()
+        {
+            next++;
+            if (next <= 3)
+            {
+                return next;
+            }
+
+            Marshal.SetLastPInvokeError(0);
+            return 0;
+        }
+
+        // Act
+        var entries = PosixPrimitives.ReadEntries(
+            ReadNext,
+            pointer => pointer == 2 ? null : new DirectoryEntry($"e{pointer}", EntryKind.File));
+
+        // Assert
+        Assert.Equal([new DirectoryEntry("e1", EntryKind.File), new DirectoryEntry("e3", EntryKind.File)], entries);
+    }
+
+    /// <summary>
+    ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
+    ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
+    /// </summary>
+    /// <remarks>
+    ///     The open flags are the platform's values, as <c>LinuxPrimitives</c> and <c>MacPrimitives</c> define them,
+    ///     because both calls open a separate descriptor of the folder before reading it. Operations they do not reach
+    ///     are not supported.
+    /// </remarks>
+    private sealed class FailingReadPrimitives : PosixPrimitives
+    {
+        /// <summary>True on macOS, whose flag values differ from Linux.</summary>
+        private static readonly bool MacOS = OperatingSystem.IsMacOS();
+
+        /// <summary>True on Linux Arm64, whose O_NOFOLLOW and O_DIRECTORY differ from x64.</summary>
+        private static readonly bool LinuxArm64 = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+        /// <summary>The Linux O_NOFOLLOW value of the current architecture.</summary>
+        private static readonly int LinuxNoFollow = LinuxArm64 ? 0x8000 : 0x20000;
+
+        /// <summary>The Linux O_DIRECTORY value of the current architecture.</summary>
+        private static readonly int LinuxDirectory = LinuxArm64 ? 0x4000 : 0x10000;
+
+        /// <summary>
+        ///     Gets the number of readdir calls made.
+        /// </summary>
+        public int Reads { get; private set; }
+
+        /// <inheritdoc/>
+        public override PrimitiveCapabilities Capabilities => PrimitiveCapabilities.HandleEnumeration;
+
+        /// <inheritdoc/>
+        public override bool HardLinkPathsAmbiguous => false;
+
+        /// <inheritdoc/>
+        protected override int ONoFollow => MacOS ? 0x100 : LinuxNoFollow;
+
+        /// <inheritdoc/>
+        protected override int ODirectory => MacOS ? 0x100000 : LinuxDirectory;
+
+        /// <inheritdoc/>
+        protected override int OCloExec => MacOS ? 0x1000000 : 0x80000;
+
+        /// <inheritdoc/>
+        protected override int ONonBlock => MacOS ? 0x4 : 0x800;
+
+        /// <inheritdoc/>
+        protected override int ELoop => MacOS ? 62 : 40;
+
+        /// <inheritdoc/>
+        protected override int DirentTypeOffset => MacOS ? 20 : 18;
+
+        /// <inheritdoc/>
+        protected override int DirentNameOffset => MacOS ? 21 : 19;
+
+        /// <inheritdoc/>
+        public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) =>
+            KernelResult.Defer;
+
+        /// <inheritdoc/>
+        protected override nint ReadDirectoryEntry(nint stream)
+        {
+            // A failing readdir returns NULL and sets errno, which the generated stub stores as the last P/Invoke error
+            Reads++;
+            Marshal.SetLastPInvokeError(5);
+            return 0;
+        }
+
+        /// <inheritdoc/>
+        protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd) =>
+            throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;
+
+        /// <inheritdoc/>
+        protected override string? GetRealPathOfDescriptor(int fd) => null;
+    }
+}

@@ -1,0 +1,26 @@
+---
+# Software Unit Requirements for PathIdentity
+#
+# These requirements describe the design-level behavior of the PathIdentity unit of the Paths
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        sections:
+          - title: PathIdentity Requirements
+            requirements:
+              - id: FileScope-Paths-PathIdentity-Comparer
+                title: >-
+                  The PathIdentity unit shall provide a comparer and comparison that compare exactly on Linux and
+                  ignore case on Windows and macOS, treating composed and decomposed Unicode spellings as equal on
+                  macOS.
+                justification: |
+                  One identity rule for every equality and containment comparison (decision C1); macOS stores names
+                  decomposed, so a composed spelling written by a caller names the same entry.
+                tests:
+                  - PathIdentity_ForRule_Ordinal_CaseDistinct
+                  - PathIdentity_ForRule_IgnoreCase_CaseEqual
+                  - PathIdentity_ForRule_Normalized_DecomposedEqualsComposed
+                  - PathIdentity_Comparer_CurrentPlatform_FollowsOperatingSystem

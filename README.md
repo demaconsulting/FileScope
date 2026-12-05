@@ -9,31 +9,30 @@
 [![Security][badge-security]][link-security]
 [![NuGet][badge-nuget]][link-nuget]
 
-FileScope is a planned dependency-free .NET library that will give tools, agent hosts and their tests one consistent,
+FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one consistent,
 safe way to work with the file system: globbing with link- and loop-aware traversal, path normalization and resolution
 against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe output
 writing. A planned companion testing package will provide temporary workspaces, fixture location and link factories.
 
-FileScope is in early development: its design is being prepared, and the package currently contains only a
-placeholder unit carried over from the project template.
+FileScope is in early development: its design is approved, the path model is implemented, and the race-safe read
+core of the access policy is implemented internally; globbing, writing, and the public scope API follow. The diagram
+below shows the library in context:
+command-line tools, agent hosts, and tests call it, and it reaches the file system through a handle-based operating
+system layer.
 
-The diagram below is a placeholder: replace its TODO boxes to show how an application calls your library's
-subsystems, which inputs it takes, and which outputs it produces.
-
-![Placeholder architecture diagram: replace the TODO boxes for your application, library subsystems, support units, dependencies, inputs, and outputs with the real ones][architecture]
+![FileScope in context: command-line tools, agent hosts, and tests call the FileScope library, whose Paths, Glob,
+Policy, Traversal, and Writing subsystems reach the file system through a handle-based Primitives layer; tests also use
+the FileScope.Testing package][architecture]
 
 ## Features
 
-None of these capabilities is available yet. FileScope is planned to provide:
+Available now:
 
-- **Globbing**: File matching with link- and loop-aware traversal
-- **Path Handling**: Path normalization and resolution against an explicit base
-- **Access Policy**: Control over how symbolic links and junctions are treated
-- **Safe Output Writing**: One consistent, safe way to write output files
-- **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
+- **Path Handling**: Path joining, normalization, and resolution against an explicit base; lexical containment; the
+  platform's path identity; portable names
 - **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
 - **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
-- **Multi-Runtime Support**: Targets .NET Standard 2.0, .NET 8, 9, 10, and 11
+- **Multi-Runtime Support**: Targets .NET 10 and 11
 - **xUnit v3**: Modern unit testing with xUnit framework version 3
 - **Comprehensive CI/CD**: GitHub Actions workflows with quality checks and builds
 - **Linting Enforcement**: LintMark, TextLint, and YamlLint enforced on every CI run
@@ -43,6 +42,19 @@ None of these capabilities is available yet. FileScope is planned to provide:
 - **Documentation Generation**: Automated build notes, user guide, code quality reports,
   requirements, justifications, and trace matrix
 - **Requirements Traceability**: Requirements linked to passing tests with auto-generated trace matrix
+
+Implemented internally, public with the scope API:
+
+- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
+- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text,
+  and roots and the entries below them are accepted only on known local file systems unless reduced guarantees are
+  accepted
+
+Planned:
+
+- **Globbing**: File matching with link- and loop-aware traversal
+- **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links
+- **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
 
 ## Installation
 
@@ -54,14 +66,30 @@ dotnet add package DemaConsulting.FileScope
 
 ## Usage
 
-The FileScope API is being designed. Until it is implemented, the package contains only the placeholder `Demo`
-class carried over from the project template:
+The path model is implemented: joining that never drops the base, resolution against an explicit base folder,
+lexical containment, the platform's path identity, and portable names.
 
 ```csharp
 using DemaConsulting.FileScope;
 
-var demo = new Demo();
-var result = demo.DemoMethod("World"); // result = "Hello, World!"
+// Join refuses a rooted later segment instead of silently dropping the base (unlike Path.Combine)
+var output = FsPath.Join(outputFolder, "reports", "summary.md");
+
+// Resolve against the caller's base, never the process working directory
+var input = FsPath.Resolve(configFolder, entry.Path);
+
+// Zip-slip check for an untrusted archive entry: throws PathException with PathFault.Escapes
+var target = FsPath.ResolveUnder(extractFolder, zipEntry.FullName);
+```
+
+The scope API that applies the link modes (`follow`, `within`, `block`) and roots to every read and write is designed
+and its race-safe read core is implemented internally; the public `Scope` type comes next:
+
+```csharp
+// Planned API: a tool's run is trusted by default, contained when its user passes --file-access within or block
+var scope = Scope.Trusted(Environment.CurrentDirectory);
+var result = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
+scope.WriteAllText("reports/summary.md", Summarize(result.Matches));
 ```
 
 ## Documentation

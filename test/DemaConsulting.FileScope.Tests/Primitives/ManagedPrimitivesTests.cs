@@ -1,0 +1,199 @@
+namespace DemaConsulting.FileScope.Tests.Primitives;
+
+/// <summary>
+///     Unit tests of the ManagedPrimitives unit: the System.IO contract with no race-safe capabilities.
+/// </summary>
+public class ManagedPrimitivesTests
+{
+    /// <summary>
+    ///     Validates that the managed implementation reports no race-safe capability.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_Capabilities_None()
+    {
+        // Act / Assert
+        Assert.Equal(PrimitiveCapabilities.None, ManagedPrimitives.Instance.Capabilities);
+        Assert.False(ManagedPrimitives.Instance.HardLinkPathsAmbiguous);
+    }
+
+    /// <summary>
+    ///     Validates that the managed implementation reports opened names as not pinned and that synchronizing a
+    ///     folder does nothing to it.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_SynchronizeFolder_NotPinned_LeavesFolderUsable()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var root = ManagedPrimitives.Instance.OpenRoot(tree.Root);
+
+        // Act
+        ManagedPrimitives.Instance.SynchronizeFolder(root);
+
+        // Assert
+        Assert.False(ManagedPrimitives.Instance.OpenedNamesPinned);
+        Assert.Equal([new DirectoryEntry("f.txt", EntryKind.File)], ManagedPrimitives.Instance.ListNames(root));
+    }
+
+    /// <summary>
+    ///     Validates that a folder link is reported as a link, and an ordinary child is opened.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_OpenChild_LinkAndFile_ReportedAndOpened()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.FolderLink("link", tree.Outside);
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var link = primitives.OpenChild(root, "link", OpenIntent.ReadFolder);
+        var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile);
+        using var fileHandle = file.Handle;
+
+        // Assert
+        Assert.Equal(ChildStatus.Link, link.Status);
+        Assert.Equal(ChildStatus.Opened, file.Status);
+        Assert.Equal(ChildStatus.NotFound, primitives.OpenChild(root, "missing", OpenIntent.ReadFile).Status);
+        Assert.Equal(ChildStatus.NotDirectory, primitives.OpenChild(root, "f.txt", OpenIntent.ReadFolder).Status);
+    }
+
+    /// <summary>
+    ///     Validates that the real path follows links to the final target and the identity is stable per entry.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_GetRealPathAndInfo_ThroughLink_ResolveTarget()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("link", tree.Outside);
+        var primitives = ManagedPrimitives.Instance;
+        using var viaLink = primitives.OpenRoot(Path.Join(tree.R("link"), "secret.txt"));
+        using var direct = primitives.OpenRoot(tree.O("secret.txt"));
+
+        // Act / Assert
+        Assert.Equal(tree.O("secret.txt"), primitives.GetRealPath(viaLink));
+        Assert.Equal(primitives.GetInfo(direct).Identity, primitives.GetInfo(viaLink).Identity);
+        Assert.Equal(EntryKind.File, primitives.GetInfo(direct).Kind);
+    }
+
+    /// <summary>
+    ///     Validates that listing reports files, folders, and links.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_ListNames_ReportsKinds()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("d/x.txt");
+        tree.FolderLink("l", tree.Outside);
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+
+        // Assert
+        Assert.Equal(
+            [new DirectoryEntry("d", EntryKind.Folder), new DirectoryEntry("f.txt", EntryKind.File), new DirectoryEntry("l", EntryKind.Link)],
+            entries);
+    }
+
+    /// <summary>
+    ///     Validates that a file with a second hard link is reported with a link count of one, because System.IO
+    ///     exposes no link count (a documented reduced guarantee).
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_GetInfo_HardLink_ReportsOneLink()
+    {
+        // Arrange: a file with a second hard link, which the native primitives see as two links
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.HardLink("g.txt", tree.R("f.txt"));
+        var native = FileSystemPrimitives.ForCurrentPlatform();
+        using (var nativeRoot = native.OpenRoot(tree.Root))
+        using (var nativeFile = native.OpenChild(nativeRoot, "g.txt", OpenIntent.ReadFile).Handle!)
+        {
+            Assert.Equal(2, native.GetInfo(nativeFile).LinkCount);
+        }
+
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        var child = primitives.OpenChild(root, "g.txt", OpenIntent.ReadFile);
+        using var file = child.Handle!;
+
+        // Act
+        var facts = primitives.GetInfo(file);
+
+        // Assert: opened as a regular file, but the second link is not visible
+        Assert.Equal(ChildStatus.Opened, child.Status);
+        Assert.Equal(EntryKind.File, facts.Kind);
+        Assert.Equal(1, facts.LinkCount);
+    }
+
+    /// <summary>
+    ///     Validates that a named pipe is listed as a file, because System.IO exposes no file type (a documented
+    ///     reduced guarantee). The pipe is only listed, never opened, so the test cannot block.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        LinkFactory.CreateNamedPipe(tree.R("p"));
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root);
+
+        // Assert
+        Assert.Equal([new DirectoryEntry("p", EntryKind.File)], entries);
+    }
+
+    /// <summary>
+    ///     Validates that the kernel fast path always defers.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_TryKernelResolve_AlwaysDefers()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var root = ManagedPrimitives.Instance.OpenRoot(tree.Root);
+
+        // Act / Assert
+        Assert.Equal(KernelStatus.Defer, ManagedPrimitives.Instance.TryKernelResolve(root, "x", LinkMode.Block, OpenIntent.ReadFile).Status);
+    }
+
+    /// <summary>
+    ///     Validates that the managed primitives never classify a file system as local, because System.IO cannot
+    ///     identify one: a local folder is unknown, and on Windows a UNC path is network.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_GetLocality_AnyPath_NeverLocal()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenRoot(tree.R("f.txt"));
+        using var share = new FsHandle(@"\\server\share\f.txt", null);
+
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+        var shareLocality = primitives.GetLocality(share);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, rootLocality);
+        Assert.Equal(FileSystemLocality.Unknown, fileLocality);
+        Assert.Equal(OperatingSystem.IsWindows() ? FileSystemLocality.Network : FileSystemLocality.Unknown, shareLocality);
+    }
+}

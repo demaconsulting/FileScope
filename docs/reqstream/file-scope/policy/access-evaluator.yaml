@@ -1,0 +1,126 @@
+---
+# Software Unit Requirements for AccessEvaluator
+#
+# These requirements describe the design-level behavior of the AccessEvaluator unit of the Policy
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: AccessEvaluator Requirements
+            requirements:
+              - id: FileScope-Policy-AccessEvaluator-Forms
+                title: >-
+                  The AccessEvaluator unit shall refuse device namespace, drive-relative, root-relative, and alternate
+                  data stream paths in every mode.
+                justification: |
+                  These forms bypass normal path handling or resolve against hidden state.
+                tests:
+                  - AccessEvaluator_CheckWritten_RefusedForms_EveryMode
+
+              - id: FileScope-Policy-AccessEvaluator-ShortName
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse a written short-name segment with
+                  ShortName and a trailing dot or space with InvalidName, and in block mode refuse an opened entry
+                  whose real path spells other names than requested with ShortName.
+                justification: |
+                  An alias reaches content under a spelling other than the one checked.
+                tests:
+                  - AccessEvaluator_CheckWritten_NameHazards_ContainedOnly
+                  - AccessEvaluator_CheckOpened_BlockAlias_RefusedAsShortName
+
+              - id: FileScope-Policy-AccessEvaluator-OutsideRoots
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with OutsideRoots a written path that
+                  resolves under no root and an opened entry whose known real path is under no root.
+                justification: |
+                  Both the written form and what was opened must be inside.
+                tests:
+                  - AccessEvaluator_CheckWritten_OutsideRoots_Refused
+                  - AccessEvaluator_CheckOpened_RealPath_OutsideRefused
+
+              - id: FileScope-Policy-AccessEvaluator-Locality
+                title: >-
+                  In the contained modes, unless reduced guarantees were accepted, the AccessEvaluator unit shall refuse
+                  with NetworkRefused a folder or opened entry whose file system is not classified as local, before
+                  its other checks on the opened entry, and a written network path that is not under a root accepted
+                  with reduced guarantees.
+                justification: |
+                  One decision point for file-system locality; refusing it first keeps a file system that is not
+                  trusted from being reported as changed or hard-linked instead.
+                tests:
+                  - AccessEvaluator_CheckWritten_NetworkPath_NeedsRootAcceptedWithReducedGuarantees
+                  - AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted
+
+              - id: FileScope-Policy-AccessEvaluator-HardLinks
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with HardLinkRefused a file with more
+                  than one link opened for reading or rewriting, unless hard links are allowed.
+                justification: |
+                  A hard link inside a root can name a file outside every root.
+                tests:
+                  - AccessEvaluator_CheckOpened_HardLink_RefusedUnlessAllowed
+
+              - id: FileScope-Policy-AccessEvaluator-RegularFile
+                title: >-
+                  The AccessEvaluator unit shall refuse with NotRegularFile an entry that is not a regular file when
+                  it is opened for reading or rewriting, and refuse a non-folder opened as a folder with NotFound.
+                justification: |
+                  Reading a device or pipe can block a tool forever.
+                tests:
+                  - AccessEvaluator_CheckOpened_KindMismatch_Refused
+
+              - id: FileScope-Policy-AccessEvaluator-WalkOnly
+                title: >-
+                  The AccessEvaluator unit shall skip the real-path containment check only when the real path may name
+                  another link of a hard-linked file.
+                justification: |
+                  On macOS the real path of a hard-linked file may name any of its links; for such a file the handle
+                  walk is the guarantee. Every other real path is checked.
+                tests:
+                  - AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly
+
+              - id: FileScope-Policy-AccessEvaluator-Unverified
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with Changed an opened entry whose real
+                  path could not be determined or whose opened name was removed (link count zero or deletion pending).
+                justification: |
+                  A hard link inside a root to an outside file whose inside name is removed after the open reports one
+                  link and, on Linux, a real path under the root marked as deleted. Without a live name and a real path
+                  containment cannot be verified, so the entry is refused (fail closed).
+                tests:
+                  - AccessEvaluator_CheckOpened_RealPathUnavailable_RefusedChanged
+                  - AccessEvaluator_CheckOpened_NameRemoved_RefusedChanged
+
+              - id: FileScope-Policy-AccessEvaluator-Unchanged
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with Changed two observations of the
+                  facts of one handle that differ in kind, identity, link count, or change stamp.
+                justification: |
+                  The facts are read before and after the real path; a difference means the entry changed while it was
+                  being verified, so neither observation can be trusted. The change stamp (inode change time) advances
+                  on every link and unlink, so it reveals a name removed and re-created between the two readings, which
+                  the link count alone cannot.
+                tests:
+                  - AccessEvaluator_CheckUnchanged_FactsDiffer_RefusedChanged
+
+              - id: FileScope-Policy-AccessEvaluator-SingleLink
+                title: >-
+                  The AccessEvaluator unit shall report that a decision relies on a link count of one exactly for a
+                  regular file read or rewritten in a contained mode with hard links not allowed and one link reported.
+                justification: |
+                  Only such a decision is changed by a link hidden by a removal in progress, so the walker synchronizes
+                  the folder only for it and keeps other decisions as cheap as before.
+                tests:
+                  - AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True
+
+              - id: FileScope-Policy-AccessEvaluator-Links
+                title: >-
+                  The AccessEvaluator unit shall refuse a met link with LinkRefused in block mode and allow it to be
+                  walked in within mode.
+                justification: |
+                  The link mode decides what a met link means.
+                tests:
+                  - AccessEvaluator_CheckLink_BlockRefusesWithinAllows

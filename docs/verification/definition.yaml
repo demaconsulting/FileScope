@@ -6,7 +6,28 @@ input-files:
   - docs/verification/title.txt
   - docs/verification/introduction.md
   - docs/verification/file-scope.md
-  - docs/verification/file-scope/demo.md
+  - docs/verification/file-scope/paths.md
+  - docs/verification/file-scope/paths/path-syntax.md
+  - docs/verification/file-scope/paths/path-normalizer.md
+  - docs/verification/file-scope/paths/path-identity.md
+  - docs/verification/file-scope/paths/path-errors.md
+  - docs/verification/file-scope/paths/fs-path.md
+  - docs/verification/file-scope/paths/portable-name.md
+  - docs/verification/file-scope/policy.md
+  - docs/verification/file-scope/policy/root-set.md
+  - docs/verification/file-scope/policy/access-evaluator.md
+  - docs/verification/file-scope/policy/path-walker.md
+  - docs/verification/file-scope/primitives.md
+  - docs/verification/file-scope/primitives/file-system-primitives.md
+  - docs/verification/file-scope/primitives/posix-primitives.md
+  - docs/verification/file-scope/primitives/linux-primitives.md
+  - docs/verification/file-scope/primitives/mac-primitives.md
+  - docs/verification/file-scope/primitives/windows-primitives.md
+  - docs/verification/file-scope/primitives/managed-primitives.md
+  - docs/verification/file-scope/glob.md
+  - docs/verification/file-scope/traversal.md
+  - docs/verification/file-scope/writing.md
+  - docs/verification/file-scope-testing.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/buildmark.md
   - docs/verification/ots/tools/canvasnet.md

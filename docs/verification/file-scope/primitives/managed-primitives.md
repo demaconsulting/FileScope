@@ -1,0 +1,46 @@
+### ManagedPrimitives Unit Verification Design
+
+#### Verification Approach
+
+The ManagedPrimitives unit is verified by unit tests in `Primitives/ManagedPrimitivesTests.cs` that call the shared
+`ManagedPrimitives.Instance` on real temporary folders built by `TestTree`, with a folder link (a junction on Windows,
+a symbolic link elsewhere). Nothing is mocked: the unit is a thin layer over `System.IO`, so the tests observe its
+behavior on the real file system of each platform. The fail-closed use of the unit by the Policy subsystem is verified
+in the *Policy Subsystem Verification Design*.
+
+#### Test Environment
+
+The tests run on every CI operating system and on developer machines, and their requirements have no source filter,
+so the evidence comes from every platform's test results. No privilege is needed: the folder link is a junction on
+Windows and a symbolic link on Linux and macOS, and hard links need no privilege on any operating system. The
+exception is the named-pipe test, which skips itself on Windows (no named pipes in the file system) and is linked with
+the `ubuntu@` and `macos@` source filters. It only lists the pipe and never opens it, because opening a named pipe
+through `System.IO` blocks until a writer opens it.
+
+#### Acceptance Criteria
+
+All seven tests pass on every platform where they run: no capability is reported, links are reported and ordinary
+entries opened, real paths and identities resolve through links, listings report kinds, the kernel fast path always
+defers, a hard-linked file reports one link, and a named pipe is listed as a file (Ubuntu and macOS).
+
+#### Test Scenarios
+
+- `FileScope-Primitives-ManagedPrimitives-Contract`:
+  - `ManagedPrimitives_OpenChild_LinkAndFile_ReportedAndOpened` - a folder link is `Link`, a file is `Opened`, a
+    missing name is `NotFound`, and a file opened with the folder intent is `NotDirectory` (error paths).
+  - `ManagedPrimitives_GetRealPathAndInfo_ThroughLink_ResolveTarget` - a file opened through a folder link reports
+    the real path of its target and the same identity as the file opened directly, with kind `File`.
+  - `ManagedPrimitives_ListNames_ReportsKinds` - a folder, a file, and a folder link are listed as `Folder`, `File`,
+    and `Link`.
+- `FileScope-Primitives-ManagedPrimitives-NoCapabilities`:
+  - `ManagedPrimitives_Capabilities_None` - `Capabilities` is `None` and `HardLinkPathsAmbiguous` is false.
+  - `ManagedPrimitives_TryKernelResolve_AlwaysDefers` - the kernel fast path returns `Defer` even in block mode.
+  - `ManagedPrimitives_SynchronizeFolder_NotPinned_LeavesFolderUsable` - opened names are reported as not pinned, and
+    synchronizing a folder leaves it open and listable.
+- `FileScope-Primitives-ManagedPrimitives-Facts`:
+  - `ManagedPrimitives_GetInfo_HardLink_ReportsOneLink` - a file with a second hard link, which the native primitives
+    report with two links, opens as `File` with a link count of one (the documented reduced guarantee, boundary).
+  - `ManagedPrimitives_GetLocality_AnyPath_NeverLocal` - a local folder and file are `Unknown`, never `Local`, and a
+    UNC path is `Network` on Windows (`Unknown` elsewhere).
+  - `ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile` (Ubuntu and macOS) - a named pipe is listed as `File`,
+    not `Other`; the pipe is never opened.

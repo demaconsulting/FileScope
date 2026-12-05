@@ -1,0 +1,118 @@
+### PathWalker
+
+#### Purpose
+
+`PathWalker` (internal, `src/DemaConsulting.FileScope/Policy/PathWalker.cs`) is the single handle-based resolution walk
+that applies the link mode on every operating system. A check of a path followed by an open of the same path is a
+time-of-check to time-of-use race, so in the contained modes the walker never opens a path: it starts from a held root
+handle and opens one name at a time relative to the folder handle it already holds, without following links. Every
+entry it returns was reached from inside a root and has been decided on by `AccessEvaluator`.
+
+#### Data Model
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `Roots` | `RootSet` | The roots, link mode, base folder, and primitives. |
+| `Evaluator` | `AccessEvaluator` | The decision unit. |
+| `UseKernelFastPath` | `bool` | False to always walk component by component (tests and diagnosis). |
+| `MaxLinks` | `const int` | 40, the most links one walk follows (the Linux symbolic-link limit). |
+| `MaxRetries` | `const int` | 8, how often a name that stops being a link is classified again. |
+
+A walk keeps a stack of held folder handles below the current root and a queue of remaining names; both are local to the
+call, so the walker is thread-safe while its root set is open. The result is a `WalkResult`: the open handle (owned by
+the caller) with its `EntryFacts` and real path, or a refusal `PathDecision` with no handle.
+
+#### Key Methods
+
+**`TryOpen(string path, OpenIntent intent)`** - the decision-returning entry point:
+
+1. Parse the path and, when its form is usable, resolve it against `BaseDirectory`; a parse fault becomes a refusal.
+2. Run `CheckWritten`; a refusal is returned before any I/O (including `..` that climbs above every root, which
+   resolves outside the roots).
+3. In the follow mode, open the resolved path with `OpenRoot`, letting the operating system follow links, and decide
+   on the opened handle (a missing entry or parent folder, reported as `FileNotFoundException` or
+   `DirectoryNotFoundException`, becomes `NotFound`).
+4. In the contained modes, find the start with `RootSet.RootFor` and call `Resolve`.
+
+**`Open(string path, OpenIntent intent)`** - calls `TryOpen` and returns the handle, or throws the refusal's exception
+(`PathException` for an input fault, `FileNotFoundException` for `NotFound`, and `PathAccessException` for an access
+refusal).
+
+**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input)`**:
+
+1. With no segments, reopen the root handle so the caller owns what is returned.
+2. When `UseKernelFastPath` is set and the primitives report `KernelResolve`, call `TryKernelResolve`: `Opened` is
+   decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path can never
+   widen access, and it never crosses a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers on a device change), so
+   every folder it passes is on the root's file system and a crossing is always walked.
+3. Walk component by component. For each name, `.` and empty names are skipped; `..` pops the folder stack (and is
+   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); otherwise `OpenChild`
+   opens the name without following it (`ReadFolder` for intermediate names, the caller's intent for the last).
+   `NotFound` and `NotDirectory` become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder
+   opened is classified with `GetLocality` and decided by `CheckLocality`: a folder that is not on a known local file
+   system is refused with `NetworkRefused` unless reduced guarantees were accepted, because a file system mounted inside
+   a root (FUSE, a network share, overlayfs) can change the file system at any folder. Every handle is classified, not
+   only those whose device differs from their parent's: a comparison with a cached classification per device would trust
+   a recycled anonymous device number after an unmount, and a check only at a device change would trust a bind mount of
+   another file system with the same device numbering; one `fstatfs` per folder (three volume queries on Windows) is
+   the price.
+4. On a link, ask `CheckLink` (block refuses with `LinkRefused`), read the target with `ReadLink`, and splice it into
+   the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then
+   refused with `Changed`. The 41st link is refused with `LinkRefused` and a hint to remove the loop.
+5. Splicing: a relative target continues from the link's folder; an absolute target is mapped by text onto a root's
+   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so
+   a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
+   UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
+   refused with `OutsideRoots`: false refusals, never escapes.
+6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
+   contained modes the facts' locality is decided first with `CheckLocality` (refused with `NetworkRefused` before any
+   settling, so a network entry is never reported as `Changed`), then `Confirm` settles the folder and reads both
+   again:
+   - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
+     `ReliesOnSingleLink` says the decision relies on a link count of one, `SettleAndConfirmName` opens the folder that
+     the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and `ReadFolder`
+     (no link followed), classifies every folder of that chain again with `GetLocality` and `CheckLocality` (a file
+     system mounted over a folder after the walk passed it is refused with `NetworkRefused`, because the folder lock
+     serializes only local changes), and calls `SynchronizeFolder` on it. It then opens the final name of the real path
+     relative to that settled folder handle with `OpenChild` and `Facts` (no link followed) and reads its facts; the
+     name must open and have the identity of the first facts, which is fixed for the handle. A name on the walk that is
+     no longer a folder, or a final name that is missing, is a link, cannot be opened or read, or is another entry, is
+     refused with `Changed`, and the opened final name is always closed. A real path no deeper than its root fails
+     closed the same way; a real path under no root needs no settling, because `CheckOpened` refuses it.
+   - The facts and the real path are read again. `CheckUnchanged` refuses with `Changed` when the two fact readings
+     differ, and, for a decision that relies on a single link, a real path that differs from the first is refused with
+     `Changed`. Other decisions do not compare the two, because macOS reports whichever name of a hard-linked file its
+     name cache last saw, which can move between readings.
+   - `CheckOpened` decides on the last facts, the last real path, the root the walk ended under, and the requested
+     segments.
+
+   A refused handle is closed before the refusal is returned. The follow mode reads the facts and the real path once.
+   The folder settling closes the Linux window in which a removal of the opened name has dropped the link count but
+   not yet marked the real path as deleted. The name confirmation makes the decision independent of whether the
+   reported real path is fresh: macOS may report a cached name after the opened name was removed, and a path lookup
+   can be steered through a parent folder swapped for a link, but a name looked up relative to a folder reached from a
+   root without following links is live there and is the held file only when the file truly had that inside name
+   (threat model, *Between the Open and the Decision*). Windows skips both steps, because the opened name is pinned
+   and its real path is built from the handle's current name.
+
+#### Error Handling
+
+Decisions are returned, not thrown, from `TryOpen` and `Resolve`. Operating-system errors that are not decisions
+propagate: `UnauthorizedAccessException` when the operating system denies access, and `IOException` otherwise. Every
+handle the walk does not return is closed in a `finally` block, including on exceptions, so a refusal leaks no handle.
+Null arguments throw `ArgumentNullException`.
+
+#### Dependencies
+
+- `RootSet`, `HeldRoot`, and `AccessEvaluator`.
+- **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
+  conversion of `PathErrors`.
+- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetLocality`,
+  `GetRealPath`, `OpenedNamesPinned`, and `SynchronizeFolder`. On Windows held folder handles are opened without delete
+  sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the `*at` calls never re-resolve a
+  path.
+
+#### Callers
+
+In this release the Policy subsystem tests drive the walker directly. Later steps call it from the planned `Scope`
+facade, the Traversal subsystem, and the Writing subsystem.

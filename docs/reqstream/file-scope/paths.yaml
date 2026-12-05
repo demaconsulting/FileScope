@@ -1,0 +1,202 @@
+---
+# Subsystem Requirements for Paths
+#
+# The Paths subsystem owns the lexical path model of FileScope: classification, normalization,
+# joining, resolution against a base, identity comparison, portable names, and the fault codes of
+# invalid input. Configuration discovery and variable expansion are added with their implementation.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        requirements:
+          - id: FileScope-Paths-Resolve
+            title: >-
+              The Paths subsystem shall return a fully qualified path unchanged apart from normalization and shall
+              resolve any other path against the base folder passed by the caller.
+            justification: |
+              Decomposes FileScope-System-ExplicitBase: resolution is the single place where a base is
+              applied, so no other code needs the working directory.
+            children:
+              - FileScope-Paths-FsPath-Resolve
+            tests:
+              - PathsSubsystem_Resolve_RelativePath_UsesCallerBase
+
+          - id: FileScope-Paths-Join
+            title: >-
+              The Paths subsystem shall join a base and segments keeping every segment, and shall refuse a segment
+              after the first that is fully qualified, drive-relative, or root-relative with the matching fault.
+            justification: |
+              Decomposes FileScope-System-Join.
+            children:
+              - FileScope-Paths-FsPath-Join
+            tests:
+              - PathsSubsystem_Join_RootedLaterSegment_Refused
+
+          - id: FileScope-Paths-Normalize
+            title: >-
+              The Paths subsystem shall normalize separators ('/' and '\' on Windows, '/' elsewhere), collapse '.' and
+              '..' segments, and remove duplicate separators, keeping the root and never removing a '..' that would
+              rise above a relative path's start.
+            justification: |
+              Decomposes FileScope-System-Normalize; the last clause keeps escapes visible so that
+              containment checks can refuse them.
+            children:
+              - FileScope-Paths-PathSyntax-Separators
+              - FileScope-Paths-PathNormalizer-Collapse
+              - FileScope-Paths-FsPath-Normalize
+              - FileScope-Paths-FsPath-ForwardSlashes
+            tests:
+              - PathsSubsystem_Normalize_MixedSeparators_Canonical
+
+          - id: FileScope-Paths-ExtendedLength
+            title: >-
+              The Paths subsystem shall treat '\\?\C:\...' and '//?/C:/...' as the ordinary drive path, collapsing
+              '..' segments in them.
+            justification: |
+              Decomposes FileScope-System-WindowsPathForms (probes P5 and P6).
+            children:
+              - FileScope-Paths-PathNormalizer-ExtendedLength
+            tests:
+              - PathsSubsystem_Normalize_ExtendedLengthParent_Collapsed
+
+          - id: FileScope-Paths-DeviceNamespace
+            title: >-
+              The Paths subsystem shall classify '\\.\', '\\?\GLOBALROOT', and '\\?\Volume{...}' paths as device
+              namespace paths and refuse them as roots, inputs, and patterns.
+            justification: |
+              Decomposes FileScope-System-WindowsPathForms; device paths bypass normal path handling
+              (DictionaryMark #80).
+            children:
+              - FileScope-Paths-PathSyntax-Classify
+              - FileScope-Paths-FsPath-Classify
+            tests:
+              - PathsSubsystem_Classify_DevicePaths_DeviceNamespaceRefused
+
+          - id: FileScope-Paths-DriveRelative
+            title: >-
+              The Paths subsystem shall refuse drive-relative ('C:foo') and, on Windows, root-relative ('\foo') paths
+              with the DriveRelative or RootRelative fault instead of resolving them.
+            justification: |
+              Decomposes FileScope-System-WindowsPathForms (probe P8; AgentKit B3).
+            children:
+              - FileScope-Paths-PathSyntax-Classify
+              - FileScope-Paths-FsPath-Resolve
+            tests:
+              - PathsSubsystem_Resolve_DriveAndRootRelative_Refused
+
+          - id: FileScope-Paths-Network
+            title: >-
+              The Paths subsystem shall classify '\\server\share' and '//server/share' paths as network paths.
+            justification: |
+              Decomposes FileScope-System-WindowsPathForms; the policy decides whether a network path is
+              allowed.
+            children:
+              - FileScope-Paths-PathSyntax-Classify
+            tests:
+              - PathsSubsystem_Classify_UncForms_Network
+
+          - id: FileScope-Paths-NameHazards
+            title: >-
+              The Paths subsystem shall detect alternate data stream names and short (8.3) name aliases in a path.
+            justification: |
+              Decomposes FileScope-System-NameHazards: detection is lexical, the refusal belongs to the
+              policy.
+            children:
+              - FileScope-Paths-PathSyntax-Hazards
+              - FileScope-Paths-PathNormalizer-KeepNames
+            tests:
+              - PathsSubsystem_Parse_StreamAndShortName_HazardsDetected
+
+          - id: FileScope-Paths-Identity
+            title: >-
+              The Paths subsystem shall provide one comparer that ignores case on Windows and macOS and compares
+              exactly on Linux, and shall use it for every equality and containment comparison.
+            justification: |
+              Decomposes FileScope-System-PathIdentity.
+            children:
+              - FileScope-Paths-PathIdentity-Comparer
+            tests:
+              - PathsSubsystem_Identity_CurrentPlatform_UsedForContainment
+
+          - id: FileScope-Paths-OnDiskCase
+            title: >-
+              The Paths subsystem shall return the on-disk spelling of each segment of an existing path and refuse the
+              path with the Ambiguous fault when a segment matches more than one entry ignoring case.
+            justification: |
+              Decomposes FileScope-System-OnDiskCase.
+            children:
+              - FileScope-Paths-FsPath-OnDiskCase
+            tests:
+              - PathsSubsystem_GetOnDiskCase_SpellingAndAmbiguity_Handled
+
+          - id: FileScope-Paths-IsUnder
+            title: >-
+              The Paths subsystem shall report a path as under a root when it equals the root or continues it after a
+              separator, including for volume roots, using the identity comparer.
+            justification: |
+              Decomposes FileScope-System-LexicalContainment (SpdxTool B2, HelpCards B6).
+            children:
+              - FileScope-Paths-FsPath-IsUnder
+            tests:
+              - PathsSubsystem_IsUnder_SiblingAndVolumeRoot_Correct
+
+          - id: FileScope-Paths-ResolveUnder
+            title: >-
+              The Paths subsystem shall resolve an untrusted relative path under a root or refuse it with the Escapes,
+              Rooted, DeviceNamespace, or InvalidName fault, accepting names that merely contain '..'.
+            justification: |
+              Decomposes FileScope-System-LexicalContainment; preserves the correct NuGetInstaller
+              zip-slip check.
+            children:
+              - FileScope-Paths-FsPath-ResolveUnder
+            tests:
+              - PathsSubsystem_ResolveUnder_EscapeRefusedDotsAccepted
+
+          - id: FileScope-Paths-PortableName
+            title: >-
+              The Paths subsystem shall refuse a name segment that is empty, '.', '..', contains '/ \ : * ? " < > |'
+              or a control character, ends with a dot or space, is a reserved device name with or without an
+              extension, or is longer than 255 UTF-16 code units, on every operating system.
+            justification: |
+              Decomposes FileScope-System-PortableNames (ApiMark FileNameRules, DocDown ScratchFolder).
+            children:
+              - FileScope-Paths-PortableName-Validate
+            tests:
+              - PathsSubsystem_PortableName_InvalidNames_Refused
+
+          - id: FileScope-Paths-ToPortableName
+            title: >-
+              The Paths subsystem shall map arbitrary text to a portable name deterministically and report when two
+              inputs map to the same name.
+            justification: |
+              Decomposes FileScope-System-PortableNames (SysML2Tools render, ApiMark, CanvasNet).
+            children:
+              - FileScope-Paths-PortableName-Map
+              - FileScope-Paths-PortableName-Collisions
+            tests:
+              - PathsSubsystem_PortableName_MapAndCollisions_Deterministic
+
+          - id: FileScope-Paths-PackageSegment
+            title: >-
+              The Paths subsystem shall accept a NuGet package identifier or version as a path segment only when it is
+              a portable name made of the characters NuGet allows.
+            justification: |
+              Decomposes FileScope-System-PortableNames (NuGetInstaller B4).
+            children:
+              - FileScope-Paths-PortableName-PackageSegment
+            tests:
+              - PathsSubsystem_PackageSegment_UnsafeRefused
+
+          - id: FileScope-Paths-Faults
+            title: >-
+              The Paths subsystem shall report each invalid input with a fault code, the input as written, a one-line
+              message, and a fix hint where one exists.
+            justification: |
+              Decomposes FileScope-System-ErrorTypes and FileScope-System-Messages for input faults.
+            children:
+              - FileScope-Paths-PathErrors-ExceptionTypes
+              - FileScope-Paths-PathErrors-Message
+              - FileScope-Paths-PathErrors-Decision
+            tests:
+              - PathsSubsystem_Faults_ExceptionCarriesFaultInputMessageHint

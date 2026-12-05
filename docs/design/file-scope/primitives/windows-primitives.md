@@ -1,0 +1,108 @@
+### WindowsPrimitives
+
+#### Purpose
+
+The WindowsPrimitives unit (`Primitives/WindowsPrimitives.cs`) is the Windows implementation. It opens trusted roots
+with `CreateFileW`, opens every other entry with `NtCreateFile` relative to a held folder handle (the Windows equivalent
+of `openat`) with `FILE_OPEN_REPARSE_POINT`, classifies links and reads their targets from that same handle, and reads
+identity, link count, real path, file-system locality, and folder listings from handles. Windows has no kernel fast
+path, so every contained resolution uses the component walk.
+
+#### Data Model
+
+The unit holds no state. `Capabilities` is the constant
+`NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration`, `HardLinkPathsAmbiguous` is false
+(`GetFinalPathNameByHandleW` reports the name used to open the file), and `Rules` is `PathRules.Windows`. Every handle
+is opened with `GENERIC_READ | SYNCHRONIZE` and the share mode `FILE_SHARE_READ | FILE_SHARE_WRITE` **without**
+`FILE_SHARE_DELETE`, so a held folder cannot be renamed, deleted, or replaced while it is in use, and the name a held
+file was opened by cannot be removed or renamed (pinning). Another hard link of a held file can still be removed (local
+tests on Windows 11 confirmed it); that moves the file into the roots and is the provenance risk R8 of the threat model,
+not an escape. The native structures `UNICODE_STRING`, `OBJECT_ATTRIBUTES`, and `IO_STATUS_BLOCK` are declared with
+sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-generated `LibraryImport` and
+`DllImportSearchPath.System32`, so they are loaded from the system folder only.
+
+#### Key Methods
+
+- **`OpenRoot(path)`**: `CreateFileW` on the extended-length form (`\\?\C:\...`, or `\\?\UNC\server\share\...` for a
+  network path) with `OPEN_EXISTING` and `FILE_FLAG_BACKUP_SEMANTICS`, which opens folders too and follows links.
+- **`OpenChild(folder, name, intent)`**: `NtCreateFile` with an `OBJECT_ATTRIBUTES` whose `RootDirectory` is the
+  held folder and whose name is the single component, `OBJ_CASE_INSENSITIVE`, `FILE_OPEN`, and
+  `FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT`. The opened handle is classified with
+  `GetFileInformationByHandleEx(FileAttributeTagInfo)`: only a name-surrogate reparse tag (symbolic link, junction)
+  is a link, which is closed and reported as `Link`. Other reparse points, such as cloud placeholders and deduplicated
+  files, are ordinary entries and are used through the handle already opened. A non-folder opened with the folder
+  intent is closed and reported as `NotDirectory`.
+- **`ReopenDirectory(folder)`**: `NtCreateFile` with an empty name relative to the folder and `FILE_DIRECTORY_FILE`,
+  which opens the folder object itself.
+- **`ReadLink(folder, name)`**: opens the name with `FILE_OPEN_REPARSE_POINT`, confirms it is a name surrogate, and
+  reads its `REPARSE_DATA_BUFFER` with `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`. The substitute name (for example
+  `\??\C:\target` or `..\target`) is read at offset 20 for a symbolic link and 16 for a junction.
+- **`GetInfo(handle)`**: `GetFileInformationByHandle` gives the attributes and `nNumberOfLinks`; a name-surrogate
+  reparse point is reported as `Link`, a folder attribute as `Folder`, everything else as `File`. The identity is the
+  128-bit `FileIdInfo` (volume serial number and file identifier, which ReFS needs), falling back to the volume serial
+  number and 64-bit file index when that query fails. The locality is `GetLocality(handle)`.
+  `NameRemoved` is set when the link count is zero or `GetFileInformationByHandleEx(FileStandardInfo)` reports
+  `DeletePending` (the byte at offset 20 of `FILE_STANDARD_INFO`). Pinning keeps this from happening to a handle this
+  unit opened; it is defense in depth, and a failed query throws rather than reading as "not pending". No change stamp
+  is reported (zero): pinning keeps the opened name from being removed and re-created.
+- **`GetLocality(handle)`**: three queries on the handle, then `ClassifyVolume`: the file-system name from
+  `GetVolumeInformationByHandleW` (a `MAX_PATH + 1` character buffer), the device type and characteristics from
+  `NtQueryVolumeInformationFile` with `FileFsDeviceInformation` (class 4, the 8-byte `FILE_FS_DEVICE_INFORMATION`), and
+  whether `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` succeeds (it fails for local files). A failed query
+  leaves its part unknown (no name, device type zero), which can only make the volume less than local. On the
+  development machine `C:` reports `NTFS`, `FILE_DEVICE_DISK` (`0x07`), characteristics `0x220020` (no
+  `FILE_REMOTE_DEVICE`), and the remote-protocol query fails with `ERROR_INVALID_PARAMETER`; the loopback
+  administrative share `\\localhost\C$` reports `NTFS` and `FILE_DEVICE_DISK` too, but with `FILE_REMOTE_DEVICE`
+  (`0x10`) and a successful remote-protocol query, and the WSL share reports `9P` the same way.
+- **`ClassifyVolume(fileSystemName, deviceType, characteristics, remoteProtocol)`** (internal, pure): `Network` when a
+  remote protocol serves the handle, the characteristics include `FILE_REMOTE_DEVICE`, or the device is
+  `FILE_DEVICE_NETWORK_FILE_SYSTEM` (`0x14`); `Local` when the name is exactly `NTFS` or `ReFS` and the device is
+  `FILE_DEVICE_DISK` or `FILE_DEVICE_VIRTUAL_DISK` (`0x24`); `Unknown` otherwise (FAT, exFAT, UDF, CDFS, and
+  third-party file systems: no hard links, unstable file identifiers, or a driver whose reports cannot be checked).
+  The name is reported by the driver, so a third-party file system on a disk device that claims NTFS is not detected
+  (threat model R16); a volume mounted inside a root is a mount-point reparse point, which the walk refuses or cannot
+  map, so such a volume can only be reached as a root the caller chose.
+- **`OpenedNamesPinned`** is true and **`SynchronizeFolder(folder)`** does nothing: no removal of a name a held handle
+  was opened by can be in progress.
+- **`GetRealPath(handle)`**: `GetFinalPathNameByHandleW` into a 32,768-character buffer, reported in the ordinary form
+  (`\\?\C:\x` becomes `C:\x` and `\\?\UNC\server\share` becomes `\\server\share`), so short names in the temporary
+  folder do not matter.
+- **`ListNames(folder)`**: listing moves a handle's enumeration position, so a private handle from
+  `ReopenDirectory` is listed with `GetFileInformationByHandleEx`, first `FileFullDirectoryRestartInfo` and then
+  `FileFullDirectoryInfo`, into a 64 KiB buffer until `ERROR_NO_MORE_FILES`. Each `FILE_FULL_DIR_INFO` record is
+  classified by its attributes and by the reparse tag reported in its `EaSize` field: MS-FSCC section 2.4.17
+  (FileFullDirectoryInformation) specifies that `EaSize` holds the reparse tag when `FILE_ATTRIBUTE_REPARSE_POINT`
+  is set and the extended-attribute length otherwise, so the tag is read only for reparse points. The listing never
+  decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle.
+- **`IsLink` and `KindOf`**: internal static helpers that implement the name-surrogate rule on attributes and tags.
+
+#### Error Handling
+
+`OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED` to
+`UnauthorizedAccessException`, and other errors to `IOException`. `OpenChild` maps `STATUS_OBJECT_NAME_NOT_FOUND`,
+`STATUS_OBJECT_PATH_NOT_FOUND`, `STATUS_NO_SUCH_FILE`, and `STATUS_DELETE_PENDING` to `NotFound` and
+`STATUS_ACCESS_DENIED` to `AccessDenied`; every other failing status throws `IOException` with the error converted by
+`RtlNtStatusToDosError` (`UnauthorizedAccessException` for access denied in `ReopenDirectory`). `ReadLink` returns
+`null` when the name no longer exists (the `OpenChild` not-found and delete-pending statuses), is no longer a link, or
+its reparse point was removed (`ERROR_NOT_A_REPARSE_POINT` from `FSCTL_GET_REPARSE_POINT`); every other failure throws
+(`UnauthorizedAccessException` for access denied, otherwise `IOException`). A name surrogate other than a symbolic link
+or junction (for example a WSL symbolic link) reads as `null`, which the walker refuses as `Changed` after its retries
+(fail closed). A failing attribute or information query throws `IOException`; in `OpenChild` a handle opened before a
+failing attribute query is closed through `FsHandle.CloseOnFailure` before the exception propagates. `GetRealPath`
+returns `null` when the query fails or the path does not fit, which the Policy subsystem refuses as changed in the
+contained modes. `ListNames` throws `IOException` for every error except
+the end of the listing.
+
+#### Dependencies
+
+- FileSystemPrimitives (interface and types)
+- `PathRules.Windows` from the Paths subsystem (see *PathSyntax*) and `LinkMode` from the Policy subsystem
+- `ntdll.dll` (`NtCreateFile`, `NtQueryVolumeInformationFile`, `RtlNtStatusToDosError`) and `kernel32.dll`
+  (`CreateFileW`, `GetFileInformationByHandle`, `GetFileInformationByHandleEx` with the `FileAttributeTagInfo`,
+  `FileStandardInfo`, `FileIdInfo`, `FileRemoteProtocolInfo`, and full-directory classes,
+  `GetVolumeInformationByHandleW`, `GetFinalPathNameByHandleW`, `DeviceIoControl`)
+
+#### Callers
+
+`FileSystemPrimitives.ForCurrentPlatform()` creates it on Windows. The Policy subsystem uses it through
+`IFileSystemPrimitives`; the tests also construct it directly and call `KindOf` with synthetic tags.

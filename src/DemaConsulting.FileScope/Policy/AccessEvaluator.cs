@@ -1,0 +1,325 @@
+namespace DemaConsulting.FileScope;
+
+/// <summary>
+///     The single place where FileScope decides whether a written path, a met link, or an opened entry is allowed.
+/// </summary>
+/// <remarks>
+///     Keeping every decision here means that walks and later operations never compare paths against roots
+///     themselves, so the rules are reviewed and tested in one unit. Decisions are made twice in the contained modes:
+///     once on the written path before any I/O, and again on the facts of the open handle, which is what makes reads
+///     safe against links created or swapped after the first check. Every fact of the second decision is observed on
+///     the open handle and the facts are read again after the real path, so nothing that can change between the open
+///     and the decision is trusted unconfirmed; whatever cannot be confirmed is refused. Deny patterns and read-only
+///     scopes are planned with the <c>Scope</c> facade. Immutable and thread-safe.
+/// </remarks>
+internal sealed class AccessEvaluator
+{
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="AccessEvaluator"/> class.
+    /// </summary>
+    /// <param name="roots">The scope's roots and link mode.</param>
+    /// <param name="allowHardLinks">True to allow files with more than one hard link in the contained modes.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="roots"/> is null.</exception>
+    public AccessEvaluator(RootSet roots, bool allowHardLinks = false)
+    {
+        ArgumentNullException.ThrowIfNull(roots);
+        Roots = roots;
+        AllowHardLinks = allowHardLinks;
+    }
+
+    /// <summary>
+    ///     Gets the scope's roots and link mode.
+    /// </summary>
+    public RootSet Roots { get; }
+
+    /// <summary>
+    ///     Gets a value indicating whether files with more than one hard link are allowed in the contained modes.
+    /// </summary>
+    public bool AllowHardLinks { get; }
+
+    /// <summary>
+    ///     Decides on a written path before any I/O.
+    /// </summary>
+    /// <remarks>
+    ///     In order: forms refused in every mode (device namespace, drive-relative, root-relative, alternate streams);
+    ///     in the contained modes, short names, trailing dots or spaces, and network paths not under a root that was
+    ///     accepted with reduced guarantees (a root that is not local); and in the contained modes, a resolved path that
+    ///     is not under any root.
+    /// </remarks>
+    /// <param name="path">The written path, parsed.</param>
+    /// <param name="resolved">The path resolved against the base folder, or <see langword="null"/> when not resolvable.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The decision.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="input"/> is null.</exception>
+    public PathDecision CheckWritten(ParsedPath path, ResolvedPath? resolved, string input)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(input);
+
+        // Forms that resolve against hidden state or bypass normal path handling are refused in every mode
+        var formFault = PathNormalizer.FaultOf(path.Form);
+        if (formFault != PathFault.None)
+        {
+            return PathDecision.Refuse(formFault, input);
+        }
+
+        if ((path.Hazards & PathHazards.AlternateStream) != 0)
+        {
+            return PathDecision.Refuse(PathFault.AlternateStream, input);
+        }
+
+        if (!Roots.IsContained)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        // Name hazards reach content under a different spelling than the one checked
+        if ((path.Hazards & PathHazards.ShortName) != 0)
+        {
+            return PathDecision.Refuse(PathFault.ShortName, input);
+        }
+
+        if ((path.Hazards & PathHazards.TrailingDotOrSpace) != 0)
+        {
+            return PathDecision.Refuse(PathFault.InvalidName, input);
+        }
+
+        // The resolved path must be under a root; a network path only under a root accepted with reduced guarantees
+        var match = resolved is null ? null : Roots.RootFor(resolved);
+        if (path.Form == PathForm.Network && match is not { Root.IsLocal: false })
+        {
+            return PathDecision.Refuse(PathFault.NetworkRefused, input);
+        }
+
+        return match is null ? PathDecision.Refuse(PathFault.OutsideRoots, input) : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether a folder or entry may be used in a contained walk given the locality of its file system.
+    /// </summary>
+    /// <remarks>
+    ///     The hard-link refusal, the removed-name refusal, and the settled name confirmation rely on the local kernel
+    ///     serializing name changes under the folder lock and reporting identities and link counts itself. Another
+    ///     client of a network file system changes names without that lock, and a userspace or unrecognized file system
+    ///     reports whatever it likes, so in the contained modes every handle the walk opens must be on a positively
+    ///     identified local file system, unless the scope accepted reduced guarantees. This is the single decision point
+    ///     for file-system locality; the walker calls it for every folder it opens and for the opened entry.
+    /// </remarks>
+    /// <param name="locality">The locality of the handle's file system.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.NetworkRefused"/> in the contained modes when the file system is not local
+    ///     and reduced guarantees were not accepted; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckLocality(FileSystemLocality locality, string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return !Roots.IsContained || locality == FileSystemLocality.Local || Roots.AcceptsReducedGuarantees
+            ? PathDecision.Allow(input)
+            : PathDecision.Refuse(PathFault.NetworkRefused, input);
+    }
+
+    /// <summary>
+    ///     Decides on a link met during a walk.
+    /// </summary>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>Refused with <see cref="PathFault.LinkRefused"/> in block mode; allowed otherwise.</returns>
+    public PathDecision CheckLink(string input) =>
+        Roots.Mode == LinkMode.Block ? PathDecision.Refuse(PathFault.LinkRefused, input) : PathDecision.Allow(input);
+
+    /// <summary>
+    ///     Decides whether two observations of the facts of one open handle, taken before and after its real path was
+    ///     read, describe the same entry.
+    /// </summary>
+    /// <remarks>
+    ///     The link count of a file can change at any time, through any of its names, and the real path is read
+    ///     between the two observations. Requiring the kind, identity, link count, and change stamp to be unchanged
+    ///     means the real path was read while the facts the decision uses held: an equal change stamp means no link
+    ///     was added or removed in between, even one added and removed again, which closes the toggle on platforms
+    ///     without a permanent removed-name signal. A metadata or content change in that short interval (for example
+    ///     a concurrent write) is refused too, which the caller may retry. The follow mode trusts links and does not
+    ///     verify the opened entry, so it allows any change.
+    /// </remarks>
+    /// <param name="first">The facts read before the real path.</param>
+    /// <param name="second">The facts read after the real path, from the same handle.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.Changed"/> in the contained modes when the kind, identity, link count, or
+    ///     change stamp differ; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public PathDecision CheckUnchanged(EntryFacts first, EntryFacts second, string input)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        ArgumentNullException.ThrowIfNull(input);
+
+        var unchanged = first.Kind == second.Kind && first.Identity == second.Identity &&
+                        first.LinkCount == second.LinkCount && first.ChangeStamp == second.ChangeStamp;
+        return !Roots.IsContained || unchanged ? PathDecision.Allow(input) : PathDecision.Refuse(PathFault.Changed, input);
+    }
+
+    /// <summary>
+    ///     Decides whether a decision on an opened entry relies on its link count of one to exclude names outside the
+    ///     roots, so the observation of that count must be settled against removals in progress before it is trusted.
+    /// </summary>
+    /// <remarks>
+    ///     A regular file read or rewritten in a contained mode is refused when it has more than one link, unless hard
+    ///     links are allowed; when it reports exactly one, the decision assumes that one link is the name the walk
+    ///     opened. A removal of that name that is still in progress breaks the assumption (see
+    ///     <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
+    /// </remarks>
+    /// <param name="facts">The facts of the open handle.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>True when the decision relies on the link count of one.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="facts"/> is null.</exception>
+    public bool ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return Roots.IsContained && !AllowHardLinks && facts.Kind == EntryKind.File && facts.LinkCount == 1 &&
+               intent is OpenIntent.ReadFile or OpenIntent.WriteFile;
+    }
+
+    /// <summary>
+    ///     Decides on the facts of an opened entry.
+    /// </summary>
+    /// <remarks>
+    ///     In order: the entry's kind must match the intent; in the contained modes, the entry must be on a known local
+    ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
+    ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
+    ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
+    ///     under a root; a file with more than one hard link is refused for reading
+    ///     and rewriting unless allowed; and in block mode the real path must spell the requested segments, which
+    ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
+    ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. Every fact
+    ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
+    /// </remarks>
+    /// <param name="facts">The facts of the open handle.</param>
+    /// <param name="realPath">
+    ///     The real path of the open handle, or <see langword="null"/> when unavailable (refused as changed in the
+    ///     contained modes).
+    /// </param>
+    /// <param name="walkRoot">The root the walk started from, or <see langword="null"/> in the follow mode.</param>
+    /// <param name="requested">The requested segments below <paramref name="walkRoot"/>, or <see langword="null"/>.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The decision.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="facts"/> or <paramref name="input"/> is null.</exception>
+    public PathDecision CheckOpened(
+        EntryFacts facts,
+        string? realPath,
+        HeldRoot? walkRoot,
+        IReadOnlyList<string>? requested,
+        OpenIntent intent,
+        string input)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        ArgumentNullException.ThrowIfNull(input);
+
+        // The kind must match what the caller will do: reading a device or pipe can block a tool forever
+        var kindFault = KindFault(facts.Kind, intent);
+        if (kindFault != PathFault.None)
+        {
+            return PathDecision.Refuse(kindFault, input);
+        }
+
+        if (!Roots.IsContained)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        // The other checks rely on the local kernel's locking and reports: a file system not known to be local is
+        // refused first, so it is never reported as changed or as a hard link instead
+        var locality = CheckLocality(facts.Locality, input);
+        if (!locality.IsAllowed)
+        {
+            return locality;
+        }
+
+        // A removed name cannot prove the entry was reached inside a root (a hard link to an outside file whose inside
+        // name was removed after the open reports one link), and without a real path containment cannot be verified
+        if (facts.NameRemoved || facts.LinkCount < 1 || realPath is null)
+        {
+            return PathDecision.Refuse(PathFault.Changed, input);
+        }
+
+        // The real path is checked only when it names this entry unambiguously
+        var hardLinked = facts.LinkCount > 1;
+        var realKnown = !(hardLinked && Roots.Primitives.HardLinkPathsAmbiguous);
+        var realRoot = realKnown ? Roots.RootForRealPath(realPath) : null;
+        if (realKnown && realRoot is null)
+        {
+            return PathDecision.Refuse(PathFault.OutsideRoots, input);
+        }
+
+        // A hard link inside a root can name a file outside every root; only the link count reveals it
+        if (hardLinked && facts.Kind == EntryKind.File && intent is OpenIntent.ReadFile or OpenIntent.WriteFile &&
+            !AllowHardLinks)
+        {
+            return PathDecision.Refuse(PathFault.HardLinkRefused, input);
+        }
+
+        // In block mode the entry must be spelled as requested (other than case): an alias reached it otherwise
+        if (Roots.Mode == LinkMode.Block && realKnown && walkRoot is not null && requested is not null &&
+            !SpelledAsRequested(realPath, walkRoot, requested))
+        {
+            return PathDecision.Refuse(PathFault.ShortName, input);
+        }
+
+        return PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether the kind of an opened entry matches what the caller will do with it.
+    /// </summary>
+    /// <param name="kind">The kind of the opened entry.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>
+    ///     <see cref="PathFault.NotRegularFile"/> for a non-file read or rewritten as a file, <see cref="PathFault.NotFound"/>
+    ///     for a non-folder opened as a folder, and <see cref="PathFault.None"/> otherwise.
+    /// </returns>
+    private static PathFault KindFault(EntryKind kind, OpenIntent intent) => intent switch
+    {
+        OpenIntent.ReadFile or OpenIntent.WriteFile when kind != EntryKind.File => PathFault.NotRegularFile,
+        OpenIntent.ReadFolder when kind != EntryKind.Folder => PathFault.NotFound,
+        _ => PathFault.None,
+    };
+
+    /// <summary>
+    ///     Decides whether a real path below a root spells the requested segments, ignoring case.
+    /// </summary>
+    /// <param name="realPath">The real path.</param>
+    /// <param name="root">The root that contains the real path.</param>
+    /// <param name="requested">The requested segments below the root.</param>
+    /// <returns>True when the segments match ignoring case (and Unicode normalization).</returns>
+    private bool SpelledAsRequested(string realPath, HeldRoot root, IReadOnlyList<string> requested)
+    {
+        // The real path must lie below the walk root's real path to be compared segment by segment
+        var real = PathSyntax.Parse(realPath, Roots.Rules);
+        var normalized = PathNormalizer.Normalize(real);
+        if (!FsPath.IsUnderNormalized(root.RealPath, normalized, Roots.Rules, IdentityRules.Current))
+        {
+            return true;
+        }
+
+        var below = PathNormalizer.CollapseSegments(real.Segments, rooted: true).Skip(root.RealSegments.Count).ToList();
+        if (below.Count != requested.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < below.Count; index++)
+        {
+            if (!string.Equals(
+                    PathIdentity.Prepare(below[index], IdentityRule.IgnoreCaseNormalized),
+                    PathIdentity.Prepare(requested[index], IdentityRule.IgnoreCaseNormalized),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

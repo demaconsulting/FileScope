@@ -1,4 +1,8 @@
 ---
 # CodeQL configuration for FileScope
+#
+# No query-filters or per-path exclusions: GitHub applies query filters to the whole repository, so a
+# filter meant for one path disables the query everywhere. The cs/path-combine query runs unfiltered;
+# the banned-API analyzer (BannedSymbols.txt) keeps Path.Combine out of the library and test code.
 
 name: "FileScope CodeQL Config"

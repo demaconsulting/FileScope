@@ -1,0 +1,442 @@
+using System.Runtime.InteropServices;
+
+namespace DemaConsulting.FileScope;
+
+/// <summary>
+///     The macOS primitives: the shared POSIX walk operations, <c>O_NOFOLLOW_ANY</c> as the kernel fast path for the
+///     block mode, the real path from <c>proc_pidfdinfo</c>, and file-system classification with <c>fstatfs</c>
+///     (type name and <c>MNT_LOCAL</c>) against an allowlist of local file systems.
+/// </summary>
+/// <remarks>
+///     <c>O_NOFOLLOW_ANY</c> (macOS 11 and later) refuses a link anywhere in a relative path in one call; it must
+///     never be combined with <c>O_NOFOLLOW</c>, which made the call fail on macOS 26 in the TOCTOU spike. macOS has
+///     no equivalent of <c>RESOLVE_BENEATH</c>, so the within mode always uses the component walk, nor of
+///     <c>RESOLVE_NO_XDEV</c>, so the fast path defers when the opened entry is on another device than the root. The
+///     real path of a file with more than one hard link may name any of its links, so
+///     <see cref="HardLinkPathsAmbiguous"/> is true,
+///     and the name <c>proc_pidfdinfo</c> reports may be stale after the opened name was removed, so a real path is
+///     reported only when <c>fstatat</c> with <c>AT_SYMLINK_NOFOLLOW_ANY</c> confirms, without following a link in
+///     any component, that it names the same device and inode as the descriptor.
+///     The 64-bit-inode structure layouts are used on Arm64 and x64 (the latter through the <c>$INODE64</c> entry
+///     points). Thread-safe.
+/// </remarks>
+internal sealed partial class MacPrimitives : PosixPrimitives
+{
+    /// <summary>Refuse a link in any component of the path (O_NOFOLLOW_ANY).</summary>
+    private const int ONoFollowAny = 0x20000000;
+
+    /// <summary>The current-folder descriptor of the *at calls; unused for absolute paths (AT_FDCWD, sys/fcntl.h).</summary>
+    private const int AtFdCwd = -2;
+
+    /// <summary>Refuse a link in any component of the path in the *at calls (AT_SYMLINK_NOFOLLOW_ANY, sys/fcntl.h).</summary>
+    private const int AtSymlinkNoFollowAny = 0x0800;
+
+    /// <summary>The proc_pidfdinfo flavor that reports a descriptor's vnode path (PROC_PIDFDVNODEPATHINFO).</summary>
+    private const int VnodePathInfo = 2;
+
+    /// <summary>The size of struct vnode_fdinfowithpath.</summary>
+    private const int VnodePathInfoSize = 1200;
+
+    /// <summary>The offset of the path in struct vnode_fdinfowithpath.</summary>
+    private const int VnodePathOffset = 176;
+
+    /// <summary>The offset of f_flags in the 64-bit-inode struct statfs (sys/mount.h).</summary>
+    private const int FsFlagsOffset = 64;
+
+    /// <summary>The offset of f_fstypename in the 64-bit-inode struct statfs (sys/mount.h).</summary>
+    private const int FsTypeNameOffset = 72;
+
+    /// <summary>
+    ///     The offset of f_flags_ext in the 64-bit-inode struct statfs: after f_fstypename[16], f_mntonname[1024], and
+    ///     f_mntfromname[1024] (sys/mount.h).
+    /// </summary>
+    private const int FsFlagsExtOffset = FsTypeNameOffset + 16 + 1024 + 1024;
+
+    /// <summary>The file system is stored locally (MNT_LOCAL, a flag set by the kernel, sys/mount.h).</summary>
+    private const uint MntLocal = 0x00001000;
+
+    /// <summary>The mount is served by an FSKit module in user space (MNT_EXT_FSKIT in f_flags_ext, sys/mount.h).</summary>
+    private const uint MntExtFsKit = 0x00000002;
+
+    /// <summary>The size of the 64-bit-inode struct statfs, rounded up.</summary>
+    private const int StatFsSize = 4096;
+
+    /// <summary>
+    ///     The file-system type names of the local file systems: APFS and HFS+, kernel file systems with VFS locking
+    ///     and stable file identifiers. A name alone is not enough: the mount must also carry MNT_LOCAL and must not
+    ///     be an FSKit mount.
+    /// </summary>
+    /// <remarks>
+    ///     Deliberately absent: msdos and exfat (no hard links and identities derived from directory positions),
+    ///     macFUSE and other userspace file systems (macFUSE can set MNT_LOCAL with its "local" option, so neither the
+    ///     flag nor the name alone is trusted), devfs, autofs, and every less common type; those are classified
+    ///     unknown and refused unless reduced guarantees are accepted.
+    /// </remarks>
+    private static readonly HashSet<string> LocalFileSystems = new(StringComparer.Ordinal)
+    {
+        "apfs", "hfs",
+    };
+
+    /// <summary>The file-system type names of network file systems.</summary>
+    private static readonly HashSet<string> NetworkFileSystems = new(StringComparer.Ordinal)
+    {
+        "smbfs", "nfs", "afpfs", "webdav", "ftp", "cifs",
+    };
+
+    /// <summary>True on x64, which needs the $INODE64 entry points for the 64-bit-inode structures.</summary>
+    private readonly bool _x64 = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="MacPrimitives"/> class and probes for O_NOFOLLOW_ANY.
+    /// </summary>
+    /// <param name="useKernelResolve">False to disable the O_NOFOLLOW_ANY fast path, so every resolution uses the walk.</param>
+    public MacPrimitives(bool useKernelResolve = true)
+    {
+        var capabilities = PrimitiveCapabilities.NoFollowOpen | PrimitiveCapabilities.HandleIdentity |
+                           PrimitiveCapabilities.HandleEnumeration;
+        if (useKernelResolve && ProbeNoFollowAny())
+        {
+            capabilities |= PrimitiveCapabilities.KernelResolve;
+        }
+
+        if (ProbeRealPath())
+        {
+            capabilities |= PrimitiveCapabilities.HandleRealPath;
+        }
+
+        Capabilities = capabilities;
+    }
+
+    /// <inheritdoc/>
+    public override PrimitiveCapabilities Capabilities { get; }
+
+    /// <inheritdoc/>
+    public override bool HardLinkPathsAmbiguous => true;
+
+    /// <inheritdoc/>
+    protected override int ONoFollow => 0x100;
+
+    /// <inheritdoc/>
+    protected override int ODirectory => 0x100000;
+
+    /// <inheritdoc/>
+    protected override int OCloExec => 0x1000000;
+
+    /// <inheritdoc/>
+    protected override int ONonBlock => 0x4;
+
+    /// <inheritdoc/>
+    protected override int ELoop => 62;
+
+    /// <inheritdoc/>
+    protected override int DirentTypeOffset => 20;
+
+    /// <inheritdoc/>
+    protected override int DirentNameOffset => 21;
+
+    /// <inheritdoc/>
+    public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(relative);
+
+        // Only block has a one-call equivalent; within always walks
+        if ((Capabilities & PrimitiveCapabilities.KernelResolve) == 0 || mode != LinkMode.Block)
+        {
+            return KernelResult.Defer;
+        }
+
+        // O_NOFOLLOW_ANY alone: combined with O_NOFOLLOW the call fails on macOS 26
+        var flags = ORdOnly | OCloExec | ONonBlock | ONoFollowAny | (intent == OpenIntent.ReadFolder ? ODirectory : 0);
+        var fd = OpenBeneath(root, relative, flags);
+        if (fd >= 0)
+        {
+            // macOS has no RESOLVE_NO_XDEV: an entry on another device than the root was reached by crossing a mount
+            // point, so defer to the walk, which classifies every folder it passes (the root's device is pinned by its
+            // held descriptor; returning to the root's device would need a second mount of it, which needs privilege)
+            return new FsHandle(fd).CloseOnFailure(handle =>
+            {
+                if (handle.Use(Stat).Device != root.Use(Stat).Device)
+                {
+                    handle.Dispose();
+                    return KernelResult.Defer;
+                }
+
+                return new KernelResult(handle, KernelStatus.Opened);
+            });
+        }
+
+        // ELOOP is a link met: a refusal. Anything else is decided by the component walk
+        return Marshal.GetLastPInvokeError() == ELoop ? new KernelResult(null, KernelStatus.Refused) : KernelResult.Defer;
+    }
+
+    /// <inheritdoc/>
+    protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd)
+    {
+        var buffer = new byte[256];
+        var result = _x64 ? MacNative.FStatInode64((int)fd, buffer) : MacNative.FStat((int)fd, buffer);
+        if (result != 0)
+        {
+            throw Error(Marshal.GetLastPInvokeError(), "fstat", fd.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        // struct stat (64-bit inode): st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8,
+        // st_ctimespec (tv_sec i64, tv_nsec i64) @64
+        return (BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8),
+            BitConverter.ToUInt16(buffer, 6), ReadTimespec(buffer, 64));
+    }
+
+    /// <inheritdoc/>
+    protected override FileSystemLocality ClassifyFileSystem(nint fd)
+    {
+        // struct statfs (64-bit inode): f_flags u32 @64, f_fstypename char[16] @72, f_flags_ext u32 @2136
+        var buffer = new byte[StatFsSize];
+        var result = _x64 ? MacNative.FStatFsInode64((int)fd, buffer) : MacNative.FStatFs((int)fd, buffer);
+        return result == 0
+            ? ClassifyFileSystem(
+                ReadString(buffer[..(FsTypeNameOffset + 16)], FsTypeNameOffset),
+                BitConverter.ToUInt32(buffer, FsFlagsOffset),
+                BitConverter.ToUInt32(buffer, FsFlagsExtOffset))
+            : FileSystemLocality.Unknown;
+    }
+
+    /// <summary>
+    ///     Classifies a file system by its statfs type name and mount flags.
+    /// </summary>
+    /// <param name="typeName">The f_fstypename value.</param>
+    /// <param name="flags">The f_flags value.</param>
+    /// <param name="extendedFlags">The f_flags_ext value (zero on releases that do not report it).</param>
+    /// <returns>
+    ///     Local for APFS or HFS+ with MNT_LOCAL that is not an FSKit mount; Network for a known network type name;
+    ///     Unknown otherwise.
+    /// </returns>
+    internal static FileSystemLocality ClassifyFileSystem(string typeName, uint flags, uint extendedFlags)
+    {
+        ArgumentNullException.ThrowIfNull(typeName);
+        if (NetworkFileSystems.Contains(typeName))
+        {
+            return FileSystemLocality.Network;
+        }
+
+        return LocalFileSystems.Contains(typeName) && (flags & MntLocal) != 0 && (extendedFlags & MntExtFsKit) == 0
+            ? FileSystemLocality.Local
+            : FileSystemLocality.Unknown;
+    }
+
+    /// <inheritdoc/>
+    protected override string? GetRealPathOfDescriptor(int fd)
+    {
+        var buffer = new byte[VnodePathInfoSize];
+        var size = MacNative.ProcPidFdInfo(MacNative.GetPid(), fd, VnodePathInfo, buffer, buffer.Length);
+        if (size <= VnodePathOffset)
+        {
+            return null;
+        }
+
+        // proc_pidfdinfo reports a name cached for the vnode, which may be stale after the opened name was removed:
+        // report it only when it still names this very file (same device and inode, without following a link in any
+        // component, since a folder swapped for a link would otherwise confirm a stale name)
+        var path = ReadString(buffer, VnodePathOffset);
+        return NamesSameFile(path, fd) ? path : null;
+    }
+
+    /// <inheritdoc/>
+    protected override nint OpenDirectoryStream(int fd) => _x64 ? MacNative.FdOpenDirInode64(fd) : Native.FdOpenDir(fd);
+
+    /// <inheritdoc/>
+    protected override nint ReadDirectoryEntry(nint stream) => _x64 ? MacNative.ReadDirInode64(stream) : Native.ReadDir(stream);
+
+    /// <summary>
+    ///     Decides whether a path names the file a descriptor holds, by comparing the device and inode of the path
+    ///     (read with fstatat and AT_SYMLINK_NOFOLLOW_ANY, without following a link in any component) with those of the
+    ///     descriptor.
+    /// </summary>
+    /// <remarks>
+    ///     A path check is used only to confirm a reported name, never to grant access: a path that no longer exists,
+    ///     now names another file, contains a link in any component, or cannot be read (including on a kernel that does
+    ///     not know the flag) makes the real path unknown, which the policy refuses. The policy also confirms the name
+    ///     relative to a held folder handle before relying on it.
+    /// </remarks>
+    /// <param name="path">The reported path.</param>
+    /// <param name="fd">The descriptor.</param>
+    /// <returns>True when the path names the descriptor's file.</returns>
+    internal bool NamesSameFile(string path, int fd)
+    {
+        // struct stat (64-bit inode): st_dev i32 @0, st_ino u64 @8, as for fstat
+        var buffer = new byte[256];
+        var result = _x64
+            ? MacNative.FStatAtInode64(AtFdCwd, path, buffer, AtSymlinkNoFollowAny)
+            : MacNative.FStatAt(AtFdCwd, path, buffer, AtSymlinkNoFollowAny);
+        if (result != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var (_, device, inode, _, _) = Stat(fd);
+            return device == BitConverter.ToUInt32(buffer, 0) && inode == BitConverter.ToUInt64(buffer, 8);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     Probes O_NOFOLLOW_ANY: opening '/etc' (a symbolic link) must fail with ELOOP, and opening 'hosts' relative
+    ///     to '/private/etc' must succeed.
+    /// </summary>
+    /// <returns>True when both probes pass.</returns>
+    private bool ProbeNoFollowAny()
+    {
+        try
+        {
+            // Negative probe: the flag must refuse the /etc link
+            var fd = Native.Open("/etc", ORdOnly | ODirectory | OCloExec | ONoFollowAny);
+            if (fd >= 0)
+            {
+                Native.Close(fd);
+                return false;
+            }
+
+            if (Marshal.GetLastPInvokeError() != ELoop)
+            {
+                return false;
+            }
+
+            // Positive probe: a plain relative open with the flag must succeed
+            using var etc = OpenRoot("/private/etc");
+            var hosts = OpenBeneath(etc, "hosts", ORdOnly | OCloExec | ONoFollowAny);
+            if (hosts < 0)
+            {
+                return false;
+            }
+
+            Native.Close(hosts);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     Probes whether proc_pidfdinfo reports real paths, by opening '/private/etc' and reading its real path.
+    /// </summary>
+    /// <returns>True when the real path is reported as '/private/etc'.</returns>
+    private bool ProbeRealPath()
+    {
+        try
+        {
+            using var etc = OpenRoot("/private/etc");
+            return GetRealPath(etc) == "/private/etc";
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     The macOS-only C library entry points.
+    /// </summary>
+    private static partial class MacNative
+    {
+        /// <summary>Reads the status of a descriptor (fstat, Arm64).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="buffer">The struct stat buffer.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FStat(int fd, [Out] byte[] buffer);
+
+        /// <summary>Reads the status of a descriptor (fstat$INODE64, x64).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="buffer">The struct stat buffer.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FStatInode64(int fd, [Out] byte[] buffer);
+
+        /// <summary>Reads the status of a path relative to a folder descriptor (fstatat, Arm64).</summary>
+        /// <param name="folder">The folder descriptor, or AT_FDCWD.</param>
+        /// <param name="path">The path.</param>
+        /// <param name="buffer">The struct stat buffer.</param>
+        /// <param name="flags">The AT_* flags.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fstatat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FStatAt(int folder, string path, [Out] byte[] buffer, int flags);
+
+        /// <summary>Reads the status of a path relative to a folder descriptor (fstatat$INODE64, x64).</summary>
+        /// <param name="folder">The folder descriptor, or AT_FDCWD.</param>
+        /// <param name="path">The path.</param>
+        /// <param name="buffer">The struct stat buffer.</param>
+        /// <param name="flags">The AT_* flags.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fstatat$INODE64", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FStatAtInode64(int folder, string path, [Out] byte[] buffer, int flags);
+
+        /// <summary>Reads the file-system status of a descriptor (fstatfs, Arm64).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="buffer">The struct statfs buffer.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fstatfs", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FStatFs(int fd, [Out] byte[] buffer);
+
+        /// <summary>Reads the file-system status of a descriptor (fstatfs$INODE64, x64).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="buffer">The struct statfs buffer.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fstatfs$INODE64", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FStatFsInode64(int fd, [Out] byte[] buffer);
+
+        /// <summary>Opens a directory stream on a descriptor (fdopendir$INODE64, x64).</summary>
+        /// <param name="fd">The folder descriptor.</param>
+        /// <returns>The DIR pointer, or zero.</returns>
+        [LibraryImport("libc", EntryPoint = "fdopendir$INODE64", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial nint FdOpenDirInode64(int fd);
+
+        /// <summary>Reads the next directory entry (readdir$INODE64, x64).</summary>
+        /// <param name="stream">The DIR pointer.</param>
+        /// <returns>The struct dirent pointer, or zero.</returns>
+        [LibraryImport("libc", EntryPoint = "readdir$INODE64", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial nint ReadDirInode64(nint stream);
+
+        /// <summary>Returns the process identifier (getpid).</summary>
+        /// <returns>The process identifier.</returns>
+        [LibraryImport("libc", EntryPoint = "getpid")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int GetPid();
+
+        /// <summary>Reads information about a descriptor of a process (proc_pidfdinfo).</summary>
+        /// <param name="pid">The process identifier.</param>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="flavor">The information flavor.</param>
+        /// <param name="buffer">The buffer.</param>
+        /// <param name="size">The buffer size.</param>
+        /// <returns>The number of bytes written, or zero or less on failure.</returns>
+        [LibraryImport("libc", EntryPoint = "proc_pidfdinfo", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int ProcPidFdInfo(int pid, int fd, int flavor, [Out] byte[] buffer, int size);
+    }
+}

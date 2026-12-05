@@ -1,0 +1,95 @@
+### AccessEvaluator
+
+#### Purpose
+
+`AccessEvaluator` (internal, `src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs`) is the single place where
+FileScope decides whether a written path, a link met during a walk, or an opened entry is allowed. In the contained
+modes it decides twice: once on the written path before any I/O, and again on the facts of the open handle, which makes
+reads safe against links created or swapped after the first check. Deny patterns and read-only scopes arrive with the
+planned `Scope` facade.
+
+#### Data Model
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `Roots` | `RootSet` | The scope's roots, link mode, base folder, and primitives. |
+| `AllowHardLinks` | `bool` | True to allow files with more than one hard link in the contained modes (decision D2). |
+
+The evaluator is immutable and thread-safe. Every method returns a `PathDecision` (allowed, or refused with a
+`PathFault` and the path as the caller wrote it); none throws for a refusal.
+
+#### Key Methods
+
+**`CheckWritten(ParsedPath path, ResolvedPath? resolved, string input)`** - decides before any I/O, in this order:
+
+1. In every mode, refuse a form the Paths subsystem marks as unusable (`DeviceNamespace`, `DriveRelative`,
+   `RootRelative`) and an alternate data stream (`AlternateStream`).
+2. In the follow mode, allow.
+3. In the contained modes, refuse a short-name segment with `ShortName` and a trailing dot or space with `InvalidName`.
+4. Refuse a network path with `NetworkRefused` unless it is under a root that is not local (`HeldRoot.IsLocal` false),
+   which exists only when the scope accepted reduced guarantees.
+5. Refuse a path that resolves under no root (by either spelling, see `RootSet.RootFor`) with `OutsideRoots`; a
+   `null` resolved path is under no root.
+
+**`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
+allowed in the follow mode, for a `Local` file system, and when the root set accepted reduced guarantees; otherwise
+refused with `NetworkRefused`. `Network` and `Unknown` are treated alike. `PathWalker` calls it for every folder it
+opens (in the walk and in the settled chain) and for the opened entry before its confirmation; `CheckOpened` repeats
+it. The hard-link refusal, the removed-name refusal, and the settled name confirmation rely on the local kernel
+serializing name changes under the folder lock and reporting identities and link counts itself, which no other client
+of a network file system and no userspace file system guarantees (threat model R15).
+
+**`CheckLink(string input)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in block mode, allowed
+(to be walked) in within mode. The follow mode never reaches it, because it opens by path.
+
+**`CheckUnchanged(EntryFacts first, EntryFacts second, string input)`** - decides whether two observations of
+the facts of one handle, read before and after its real path, describe the same entry. In the contained modes a
+difference in kind, identity, link count, or change stamp is refused with `Changed`; the follow mode allows any change.
+The link count can change at any time through any name of the file, so this makes the last observation the one decided
+on; the change stamp (inode change time) advances on every link and unlink, so it also reveals a name removed and
+re-created between the two readings (see the threat model, *Between the Open and the Decision*).
+
+**`ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)`** - true exactly when a decision on these facts relies on a
+link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile` or
+`WriteFile`. `PathWalker` settles the folder of the opened name only for such a decision, because only it would be
+changed by a second link hidden by a removal in progress.
+
+**`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
+intent, string input)`** - decides on the facts of an open handle, in this order:
+
+1. Kind against intent, in every mode: `ReadFile` and `WriteFile` need a regular file (`NotRegularFile` otherwise, since
+   reading a device or pipe can block a tool forever); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
+   accepts any kind.
+2. In the follow mode, allow.
+3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
+   unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never
+   reported as changed or hard-linked instead.
+4. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
+   `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
+   after the open would otherwise pass as a single-link file inside a root.
+5. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
+   as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one the check
+   is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
+6. A regular file with more than one hard link opened as `ReadFile` or `WriteFile` is refused with `HardLinkRefused`
+   unless `AllowHardLinks` is set.
+7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
+   requested segments ignoring case and Unicode normalization; otherwise `ShortName` (an alias reached the entry).
+
+#### Error Handling
+
+Refusals are returned as decisions; the caller (`PathWalker`) closes the handle and converts the decision to an
+exception where its throwing form is used. Null required arguments throw `ArgumentNullException`. A real path that
+cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it is refused rather than allowed.
+
+#### Dependencies
+
+- `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`).
+- **Paths** - `PathSyntax`, `PathNormalizer` (`FaultOf`, `CollapseSegments`), `PathIdentity`, `FsPath`, `IdentityRules`,
+  `PathDecision`, `PathFault`, and `PathHazards`.
+- **Primitives** - `EntryFacts` (including `NameRemoved`, `ChangeStamp`, and `Locality`), `FileSystemLocality`,
+  `FileIdentity`, `EntryKind`, and `OpenIntent`.
+
+#### Callers
+
+`PathWalker` calls all five methods. Later steps add `GlobEnumerator`, `TreeWalker`, the Writing units, and the `Scope`
+facade, which reach entries through `PathWalker` and so through the same decisions.

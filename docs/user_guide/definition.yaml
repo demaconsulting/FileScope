@@ -6,6 +6,10 @@ resource-path:
 input-files:
   - docs/user_guide/title.txt
   - docs/user_guide/introduction.md
+  - docs/user_guide/concepts.md
+  - docs/user_guide/cli-contract.md
+  - docs/user_guide/usage.md
+  - docs/user_guide/testing.md
 template: template.html
 table-of-contents: true
 number-sections: true

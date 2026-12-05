@@ -1,0 +1,71 @@
+### PosixPrimitives Unit Verification Design
+
+#### Verification Approach
+
+The PosixPrimitives unit is abstract, so it is verified through the platform implementation that derives from it
+(`LinuxPrimitives` on Linux, `MacPrimitives` on macOS), selected by `FileSystemPrimitives.ForCurrentPlatform()`. The
+tests in `Primitives/PosixPrimitivesTests.cs` run the shared operations on real temporary folders built by `TestTree`
+with real symbolic links, hard links, and named pipes from `LinkFactory`. Nothing is mocked: the behavior under test is
+the response of the kernel to the `openat` family. The exception is the directory-read loop `ReadEntries`, which is
+tested on its own with scripted read functions that return entries and set the last P/Invoke error, because a failing
+`readdir` (for example `EIO`) cannot be produced on demand on a real file system; and `ListNames` itself is tested with
+a failing `readdir` injected through the protected `ReadDirectoryEntry` seam of a test-only subclass, which lists a real
+folder descriptor with the platform's open flags.
+
+#### Test Environment
+
+Every test that uses the platform implementation skips itself on Windows (`Assert.SkipWhen`). Each requirement links
+every such test twice, with the `ubuntu@` and `macos@` source filters, so the evidence must come from both the Ubuntu
+and the macOS CI test results. The two `ReadEntries` tests call no native function, so they run on every operating
+system and are linked without a source filter. macOS
+evidence comes from CI only; developer machines run the Linux side (for example under WSL). Symbolic links are created
+through `TestTree.SymbolicLink`, which calls `Capability.Require`: a missing capability skips the test locally and
+fails it in CI. On Linux and macOS symbolic links are always available.
+
+#### Acceptance Criteria
+
+The seven platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
+links are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is
+not found, link targets are read as written, a named pipe opens without blocking and is reported as another kind,
+hard-link counts and removed names are reported, listings report every kind without following links, and a failed
+directory read is an error instead of a short listing.
+
+#### Test Scenarios
+
+- `FileScope-Primitives-PosixPrimitives-OpenNoFollow` (Ubuntu and macOS):
+  - `PosixPrimitives_OpenChild_SymbolicLink_ReportsLinkForEveryIntent` - links to a file and to a folder are reported
+    as `Link` for the file, folder, and facts intents, including the folder intent where Linux reports `ENOTDIR` before
+    `ELOOP` (boundary).
+  - `PosixPrimitives_OpenChild_FileForFolderAndMissing_Reported` - a file opened with the folder intent is
+    `NotDirectory` and a missing name is `NotFound` (error paths).
+  - `PosixPrimitives_ReadLink_RelativeTarget_ReturnsText` - a relative target is returned as written and a regular file
+    reads as `null`.
+- `FileScope-Primitives-PosixPrimitives-Facts` (Ubuntu and macOS):
+  - `PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount` - a named pipe opens without blocking and is `Other`;
+    a hard-linked file has a link count of two and is on a local file system.
+  - `LinuxPrimitives_GetLocality_TempFolder_Local` (Ubuntu) and `MacPrimitives_GetLocality_TempFolder_Local` (macOS) -
+    the facts of a file in the test tree report a local file system, from the platform's `fstatfs` classification.
+  - `PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved` - an opened single-link file reports no removed name; after
+    its name is removed it reports a link count of zero and a removed name.
+  - `LinuxPrimitives_GetInfo_LinkAdded_ChangeStampAdvances` (Ubuntu) - an opened file reports a nonzero change stamp,
+    and a larger one after a second name is added once the kernel's coarse clock has ticked.
+  - `MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances` (macOS) - a second name added and removed again
+    leaves the link count unchanged and advances the change stamp, with no wait.
+- `FileScope-Primitives-PosixPrimitives-List` (Ubuntu and macOS):
+  - `PosixPrimitives_ListNames_ReportsKinds` - a file, a folder, a symbolic link, and a named pipe are listed as
+    `File`, `Folder`, `Link`, and `Other`.
+  - `PosixPrimitives_ReadEntries_ReadFails_ThrowsIOException` (every operating system) - after one entry the read
+    returns NULL with error number 5 (`EIO`); the loop throws `IOException` carrying the error number instead of
+    returning the one entry (error path).
+  - `PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries` (every operating system) - three entries, one rejected
+    by the conversion, then NULL with the error cleared; the two converted entries are returned (normal operation).
+  - `PosixPrimitives_ListNames_ReadFails_ThrowsIOException` - `ListNames` itself lists a real folder through primitives
+    whose `readdir` fails with error 5 (EIO), injected through the protected `ReadDirectoryEntry` seam; the call throws
+    `IOException` with `HResult` 5 naming `readdir` instead of returning a short listing. On the code before the fix
+    (commit `3bc941f^`) it returned an empty listing and the test failed.
+- `FileScope-Primitives-PosixPrimitives-Synchronize` (Ubuntu and macOS):
+  - `PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen` - synchronizing a real folder returns, the primitives
+    report opened names as not pinned, and the caller's handle stays open and lists the folder (normal operation).
+  - `PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException` - a synchronization whose `readdir` fails with error
+    5 (`EIO`), injected through the `ReadDirectoryEntry` seam, reads once and throws `IOException` with `HResult` 5
+    (error path).

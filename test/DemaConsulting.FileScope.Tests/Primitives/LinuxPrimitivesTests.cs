@@ -1,0 +1,290 @@
+namespace DemaConsulting.FileScope.Tests.Primitives;
+
+/// <summary>
+///     Unit tests of the LinuxPrimitives unit (Linux only): the openat2 probe and fast path and /proc real paths.
+/// </summary>
+public class LinuxPrimitivesTests
+{
+    /// <summary>
+    ///     Validates that the openat2 probe succeeds on a kernel of 5.6 or later and that the fast path can be disabled.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_Probe_ModernKernel_ReportsKernelResolve()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Act
+        var enabled = new LinuxPrimitives();
+        var disabled = new LinuxPrimitives(useKernelResolve: false);
+
+        // Assert: the CI and WSL kernels support openat2
+        Assert.True((enabled.Capabilities & PrimitiveCapabilities.KernelResolve) != 0);
+        Assert.Equal(PrimitiveCapabilities.None, disabled.Capabilities & PrimitiveCapabilities.KernelResolve);
+    }
+
+    /// <summary>
+    ///     Validates the openat2 fast path: a plain path opens, a link in block mode is refused, and an absolute link
+    ///     in within mode defers to the walk.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_TryKernelResolve_PlainLinkAndAbsoluteLink_OpenRefuseDefer()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        tree.SymbolicLink("in", tree.R("a"), folder: true);
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var plain = primitives.TryKernelResolve(root, "a/f.txt", LinkMode.Block, OpenIntent.ReadFile);
+        using var plainHandle = plain.Handle;
+        var blocked = primitives.TryKernelResolve(root, "in/f.txt", LinkMode.Block, OpenIntent.ReadFile);
+        var within = primitives.TryKernelResolve(root, "in/f.txt", LinkMode.Within, OpenIntent.ReadFile);
+
+        // Assert
+        Assert.Equal(KernelStatus.Opened, plain.Status);
+        Assert.Equal(KernelStatus.Refused, blocked.Status);
+        Assert.Equal(KernelStatus.Defer, within.Status);
+    }
+
+    /// <summary>
+    ///     Validates that the real path comes from /proc/self/fd and names the path the file was opened by.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetRealPath_ProcSelfFd_ReportsOpenedName()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act / Assert
+        Assert.True((primitives.Capabilities & PrimitiveCapabilities.HandleRealPath) != 0);
+        Assert.Equal(tree.R("f.txt"), primitives.GetRealPath(file));
+    }
+
+    /// <summary>
+    ///     Validates that the real path of a file whose opened name was removed is not reported: /proc reports the
+    ///     removed name with a " (deleted)" marker, which would otherwise pass for a name under the root.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetRealPath_NameRemoved_ReturnsNull()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: an inside file and an inside hard link to an outside file, both opened and then unlinked
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        using var hardLink = primitives.OpenChild(root, "hl.txt", OpenIntent.ReadFile).Handle!;
+        File.Delete(tree.R("f.txt"));
+        File.Delete(tree.R("hl.txt"));
+
+        // Act
+        var fileReal = primitives.GetRealPath(file);
+        var hardLinkReal = primitives.GetRealPath(hardLink);
+
+        // Assert
+        Assert.Null(fileReal);
+        Assert.Null(hardLinkReal);
+    }
+
+    /// <summary>
+    ///     Validates that the change stamp is the inode change time and advances when a name of the file is added,
+    ///     once the coarse kernel clock has ticked.
+    /// </summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task LinuxPrimitives_GetInfo_LinkAdded_ChangeStampAdvances()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: an open single-link file
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        var before = primitives.GetInfo(file);
+
+        // Act: wait out the kernel's timestamp granularity, then add a second name
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        LinkFactory.CreateHardLink(tree.R("second.txt"), tree.R("f.txt"));
+        var after = primitives.GetInfo(file);
+
+        // Assert
+        Assert.NotEqual(0, before.ChangeStamp);
+        Assert.True(after.ChangeStamp > before.ChangeStamp, $"{before.ChangeStamp} -> {after.ChangeStamp}");
+    }
+
+    /// <summary>
+    ///     Validates that the allowlisted local file-system types (ext2/3/4, XFS, Btrfs, F2FS, tmpfs, ramfs, ZFS) are
+    ///     classified as local (pure: runs on every platform).
+    /// </summary>
+    /// <param name="type">The statfs f_type value.</param>
+    [Theory]
+    [InlineData(0xEF53UL)]
+    [InlineData(0x58465342UL)]
+    [InlineData(0x9123683EUL)]
+    [InlineData(0xF2F52010UL)]
+    [InlineData(0x01021994UL)]
+    [InlineData(0x858458F6UL)]
+    [InlineData(0x2FC12FC1UL)]
+    public void LinuxPrimitives_ClassifyFileSystemType_AllowlistedType_Local(ulong type)
+    {
+        // Act
+        var locality = LinuxPrimitives.ClassifyFileSystemType(type);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, locality);
+    }
+
+    /// <summary>
+    ///     Validates that network and cluster file-system types (NFS, SMB, CIFS, SMB2, both AFS, Coda, NCP, Ceph, and
+    ///     9P, which serves the WSL drives) are classified as network (pure: runs on every platform).
+    /// </summary>
+    /// <param name="type">The statfs f_type value.</param>
+    [Theory]
+    [InlineData(0x6969UL)]
+    [InlineData(0x517BUL)]
+    [InlineData(0xFF534D42UL)]
+    [InlineData(0xFE534D42UL)]
+    [InlineData(0x5346414FUL)]
+    [InlineData(0x6B414653UL)]
+    [InlineData(0x73757245UL)]
+    [InlineData(0x564CUL)]
+    [InlineData(0x00C36400UL)]
+    [InlineData(0x01021997UL)]
+    public void LinuxPrimitives_ClassifyFileSystemType_NetworkType_Network(ulong type)
+    {
+        // Act
+        var locality = LinuxPrimitives.ClassifyFileSystemType(type);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Network, locality);
+    }
+
+    /// <summary>
+    ///     Validates that userspace, layered, pseudo, FAT-family, and unrecognized file-system types are never
+    ///     classified as local, including a value whose low 32 bits equal an allowlisted magic number (pure: runs on
+    ///     every platform).
+    /// </summary>
+    /// <param name="type">The statfs f_type value.</param>
+    [Theory]
+    [InlineData(0x65735546UL)]
+    [InlineData(0x794C7630UL)]
+    [InlineData(0x9FA0UL)]
+    [InlineData(0x4D44UL)]
+    [InlineData(0x2011BAB0UL)]
+    [InlineData(0xCA451A4EUL)]
+    [InlineData(0x1_0000EF53UL)]
+    [InlineData(0UL)]
+    public void LinuxPrimitives_ClassifyFileSystemType_UntrustedOrUnknownType_Unknown(ulong type)
+    {
+        // Act
+        var locality = LinuxPrimitives.ClassifyFileSystemType(type);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
+    }
+
+    /// <summary>
+    ///     Validates that the temporary folder the tests use (ext4 on the CI runner, tmpfs for the local WSL runs) and a
+    ///     file in it are classified as local, through both the locality query and the facts.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetLocality_TempFolder_Local()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Local, rootLocality);
+        Assert.Equal(FileSystemLocality.Local, fileLocality);
+    }
+
+    /// <summary>
+    ///     Validates that a pseudo file system the allowlist does not name (procfs) is not classified as local.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetLocality_ProcFileSystem_NotLocal()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        var primitives = new LinuxPrimitives();
+        using var proc = primitives.OpenRoot("/proc");
+
+        // Act
+        var locality = primitives.GetLocality(proc);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
+    }
+
+    /// <summary>
+    ///     Validates that a WSL Windows drive (9P) is classified as network (supplementary: runs only under WSL).
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetLocality_WslWindowsDrive_Network()
+    {
+        Assert.SkipUnless(
+            OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("WSL_DISTRO_NAME") is not null && Directory.Exists("/mnt/c"),
+            "WSL only");
+
+        // Arrange
+        var primitives = new LinuxPrimitives();
+        using var drive = primitives.OpenRoot("/mnt/c");
+
+        // Act
+        var locality = primitives.GetLocality(drive);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Network, locality);
+    }
+
+    /// <summary>
+    ///     Validates that the openat2 fast path never crosses a mount point: a path below the root folder that enters
+    ///     the procfs mount defers to the walk in both contained modes instead of opening the entry.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_TryKernelResolve_CrossesMount_Defers()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: '/' as the folder; /proc is a separate mount
+        var primitives = new LinuxPrimitives();
+        Assert.SkipUnless((primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0, "openat2 unavailable");
+        using var root = primitives.OpenRoot("/");
+
+        // Act
+        var block = primitives.TryKernelResolve(root, "proc/version", LinkMode.Block, OpenIntent.ReadFile);
+        using var blockHandle = block.Handle;
+        var within = primitives.TryKernelResolve(root, "proc/version", LinkMode.Within, OpenIntent.ReadFile);
+        using var withinHandle = within.Handle;
+
+        // Assert
+        Assert.Equal(KernelStatus.Defer, block.Status);
+        Assert.Equal(KernelStatus.Defer, within.Status);
+    }
+}

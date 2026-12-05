@@ -45,28 +45,114 @@ files:
 
 # Project-specific technical terms and tool names
 words:
+  - afpfs
   - Allman
+  - APFS
+  - autofs
+  - bcachefs
+  - Btrfs
+  - CDFS
+  - chattr
+  - cifs
+  - CLOEXEC
+  - closedir
+  - ctim
+  - ctimespec
   - DEMA
+  - devfs
+  - dirfd
+  - dirsync
+  - Deleter
+  - Dokan
+  - exfat
+  - FDCWD
+  - fcntl
+  - fdinfowithpath
+  - fdopendir
+  - FILESCOPE
+  - FSKit
+  - fstatat
+  - fstatfs
+  - fstypename
+  - fxstat
+  - FSCC
+  - FSCTL
+  - getattrlistbulk
+  - getdents
+  - getpid
+  - GETPATH
+  - Harddisk
+  - hardlinks
+  - macfuse
+  - MAGICLINKS
+  - mntfromname
+  - mntonname
+  - msdos
+  - NILFS
+  - nocto
+  - mkfifo
+  - Newtonsoft
+  - nsec
+  - NTSTATUS
+  - openat
+  - osxfuse
+  - overlayfs
+  - pathlib
+  - pidfdinfo
+  - PIDFDVNODEPATHINFO
+  - ramfs
+  - readlinkat
+  - redirector
+  - REMOVEDIR
+  - rootfd
+  - renameat
+  - renamex
+  - seccomp
+  - smbfs
+  - sshfs
+  - statfs
+  - statx
+  - subvolumes
+  - sysfs
+  - timespec
+  - tmpfs
+  - uapi
+  - unlinkat
+  - virtiofs
+  - webdav
   - demaconsulting
   - distinguishability
   - gmock
+  - GLOBALROOT
+  - libc
   - lintmark
   - ncipollo
   - nestings
+  - NONALERT
+  - ntdll
   - netstandard
+  - PROGRA
   - SARIF
   - Sensmetry
+  - slnx
   - Setext
   - shopt
   - snupkg
   - sonarscanner
   - Syside
   - thirdparty
+  - TOCTOU
   - unidirectionality
   - venv
   - Werror
   - Wextra
+  - XDEV
+  - XFSB
   - yamlfix
+
+# Windows short (8.3) name fixtures such as LONGFO~1 are not words
+ignoreRegExpList:
+  - /\b[A-Za-z]{1,8}~\d+/
 
 # Exclude common build artifacts, dependencies, and vendored third-party code
 ignorePaths:

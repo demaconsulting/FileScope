@@ -1,0 +1,55 @@
+### MacPrimitives Unit Verification Design
+
+#### Verification Approach
+
+The MacPrimitives unit is verified by unit tests in `Primitives/MacPrimitivesTests.cs` that construct the unit
+directly, with the kernel fast path enabled and, for the probe test, disabled (`useKernelResolve: false`). The tests
+run on real temporary folders built by `TestTree` with real symbolic links. Nothing is mocked: the probe,
+`O_NOFOLLOW_ANY`, and `proc_pidfdinfo` can only be verified against a real macOS kernel. The shared POSIX operations
+are verified in *PosixPrimitives Unit Verification Design*.
+
+#### Test Environment
+
+Every test skips itself on any operating system but macOS (`Assert.SkipUnless`), and every requirement links its test
+with the `macos@` source filter, so the evidence comes from the macOS CI test results only; developer machines on
+Windows and Linux skip these tests. The probe test needs macOS 11 or later. Symbolic links are created through
+`TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing).
+
+#### Acceptance Criteria
+
+All four tests pass on macOS: the probe reports kernel resolution and the disabled instance does not; a plain path is
+opened and a link is refused in block mode while within always defers; the real path is reported in its `/private`
+spelling; and hard-link real paths are reported as ambiguous.
+
+#### Test Scenarios
+
+- `FileScope-Primitives-MacPrimitives-Probe` (macOS):
+  - `MacPrimitives_Probe_NoFollowAny_ReportsKernelResolve` - a default instance reports `KernelResolve`; an instance
+    created with `useKernelResolve: false` does not.
+- `FileScope-Primitives-MacPrimitives-NoFollowAny` (macOS):
+  - `MacPrimitives_TryKernelResolve_BlockAndWithin_OpenRefuseDefer` - `a/f.txt` is `Opened` in block mode, `in/f.txt`
+    through a link is `Refused` in block mode, and a plain path is deferred in within mode, which has no one-call
+    equivalent on macOS.
+  - `MacPrimitives_TryKernelResolve_CrossesMount_Defers` - from `/`, the path `dev/null` enters the devfs mount; the
+    opened descriptor is on another device than `/`, so the fast path closes it and defers. Runs on macOS CI only;
+    before the fix it reported `Opened` (scratch CI evidence in the developer report).
+- `FileScope-Primitives-MacPrimitives-RealPath` (macOS):
+  - `MacPrimitives_GetRealPath_ProcPidFdInfo_ReportsRealSpelling` - `HandleRealPath` is reported and the real path of
+    an opened file equals the tree path in its real (`/private/var`) spelling.
+  - `MacPrimitives_GetRealPath_NameRemoved_ReturnsNullOrRemainingLink` - after the opened names of a file and of an
+    inside hard link to an outside file were removed, the file reports no real path and the hard link reports no real
+    path or its remaining outside name, never a removed name.
+  - `MacPrimitives_NamesSameFile_FolderComponentIsLink_ReturnsFalse` - for an open `real/f.txt` and a symbolic link
+    `alias` to `real`, the confirmation accepts `real/f.txt` and rejects `alias/f.txt`, so a stale name steered through
+    a parent folder swapped for a link is not confirmed. Runs on macOS CI only. With the former `lstat` confirmation
+    (commit `31b5471`, scratch CI run 47488164409, macOS job) it failed with "NamesSameFile returned true for a path
+    through a folder link".
+- `FileScope-Primitives-MacPrimitives-Locality` (pure tests on every platform; the real test on macOS):
+  - `MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local` - `apfs` and `hfs` with `MNT_LOCAL` are `Local`.
+  - `MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown` - `apfs` without `MNT_LOCAL`, `apfs` with the FSKit flag,
+    `macfuse` and `osxfuse` with `MNT_LOCAL`, `msdos`, `exfat`, `devfs`, and an empty name are `Unknown`.
+  - `MacPrimitives_ClassifyFileSystem_NetworkType_Network` - `smbfs`, `nfs`, `afpfs`, and `webdav` are `Network`,
+    even with `MNT_LOCAL`.
+  - `MacPrimitives_GetLocality_TempFolder_Local` - the test tree root (APFS) and a file in it are `Local`.
+- `FileScope-Primitives-MacPrimitives-AmbiguousHardLinks` (macOS):
+  - `MacPrimitives_HardLinkPathsAmbiguous_IsTrue` - the unit reports `HardLinkPathsAmbiguous`.

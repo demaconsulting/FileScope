@@ -1,0 +1,101 @@
+namespace DemaConsulting.FileScope.Tests.Support;
+
+/// <summary>
+///     A pure fake of the primitives that returns scripted facts, real paths, and capabilities, for testing decisions
+///     without touching the file system.
+/// </summary>
+/// <remarks>
+///     Handles are path-only; opening a root succeeds for every path registered as a folder (or scripted with facts)
+///     and fails with <see cref="FileNotFoundException"/> otherwise.
+/// </remarks>
+internal sealed class ScriptedPrimitives : IFileSystemPrimitives
+{
+    /// <summary>
+    ///     Gets or sets the capabilities reported.
+    /// </summary>
+    public PrimitiveCapabilities Capabilities { get; set; } = PrimitiveCapabilities.RaceSafeRead | PrimitiveCapabilities.HandleRealPath;
+
+    /// <summary>
+    ///     Gets or sets a value indicating whether hard-link real paths are ambiguous.
+    /// </summary>
+    public bool HardLinkPathsAmbiguous { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the lexical rules.
+    /// </summary>
+    public PathRules Rules { get; set; } = PathRules.Current;
+
+    /// <summary>
+    ///     Gets or sets a value indicating whether opened names are pinned.
+    /// </summary>
+    public bool OpenedNamesPinned { get; set; }
+
+    /// <summary>
+    ///     Gets the number of folder synchronizations requested.
+    /// </summary>
+    public int Synchronizations { get; private set; }
+
+    /// <summary>
+    ///     Gets the scripted facts by path; a path without facts that is opened as a root is a local folder.
+    /// </summary>
+    public Dictionary<string, EntryFacts> Facts { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Gets the scripted real paths by opened path; a path without one reports itself.
+    /// </summary>
+    public Dictionary<string, string?> RealPaths { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Gets the paths that exist.
+    /// </summary>
+    public HashSet<string> Existing { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Gets the scripted folder listings by folder path.
+    /// </summary>
+    public Dictionary<string, IReadOnlyList<DirectoryEntry>> Listings { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Gets the facts of a local folder.
+    /// </summary>
+    public static EntryFacts Folder { get; } = new(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
+
+    /// <inheritdoc/>
+    public FsHandle OpenRoot(string fullyQualifiedPath)
+    {
+        if (!Existing.Contains(fullyQualifiedPath) && !Facts.ContainsKey(fullyQualifiedPath))
+        {
+            throw new FileNotFoundException("Not scripted.", fullyQualifiedPath);
+        }
+
+        return new FsHandle(fullyQualifiedPath, null);
+    }
+
+    /// <inheritdoc/>
+    public FsHandle ReopenDirectory(FsHandle folder) => new(folder.Path!, null);
+
+    /// <inheritdoc/>
+    public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent) => new(null, ChildStatus.NotFound);
+
+    /// <inheritdoc/>
+    public string? ReadLink(FsHandle folder, string name) => null;
+
+    /// <inheritdoc/>
+    public KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) => KernelResult.Defer;
+
+    /// <inheritdoc/>
+    public EntryFacts GetInfo(FsHandle handle) => Facts.TryGetValue(handle.Path!, out var facts) ? facts : Folder;
+
+    /// <inheritdoc/>
+    public FileSystemLocality GetLocality(FsHandle handle) => GetInfo(handle).Locality;
+
+    /// <inheritdoc/>
+    public string? GetRealPath(FsHandle handle) => RealPaths.TryGetValue(handle.Path!, out var real) ? real : handle.Path;
+
+    /// <inheritdoc/>
+    public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder) =>
+        Listings.TryGetValue(folder.Path!, out var entries) ? entries : [];
+
+    /// <inheritdoc/>
+    public void SynchronizeFolder(FsHandle folder) => Synchronizations++;
+}

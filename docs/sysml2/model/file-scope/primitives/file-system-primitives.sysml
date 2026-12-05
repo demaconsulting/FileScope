@@ -1,0 +1,20 @@
+package FileScope_FileSystemPrimitives {
+    private import SoftwareItemMetadata::*;
+
+    part def FileSystemPrimitives {
+        doc /* The internal primitive interface, the handle and fact types, the capability flags, and the selection of the platform implementation. */
+
+        metadata info : SoftwareInfo {
+            sourceFiles = ("src/DemaConsulting.FileScope/Primitives/FileSystemPrimitives.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Primitives/FileSystemPrimitivesTests.cs");
+            designFiles = ("docs/design/file-scope/primitives/file-system-primitives.md");
+            verificationFiles = ("docs/verification/file-scope/primitives/file-system-primitives.md");
+            requirementFiles = ("docs/reqstream/file-scope/primitives/file-system-primitives.yaml");
+        }
+    }
+
+    // The lexical rules (PathRules) and link mode (LinkMode) that appear in the interface signatures; the platform
+    // implementations it selects depend on this unit, so they are not imported here.
+    dependency FileSystemPrimitives to FileScope_PathSyntax::PathSyntax;
+    dependency FileSystemPrimitives to FileScope_ScopeOptions::ScopeOptions;
+}
