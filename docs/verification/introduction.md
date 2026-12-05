@@ -3,7 +3,7 @@
 This document provides the verification design for FileScope, a dependency-free .NET library that gives tools, agent
 hosts, and their tests one consistent, safe way to work with the file system, and for its companion testing package.
 
-> **Status: verification plan for a design proposal.** The systems are not implemented yet. This document plans how
+> **Status: verification plan for the approved design.** The systems are not implemented yet. This document plans how
 > each class of requirement will be tested; the named scenarios become tests, and their names are linked from the
 > requirements, as each implementation step lands. The placeholder `Demo` unit keeps its existing tests until it is
 > removed.
@@ -92,7 +92,7 @@ runner lacks fails rather than skips in CI, so missing evidence cannot pass sile
 ### Conformance Suite
 
 The glob engine is checked against a conformance suite derived from ReviewMark's pin tests of
-Microsoft.Extensions.FileSystemGlobbing. Each case records the expected FileScope result; cases where an open decision
+Microsoft.Extensions.FileSystemGlobbing. Each case records the expected FileScope result; cases where a decision
 deliberately changes the old behavior are listed as documented deltas with the decision that causes them.
 
 ## Companion Artifact Structure

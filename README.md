@@ -14,7 +14,7 @@ safe way to work with the file system: globbing with link- and loop-aware traver
 against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe output
 writing. A planned companion testing package will provide temporary workspaces, fixture location and link factories.
 
-FileScope is in early development: its design is proposed for review, and the package currently contains only a
+FileScope is in early development: its design is approved, and the package currently contains only a
 placeholder unit carried over from the project template. The diagram below shows the planned library in context:
 command-line tools, agent hosts, and tests call it, and it reaches the file system through a handle-based operating
 system layer.
@@ -35,8 +35,7 @@ None of these capabilities is available yet. FileScope is planned to provide:
 - **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
 - **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
 - **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
-- **Multi-Runtime Support**: Targets .NET Standard 2.0, .NET 8, 9, 10, and 11 (the final target list is an open design
-  decision)
+- **Multi-Runtime Support**: Targets .NET 10 and 11
 - **xUnit v3**: Modern unit testing with xUnit framework version 3
 - **Comprehensive CI/CD**: GitHub Actions workflows with quality checks and builds
 - **Linting Enforcement**: LintMark, TextLint, and YamlLint enforced on every CI run
@@ -57,7 +56,7 @@ dotnet add package DemaConsulting.FileScope
 
 ## Usage
 
-The FileScope API is proposed for review and not implemented yet. The planned API looks like this:
+The FileScope API is designed but not implemented yet. The planned API looks like this:
 
 ```csharp
 using DemaConsulting.FileScope;

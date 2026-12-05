@@ -22,7 +22,7 @@ It contains these planned units:
 
 ### Interfaces
 
-The interface is internal (see the open decision on its visibility) and visible to the test project. It is
+The interface is internal (see *Remaining Open Items* in the design introduction) and visible to the test project. It is
 **policy-free**: it opens, classifies, and changes single entries relative to folder handles and never decides whether
 a link may be followed. That decision lives in one shared walker in the Policy subsystem (see *PathWalker* in the
 *Policy Subsystem Design*), as the TOCTOU spike recommended.
@@ -103,7 +103,7 @@ Selects the implementation with `OperatingSystem.IsWindows()`, `IsLinux()`, and 
 implementation: "is a link" results (`ELOOP` from `O_NOFOLLOW`, a name-surrogate reparse tag on a
 `FILE_OPEN_REPARSE_POINT` open) become `ChildStatus.Link`, missing entries `NotFound`, permission errors
 `AccessDenied`; everything else becomes an `IOException` with the platform error code. Native calls use `DllImport`,
-which the spike proved on `netstandard2.0`, .NET Framework 4.8.1, and .NET 8 to 11.
+which the spike proved on .NET Framework 4.8.1 and .NET 8 to 11, a superset of the `net10.0` and `net11.0` targets.
 
 #### WindowsPrimitives
 

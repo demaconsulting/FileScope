@@ -12,10 +12,9 @@ package to build workspaces, fixtures, and links.
 matches globs, applies the access policy, and reads and writes the file system through a handle-based operating-system
 layer; tests also use the FileScope.Testing package](architecture.svg)
 
-> **Status: design proposal.** FileScope is not implemented yet. This guide describes the *planned* behavior and API so
-> that the design can be reviewed before the contract is frozen. Every code sample is planned API, and every behavior
-> marked *(proposed)* depends on an open decision that the design introduction lists under *Open Decisions*. Until the
-> first implementation step, the package contains only the placeholder `Demo` class from the project template.
+> **Status: design approved, not yet implemented.** This guide describes the behavior and API decided on 2026-12-04.
+> Every code sample is planned API. Until the first implementation step, the package contains only the placeholder
+> `Demo` class from the project template.
 
 ## Purpose
 

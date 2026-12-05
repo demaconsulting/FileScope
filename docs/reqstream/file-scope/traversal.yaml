@@ -4,7 +4,7 @@
 # The Traversal subsystem walks folders for glob patterns and listings: link handling during
 # recursion, cycle safety, pruning, result ordering, and per-entry reporting.
 #
-# STATUS: proposed; tests are linked when the subsystem is implemented.
+# STATUS: design approved 2026-12-04; tests are linked when the subsystem is implemented.
 
 sections:
   - title: FileScope Requirements

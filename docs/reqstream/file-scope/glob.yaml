@@ -4,7 +4,7 @@
 # The Glob subsystem owns the pattern language: parsing, matching a relative path, ordered
 # pattern lists, ignore sets, and splitting absolute patterns. It does not access the file system.
 #
-# STATUS: proposed; tests are linked when the subsystem is implemented.
+# STATUS: design approved 2026-12-04; tests are linked when the subsystem is implemented.
 
 sections:
   - title: FileScope Requirements

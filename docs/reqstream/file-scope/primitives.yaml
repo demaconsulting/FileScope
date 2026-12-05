@@ -5,7 +5,7 @@
 # the contained modes safe against concurrent file-system changes. Requirements state what each
 # operation guarantees; the design states which system calls provide it on each platform.
 #
-# STATUS: proposed; tests are linked when the subsystem is implemented. The TOCTOU spike
+# STATUS: design approved 2026-12-04; tests are linked when the subsystem is implemented. The TOCTOU spike
 # (branch spike/toctou-primitives) proved the platform calls on Windows, Linux, and macOS.
 
 sections:

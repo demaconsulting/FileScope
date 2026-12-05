@@ -5,7 +5,7 @@
 # package: the test helpers that replace the temporary-folder, fixture, link, permission, and
 # process-runner helpers copied across the DEMA Consulting test projects.
 #
-# STATUS: proposed; tests are linked when the package is implemented. The package's units are
+# STATUS: design approved 2026-12-04; tests are linked when the package is implemented. The package's units are
 # documented in the system design and carry their requirements here until they are implemented.
 
 sections:

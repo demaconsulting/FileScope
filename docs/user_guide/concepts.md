@@ -25,7 +25,7 @@ the scope, and a tool chooses that base:
 
 - A path typed on the command line is relative to the working directory, or to the folder named by the tool's
   `--dir`/`--root` option where the tool has one. The tool passes that folder as the base.
-- A path written inside a configuration file is relative to the folder of the file that contains it *(proposed)*.
+- A path written inside a configuration file is relative to the folder of the file that contains it.
   Included files carry their own folder.
 
 Because the base is explicit, tests never need to change the working directory, and tests that used to run serially for
@@ -42,7 +42,7 @@ The folders *above* a root are trusted. A repository checked out under a symboli
 operating system reaches through a link (as `/tmp` is on macOS), still works as a root.
 
 When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
-folder of the tool's configuration file *(proposed)*.
+folder of the tool's configuration file.
 
 ## Link Modes
 
@@ -74,7 +74,7 @@ each operating system.
 
 A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
 moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
-file, never written through, in every mode *(proposed)*. A tool that fixes a file in place (a `--fix` option) instead
+file, never written through, in every mode. A tool that fixes a file in place (a `--fix` option) instead
 rewrites the file the link points to, after checking that the file has not changed since it was read.
 
 ## Path Forms
@@ -104,7 +104,7 @@ duplicate check, and containment check uses that rule, so a path is either the s
 different everywhere.
 
 Glob matching is a separate choice. Patterns ignore case on every operating system by default, so a committed
-configuration selects the same files on a Windows workstation and on a Linux build agent *(proposed)*. A call may ask
+configuration selects the same files on a Windows workstation and on a Linux build agent. A call may ask
 for case-sensitive matching instead.
 
 ## Portable File Names
@@ -136,10 +136,10 @@ patterns always exclude, whatever their order.
 The following rules apply to every glob:
 
 - **Hidden files** - `*` and `**` match names that start with a dot, and the Windows hidden attribute is ignored, so the
-  result is the same on every operating system *(proposed)*. FileScope has no built-in excludes; a tool documents its
+  result is the same on every operating system. FileScope has no built-in excludes; a tool documents its
   own (for example `.git`).
 - **Links during recursion** - `**` does not enter a link to a folder that it finds while walking, but a root named
-  explicitly, or a link named literally in the pattern, is entered *(proposed)*. A tool may offer an option to follow
+  explicitly, or a link named literally in the pattern, is entered. A tool may offer an option to follow
   links; following stays loop-safe.
 - **Loops** - every walk remembers the folders it has entered by their file-system identity, so a link cycle, or two
   links to the same folder, never repeats or never ends.
@@ -151,7 +151,7 @@ The following rules apply to every glob:
 - **Absolute patterns** - a pattern such as `C:/data/**/*.md` is split at the first segment that contains a wildcard;
   the part before it is the folder to walk. The `?` in `\\?\` is never a wildcard.
 - **Leading `..`** - a pattern may start with `..` segments, which move its base (for example `../src/**/*.cs`); a `..`
-  after a wildcard is refused *(proposed)*.
+  after a wildcard is refused.
 - **Counts** - every pattern reports how many files it matched, and a literal path that does not exist is reported.
 
 The same matcher also works on a list of relative paths in memory, for example the entries of a zip file or the paths

@@ -4,7 +4,7 @@
 # The Policy subsystem owns scopes: base folder, roots, link mode, access rules, the access
 # decision, and the shared command-line options that build a scope from a tool's arguments.
 #
-# STATUS: proposed; tests are linked when the subsystem is implemented.
+# STATUS: design approved 2026-12-04; tests are linked when the subsystem is implemented.
 
 sections:
   - title: FileScope Requirements
@@ -116,7 +116,7 @@ sections:
               any input is read, apply the default roots, accept the legacy values as aliases, and provide the
               shared help lines and messages.
             justification: |
-              Decomposes FileScope-System-CommandLine. The option name and values are an open decision.
+              Decomposes FileScope-System-CommandLine. The option name, values, and aliases follow decision C12.
 
           - id: FileScope-Policy-Denials
             title: >-

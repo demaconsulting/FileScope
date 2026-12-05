@@ -4,12 +4,12 @@
 # These requirements describe the externally visible behavior of the DemaConsulting.FileScope library
 # from the perspective of its consumers (command-line tools, agent hosts, and tests), without specifying
 # implementation details. They are derived from the path-handling audit of the DEMA Consulting
-# repositories (REQUIREMENTS.md, contract decisions C1-C12); requirements that depend on an open
-# contract decision name the decision in their justification.
+# repositories (REQUIREMENTS.md, contract decisions C1-C12, decided by the owner on 2026-12-04);
+# requirements that follow a decision name it in their justification.
 #
-# STATUS: proposed. Tests are linked when each capability is implemented; until then these
-# requirements have no 'tests' entries, and the CI trace-matrix enforcement reports them as
-# unsatisfied by design (see the design introduction, Open Decisions).
+# STATUS: design approved 2026-12-04. Tests are linked when each capability is implemented; until
+# then these requirements have no 'tests' entries, and the CI trace-matrix enforcement reports them
+# as unsatisfied by design (see the design introduction, Remaining Open Items).
 
 sections:
   - title: FileScope Requirements
@@ -250,7 +250,7 @@ sections:
         justification: |
           DictionaryMark and CanvasNet already ship file-access options; one shared implementation keeps
           names, values, defaults, and messages identical across tools (decision C12 and the shared
-          link-policy option decision).
+          link-policy option, decision C12).
         children:
           - FileScope-Policy-CommandLine
 

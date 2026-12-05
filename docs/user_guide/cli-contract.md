@@ -6,7 +6,7 @@ only its own choices: its default excludes, which inputs are *required*, and whe
 ## File-Access Options
 
 Every DEMA Consulting tool that reads, lists, or writes files named by its user offers the same two options, with the
-same names, values, defaults, and messages *(proposed; see the open decision on the shared link-policy option)*:
+same names, values, defaults, and messages:
 
 | Option | Values | Default | Meaning |
 | --- | --- | --- | --- |
@@ -45,22 +45,22 @@ Error: The folder 'build/out' of --allow-root does not exist.
 
 - A path on the command line is relative to the working directory, or to the folder of the tool's `--dir`/`--root`
   option where it has one.
-- A path or pattern inside a configuration file is relative to the folder of the file that contains it *(proposed)*.
+- A path or pattern inside a configuration file is relative to the folder of the file that contains it.
   An included file's paths are relative to the included file.
 
 ## Patterns on the Command Line and in Configuration Files
 
 - A command-line pattern may be relative or absolute.
 - A configuration-file pattern or path must be relative: a fully qualified, drive, or network entry is an error,
-  because a committed file that names `C:\` breaks every other machine *(proposed)*.
-- Leading `..` segments are allowed and move the pattern's base; a `..` after a wildcard is an error *(proposed)*.
+  because a committed file that names `C:\` breaks every other machine.
+- Leading `..` segments are allowed and move the pattern's base; a `..` after a wildcard is an error.
 - Patterns given on the command line replace the configuration file's include patterns. The configuration file's
-  exclude patterns still apply, except to files named literally on the command line *(proposed)*.
+  exclude patterns still apply, except to files named literally on the command line.
 
 ## Missing Inputs and Empty Patterns
 
-- A literal path (one with no wildcard) that does not exist is an error *(proposed)*.
-- A wildcard pattern that matches nothing prints a warning on the error stream *(proposed)*. A tool may mark an input
+- A literal path (one with no wildcard) that does not exist is an error.
+- A wildcard pattern that matches nothing prints a warning on the error stream. A tool may mark an input
   as *required*, which makes zero matches an error, and documents which inputs are required.
 - A folder that cannot be read during a walk is reported as a warning that names the folder; it never silently empties
   the result.
@@ -68,29 +68,29 @@ Error: The folder 'build/out' of --allow-root does not exist.
 ## Configuration Discovery
 
 - A compliance tool reads the configuration file named by its option, otherwise the fixed file name in its working
-  root, with no upward search *(proposed)*.
+  root, with no upward search.
 - A linter with per-file configuration searches upward from each file and stops at the repository root (the first
-  folder that contains `.git`) *(proposed)*.
+  folder that contains `.git`).
 - With `--verbose`, a tool prints which configuration file it used and the folders it searched.
 
 ## Environment Variables in Paths
 
 Keys that a tool documents as expandable accept `${NAME}`. An undefined or empty variable is an error, and `$${` writes
-a literal `${` *(proposed)*. In the `within` and `block` modes, expansion in keys that name inputs, outputs, or roots is
+a literal `${`. In the `within` and `block` modes, expansion in keys that name inputs, outputs, or roots is
 refused, because the environment is not part of the configuration that was reviewed.
 
 ## Scratch Folders
 
 A tool's temporary work, including its `--validate` self-test, uses a new folder under the system temporary folder,
 readable only by the current user on Linux and macOS, and removes it afterwards. Only the files named by options such as
-`--results` and `--log` are written to the working directory *(proposed)*.
+`--results` and `--log` are written to the working directory.
 
 ## Outputs
 
 - A missing parent folder of an output is created.
 - An output is written to a temporary file in the same folder and then moved over the destination in one step, so a
   reader never sees a half-written file and a link or hard link at the destination is replaced, not written through
-  *(proposed)*.
+ .
 - In the contained modes, the output's folder is checked by walking it from a root, and the output must be under a root.
 
 ## Messages and Exit Codes

@@ -4,7 +4,7 @@
 # The Writing subsystem owns every operation that changes the file system: atomic outputs,
 # exclusive creation, in-place rewriting, tree deletion, and scratch folders.
 #
-# STATUS: proposed; tests are linked when the subsystem is implemented.
+# STATUS: design approved 2026-12-04; tests are linked when the subsystem is implemented.
 
 sections:
   - title: FileScope Requirements

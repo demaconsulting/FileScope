@@ -5,7 +5,7 @@
 # joining, resolution against a base, identity comparison, portable names, configuration
 # discovery, variable expansion, and the fault codes of invalid input.
 #
-# STATUS: proposed; tests are linked when the subsystem is implemented.
+# STATUS: design approved 2026-12-04; tests are linked when the subsystem is implemented.
 
 sections:
   - title: FileScope Requirements

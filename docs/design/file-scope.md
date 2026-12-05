@@ -323,9 +323,8 @@ and the following segregation controls the security risks identified in the *Thr
 
 ### Platform Support
 
-The library is supported on Windows, Linux, and macOS. The target frameworks are an open decision (see *Open
-Decisions*); the proposed targets are `net8.0`, `net10.0`, and `net11.0`. The project file keeps the template's targets
-until the first implementation step.
+The library is supported on Windows, Linux, and macOS and targets `net10.0` and `net11.0` (decision D3, see
+*Decisions*). The project file keeps the template's targets until the first implementation step changes them.
 
 ### Cross-Platform Strategy
 
@@ -337,9 +336,9 @@ until the first implementation step.
 - **One implementation per platform for every mode** - the follow mode uses the same platform implementation as the
   contained modes, opening with link following, so identities and diagnostics are the same in every mode.
 - **Managed fallback** - a platform without a native implementation gets the `System.IO` implementation, which supports
-  the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees.- **Native interop** -
-  native calls use `DllImport`, which the TOCTOU spike proved on every target framework and on x64 and Apple Arm64, with
-  `SafeHandle` types for every handle.
+  the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees.
+- **Native interop** - native calls use `DllImport`, which the TOCTOU spike proved on .NET Framework and .NET 8 to 11
+  and on x64 and Apple Arm64, with `SafeHandle` types for every handle.
 - **Same tests on every platform** - the race and link suites run on Windows, Linux, and macOS in CI; tests that need
   a capability the runner lacks report it instead of passing silently.
 
