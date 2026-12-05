@@ -10,7 +10,7 @@ package FileScope_RootSet {
     private import SoftwareItemMetadata::*;
 
     part def RootSet {
-        doc /* Roots captured as real paths and held open for the lifetime of a scope; fails closed on primitives without race-safe reads. */
+        doc /* Roots captured as real paths and held open for the lifetime of a scope; fails closed on primitives without race-safe reads and on roots not on a known local file system. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/RootSet.cs");

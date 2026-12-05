@@ -184,4 +184,77 @@ public class RootSetTests
         Assert.Equal(PathFault.InvalidOption, Assert.Throws<PathException>(() => RootSet.Open(primitives, "/", ["/r"], LinkMode.Follow, false)).Fault);
         Assert.Equal(PathFault.InvalidOption, Assert.Throws<PathException>(() => RootSet.Open(primitives, "/", [], LinkMode.Within, false)).Fault);
     }
+
+    /// <summary>
+    ///     Validates that a contained root on a file system that is not identified as local (for example FUSE or a
+    ///     failed query) is refused with NetworkRefused in both contained modes, and accepted only with reduced
+    ///     guarantees.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_RootOnUnknownFileSystem_ThrowsNetworkRefusedUnlessAccepted()
+    {
+        // Arrange: race-safe scripted primitives whose root /r is on an unknown file system
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Facts["/r"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Unknown };
+
+        // Act
+        var within = Assert.Throws<PathAccessException>(() => RootSet.Open(primitives, "/", ["/r"], LinkMode.Within, false));
+        var block = Assert.Throws<PathAccessException>(() => RootSet.Open(primitives, "/", ["/r"], LinkMode.Block, false));
+        using var accepted = RootSet.Open(primitives, "/", ["/r"], LinkMode.Within, acceptReducedGuarantees: true);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, within.Fault);
+        Assert.Equal(PathFault.NetworkRefused, block.Fault);
+        Assert.Equal("/r", within.Input);
+        Assert.False(accepted.Roots[0].IsLocal);
+        Assert.True(accepted.AcceptsReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates that a root on a network file system, and a root written as a network path whatever its server
+    ///     reports, are refused with NetworkRefused unless reduced guarantees are accepted.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_NetworkRoot_ThrowsNetworkRefusedUnlessAccepted()
+    {
+        // Arrange: /share reports a network file system; \\server\share reports a local one, as an SMB server may
+        var posix = new ScriptedPrimitives { Rules = PathRules.Posix };
+        posix.Facts["/share"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Network };
+        var windows = new ScriptedPrimitives { Rules = PathRules.Windows };
+        windows.Existing.UnionWith([@"C:\root", @"\\server\share", @"\\server\share\"]);
+
+        // Act
+        var network = Assert.Throws<PathAccessException>(() => RootSet.Open(posix, "/", ["/share"], LinkMode.Within, false));
+        var unc = Assert.Throws<PathAccessException>(() => RootSet.Open(windows, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false));
+        using var accepted = RootSet.Open(windows, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, acceptReducedGuarantees: true);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, network.Fault);
+        Assert.Equal(PathFault.NetworkRefused, unc.Fault);
+        Assert.True(accepted.Roots[0].IsLocal);
+        Assert.False(accepted.Roots[1].IsLocal);
+    }
+
+    /// <summary>
+    ///     Validates that accepting reduced guarantees for a root that is not local keeps the race-safe native
+    ///     primitives (their handle-relative walk still defeats local link swaps) but reports no race safety, while a
+    ///     scope whose roots are all local reports race safety.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_NonLocalRootAccepted_KeepsNativePrimitivesWithoutRaceSafety()
+    {
+        // Arrange: race-safe scripted primitives with a local root /a and a root /b on an unknown file system
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/a");
+        primitives.Facts["/b"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Unknown };
+
+        // Act
+        using var mixed = RootSet.Open(primitives, "/", ["/a", "/b"], LinkMode.Within, acceptReducedGuarantees: true);
+        using var local = RootSet.Open(primitives, "/", ["/a"], LinkMode.Within, acceptReducedGuarantees: true);
+
+        // Assert
+        Assert.Same(primitives, mixed.Primitives);
+        Assert.False(mixed.HasRaceSafety);
+        Assert.True(local.HasRaceSafety);
+    }
 }

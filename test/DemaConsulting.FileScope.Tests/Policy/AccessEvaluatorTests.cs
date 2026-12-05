@@ -61,20 +61,23 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that a written network path is refused unless it is under a network root.
+    ///     Validates that a written network path is refused unless it is under a root that was accepted with reduced
+    ///     guarantees (a network root exists only with the opt-in).
     /// </summary>
     [Fact]
-    public void AccessEvaluator_CheckWritten_NetworkPath_NeedsNetworkRoot()
+    public void AccessEvaluator_CheckWritten_NetworkPath_NeedsRootAcceptedWithReducedGuarantees()
     {
-        // Arrange: one local root and one network root
+        // Arrange: a local root, and a network root accepted with reduced guarantees
         var primitives = new ScriptedPrimitives { Rules = PathRules.Windows };
         primitives.Existing.UnionWith([@"C:\root", @"\\server\share", @"\\server\share\"]);
-        using var roots = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false);
+        using var roots = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, acceptReducedGuarantees: true);
         var evaluator = new AccessEvaluator(roots);
+        using var local = Open(LinkMode.Within, PathRules.Windows, @"C:\root");
 
         // Act / Assert
         Assert.True(Check(evaluator, @"\\server\share\a.txt").IsAllowed);
         Assert.Equal(PathFault.NetworkRefused, Check(evaluator, @"\\other\share\a.txt").Fault);
+        Assert.Equal(PathFault.NetworkRefused, Check(local, @"\\server\share\a.txt").Fault);
     }
 
     /// <summary>
@@ -243,17 +246,34 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that an opened entry on a network share is refused under a local root.
+    ///     Validates that an opened entry on a file system not known to be local (unknown, such as FUSE, or network) is
+    ///     refused with NetworkRefused under a local root in the contained modes, before the hard-link check, and allowed
+    ///     when the scope accepted reduced guarantees or in the follow mode.
     /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_NetworkEntryUnderLocalRoot_Refused()
+    /// <param name="locality">The name of the entry's file-system locality.</param>
+    [Theory]
+    [InlineData("Unknown")]
+    [InlineData("Network")]
+    public void AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted(string locality)
     {
-        // Arrange
+        // Arrange: a two-link file on that file system, a contained scope, an opted-in scope, and a follow scope
+        var facts = File1 with { Locality = Enum.Parse<FileSystemLocality>(locality), LinkCount = 2 };
         using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var acceptedRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, acceptReducedGuarantees: true);
+        var accepted = new AccessEvaluator(acceptedRoots, allowHardLinks: true);
 
-        // Act / Assert
-        var decision = within.CheckOpened(File1 with { Locality = FileSystemLocality.Network }, "/root/mnt/f", within.Roots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
-        Assert.Equal(PathFault.NetworkRefused, decision.Fault);
+        // Act
+        var refused = within.CheckOpened(facts, "/root/mnt/f", within.Roots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
+        var allowed = accepted.CheckOpened(facts, "/root/mnt/f", acceptedRoots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+        Assert.True(allowed.IsAllowed);
+        Assert.True(follow.CheckOpened(facts, null, null, null, OpenIntent.ReadFile, "f").IsAllowed);
+        Assert.True(within.Evaluator.CheckLocality(FileSystemLocality.Local, "f").IsAllowed);
     }
 
     /// <summary>

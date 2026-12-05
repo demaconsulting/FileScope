@@ -54,7 +54,10 @@ public enum PathFault
     /// <summary>A path, as written or as opened, that is not under any allowed root.</summary>
     OutsideRoots,
 
-    /// <summary>An entry on a network share that is not under a network root.</summary>
+    /// <summary>
+    ///     An entry on a network share or on a file system that is not known to be local, refused in the contained modes
+    ///     unless reduced guarantees were accepted.
+    /// </summary>
     NetworkRefused,
 
     /// <summary>An access that the scope's access rules deny (deny pattern or read-only scope).</summary>
@@ -341,7 +344,7 @@ internal static class PathMessages
         PathFault.LinkRefused => $"Path {quoted} passes through a symbolic link or junction that the scope refuses",
         PathFault.HardLinkRefused => $"Path {quoted} names a file with more than one hard link",
         PathFault.OutsideRoots => $"Path {quoted} is outside the allowed roots",
-        PathFault.NetworkRefused => $"Path {quoted} is on a network share outside the allowed roots",
+        PathFault.NetworkRefused => $"Path {quoted} is on a network share or a file system not known to be local",
         PathFault.Denied => $"Path {quoted} is denied by the scope's access rules",
         PathFault.NotRegularFile => $"Path {quoted} is not a regular file",
         PathFault.NotFound => $"Path {quoted} does not exist",
@@ -376,7 +379,7 @@ internal static class PathMessages
         PathFault.LinkRefused => "name the link's target directly or use a link mode that allows links",
         PathFault.HardLinkRefused => "copy the file instead of hard-linking it",
         PathFault.OutsideRoots => "add a folder that contains it to the allowed roots",
-        PathFault.NetworkRefused => "add the share to the allowed roots",
+        PathFault.NetworkRefused => "use a root on a local file system or accept reduced guarantees explicitly",
         PathFault.Ambiguous => "write the exact case",
         PathFault.Changed => "retry the operation",
         PathFault.Exists => "choose another name or remove the existing entry",

@@ -32,7 +32,8 @@ omitted.
 - **Exposes internally** `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
   an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
-  `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`,
+  `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
+  `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`,
   `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, and
@@ -66,22 +67,25 @@ is `Create` with only the base; `Scope.Contained(base, roots, mode)` is `Create`
 #### RootSet
 
 `RootSet` opens each root through the primitives, captures its real path, and holds its handle in the contained modes,
-and it refuses a contained scope on primitives without race-safe reads (including the real path of a handle) unless
-reduced guarantees are accepted. See
+and it refuses a contained scope on primitives without race-safe reads (including the real path of a handle), and a
+root that is not on a known local file system (`NetworkRefused`), unless reduced guarantees are accepted. See
 *RootSet* below.
 
 #### AccessEvaluator
 
 `AccessEvaluator` decides on written paths before any I/O, on links met by the walk, and on the facts of opened handles,
 refusing as changed what it cannot confirm (a removed name, an unknown real path, or facts that changed between two
-readings of the same handle). See *AccessEvaluator* below. The deny-pattern and read-only rules (`Denied`) arrive with
-the planned `Scope` facade.
+readings of the same handle), and refusing with `NetworkRefused` every folder and entry not on a known local file system
+unless reduced guarantees were accepted. See *AccessEvaluator* below. The deny-pattern and read-only rules (`Denied`)
+arrive with the planned `Scope` facade.
 
 #### PathWalker
 
 `PathWalker` opens a written path: by path in the follow mode, and in the contained modes by a kernel fast path or a
 component walk from a held root handle that follows links only by walking their targets, and it decides on the opened
 handle before returning it, from the handle's facts, its real path, and (in the contained modes) its facts read again.
+In the contained modes it classifies the file system of every folder it opens, of the opened entry, and of every folder
+of the settled chain, so a file system mounted inside a root is never trusted unless it is local.
 See *PathWalker* below.
 
 #### Scope (Planned)
@@ -98,8 +102,10 @@ Each operation resolves the path against `BaseDirectory`, runs `CheckWritten`, a
 On creation the scope opens its `RootSet`, which fails closed: a contained scope on primitives without race-safe reads
 throws `PathException` with `Unsupported` unless `AcceptReducedGuarantees` is set, in which case it uses the managed
 primitives and reports `IsContained` as true with `HasRaceSafety` false. With the opt-in every check is name based, and
-hard links, named pipes, sockets, and devices are not detected (threat model residual risk R11). `Scope.Dispose` closes
-the held root handles.
+hard links, named pipes, sockets, and devices are not detected (threat model residual risk R11). A root that is not on a
+known local file system throws `PathAccessException` with `NetworkRefused`, with the same opt-in; with it the native
+primitives are kept, `HasRaceSafety` is false, and folders and entries that are not local are allowed with the
+guarantees listed in threat model residual risk R15 lost. `Scope.Dispose` closes the held root handles.
 
 #### FileAccessCommandLine (Planned)
 

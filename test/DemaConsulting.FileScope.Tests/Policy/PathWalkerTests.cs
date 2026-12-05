@@ -307,6 +307,167 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a file in a folder whose file system is not identified as local (as when FUSE or a network
+    ///     file system is mounted on the folder inside the root) is refused with NetworkRefused in both contained modes,
+    ///     with and without the kernel fast path.
+    /// </summary>
+    /// <param name="fast">True to use the kernel fast path where the platform offers one.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathWalker_TryOpen_FolderOnFileSystemNotLocal_RefusedNetworkRefused(bool fast)
+    {
+        // Arrange: root/mnt and everything below it is on an unknown file system
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapLocality = Below(tree.R("mnt"), includeFolder: true) };
+        using var within = tree.Open(LinkMode.Within, primitives, fast);
+        using var block = tree.Open(LinkMode.Block, primitives, fast);
+
+        // Act
+        var outcomes = new[] { within.Outcome("mnt/f.txt"), block.Outcome("mnt/f.txt") };
+
+        // Assert
+        Assert.All(outcomes, outcome => Assert.Equal("refused:NetworkRefused", outcome));
+        Assert.Empty(primitives.Leaked(within.Roots.Roots[0].Handle, block.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that a local file reached through a folder whose file system is not identified as local is
+    ///     refused: every folder the walk passes, and every folder of the settled chain, is classified, not only the
+    ///     opened entry.
+    /// </summary>
+    /// <param name="fast">True to use the kernel fast path where the platform offers one.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathWalker_TryOpen_FolderNotLocalFileLocal_RefusedNetworkRefused(bool fast)
+    {
+        // Arrange: only the folder root/mnt is on an unknown file system; the file below it reports a local one
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) => string.Equals(real, mnt, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Unknown : locality,
+        };
+        using var within = tree.Open(LinkMode.Within, primitives, fast);
+        using var block = tree.Open(LinkMode.Block, primitives, fast);
+
+        // Act
+        var outcomes = new[] { within.Outcome("mnt/f.txt"), block.Outcome("mnt/f.txt") };
+
+        // Assert
+        Assert.All(outcomes, outcome => Assert.Equal("refused:NetworkRefused", outcome));
+    }
+
+    /// <summary>
+    ///     Validates that a scope that accepted reduced guarantees reads a file on a file system that is not identified
+    ///     as local, inside a root that is.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FolderNotLocalWithReducedGuarantees_Allowed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var primitives = new FaultInjectingPrimitives(platform) { MapLocality = Below(tree.R("mnt"), includeFolder: true) };
+        using var within = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+        using var block = tree.Open(LinkMode.Block, primitives, useKernelFastPath: false, acceptReducedGuarantees: true);
+
+        // Act
+        var outcomes = new[] { within.Outcome("mnt/f.txt"), block.Outcome("mnt/f.txt") };
+
+        // Assert
+        Assert.All(outcomes, outcome => Assert.Equal("read:INSIDE", outcome));
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that procfs, mounted inside the root folder '/', is refused in both contained modes
+    ///     with and without the kernel fast path, although '/' itself is a local file system (Linux only).
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: '/' as the root, which must itself be local (not inside an overlay container)
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using (var slash = platform.OpenRoot("/"))
+        {
+            Assert.SkipUnless(platform.GetLocality(slash) == FileSystemLocality.Local, "'/' is not on a local file system");
+        }
+
+        // Act / Assert
+        ExpectRealMount(platform, "proc/version", OpenIntent.ReadFile);
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that devfs, mounted inside the root folder '/', is refused in both contained modes
+    ///     with and without the kernel fast path, although '/' itself is a local file system (macOS only).
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: '/' as the root, which must itself be local
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using (var slash = platform.OpenRoot("/"))
+        {
+            Assert.SkipUnless(platform.GetLocality(slash) == FileSystemLocality.Local, "'/' is not on a local file system");
+        }
+
+        // Act / Assert
+        ExpectRealMount(platform, "dev/null", OpenIntent.Facts);
+    }
+
+    /// <summary>
+    ///     Returns a locality map that marks everything below a folder (and optionally the folder itself) as unknown.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="includeFolder">True to mark the folder itself too.</param>
+    /// <returns>The map for <see cref="FaultInjectingPrimitives.MapLocality"/>.</returns>
+    private static Func<string?, FileSystemLocality, FileSystemLocality> Below(string folder, bool includeFolder) =>
+        (real, locality) =>
+            real is not null &&
+            ((includeFolder && string.Equals(real, folder, StringComparison.OrdinalIgnoreCase)) ||
+             real.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                ? FileSystemLocality.Unknown
+                : locality;
+
+    /// <summary>
+    ///     Expects a path below the root folder '/' that enters a real mount of a file system that is not local to be
+    ///     refused with NetworkRefused in both contained modes, with and without the kernel fast path.
+    /// </summary>
+    /// <param name="platform">The platform primitives.</param>
+    /// <param name="path">The path below '/'.</param>
+    /// <param name="intent">The intent.</param>
+    private static void ExpectRealMount(IFileSystemPrimitives platform, string path, OpenIntent intent)
+    {
+        var failures = new List<string>();
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var fast in new[] { true, false })
+            {
+                using var roots = RootSet.Open(platform, "/", ["/"], mode, false);
+                var result = new PathWalker(roots, new AccessEvaluator(roots), fast).TryOpen(path, intent);
+                result.Handle?.Dispose();
+                if (result.Decision.Fault != PathFault.NetworkRefused)
+                {
+                    failures.Add($"{mode}/fast={fast}: {(result.Decision.IsAllowed ? "allowed" : result.Decision.Fault)}");
+                }
+            }
+        }
+
+        Assert.True(failures.Count == 0, $"'{path}' expected NetworkRefused but: {string.Join("; ", failures)}");
+    }
+    /// <summary>
     ///     Expects the same outcome for a path in a mode over every primitives row.
     /// </summary>
     /// <param name="tree">The tree.</param>

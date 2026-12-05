@@ -41,15 +41,18 @@ sections:
                   - AccessEvaluator_CheckWritten_OutsideRoots_Refused
                   - AccessEvaluator_CheckOpened_RealPath_OutsideRefused
 
-              - id: FileScope-Policy-AccessEvaluator-Network
+              - id: FileScope-Policy-AccessEvaluator-Locality
                 title: >-
-                  In the contained modes the AccessEvaluator unit shall refuse with NetworkRefused a written network
-                  path that is not under a network root and an opened entry on a network share under a local root.
+                  In the contained modes, unless reduced guarantees were accepted, the AccessEvaluator unit shall refuse
+                  with NetworkRefused a folder or opened entry whose file system is not classified as local, before
+                  its other checks on the opened entry, and a written network path that is not under a root accepted
+                  with reduced guarantees.
                 justification: |
-                  Network shares are a different trust boundary.
+                  One decision point for file-system locality; refusing it first keeps a file system that is not
+                  trusted from being reported as changed or hard-linked instead.
                 tests:
-                  - AccessEvaluator_CheckWritten_NetworkPath_NeedsNetworkRoot
-                  - AccessEvaluator_CheckOpened_NetworkEntryUnderLocalRoot_Refused
+                  - AccessEvaluator_CheckWritten_NetworkPath_NeedsRootAcceptedWithReducedGuarantees
+                  - AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted
 
               - id: FileScope-Policy-AccessEvaluator-HardLinks
                 title: >-

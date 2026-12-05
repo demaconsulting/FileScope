@@ -94,6 +94,13 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile` (Linux and macOS).
 - **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported`,
   `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety`.
+- **LocalFileSystems**: `FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused` reports every handle of a
+  real tree on an unknown, then a network, file system: creating a within or block scope throws
+  `PathAccessException` (an `UnauthorizedAccessException`) with `NetworkRefused` and leaks no handle, and with reduced
+  guarantees accepted the scope reports no race safety and reads the file. Before the fix (commit `9fac1ec`) both
+  scopes were created. `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Ubuntu) and
+  `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) refuse real procfs and devfs mounts
+  inside the local root `/`.
 
 ### Errors and Packaging
 

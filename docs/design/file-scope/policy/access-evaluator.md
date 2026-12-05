@@ -26,9 +26,18 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
    `RootRelative`) and an alternate data stream (`AlternateStream`).
 2. In the follow mode, allow.
 3. In the contained modes, refuse a short-name segment with `ShortName` and a trailing dot or space with `InvalidName`.
-4. Refuse a network path not under a network root with `NetworkRefused`.
+4. Refuse a network path with `NetworkRefused` unless it is under a root that is not local (`HeldRoot.IsLocal` false),
+   which exists only when the scope accepted reduced guarantees.
 5. Refuse a path that resolves under no root (by either spelling, see `RootSet.RootFor`) with `OutsideRoots`; a
    `null` resolved path is under no root.
+
+**`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
+allowed in the follow mode, for a `Local` file system, and when the root set accepted reduced guarantees; otherwise
+refused with `NetworkRefused`. `Network` and `Unknown` are treated alike. `PathWalker` calls it for every folder it
+opens (in the walk and in the settled chain) and for the opened entry before its confirmation; `CheckOpened` repeats
+it. The hard-link refusal, the removed-name refusal, and the settled name confirmation rely on the local kernel
+serializing name changes under the folder lock and reporting identities and link counts itself, which no other client
+of a network file system and no userspace file system guarantees (threat model R15).
 
 **`CheckLink(string input)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in block mode, allowed
 (to be walked) in within mode. The follow mode never reaches it, because it opens by path.
@@ -52,14 +61,15 @@ intent, string input)`** - decides on the facts of an open handle, in this order
    reading a device or pipe can block a tool forever); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
    accepts any kind.
 2. In the follow mode, allow.
-3. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
+3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
+   unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never
+   reported as changed or hard-linked instead.
+4. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
    `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
    after the open would otherwise pass as a single-link file inside a root.
-4. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
+5. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
    as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one the check
    is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
-5. A network entry is refused with `NetworkRefused` unless the root of its real path (or the walk root) is a network
-   root.
 6. A regular file with more than one hard link opened as `ReadFile` or `WriteFile` is refused with `HardLinkRefused`
    unless `AllowHardLinks` is set.
 7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
@@ -76,10 +86,10 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 - `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`).
 - **Paths** - `PathSyntax`, `PathNormalizer` (`FaultOf`, `CollapseSegments`), `PathIdentity`, `FsPath`, `IdentityRules`,
   `PathDecision`, `PathFault`, and `PathHazards`.
-- **Primitives** - `EntryFacts` (including `NameRemoved` and `ChangeStamp`), `FileIdentity`, `EntryKind`, and
-  `OpenIntent`.
+- **Primitives** - `EntryFacts` (including `NameRemoved`, `ChangeStamp`, and `Locality`), `FileSystemLocality`,
+  `FileIdentity`, `EntryKind`, and `OpenIntent`.
 
 #### Callers
 
-`PathWalker` calls all four methods. Later steps add `GlobEnumerator`, `TreeWalker`, the Writing units, and the `Scope`
+`PathWalker` calls all five methods. Later steps add `GlobEnumerator`, `TreeWalker`, the Writing units, and the `Scope`
 facade, which reach entries through `PathWalker` and so through the same decisions.

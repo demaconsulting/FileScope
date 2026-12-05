@@ -509,6 +509,51 @@ public class PathWalkerRaceTests
     }
 
     /// <summary>
+    ///     Validates that a file system mounted over a folder after the walk passed it, before the folder is settled, is
+    ///     refused with NetworkRefused: the folders of the settled chain are classified again, because the folder lock the
+    ///     settle step relies on serializes only local changes (deterministic race injection).
+    /// </summary>
+    /// <remarks>
+    ///     The first classification of root/a, by the walk, reports the real (local) file system; every later one reports
+    ///     an unknown file system, as when FUSE or a network file system is mounted on root/a in between. Windows pins
+    ///     the opened name and needs no settle step, so the walk's classification is the only one there and the file is
+    ///     read.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_FileSystemMountedOverSettledFolder_RefusedNetworkRefused()
+    {
+        foreach (var (name, platform, _) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/a/f.txt, walked component by component so the walk classifies root/a first
+                using var tree = new TestTree();
+                tree.Write("a/f.txt");
+                var folder = tree.R("a");
+                var classifications = 0;
+                var injecting = new FaultInjectingPrimitives(platform)
+                {
+                    MapLocality = (real, locality) =>
+                        !string.Equals(real, folder, StringComparison.OrdinalIgnoreCase) || ++classifications == 1
+                            ? locality
+                            : FileSystemLocality.Unknown,
+                };
+                using var scope = tree.Open(mode, injecting, useKernelFastPath: false);
+
+                // Act
+                var outcome = scope.Outcome("a/f.txt");
+
+                // Assert
+                var label = $"{name}/{mode}";
+                _output.WriteLine($"{label}: classifications={classifications} outcome={outcome}");
+                Assert.True(
+                    outcome == (platform.OpenedNamesPinned ? "read:INSIDE" : "refused:NetworkRefused"),
+                    $"{label}: {outcome}");
+                Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+    /// <summary>
     ///     Validates that a link count of one read while a removal of the opened inside name is still in progress (the
     ///     kernel drops the count before the name leaves its name cache) is refused, because the folder of the name is
     ///     synchronized before the facts and the real path are read again (deterministic race injection).

@@ -53,9 +53,11 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-ContainmentCheck** - `PolicySubsystem_ContainmentCheck_WrittenAndRealPathsChecked`: a relative
   escape and an absolute outside path are refused by the written check, and a path whose written form is inside but
   whose entry is outside (through a link) is refused by the walk, all with `OutsideRoots`.
-- **FileScope-Policy-NetworkRoots** - `PolicySubsystem_NetworkRoots_NetworkPathsAndEntriesNeedNetworkRoot`: a network
-  path is refused without a network root and allowed with one, and a local path whose entry is on a share is refused
-  with `NetworkRefused`.
+- **FileScope-Policy-LocalFileSystems** -
+  `PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted`: a root written as a network path is
+  refused with `NetworkRefused` and accepted only with reduced guarantees (then the root set reports no race safety); a
+  network path is refused without such a root and allowed under it; and a local path whose entry is on a network or an
+  unknown file system is refused with `NetworkRefused`.
 - **FileScope-Policy-DecideOnHandle** - `PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased`: a file
   replaced by a link to the outside at the moment it is opened is refused with `OutsideRoots`, and no handle leaks.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk

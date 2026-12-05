@@ -68,3 +68,18 @@ sections:
                   - RootSet_Open_NoRaceSafety_ThrowsUnsupported
                   - RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced
                   - RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety
+
+              - id: FileScope-Policy-RootSet-LocalRoots
+                title: >-
+                  In the contained modes the RootSet unit shall refuse with NetworkRefused a root whose file system is
+                  not classified as local or that is written as a network path, closing every root already opened,
+                  unless reduced guarantees were accepted; with the opt-in it shall keep the given primitives and
+                  report no race safety when any root is not local.
+                justification: |
+                  A network or userspace root cannot honor the hard-link and removed-name refusals, and a network
+                  server may report any file-system name, so a written network path never counts as local. Keeping
+                  the native primitives with the opt-in still defeats local link swaps by the handle-relative walk.
+                tests:
+                  - RootSet_Open_RootOnUnknownFileSystem_ThrowsNetworkRefusedUnlessAccepted
+                  - RootSet_Open_NetworkRoot_ThrowsNetworkRefusedUnlessAccepted
+                  - RootSet_Open_NonLocalRootAccepted_KeepsNativePrimitivesWithoutRaceSafety

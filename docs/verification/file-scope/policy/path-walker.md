@@ -177,6 +177,28 @@ Each requirement is followed by the tests that verify it.
   (run 47481820622) and one to four times in 3,000 attempts per row on ext4 under WSL; with it, none in 48,000 ext4
   attempts. The `FILESCOPE_RACE_ITERATIONS` environment variable raises the attempt count for such local runs.
 
+**FileScope-Policy-PathWalker-MountCrossing** - every folder and entry of a contained walk must be on a local file
+system:
+
+- `PathWalker_TryOpen_FolderOnFileSystemNotLocal_RefusedNetworkRefused` - with `root/mnt` and everything below it
+  reported on an unknown file system, `mnt/f.txt` is refused with `NetworkRefused` in within and block mode, with and
+  without the fast path, and no handle leaks. Before the fix (commit `9fac1ec`) it was read.
+- `PathWalker_TryOpen_FolderNotLocalFileLocal_RefusedNetworkRefused` - with only the folder `root/mnt` reported on an
+  unknown file system (boundary: the file reports a local one), `mnt/f.txt` is refused with `NetworkRefused`: by the
+  walk's folder check, or with the fast path by the settled chain's. Before the fix it was read.
+- `PathWalker_TryOpen_FolderNotLocalWithReducedGuarantees_Allowed` - the same tree is read in a scope that accepted
+  reduced guarantees.
+- `PathWalkerRace_FileSystemMountedOverSettledFolder_RefusedNetworkRefused` - `root/a` is local when the walk passes it
+  and unknown when the settled chain opens it again, as when a file system is mounted over it in between; the read is
+  refused with `NetworkRefused` on Linux and macOS, and read on Windows, which pins opened names and settles nothing.
+  Before the fix it was read on Linux.
+- `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Linux) - with `/` as the root (skipped when
+  `/` is not local), `proc/version`, on the procfs mount, is refused with `NetworkRefused` in within and block mode,
+  with and without the fast path. Before the fix it was read on WSL in every row.
+- `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) - with `/` as the root, the facts of
+  `dev/null`, on the devfs mount, are refused the same way. Runs on macOS CI only; before the fix it was allowed
+  (scratch CI evidence in the developer report).
+
 **FileScope-Policy-PathWalker-Follow** - the follow mode lets the operating system follow links and checks the kind:
 
 - `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - the outside file is read through the link.

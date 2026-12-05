@@ -42,8 +42,9 @@ internal sealed class AccessEvaluator
     /// </summary>
     /// <remarks>
     ///     In order: forms refused in every mode (device namespace, drive-relative, root-relative, alternate streams);
-    ///     in the contained modes, short names, trailing dots or spaces, and network paths not under a network root;
-    ///     and in the contained modes, a resolved path that is not under any root.
+    ///     in the contained modes, short names, trailing dots or spaces, and network paths not under a root that was
+    ///     accepted with reduced guarantees (a root that is not local); and in the contained modes, a resolved path that
+    ///     is not under any root.
     /// </remarks>
     /// <param name="path">The written path, parsed.</param>
     /// <param name="resolved">The path resolved against the base folder, or <see langword="null"/> when not resolvable.</param>
@@ -83,14 +84,40 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.InvalidName, input);
         }
 
-        // The resolved path must be under a root; a network path only under a network root
+        // The resolved path must be under a root; a network path only under a root accepted with reduced guarantees
         var match = resolved is null ? null : Roots.RootFor(resolved);
-        if (path.Form == PathForm.Network && match is not { Root.IsNetwork: true })
+        if (path.Form == PathForm.Network && match is not { Root.IsLocal: false })
         {
             return PathDecision.Refuse(PathFault.NetworkRefused, input);
         }
 
         return match is null ? PathDecision.Refuse(PathFault.OutsideRoots, input) : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether a folder or entry may be used in a contained walk given the locality of its file system.
+    /// </summary>
+    /// <remarks>
+    ///     The hard-link refusal, the removed-name refusal, and the settled name confirmation rely on the local kernel
+    ///     serializing name changes under the folder lock and reporting identities and link counts itself. Another
+    ///     client of a network file system changes names without that lock, and a userspace or unrecognized file system
+    ///     reports whatever it likes, so in the contained modes every handle the walk opens must be on a positively
+    ///     identified local file system, unless the scope accepted reduced guarantees. This is the single decision point
+    ///     for file-system locality; the walker calls it for every folder it opens and for the opened entry.
+    /// </remarks>
+    /// <param name="locality">The locality of the handle's file system.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.NetworkRefused"/> in the contained modes when the file system is not local
+    ///     and reduced guarantees were not accepted; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckLocality(FileSystemLocality locality, string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return !Roots.IsContained || locality == FileSystemLocality.Local || Roots.AcceptsReducedGuarantees
+            ? PathDecision.Allow(input)
+            : PathDecision.Refuse(PathFault.NetworkRefused, input);
     }
 
     /// <summary>
@@ -158,10 +185,11 @@ internal sealed class AccessEvaluator
     ///     Decides on the facts of an opened entry.
     /// </summary>
     /// <remarks>
-    ///     In order: the entry's kind must match the intent; in the contained modes, the name the handle was opened by
-    ///     must still exist (not removed, at least one link) and the real path must be known, or the entry is refused
-    ///     as changed, because containment can no longer be verified; the real path (when unambiguous) must be under a
-    ///     root and a network entry under a network root; a file with more than one hard link is refused for reading
+    ///     In order: the entry's kind must match the intent; in the contained modes, the entry must be on a known local
+    ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
+    ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
+    ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
+    ///     under a root; a file with more than one hard link is refused for reading
     ///     and rewriting unless allowed; and in block mode the real path must spell the requested segments, which
     ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
     ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. Every fact
@@ -201,6 +229,14 @@ internal sealed class AccessEvaluator
             return PathDecision.Allow(input);
         }
 
+        // The other checks rely on the local kernel's locking and reports: a file system not known to be local is
+        // refused first, so it is never reported as changed or as a hard link instead
+        var locality = CheckLocality(facts.Locality, input);
+        if (!locality.IsAllowed)
+        {
+            return locality;
+        }
+
         // A removed name cannot prove the entry was reached inside a root (a hard link to an outside file whose inside
         // name was removed after the open reports one link), and without a real path containment cannot be verified
         if (facts.NameRemoved || facts.LinkCount < 1 || realPath is null)
@@ -215,13 +251,6 @@ internal sealed class AccessEvaluator
         if (realKnown && realRoot is null)
         {
             return PathDecision.Refuse(PathFault.OutsideRoots, input);
-        }
-
-        // A network entry is allowed only under a network root
-        var decidingRoot = realRoot ?? walkRoot;
-        if (facts.Locality == FileSystemLocality.Network && decidingRoot is not { IsNetwork: true })
-        {
-            return PathDecision.Refuse(PathFault.NetworkRefused, input);
         }
 
         // A hard link inside a root can name a file outside every root; only the link count reveals it

@@ -98,28 +98,35 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
-    ///     Validates that network paths need a network root and that a local path whose entry is on a share is refused.
+    ///     Validates that the contained modes accept only file systems positively identified as local: a network root is
+    ///     refused unless reduced guarantees are accepted, a network path needs a root accepted that way, and an entry
+    ///     on a network or unknown file system under a local root is refused.
     /// </summary>
     [Fact]
-    public void PolicySubsystem_NetworkRoots_NetworkPathsAndEntriesNeedNetworkRoot()
+    public void PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted()
     {
         // Arrange: scripted Windows primitives with a local root holding a mounted share
         var primitives = new ScriptedPrimitives { Rules = PathRules.Windows };
         primitives.Existing.UnionWith([@"C:\root", @"\\server\share", @"\\server\share\"]);
         using var local = RootSet.Open(primitives, @"C:\root", [@"C:\root"], LinkMode.Within, false);
-        using var both = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false);
+        using var both = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, acceptReducedGuarantees: true);
         var localEvaluator = new AccessEvaluator(local);
         var bothEvaluator = new AccessEvaluator(both);
         var shareFile = new EntryFacts(EntryKind.File, 1, new FileIdentity(1, 2), FileSystemLocality.Network);
+        var fuseFile = shareFile with { Locality = FileSystemLocality.Unknown };
 
         // Act
+        var refusedRoot = Assert.Throws<PathAccessException>(() => RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false));
         var written = PathSyntax.Parse(@"\\server\share\f.txt", PathRules.Windows);
         var resolved = FsPath.Resolve(@"C:\root", @"\\server\share\f.txt", PathRules.Windows);
 
         // Assert
+        Assert.Equal(PathFault.NetworkRefused, refusedRoot.Fault);
+        Assert.False(both.HasRaceSafety);
         Assert.Equal(PathFault.NetworkRefused, localEvaluator.CheckWritten(written, resolved, "x").Fault);
         Assert.True(bothEvaluator.CheckWritten(written, resolved, "x").IsAllowed);
         Assert.Equal(PathFault.NetworkRefused, localEvaluator.CheckOpened(shareFile, @"C:\root\mnt\f.txt", local.Roots[0], ["mnt", "f.txt"], OpenIntent.ReadFile, "x").Fault);
+        Assert.Equal(PathFault.NetworkRefused, localEvaluator.CheckOpened(fuseFile, @"C:\root\mnt\f.txt", local.Roots[0], ["mnt", "f.txt"], OpenIntent.ReadFile, "x").Fault);
     }
 
     /// <summary>

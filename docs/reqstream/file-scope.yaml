@@ -166,7 +166,6 @@ sections:
         children:
           - FileScope-Policy-Roots
           - FileScope-Policy-ContainmentCheck
-          - FileScope-Policy-NetworkRoots
         tests:
           - FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots
           - FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged
@@ -201,16 +200,40 @@ sections:
           AgentKit text writes go through hard links (B4). Removing the inside name after the open hides the
           second link, so a removed name is refused too (cross-vendor review of pull request 4). The
           reduced-guarantee fallback has no link count to check, because System.IO exposes none (threat model
-          residual risk R11), so the refusal is required only on the native, race-safe primitives.
+          residual risk R11), so the refusal is required only on the native, race-safe primitives. The refusal
+          relies on the local kernel's folder lock and link counts, so it holds only on the local file systems that
+          FileScope-System-LocalFileSystems admits (threat model residual risk R15).
         children:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts
           - FileScope-Primitives-SettleRemovals
-          - FileScope-Primitives-FileSystemLocality
         tests:
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside
+
+      - id: FileScope-System-LocalFileSystems
+        title: >-
+          In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
+          refuse a root, and any folder or entry opened under a root, whose file system is not positively identified
+          as a known local file system.
+        tags: [system, security]
+        justification: |
+          The hard-link and removed-name refusals and the settled name confirmation rely on the local kernel
+          serializing name changes under the folder lock and reporting identities and link counts itself. Another
+          client of a network file system changes names without that lock, and a userspace or unrecognized file
+          system (FUSE, overlayfs, a failed query) reports whatever it likes, so the guarantees hold only on an
+          allowlist of local file systems (second independent security review of pull request 4). A file system
+          can be mounted inside a local root, so every handle a contained walk opens is classified, and the kernel
+          fast paths never cross a mount point. With the opt-in the native walk is kept and the scope reports no
+          race safety; the guarantees lost are listed in the threat model (residual risk R15).
+        children:
+          - FileScope-Policy-LocalFileSystems
+          - FileScope-Primitives-FileSystemLocality
+        tests:
+          - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
+          - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
+          - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
 
       - id: FileScope-System-NameHazards
         title: >-

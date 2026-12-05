@@ -647,6 +647,38 @@ public class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a contained scope whose root is on a file system not identified as local (unknown, as for
+    ///     FUSE, or network) is refused with NetworkRefused as an access refusal, and that explicitly accepting reduced
+    ///     guarantees creates the scope, reads through it, and reports no race safety.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused()
+    {
+        // Arrange: the real tree, with every handle reported on an unknown or a network file system
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var unknown = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Unknown };
+        var network = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Network };
+
+        // Act
+        var unknownError = Assert.Throws<PathAccessException>(() => tree.Open(LinkMode.Within, unknown));
+        var networkError = Assert.Throws<PathAccessException>(() => tree.Open(LinkMode.Block, network));
+        using var accepted = tree.Open(LinkMode.Within, unknown, acceptReducedGuarantees: true);
+        var outcome = accepted.Outcome("f.txt");
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, unknownError.Fault);
+        Assert.Equal(PathFault.NetworkRefused, networkError.Fault);
+        Assert.IsAssignableFrom<UnauthorizedAccessException>(unknownError);
+        Assert.Empty(unknown.Leaked(accepted.Roots.Roots[0].Handle));
+        Assert.Empty(network.Leaked());
+        Assert.False(accepted.Roots.HasRaceSafety);
+        Assert.Equal("read:INSIDE", outcome);
+    }
+
+    /// <summary>
     ///     Validates that input faults are argument exceptions.
     /// </summary>
     [Fact]

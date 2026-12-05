@@ -68,3 +68,16 @@ Each requirement is followed by the tests that verify it.
   over the managed primitives and reports no race safety.
 - `RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety` - with the opt-in, a block root set over a real
   temporary tree uses the managed primitives, stays contained, and reports `HasRaceSafety` as false.
+
+**FileScope-Policy-RootSet-LocalRoots** - a contained root must be on a known local file system:
+
+- `RootSet_Open_RootOnUnknownFileSystem_ThrowsNetworkRefusedUnlessAccepted` - a root on an unknown file system is
+  refused in within and block mode with `PathAccessException`, `NetworkRefused`, and the root as given; with the opt-in
+  it is held as not local and the set reports that reduced guarantees were accepted. Before the fix (commit `9fac1ec`,
+  where an unknown file system read as local) the root set was created.
+- `RootSet_Open_NetworkRoot_ThrowsNetworkRefusedUnlessAccepted` - a root on a network file system, and a root written
+  as a UNC path whose server reports a local file system, are refused; with the opt-in the local root is local and the
+  UNC root is not. Before the fix network roots were accepted without an opt-in.
+- `RootSet_Open_NonLocalRootAccepted_KeepsNativePrimitivesWithoutRaceSafety` - with the opt-in, a set with a root on an
+  unknown file system keeps the given race-safe primitives and reports no race safety, while a set of local roots
+  reports race safety. Before the fix it reported race safety.

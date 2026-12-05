@@ -43,11 +43,19 @@ refusal).
 1. With no segments, reopen the root handle so the caller owns what is returned.
 2. When `UseKernelFastPath` is set and the primitives report `KernelResolve`, call `TryKernelResolve`: `Opened` is
    decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path can never
-   widen access.
+   widen access, and it never crosses a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers on a device change), so
+   every folder it passes is on the root's file system and a crossing is always walked.
 3. Walk component by component. For each name, `.` and empty names are skipped; `..` pops the folder stack (and is
    refused with `OutsideRoots` when the stack is empty, which only a link target can produce); otherwise `OpenChild`
    opens the name without following it (`ReadFolder` for intermediate names, the caller's intent for the last).
-   `NotFound` and `NotDirectory` become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`.
+   `NotFound` and `NotDirectory` become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder
+   opened is classified with `GetLocality` and decided by `CheckLocality`: a folder that is not on a known local file
+   system is refused with `NetworkRefused` unless reduced guarantees were accepted, because a file system mounted inside
+   a root (FUSE, a network share, overlayfs) can change the file system at any folder. Every handle is classified, not
+   only those whose device differs from their parent's: a comparison with a cached classification per device would trust
+   a recycled anonymous device number after an unmount, and a check only at a device change would trust a bind mount of
+   another file system with the same device numbering; one `fstatfs` per folder (three volume queries on Windows) is
+   the price.
 4. On a link, ask `CheckLink` (block refuses with `LinkRefused`), read the target with `ReadLink`, and splice it into
    the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then
    refused with `Changed`. The 41st link is refused with `LinkRefused` and a hint to remove the loop.
@@ -57,11 +65,15 @@ refusal).
    UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
    refused with `OutsideRoots`: false refusals, never escapes.
 6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
-   contained modes `Confirm` then settles the folder and reads both again:
+   contained modes the facts' locality is decided first with `CheckLocality` (refused with `NetworkRefused` before any
+   settling, so a network entry is never reported as `Changed`), then `Confirm` settles the folder and reads both
+   again:
    - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
      `ReliesOnSingleLink` says the decision relies on a link count of one, `SettleAndConfirmName` opens the folder that
-     the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and
-     `ReadFolder` (no link followed), and calls `SynchronizeFolder` on it. It then opens the final name of the real path
+     the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and `ReadFolder`
+     (no link followed), classifies every folder of that chain again with `GetLocality` and `CheckLocality` (a file
+     system mounted over a folder after the walk passed it is refused with `NetworkRefused`, because the folder lock
+     serializes only local changes), and calls `SynchronizeFolder` on it. It then opens the final name of the real path
      relative to that settled folder handle with `OpenChild` and `Facts` (no link followed) and reads its facts; the
      name must open and have the identity of the first facts, which is fixed for the handle. A name on the walk that is
      no longer a folder, or a final name that is missing, is a link, cannot be opened or read, or is another entry, is
@@ -95,9 +107,10 @@ Null arguments throw `ArgumentNullException`.
 - `RootSet`, `HeldRoot`, and `AccessEvaluator`.
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
   conversion of `PathErrors`.
-- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetRealPath`,
-  `OpenedNamesPinned`, and `SynchronizeFolder`. On Windows held folder handles are opened without delete sharing, so the
-  folders of an active walk cannot be renamed; on Linux and macOS the `*at` calls never re-resolve a path.
+- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetLocality`,
+  `GetRealPath`, `OpenedNamesPinned`, and `SynchronizeFolder`. On Windows held folder handles are opened without delete
+  sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the `*at` calls never re-resolve a
+  path.
 
 #### Callers
 

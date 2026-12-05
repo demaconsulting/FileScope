@@ -46,12 +46,15 @@ Each requirement is followed by the tests that verify it.
 - `AccessEvaluator_CheckOpened_RealPath_OutsideRefused` - a real path outside the root is refused with
   `OutsideRoots`, and one inside is allowed.
 
-**FileScope-Policy-AccessEvaluator-Network** - network access needs a network root:
+**FileScope-Policy-AccessEvaluator-Locality** - only file systems known to be local are used without the opt-in:
 
-- `AccessEvaluator_CheckWritten_NetworkPath_NeedsNetworkRoot` - with a local and a network root, a path under the
-  network root is allowed and a path on another share is refused with `NetworkRefused`.
-- `AccessEvaluator_CheckOpened_NetworkEntryUnderLocalRoot_Refused` - an opened entry flagged as network under a local
-  root is refused with `NetworkRefused`.
+- `AccessEvaluator_CheckWritten_NetworkPath_NeedsRootAcceptedWithReducedGuarantees` - with a local root and a network
+  root accepted with reduced guarantees, a path under the network root is allowed and a path on another share is
+  refused with `NetworkRefused`; with only a local root, the network path is refused.
+- `AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted` - a two-link file on an unknown or a network file
+  system under a local root is refused with `NetworkRefused`, not `HardLinkRefused` (boundary: locality is decided
+  first); it is allowed in a scope that accepted reduced guarantees (with hard links allowed) and in the follow mode,
+  and a local file system passes `CheckLocality`.
 
 **FileScope-Policy-AccessEvaluator-HardLinks** - hard-linked files are refused unless allowed:
 

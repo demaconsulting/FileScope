@@ -131,6 +131,23 @@ sections:
                   - "windows@PathWalkerRace_JunctionToggleAttack_NeverReadsOutside"
                   - "windows@PathWalkerRace_JunctionTargetFlipAttack_NeverReadsOutside"
 
+              - id: FileScope-Policy-PathWalker-MountCrossing
+                title: >-
+                  In the contained modes, unless reduced guarantees were accepted, the PathWalker unit shall refuse with
+                  NetworkRefused a walk that opens a folder, or an entry, not on a known local file system, checking the
+                  opened entry before its confirmation and every folder of the settled chain again during it.
+                justification: |
+                  A file system mounted inside a local root can switch the file system at any folder, and can be
+                  mounted over a folder after the walk passed it; each handle is classified as it is opened, and the
+                  kernel fast paths defer at mount points so no folder escapes the check.
+                tests:
+                  - PathWalker_TryOpen_FolderOnFileSystemNotLocal_RefusedNetworkRefused
+                  - PathWalker_TryOpen_FolderNotLocalFileLocal_RefusedNetworkRefused
+                  - PathWalker_TryOpen_FolderNotLocalWithReducedGuarantees_Allowed
+                  - PathWalkerRace_FileSystemMountedOverSettledFolder_RefusedNetworkRefused
+                  - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
+                  - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
+
               - id: FileScope-Policy-PathWalker-Follow
                 title: >-
                   In the follow mode the PathWalker unit shall open the resolved path letting the operating system

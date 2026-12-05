@@ -36,7 +36,7 @@ The subsystems collaborate as follows:
 - **Glob** compiles pattern text, splits absolute patterns into a literal base and a wildcard tail, and matches
   relative paths.
 - **Primitives** opens entries relative to open folder handles without following links and reports the facts of each
-  handle: real path, kind, identity, link count, and network location.
+  handle: real path, kind, identity, link count, and file-system locality (local only for an allowlisted file system).
 - **Policy** captures the roots at scope creation, holds root handles in the contained modes, and decides on written
   paths and on handle facts.
 - **Traversal** walks from the literal base of each pattern, enters folders by handle, prunes, applies the link mode,
@@ -79,7 +79,7 @@ public sealed class Scope : IDisposable
     public string BaseDirectory { get; }
     public LinkMode LinkMode { get; }
     public bool IsContained { get; }
-    public bool HasRaceSafety { get; }                       // false only with AcceptReducedGuarantees
+    public bool HasRaceSafety { get; }                       // false only with AcceptReducedGuarantees (platform or roots)
     public IReadOnlyList<string> Roots { get; }              // real paths captured at creation
 
     public string Resolve(string path);                      // lexical; throws PathException
@@ -293,8 +293,9 @@ and the following segregation controls the security risks identified in the *Thr
 - **Single platform boundary** - only the Primitives subsystem calls the operating system, so every native call is
   reviewed and tested in one place, and every implementation is tested against the same race suite.
 - **Fail closed** - a contained root set (and so a contained scope) refuses to be created when the platform reports a
-  missing race-safe operation unless the caller explicitly accepts reduced guarantees, and every decision that cannot
-  be completed (for example a link target that maps onto no root) is a refusal.
+  missing race-safe operation, or a root is not on a positively identified local file system, unless the caller
+  explicitly accepts reduced guarantees; every folder and entry a contained walk opens must be on a local file system
+  too; and every decision that cannot be completed (for example a link target that maps onto no root) is a refusal.
 - **Decide on handles** - in the contained modes no decision is made from path text alone after the lexical
   pre-check; the final decision uses the facts of the open handle.
 
@@ -307,7 +308,8 @@ and the following segregation controls the security risks identified in the *Thr
 3. **Pre-check**: `AccessEvaluator` checks the written path against the roots and deny patterns.
 4. **Open**: `PathWalker` walks from the held root handle, using a kernel fast path where available, and opens the
    final name without following it (in within mode a link target is re-walked from a held handle).
-5. **Decision**: `AccessEvaluator` checks the handle's real path, kind, link count, and network location.
+5. **Decision**: `AccessEvaluator` checks the handle's file-system locality (and that of every folder walked), real
+   path, kind, and link count.
 6. **Output**: a `ScopedFile` wrapping the handle, or a refusal after the handle is closed.
 
 **Glob** (`Scope.Glob`):

@@ -8,8 +8,10 @@ namespace DemaConsulting.FileScope;
 ///     or swapped in between redirects the open. In the contained modes this walk therefore never opens a path: it
 ///     starts from a held root handle and opens one name at a time relative to the folder handle it already holds,
 ///     without following links. A link is refused (block) or followed only by walking its target from a held handle
-///     (within), so every entry it opens was reached from inside a root. A kernel fast path is used where the
-///     primitives offer one; it may open, refuse, or defer to the walk, but never widen access. After the walk the
+///     (within), so every entry it opens was reached from inside a root, and every folder it opens is classified by
+///     file-system locality, so a network or userspace file system mounted inside a root is refused unless the scope
+///     accepted reduced guarantees. A kernel fast path is used where the primitives offer one; it may open, refuse, or
+///     defer to the walk, but never widen access. After the walk the
 ///     opened handle's facts are decided by <see cref="AccessEvaluator"/> as defense in depth, from observations on
 ///     the handle only: facts, real path, and facts again, so a name removed after the open is never trusted. Each
 ///     call is independent; the walker is thread-safe while its root set is open.
@@ -215,13 +217,18 @@ internal sealed class PathWalker
     {
         try
         {
-            // Facts and real path, all on the same handle
+            // Facts and real path, all on the same handle; an entry not on a known local file system is refused before
+            // the confirmation, whose settle step relies on the local kernel's folder lock
             var facts = Primitives.GetInfo(handle);
             var realPath = Primitives.GetRealPath(handle);
             var decision = PathDecision.Allow(input);
             if (Roots.IsContained)
             {
-                (decision, facts, realPath) = Confirm(handle, facts, realPath, intent, input);
+                decision = Evaluator.CheckLocality(facts.Locality, input);
+                if (decision.IsAllowed)
+                {
+                    (decision, facts, realPath) = Confirm(handle, facts, realPath, intent, input);
+                }
             }
 
             if (decision.IsAllowed)
@@ -255,9 +262,10 @@ internal sealed class PathWalker
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
-    ///     Refused with <see cref="PathFault.Changed"/> when the facts disagree or, for a decision that relies on one
-    ///     link, the folder cannot be settled, the name in it is not the held file, or the real paths disagree; and the
-    ///     last observations.
+    ///     Refused with <see cref="PathFault.NetworkRefused"/> when, for a decision that relies on one link, a folder of
+    ///     the settled chain is not on a known local file system; with <see cref="PathFault.Changed"/> when the facts
+    ///     disagree or, for such a decision, the folder cannot be settled, the name in it is not the held file, or the
+    ///     real paths disagree; and the last observations.
     /// </returns>
     private (PathDecision Decision, EntryFacts Facts, string? RealPath) Confirm(
         FsHandle handle,
@@ -270,14 +278,16 @@ internal sealed class PathWalker
         // link: wait for removals in the folder that holds the name, then confirm in that folder that the name is
         // still the held file, before observing again
         var relies = realPath is not null && Evaluator.ReliesOnSingleLink(facts, intent);
-        var settled = !relies || Primitives.OpenedNamesPinned || SettleAndConfirmName(realPath!, facts.Identity);
+        var settled = !relies || Primitives.OpenedNamesPinned
+            ? PathDecision.Allow(input)
+            : SettleAndConfirmName(realPath!, facts.Identity, input);
 
         // The second observations must describe the same entry and, where the decision relies on a single link, under
         // the same live name; a file with several links may report any of them on macOS, so its name may differ
         var again = Primitives.GetInfo(handle);
         var realAgain = Primitives.GetRealPath(handle);
-        var decision = Evaluator.CheckUnchanged(facts, again, input);
-        if (decision.IsAllowed && (!settled || (relies && !string.Equals(realPath, realAgain, StringComparison.Ordinal))))
+        var decision = settled.IsAllowed ? Evaluator.CheckUnchanged(facts, again, input) : settled;
+        if (decision.IsAllowed && relies && !string.Equals(realPath, realAgain, StringComparison.Ordinal))
         {
             decision = PathDecision.Refuse(PathFault.Changed, input);
         }
@@ -296,20 +306,26 @@ internal sealed class PathWalker
     ///     name a removed name (macOS reports a cached one) or have been confirmed through a folder swapped for a link,
     ///     and only a lookup relative to a folder reached from a root without following links shows whether the name is
     ///     live there and is the held file. A name that is missing, is a link, cannot be opened, or is another file
-    ///     fails the confirmation, which is refused as changed.
+    ///     fails the confirmation, which is refused as changed. The folder lock serializes only changes made through the
+    ///     local kernel, so every folder of the chain must be on a known local file system (a file system mounted over a
+    ///     folder of the chain after the walk passed it is caught here), unless the scope accepted reduced guarantees,
+    ///     in which case the confirmation is a best effort.
     /// </remarks>
     /// <param name="realPath">The real path of an opened entry.</param>
     /// <param name="identity">The identity of the opened entry, fixed for its handle.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
-    ///     True when the folder was synchronized and its entry of the final name is the held file, or when the real
-    ///     path is under no root (the decision then refuses it anyway); false otherwise, which is refused as changed.
+    ///     Allowed when the folder was synchronized and its entry of the final name is the held file, or when the real
+    ///     path is under no root (the decision then refuses it anyway); refused with
+    ///     <see cref="PathFault.NetworkRefused"/> when a folder of the chain is not on a known local file system; refused
+    ///     with <see cref="PathFault.Changed"/> otherwise.
     /// </returns>
-    private bool SettleAndConfirmName(string realPath, FileIdentity identity)
+    private PathDecision SettleAndConfirmName(string realPath, FileIdentity identity, string input)
     {
         var root = Roots.RootForRealPath(realPath);
         if (root is null)
         {
-            return true;
+            return PathDecision.Allow(input);
         }
 
         // The segments between the root and the entry's name, as the real path spells them; roots are folders, so a
@@ -318,7 +334,7 @@ internal sealed class PathWalker
         var segments = PathNormalizer.CollapseSegments(parsed.Segments, rooted: true);
         if (segments.Count <= root.RealSegments.Count)
         {
-            return false;
+            return PathDecision.Refuse(PathFault.Changed, input);
         }
 
         var between = segments.Skip(root.RealSegments.Count).Take(segments.Count - root.RealSegments.Count - 1).ToList();
@@ -331,15 +347,23 @@ internal sealed class PathWalker
                 var child = Primitives.OpenChild(folder, name, OpenIntent.ReadFolder);
                 if (child.Status != ChildStatus.Opened)
                 {
-                    return false;
+                    return PathDecision.Refuse(PathFault.Changed, input);
                 }
 
                 held.Add(child.Handle!);
+                var locality = Evaluator.CheckLocality(Primitives.GetLocality(child.Handle!), input);
+                if (!locality.IsAllowed)
+                {
+                    return locality;
+                }
+
                 folder = child.Handle!;
             }
 
             Primitives.SynchronizeFolder(folder);
-            return NameIsHeldFile(folder, segments[segments.Count - 1], identity);
+            return NameIsHeldFile(folder, segments[segments.Count - 1], identity)
+                ? PathDecision.Allow(input)
+                : PathDecision.Refuse(PathFault.Changed, input);
         }
         finally
         {
@@ -433,8 +457,18 @@ internal sealed class PathWalker
                         return (child.Handle, root, PathDecision.Allow(input));
 
                     case ChildStatus.Opened:
-                        stack.Add(child.Handle!);
-                        continue;
+                        {
+                            // Every folder passed must be on a known local file system: a mount inside a root can switch
+                            // to a network or userspace file system at any folder
+                            stack.Add(child.Handle!);
+                            var locality = Evaluator.CheckLocality(Primitives.GetLocality(child.Handle!), input);
+                            if (!locality.IsAllowed)
+                            {
+                                return (null, null, locality);
+                            }
+
+                            continue;
+                        }
 
                     case ChildStatus.NotFound:
                     case ChildStatus.NotDirectory:

@@ -185,7 +185,8 @@ The owner decided the remaining open items on 2026-12-04:
   their `query-filters` entries as they adopt the library. GitHub applies query filters to the whole repository, so a
   filter for one path disables the query everywhere.
 - **D5 - Contained modes without race-safe operations**: fail closed. A contained scope is refused when the platform
-  lacks a race-safe operation, unless the caller sets the explicit `AcceptReducedGuarantees` opt-in.
+  lacks a race-safe operation, or a root, folder, or entry is not on a known local file system, unless the caller sets
+  the explicit `AcceptReducedGuarantees` opt-in.
 - **D6 - Visibility of the primitive layer**: internal for 1.0; it may be made public later if hosts need race
   injection in their own tests (an additive change).
 - **D7 - Requirements with their implementation**: pull request #2 stays unmerged; each implementation step brings the

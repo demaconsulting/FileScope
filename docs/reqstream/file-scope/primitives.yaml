@@ -81,11 +81,11 @@ sections:
               positively identifies it as one of a fixed set of known local file systems, as network when it identifies
               a known network file system, and as unknown otherwise, including when the query fails.
             justification: |
-              Decomposes FileScope-System-HardLinks: the hard-link and removed-name refusals rely on the local kernel
-              serializing name changes under the folder lock and reporting identities and link counts itself, which no
-              network client or userspace file system guarantees. Classification is per handle and never cached,
-              because a mount can change the file system under a name at any time; a failed query can only make a file
-              system less than local (fail closed).
+              Decomposes FileScope-System-LocalFileSystems: the hard-link and removed-name refusals rely on the local
+              kernel serializing name changes under the folder lock and reporting identities and link counts itself,
+              which no network client or userspace file system guarantees. Classification is per handle and never
+              cached, because a mount can change the file system under a name at any time; a failed query can only make
+              a file system less than local (fail closed).
             children:
               - FileScope-Primitives-PosixPrimitives-Facts
               - FileScope-Primitives-LinuxPrimitives-Locality
