@@ -1,0 +1,478 @@
+namespace DemaConsulting.FileScope;
+
+/// <summary>
+///     The single handle-based resolution walk that applies the link mode on every operating system.
+/// </summary>
+/// <remarks>
+///     A check of a path followed by an open of the same path is a time-of-check to time-of-use race: a link created
+///     or swapped in between redirects the open. In the contained modes this walk therefore never opens a path: it
+///     starts from a held root handle and opens one name at a time relative to the folder handle it already holds,
+///     without following links. A link is refused (block) or followed only by walking its target from a held handle
+///     (within), so every entry it opens was reached from inside a root. A kernel fast path is used where the
+///     primitives offer one; it may open, refuse, or defer to the walk, but never widen access. After the walk the
+///     opened handle's facts are decided by <see cref="AccessEvaluator"/> as defense in depth. Each call is
+///     independent; the walker is thread-safe while its root set is open.
+/// </remarks>
+internal sealed class PathWalker
+{
+    /// <summary>The most links one walk follows (the Linux symbolic-link limit).</summary>
+    internal const int MaxLinks = 40;
+
+    /// <summary>How often a name that stops being a link between classification and reading is classified again.</summary>
+    private const int MaxRetries = 8;
+
+    /// <summary>The prefix of an NT object path in a Windows link target.</summary>
+    private const string NtPrefix = @"\??\";
+
+    /// <summary>The prefix of a Win32 extended-length path in a Windows link target.</summary>
+    private const string ExtendedPrefix = @"\\?\";
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="PathWalker"/> class.
+    /// </summary>
+    /// <param name="roots">The scope's roots, link mode, and primitives.</param>
+    /// <param name="evaluator">The decision unit.</param>
+    /// <param name="useKernelFastPath">False to always walk component by component (tests and diagnosis).</param>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public PathWalker(RootSet roots, AccessEvaluator evaluator, bool useKernelFastPath = true)
+    {
+        ArgumentNullException.ThrowIfNull(roots);
+        ArgumentNullException.ThrowIfNull(evaluator);
+        Roots = roots;
+        Evaluator = evaluator;
+        UseKernelFastPath = useKernelFastPath;
+    }
+
+    /// <summary>
+    ///     Gets the scope's roots, link mode, and primitives.
+    /// </summary>
+    public RootSet Roots { get; }
+
+    /// <summary>
+    ///     Gets the decision unit.
+    /// </summary>
+    public AccessEvaluator Evaluator { get; }
+
+    /// <summary>
+    ///     Gets a value indicating whether the kernel fast path is used when the primitives offer one.
+    /// </summary>
+    public bool UseKernelFastPath { get; }
+
+    /// <summary>
+    ///     Gets the primitives of the scope.
+    /// </summary>
+    private IFileSystemPrimitives Primitives => Roots.Primitives;
+
+    /// <summary>
+    ///     Opens a path as written, resolved against the scope's base folder, and decides on it.
+    /// </summary>
+    /// <param name="path">The path as the caller wrote it. Must not be null.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>
+    ///     The open handle with its facts and real path when allowed; otherwise the refusal (any handle opened on the
+    ///     way has been closed).
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public WalkResult TryOpen(string path, OpenIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        // Lexical decisions come first: invalid forms are refused before any I/O
+        ParsedPath parsed;
+        ResolvedPath? resolved = null;
+        try
+        {
+            parsed = PathSyntax.Parse(path, Roots.Rules);
+            if (PathNormalizer.FaultOf(parsed.Form) == PathFault.None)
+            {
+                resolved = FsPath.Resolve(Roots.BaseDirectory, path, Roots.Rules);
+            }
+        }
+        catch (PathException ex)
+        {
+            return WalkResult.Refused(ex.ToDecision());
+        }
+
+        var written = Evaluator.CheckWritten(parsed, resolved, path);
+        if (!written.IsAllowed)
+        {
+            return WalkResult.Refused(written);
+        }
+
+        // The follow mode trusts links and opens by path; the contained modes walk from a held root
+        if (!Roots.IsContained)
+        {
+            return OpenFollowing(resolved!, intent, path);
+        }
+
+        var (root, relative) = Roots.RootFor(resolved!)!.Value;
+        return Resolve(root, relative, intent, path);
+    }
+
+    /// <summary>
+    ///     Opens a path as written and throws when it is refused.
+    /// </summary>
+    /// <param name="path">The path as the caller wrote it. Must not be null.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>The open handle, owned by the caller.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal.</exception>
+    /// <exception cref="FileNotFoundException">Thrown when the entry does not exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public FsHandle Open(string path, OpenIntent intent)
+    {
+        var result = TryOpen(path, intent);
+        return result.Decision.IsAllowed ? result.Handle! : throw result.Decision.ToException();
+    }
+
+    /// <summary>
+    ///     Resolves normalized segments below a held root, applying the link mode, and decides on the opened entry.
+    /// </summary>
+    /// <param name="root">The held root to start from.</param>
+    /// <param name="relative">The collapsed segments below the root (no '.' or '..').</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path as the caller wrote it, for decisions.</param>
+    /// <returns>The open handle when allowed; otherwise the refusal.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public WalkResult Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(relative);
+        ArgumentNullException.ThrowIfNull(input);
+
+        // The root itself is reopened, so the caller always owns the returned handle
+        if (relative.Count == 0)
+        {
+            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input);
+        }
+
+        // The kernel fast path may open, refuse, or defer; it never widens access
+        if (UseKernelFastPath && (Primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0)
+        {
+            var fast = Primitives.TryKernelResolve(root.Handle, string.Join('/', relative), Roots.Mode, intent);
+            switch (fast.Status)
+            {
+                case KernelStatus.Opened:
+                    return Decide(fast.Handle!, root, relative, intent, input);
+                case KernelStatus.Refused:
+                    return WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input));
+                default:
+                    break;
+            }
+        }
+
+        var walk = Walk(root, relative, intent, input);
+        return walk.Handle is null ? WalkResult.Refused(walk.Decision) : Decide(walk.Handle, walk.Root!, relative, intent, input);
+    }
+
+    /// <summary>
+    ///     Opens a path in the follow mode (trusted: links are followed by the operating system).
+    /// </summary>
+    /// <param name="resolved">The resolved path.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The open handle when allowed; otherwise the refusal.</returns>
+    private WalkResult OpenFollowing(ResolvedPath resolved, OpenIntent intent, string input)
+    {
+        FsHandle handle;
+        try
+        {
+            handle = Primitives.OpenRoot(resolved.Text);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input));
+        }
+
+        return Decide(handle, null, null, intent, input);
+    }
+
+    /// <summary>
+    ///     Decides on an opened handle and closes it when refused.
+    /// </summary>
+    /// <param name="handle">The opened handle.</param>
+    /// <param name="root">The root the walk ended under, or <see langword="null"/> in the follow mode.</param>
+    /// <param name="requested">The requested segments below the root, or <see langword="null"/>.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The result.</returns>
+    private WalkResult Decide(FsHandle handle, HeldRoot? root, IReadOnlyList<string>? requested, OpenIntent intent, string input)
+    {
+        try
+        {
+            var facts = Primitives.GetInfo(handle);
+            var realPath = Primitives.GetRealPath(handle);
+            var decision = Evaluator.CheckOpened(facts, realPath, root, requested, intent, input);
+            if (!decision.IsAllowed)
+            {
+                handle.Dispose();
+                return WalkResult.Refused(decision);
+            }
+
+            return new WalkResult(handle, decision, facts, realPath);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     Walks segments one name at a time from a held root, never following a link except by walking its target.
+    /// </summary>
+    /// <param name="start">The root to start from.</param>
+    /// <param name="relative">The segments below the root.</param>
+    /// <param name="intent">What the caller will do with the final entry.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The final handle and the root it was reached under, or a refusal.</returns>
+    private (FsHandle? Handle, HeldRoot? Root, PathDecision Decision) Walk(
+        HeldRoot start,
+        IReadOnlyList<string> relative,
+        OpenIntent intent,
+        string input)
+    {
+        var root = start;
+        var stack = new List<FsHandle>();
+        var queue = new LinkedList<string>(relative);
+        var links = 0;
+        var retries = 0;
+        try
+        {
+            while (queue.Count > 0)
+            {
+                var name = queue.First!.Value;
+                queue.RemoveFirst();
+                if (name.Length == 0 || name == ".")
+                {
+                    continue;
+                }
+
+                // '..' from a link target returns to a held handle; above the root it would leave the root
+                if (name == "..")
+                {
+                    if (stack.Count == 0)
+                    {
+                        return (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input));
+                    }
+
+                    stack[^1].Dispose();
+                    stack.RemoveAt(stack.Count - 1);
+                    continue;
+                }
+
+                // Open the single name relative to the folder held last, without following it
+                var folder = stack.Count == 0 ? root.Handle : stack[^1];
+                var last = queue.Count == 0;
+                var child = Primitives.OpenChild(folder, name, last ? intent : OpenIntent.ReadFolder);
+                switch (child.Status)
+                {
+                    case ChildStatus.Opened when last:
+                        return (child.Handle, root, PathDecision.Allow(input));
+
+                    case ChildStatus.Opened:
+                        stack.Add(child.Handle!);
+                        continue;
+
+                    case ChildStatus.NotFound:
+                    case ChildStatus.NotDirectory:
+                        return (null, null, PathDecision.Refuse(PathFault.NotFound, input));
+
+                    case ChildStatus.AccessDenied:
+                        throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system.");
+
+                    default:
+                        break;
+                }
+
+                // A link: refused in block mode; in within mode its target is walked from a held handle
+                var linkDecision = Evaluator.CheckLink(input);
+                if (!linkDecision.IsAllowed)
+                {
+                    return (null, null, linkDecision);
+                }
+
+                var target = Primitives.ReadLink(folder, name);
+                if (target is null)
+                {
+                    // The name stopped being a link after it was classified; classify it again
+                    if (++retries > MaxRetries)
+                    {
+                        return (null, null, PathDecision.Refuse(PathFault.Changed, input));
+                    }
+
+                    queue.AddFirst(name);
+                    continue;
+                }
+
+                if (++links > MaxLinks)
+                {
+                    return (null, null, PathDecision.Refuse(
+                        PathFault.LinkRefused,
+                        input,
+                        $"remove the link loop (a walk follows at most {MaxLinks} links)"));
+                }
+
+                var (spliced, mappedRoot) = Splice(target, queue, stack, input);
+                if (!spliced.IsAllowed)
+                {
+                    return (null, null, spliced);
+                }
+
+                root = mappedRoot ?? root;
+            }
+
+            // The walk ended on a folder reached through '.' or '..' segments of a link target
+            if (stack.Count == 0)
+            {
+                return (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input));
+            }
+
+            var final = stack[^1];
+            stack.RemoveAt(stack.Count - 1);
+            return (final, root, PathDecision.Allow(input));
+        }
+        finally
+        {
+            foreach (var handle in stack)
+            {
+                handle.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Splices a link target into the remaining segments.
+    /// </summary>
+    /// <remarks>
+    ///     A relative target continues from the link's folder. An absolute target is mapped by text onto a root's
+    ///     requested or real spelling and re-walked from that root's handle, so the mapping can only select another
+    ///     entry under a root. Network, device, drive-relative, and root-relative targets, and absolute targets that
+    ///     map onto no root, are refused: false refusals, never escapes.
+    /// </remarks>
+    /// <param name="target">The link target as stored.</param>
+    /// <param name="queue">The remaining segments.</param>
+    /// <param name="stack">The held folder handles below the current root.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Allowed when spliced, with the root an absolute target was mapped onto (or <see langword="null"/> when the
+    ///     walk continues under the current root); otherwise the refusal.
+    /// </returns>
+    private (PathDecision Decision, HeldRoot? Root) Splice(string target, LinkedList<string> queue, List<FsHandle> stack, string input)
+    {
+        var interpreted = InterpretTarget(target, Roots.Rules);
+        if (interpreted is null)
+        {
+            return (PathDecision.Refuse(PathFault.OutsideRoots, input), null);
+        }
+
+        HeldRoot? mappedRoot = null;
+        IEnumerable<string> segments;
+        if (interpreted.Value.Absolute is { } absolute)
+        {
+            // Map the absolute target onto a root by text; the walk restarts from that root's held handle
+            var match = Roots.RootFor(absolute);
+            if (match is null)
+            {
+                return (PathDecision.Refuse(PathFault.OutsideRoots, input), null);
+            }
+
+            foreach (var handle in stack)
+            {
+                handle.Dispose();
+            }
+
+            stack.Clear();
+            mappedRoot = match.Value.Root;
+            segments = match.Value.Relative;
+        }
+        else
+        {
+            segments = interpreted.Value.Relative!;
+        }
+
+        foreach (var segment in segments.Reverse())
+        {
+            queue.AddFirst(segment);
+        }
+
+        return (PathDecision.Allow(input), mappedRoot);
+    }
+
+    /// <summary>
+    ///     Interprets a link target under the lexical rules of the primitives.
+    /// </summary>
+    /// <param name="target">The link target as stored.</param>
+    /// <param name="rules">The lexical rules.</param>
+    /// <returns>
+    ///     The absolute target as a resolved path, or the relative target's segments; <see langword="null"/> for a
+    ///     target form that is never followed.
+    /// </returns>
+    private static (ResolvedPath? Absolute, IReadOnlyList<string>? Relative)? InterpretTarget(string target, PathRules rules)
+    {
+        if (target.Length == 0)
+        {
+            return null;
+        }
+
+        // Windows stores absolute targets as NT paths ('\??\C:\x'); network ('UNC\...') and volume targets are refused
+        var text = target;
+        var mustBeAbsolute = false;
+        if (rules.IsWindows && (text.StartsWith(NtPrefix, StringComparison.Ordinal) ||
+                                text.StartsWith(ExtendedPrefix, StringComparison.Ordinal)))
+        {
+            text = text[NtPrefix.Length..];
+            if (text.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            mustBeAbsolute = true;
+        }
+
+        ParsedPath parsed;
+        try
+        {
+            parsed = PathSyntax.Parse(text, rules);
+        }
+        catch (PathException)
+        {
+            return null;
+        }
+
+        // A component that selects an alternate data stream is never followed
+        if ((parsed.Hazards & PathHazards.AlternateStream) != 0)
+        {
+            return null;
+        }
+
+        return parsed.Form switch
+        {
+            PathForm.FullyQualified or PathForm.ExtendedLength =>
+                (new ResolvedPath(parsed.Root, PathNormalizer.CollapseSegments(parsed.Segments, rooted: true), rules), null),
+            PathForm.Relative when !mustBeAbsolute => (null, parsed.Segments),
+            _ => null,
+        };
+    }
+}
+
+/// <summary>
+///     The outcome of a walk: an open handle with its facts and real path, or a refusal.
+/// </summary>
+/// <param name="Handle">The open handle when allowed, owned by the caller; otherwise <see langword="null"/>.</param>
+/// <param name="Decision">The decision.</param>
+/// <param name="Facts">The facts of the handle when allowed.</param>
+/// <param name="RealPath">The real path of the handle when allowed and available.</param>
+internal sealed record WalkResult(FsHandle? Handle, PathDecision Decision, EntryFacts? Facts, string? RealPath)
+{
+    /// <summary>
+    ///     Creates a refused result.
+    /// </summary>
+    /// <param name="decision">The refusal.</param>
+    /// <returns>A result without a handle.</returns>
+    public static WalkResult Refused(PathDecision decision) => new(null, decision, null, null);
+}

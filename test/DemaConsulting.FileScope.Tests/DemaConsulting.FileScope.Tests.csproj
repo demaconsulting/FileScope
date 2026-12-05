@@ -25,6 +25,7 @@
   <!-- Implicit Usings -->
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="DemaConsulting.FileScope.Tests.Support" />
   </ItemGroup>
 
   <!-- Test Framework Dependencies -->

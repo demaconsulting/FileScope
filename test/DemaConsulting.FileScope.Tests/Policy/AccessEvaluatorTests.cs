@@ -1,0 +1,268 @@
+namespace DemaConsulting.FileScope.Tests.Policy;
+
+/// <summary>
+///     Unit tests of the AccessEvaluator unit: decisions on written paths, met links, and opened-entry facts, using
+///     scripted primitives so every rule is exercised without the file system.
+/// </summary>
+public class AccessEvaluatorTests
+{
+    /// <summary>The facts of a local regular file with one link.</summary>
+    private static readonly EntryFacts File1 = new(EntryKind.File, 1, new FileIdentity(1, 2), false);
+
+    /// <summary>
+    ///     Validates that device, drive-relative, root-relative, and stream forms are refused in every mode.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWritten_RefusedForms_EveryMode()
+    {
+        // Arrange: Windows rules, a follow scope and a block scope
+        using var follow = Open(LinkMode.Follow, PathRules.Windows, @"C:\root");
+        using var block = Open(LinkMode.Block, PathRules.Windows, @"C:\root");
+        var cases = new (string Path, PathFault Fault)[]
+        {
+            (@"\\.\COM1", PathFault.DeviceNamespace), ("C:x", PathFault.DriveRelative), (@"\x", PathFault.RootRelative),
+            ("f.txt:secret", PathFault.AlternateStream),
+        };
+
+        // Act / Assert
+        Assert.Multiple(cases.SelectMany(c => new[] { follow, block }.Select(scope => (Action)(() =>
+            Assert.Equal(c.Fault, Check(scope, c.Path).Fault)))).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that short names and trailing dots or spaces are refused in the contained modes only.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWritten_NameHazards_ContainedOnly()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Windows, @"C:\root");
+        using var within = Open(LinkMode.Within, PathRules.Windows, @"C:\root");
+
+        // Act / Assert
+        Assert.Equal(PathFault.ShortName, Check(within, @"PROGRA~1\x").Fault);
+        Assert.Equal(PathFault.InvalidName, Check(within, "file.").Fault);
+        Assert.True(Check(follow, @"PROGRA~1\x").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a written path that resolves outside every root is refused in the contained modes.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWritten_OutsideRoots_Refused()
+    {
+        // Arrange
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+
+        // Act / Assert
+        Assert.Equal(PathFault.OutsideRoots, Check(block, "../other/x").Fault);
+        Assert.Equal(PathFault.OutsideRoots, Check(block, "/etc/passwd").Fault);
+        Assert.True(Check(block, "a/../b").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a written network path is refused unless it is under a network root.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWritten_NetworkPath_NeedsNetworkRoot()
+    {
+        // Arrange: one local root and one network root
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Windows };
+        primitives.Existing.UnionWith([@"C:\root", @"\\server\share", @"\\server\share\"]);
+        using var roots = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false);
+        var evaluator = new AccessEvaluator(roots);
+
+        // Act / Assert
+        Assert.True(Check(evaluator, @"\\server\share\a.txt").IsAllowed);
+        Assert.Equal(PathFault.NetworkRefused, Check(evaluator, @"\\other\share\a.txt").Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the opened entry's kind must match the intent.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_KindMismatch_Refused()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), false);
+        var pipe = new EntryFacts(EntryKind.Other, 1, new FileIdentity(1, 3), false);
+
+        // Act / Assert
+        Assert.Equal(PathFault.NotRegularFile, follow.CheckOpened(folder, null, null, null, OpenIntent.ReadFile, "d").Fault);
+        Assert.Equal(PathFault.NotRegularFile, follow.CheckOpened(pipe, null, null, null, OpenIntent.WriteFile, "p").Fault);
+        Assert.Equal(PathFault.NotFound, follow.CheckOpened(File1, null, null, null, OpenIntent.ReadFolder, "f").Fault);
+        Assert.True(follow.CheckOpened(pipe, null, null, null, OpenIntent.Facts, "p").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that an opened entry whose real path is outside every root is refused, and that an unknown real
+    ///     path makes the check walk-only.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_RealPath_OutsideRefusedUnknownWalkOnly()
+    {
+        // Arrange
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+
+        // Act / Assert
+        Assert.Equal(PathFault.OutsideRoots, within.CheckOpened(File1, "/elsewhere/f.txt", null, null, OpenIntent.ReadFile, "f.txt").Fault);
+        Assert.True(within.CheckOpened(File1, "/root/f.txt", null, null, OpenIntent.ReadFile, "f.txt").IsAllowed);
+        Assert.True(within.CheckOpened(File1, null, null, null, OpenIntent.ReadFile, "f.txt").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a file with more than one hard link is refused for reading and rewriting unless allowed.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_HardLink_RefusedUnlessAllowed()
+    {
+        // Arrange
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var allowing = new AccessEvaluator(block.Roots, allowHardLinks: true);
+        var linked = File1 with { LinkCount = 2 };
+
+        // Act / Assert
+        Assert.Equal(PathFault.HardLinkRefused, block.CheckOpened(linked, "/root/f", null, null, OpenIntent.ReadFile, "f").Fault);
+        Assert.Equal(PathFault.HardLinkRefused, block.CheckOpened(linked, "/root/f", null, null, OpenIntent.WriteFile, "f").Fault);
+        Assert.True(allowing.CheckOpened(linked, "/root/f", null, null, OpenIntent.ReadFile, "f").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that an ambiguous real path of a hard-linked file (macOS) makes the check walk-only.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly()
+    {
+        // Arrange: primitives whose hard-link paths are ambiguous, and hard links allowed
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix, HardLinkPathsAmbiguous = true };
+        primitives.Existing.Add("/root");
+        using var roots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, false);
+        var evaluator = new AccessEvaluator(roots, allowHardLinks: true);
+
+        // Act: the reported path names another link of the file, outside the root
+        var decision = evaluator.CheckOpened(File1 with { LinkCount = 2 }, "/outside/f", null, null, OpenIntent.ReadFile, "f");
+
+        // Assert: inconclusive, so the walk decides (allowed)
+        Assert.True(decision.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that an opened entry on a network share is refused under a local root.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_NetworkEntryUnderLocalRoot_Refused()
+    {
+        // Arrange
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+
+        // Act / Assert
+        var decision = within.CheckOpened(File1 with { IsNetwork = true }, "/root/mnt/f", within.Roots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
+        Assert.Equal(PathFault.NetworkRefused, decision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that in block mode an entry reached under another spelling than requested is refused.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_BlockAlias_RefusedAsShortName()
+    {
+        // Arrange
+        using var block = Open(LinkMode.Block, PathRules.Windows, @"C:\root");
+        var root = block.Roots.Roots[0];
+
+        // Act / Assert: a case variant is the same spelling; another name is an alias
+        Assert.True(block.CheckOpened(File1, @"C:\root\LongName.txt", root, ["longName.TXT"], OpenIntent.ReadFile, "x").IsAllowed);
+        Assert.Equal(PathFault.ShortName, block.CheckOpened(File1, @"C:\root\LongName.txt", root, ["LONGNA~1.TXT"], OpenIntent.ReadFile, "x").Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a met link is refused in block mode and allowed (to be walked) in within mode.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckLink_BlockRefusesWithinAllows()
+    {
+        // Arrange
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+
+        // Act / Assert
+        Assert.Equal(PathFault.LinkRefused, block.CheckLink("l").Fault);
+        Assert.True(within.CheckLink("l").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Opens a scripted scope with one root.
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    /// <param name="rules">The lexical rules.</param>
+    /// <param name="root">The root, which is also the base.</param>
+    /// <returns>The evaluator over the scripted roots; dispose it to close the roots.</returns>
+    private static DisposableEvaluator Open(LinkMode mode, PathRules rules, string root)
+    {
+        var primitives = new ScriptedPrimitives { Rules = rules };
+        primitives.Existing.Add(root);
+        var roots = RootSet.Open(primitives, root, mode == LinkMode.Follow ? [] : [root], mode, false);
+        return new DisposableEvaluator(new AccessEvaluator(roots));
+    }
+
+    /// <summary>
+    ///     Checks a written path the way the walker does: parse, resolve against the base, and decide.
+    /// </summary>
+    /// <param name="evaluator">The evaluator.</param>
+    /// <param name="path">The written path.</param>
+    /// <returns>The decision.</returns>
+    private static PathDecision Check(AccessEvaluator evaluator, string path)
+    {
+        var parsed = PathSyntax.Parse(path, evaluator.Roots.Rules);
+        var resolved = PathNormalizer.FaultOf(parsed.Form) == PathFault.None
+            ? FsPath.Resolve(evaluator.Roots.BaseDirectory, path, evaluator.Roots.Rules)
+            : null;
+        return evaluator.CheckWritten(parsed, resolved, path);
+    }
+
+    /// <summary>
+    ///     Checks a written path through a disposable evaluator.
+    /// </summary>
+    /// <param name="scope">The disposable evaluator.</param>
+    /// <param name="path">The written path.</param>
+    /// <returns>The decision.</returns>
+    private static PathDecision Check(DisposableEvaluator scope, string path) => Check(scope.Evaluator, path);
+
+    /// <summary>
+    ///     An evaluator that closes its roots when disposed.
+    /// </summary>
+    /// <param name="Evaluator">The evaluator.</param>
+    private sealed record DisposableEvaluator(AccessEvaluator Evaluator) : IDisposable
+    {
+        /// <summary>
+        ///     Gets the roots.
+        /// </summary>
+        public RootSet Roots => Evaluator.Roots;
+
+        /// <summary>
+        ///     Decides on opened facts (see <see cref="AccessEvaluator.CheckOpened"/>).
+        /// </summary>
+        /// <param name="facts">The facts.</param>
+        /// <param name="realPath">The real path.</param>
+        /// <param name="walkRoot">The walk root.</param>
+        /// <param name="requested">The requested segments.</param>
+        /// <param name="intent">The intent.</param>
+        /// <param name="input">The input.</param>
+        /// <returns>The decision.</returns>
+        public PathDecision CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent intent, string input) =>
+            Evaluator.CheckOpened(facts, realPath, walkRoot, requested, intent, input);
+
+        /// <summary>
+        ///     Decides on a met link (see <see cref="AccessEvaluator.CheckLink"/>).
+        /// </summary>
+        /// <param name="input">The input.</param>
+        /// <returns>The decision.</returns>
+        public PathDecision CheckLink(string input) => Evaluator.CheckLink(input);
+
+        /// <summary>
+        ///     Closes the roots.
+        /// </summary>
+        public void Dispose() => Evaluator.Roots.Dispose();
+    }
+}

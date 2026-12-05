@@ -1,0 +1,216 @@
+namespace DemaConsulting.FileScope;
+
+/// <summary>
+///     The single place where FileScope decides whether a written path, a met link, or an opened entry is allowed.
+/// </summary>
+/// <remarks>
+///     Keeping every decision here means that walks and later operations never compare paths against roots
+///     themselves, so the rules are reviewed and tested in one unit. Decisions are made twice in the contained modes:
+///     once on the written path before any I/O, and again on the facts of the open handle, which is what makes reads
+///     safe against links created or swapped after the first check. Deny patterns and read-only scopes are planned with
+///     the <c>Scope</c> facade. Immutable and thread-safe.
+/// </remarks>
+internal sealed class AccessEvaluator
+{
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="AccessEvaluator"/> class.
+    /// </summary>
+    /// <param name="roots">The scope's roots and link mode.</param>
+    /// <param name="allowHardLinks">True to allow files with more than one hard link in the contained modes.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="roots"/> is null.</exception>
+    public AccessEvaluator(RootSet roots, bool allowHardLinks = false)
+    {
+        ArgumentNullException.ThrowIfNull(roots);
+        Roots = roots;
+        AllowHardLinks = allowHardLinks;
+    }
+
+    /// <summary>
+    ///     Gets the scope's roots and link mode.
+    /// </summary>
+    public RootSet Roots { get; }
+
+    /// <summary>
+    ///     Gets a value indicating whether files with more than one hard link are allowed in the contained modes.
+    /// </summary>
+    public bool AllowHardLinks { get; }
+
+    /// <summary>
+    ///     Decides on a written path before any I/O.
+    /// </summary>
+    /// <remarks>
+    ///     In order: forms refused in every mode (device namespace, drive-relative, root-relative, alternate streams);
+    ///     in the contained modes, short names, trailing dots or spaces, and network paths not under a network root;
+    ///     and in the contained modes, a resolved path that is not under any root.
+    /// </remarks>
+    /// <param name="path">The written path, parsed.</param>
+    /// <param name="resolved">The path resolved against the base folder, or <see langword="null"/> when not resolvable.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The decision.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="input"/> is null.</exception>
+    public PathDecision CheckWritten(ParsedPath path, ResolvedPath? resolved, string input)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(input);
+
+        // Forms that resolve against hidden state or bypass normal path handling are refused in every mode
+        var formFault = PathNormalizer.FaultOf(path.Form);
+        if (formFault != PathFault.None)
+        {
+            return PathDecision.Refuse(formFault, input);
+        }
+
+        if ((path.Hazards & PathHazards.AlternateStream) != 0)
+        {
+            return PathDecision.Refuse(PathFault.AlternateStream, input);
+        }
+
+        if (!Roots.IsContained)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        // Name hazards reach content under a different spelling than the one checked
+        if ((path.Hazards & PathHazards.ShortName) != 0)
+        {
+            return PathDecision.Refuse(PathFault.ShortName, input);
+        }
+
+        if ((path.Hazards & PathHazards.TrailingDotOrSpace) != 0)
+        {
+            return PathDecision.Refuse(PathFault.InvalidName, input);
+        }
+
+        // The resolved path must be under a root; a network path only under a network root
+        var match = resolved is null ? null : Roots.RootFor(resolved);
+        if (path.Form == PathForm.Network && match is not { Root.IsNetwork: true })
+        {
+            return PathDecision.Refuse(PathFault.NetworkRefused, input);
+        }
+
+        return match is null ? PathDecision.Refuse(PathFault.OutsideRoots, input) : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides on a link met during a walk.
+    /// </summary>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>Refused with <see cref="PathFault.LinkRefused"/> in block mode; allowed otherwise.</returns>
+    public PathDecision CheckLink(string input) =>
+        Roots.Mode == LinkMode.Block ? PathDecision.Refuse(PathFault.LinkRefused, input) : PathDecision.Allow(input);
+
+    /// <summary>
+    ///     Decides on the facts of an opened entry.
+    /// </summary>
+    /// <remarks>
+    ///     In order: the entry's kind must match the intent; in the contained modes, its real path (when available and
+    ///     unambiguous) must be under a root and a network entry under a network root; a file with more than one hard
+    ///     link is refused for reading and rewriting unless allowed; and in block mode the real path must spell the
+    ///     requested segments, which catches short names and other aliases. On macOS the real path of a hard-linked
+    ///     file may name any of its links, so for such a file the check is walk-only: the handle walk is the guarantee.
+    /// </remarks>
+    /// <param name="facts">The facts of the open handle.</param>
+    /// <param name="realPath">The real path of the open handle, or <see langword="null"/> when unavailable.</param>
+    /// <param name="walkRoot">The root the walk started from, or <see langword="null"/> in the follow mode.</param>
+    /// <param name="requested">The requested segments below <paramref name="walkRoot"/>, or <see langword="null"/>.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The decision.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="facts"/> or <paramref name="input"/> is null.</exception>
+    public PathDecision CheckOpened(
+        EntryFacts facts,
+        string? realPath,
+        HeldRoot? walkRoot,
+        IReadOnlyList<string>? requested,
+        OpenIntent intent,
+        string input)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        ArgumentNullException.ThrowIfNull(input);
+
+        // The kind must match what the caller will do: reading a device or pipe can block a tool forever
+        if (intent is OpenIntent.ReadFile or OpenIntent.WriteFile && facts.Kind != EntryKind.File)
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, input);
+        }
+
+        if (intent == OpenIntent.ReadFolder && facts.Kind != EntryKind.Folder)
+        {
+            return PathDecision.Refuse(PathFault.NotFound, input);
+        }
+
+        if (!Roots.IsContained)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        // The real path is checked only when it is known and names this entry unambiguously
+        var hardLinked = facts.LinkCount > 1;
+        var realKnown = realPath is not null && !(hardLinked && Roots.Primitives.HardLinkPathsAmbiguous);
+        var realRoot = realKnown ? Roots.RootForRealPath(realPath!) : null;
+        if (realKnown && realRoot is null)
+        {
+            return PathDecision.Refuse(PathFault.OutsideRoots, input);
+        }
+
+        // A network entry is allowed only under a network root
+        var decidingRoot = realRoot ?? walkRoot;
+        if (facts.IsNetwork && decidingRoot is not { IsNetwork: true })
+        {
+            return PathDecision.Refuse(PathFault.NetworkRefused, input);
+        }
+
+        // A hard link inside a root can name a file outside every root; only the link count reveals it
+        if (hardLinked && facts.Kind == EntryKind.File && intent is OpenIntent.ReadFile or OpenIntent.WriteFile &&
+            !AllowHardLinks)
+        {
+            return PathDecision.Refuse(PathFault.HardLinkRefused, input);
+        }
+
+        // In block mode the entry must be spelled as requested (other than case): an alias reached it otherwise
+        if (Roots.Mode == LinkMode.Block && realKnown && walkRoot is not null && requested is not null &&
+            !SpelledAsRequested(realPath!, walkRoot, requested))
+        {
+            return PathDecision.Refuse(PathFault.ShortName, input);
+        }
+
+        return PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether a real path below a root spells the requested segments, ignoring case.
+    /// </summary>
+    /// <param name="realPath">The real path.</param>
+    /// <param name="root">The root that contains the real path.</param>
+    /// <param name="requested">The requested segments below the root.</param>
+    /// <returns>True when the segments match ignoring case (and Unicode normalization).</returns>
+    private bool SpelledAsRequested(string realPath, HeldRoot root, IReadOnlyList<string> requested)
+    {
+        // The real path must lie below the walk root's real path to be compared segment by segment
+        var real = PathSyntax.Parse(realPath, Roots.Rules);
+        var normalized = PathNormalizer.Normalize(real);
+        if (!FsPath.IsUnderNormalized(root.RealPath, normalized, Roots.Rules, IdentityRules.Current))
+        {
+            return true;
+        }
+
+        var below = PathNormalizer.CollapseSegments(real.Segments, rooted: true).Skip(root.RealSegments.Count).ToList();
+        if (below.Count != requested.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < below.Count; index++)
+        {
+            if (!string.Equals(
+                    PathIdentity.Prepare(below[index], IdentityRule.IgnoreCaseNormalized),
+                    PathIdentity.Prepare(requested[index], IdentityRule.IgnoreCaseNormalized),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

@@ -1,0 +1,85 @@
+namespace DemaConsulting.FileScope.Tests.Primitives;
+
+/// <summary>
+///     Unit tests of the MacPrimitives unit (macOS only): the O_NOFOLLOW_ANY probe and fast path, proc_pidfdinfo
+///     real paths, and ambiguous hard-link paths.
+/// </summary>
+public class MacPrimitivesTests
+{
+    /// <summary>
+    ///     Validates that the O_NOFOLLOW_ANY probe succeeds on macOS 11 and later and that the fast path can be disabled.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_Probe_NoFollowAny_ReportsKernelResolve()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Act
+        var enabled = new MacPrimitives();
+        var disabled = new MacPrimitives(useKernelResolve: false);
+
+        // Assert
+        Assert.True((enabled.Capabilities & PrimitiveCapabilities.KernelResolve) != 0);
+        Assert.Equal(PrimitiveCapabilities.None, disabled.Capabilities & PrimitiveCapabilities.KernelResolve);
+    }
+
+    /// <summary>
+    ///     Validates the O_NOFOLLOW_ANY fast path: a plain path opens, a link in block mode is refused, and the within
+    ///     mode always defers to the walk.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_TryKernelResolve_BlockAndWithin_OpenRefuseDefer()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        tree.SymbolicLink("in", tree.R("a"), folder: true);
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var plain = primitives.TryKernelResolve(root, "a/f.txt", LinkMode.Block, OpenIntent.ReadFile);
+        using var plainHandle = plain.Handle;
+        var blocked = primitives.TryKernelResolve(root, "in/f.txt", LinkMode.Block, OpenIntent.ReadFile);
+        var within = primitives.TryKernelResolve(root, "a/f.txt", LinkMode.Within, OpenIntent.ReadFile);
+
+        // Assert
+        Assert.Equal(KernelStatus.Opened, plain.Status);
+        Assert.Equal(KernelStatus.Refused, blocked.Status);
+        Assert.Equal(KernelStatus.Defer, within.Status);
+    }
+
+    /// <summary>
+    ///     Validates that the real path comes from proc_pidfdinfo in its '/private' spelling.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetRealPath_ProcPidFdInfo_ReportsRealSpelling()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act / Assert
+        Assert.True((primitives.Capabilities & PrimitiveCapabilities.HandleRealPath) != 0);
+        Assert.Equal(tree.R("f.txt"), primitives.GetRealPath(file));
+    }
+
+    /// <summary>
+    ///     Validates that the implementation reports hard-link real paths as ambiguous.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_HardLinkPathsAmbiguous_IsTrue()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Act / Assert
+        Assert.True(new MacPrimitives().HardLinkPathsAmbiguous);
+    }
+}

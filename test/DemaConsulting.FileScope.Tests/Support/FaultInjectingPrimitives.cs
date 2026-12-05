@@ -1,0 +1,185 @@
+using System.Collections.Concurrent;
+
+namespace DemaConsulting.FileScope.Tests.Support;
+
+/// <summary>
+///     The primitive operation a fault-injection hook runs around.
+/// </summary>
+internal enum PrimitiveOperation
+{
+    /// <summary>Opening a root by path.</summary>
+    OpenRoot,
+
+    /// <summary>Reopening a folder.</summary>
+    ReopenDirectory,
+
+    /// <summary>Opening a child of a folder.</summary>
+    OpenChild,
+
+    /// <summary>Reading a link target.</summary>
+    ReadLink,
+
+    /// <summary>The kernel fast path.</summary>
+    KernelResolve,
+
+    /// <summary>Reading handle facts.</summary>
+    GetInfo,
+
+    /// <summary>Reading a handle's real path.</summary>
+    GetRealPath,
+
+    /// <summary>Listing a folder.</summary>
+    ListNames,
+}
+
+/// <summary>
+///     Wraps real primitives with hooks before and after each operation and logs every handle it returns, so a test can
+///     make a race happen at an exact point and prove which entries were opened.
+/// </summary>
+/// <remarks>
+///     Deterministic race injection: a hook such as "before the final name is opened, replace it with a link to the
+///     outside" runs on the calling thread at the exact point under test, instead of relying on timing. The handle log
+///     records the real path of every handle returned, so a test can assert that an outside entry was never opened and
+///     that no handle leaked.
+/// </remarks>
+internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
+{
+    /// <summary>The wrapped primitives.</summary>
+    private readonly IFileSystemPrimitives _inner;
+
+    /// <summary>The handles returned so far.</summary>
+    private readonly ConcurrentQueue<FsHandle> _returned = new();
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="FaultInjectingPrimitives"/> class.
+    /// </summary>
+    /// <param name="inner">The real primitives to wrap.</param>
+    public FaultInjectingPrimitives(IFileSystemPrimitives inner) => _inner = inner;
+
+    /// <summary>
+    ///     Gets or sets the hook run before each operation with the operation and its name or path argument.
+    /// </summary>
+    public Action<PrimitiveOperation, string?>? Before { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the hook run after each operation with the operation and its name or path argument.
+    /// </summary>
+    public Action<PrimitiveOperation, string?>? After { get; set; }
+
+    /// <summary>
+    ///     Gets the real paths of every handle returned, in order.
+    /// </summary>
+    public ConcurrentQueue<string> OpenedRealPaths { get; } = new();
+
+    /// <inheritdoc/>
+    public PrimitiveCapabilities Capabilities => _inner.Capabilities;
+
+    /// <inheritdoc/>
+    public bool HardLinkPathsAmbiguous => _inner.HardLinkPathsAmbiguous;
+
+    /// <inheritdoc/>
+    public PathRules Rules => _inner.Rules;
+
+    /// <summary>
+    ///     Returns the handles that were returned and are still open, except the given ones.
+    /// </summary>
+    /// <param name="owned">Handles the test still owns legitimately (for example held roots).</param>
+    /// <returns>The leaked handles.</returns>
+    public IReadOnlyList<FsHandle> Leaked(params FsHandle[] owned) =>
+        _returned.Where(h => !h.IsDisposed && !owned.Contains(h)).ToList();
+
+    /// <inheritdoc/>
+    public FsHandle OpenRoot(string fullyQualifiedPath) =>
+        Track(PrimitiveOperation.OpenRoot, fullyQualifiedPath, () => _inner.OpenRoot(fullyQualifiedPath));
+
+    /// <inheritdoc/>
+    public FsHandle ReopenDirectory(FsHandle folder) =>
+        Track(PrimitiveOperation.ReopenDirectory, null, () => _inner.ReopenDirectory(folder));
+
+    /// <inheritdoc/>
+    public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
+    {
+        Before?.Invoke(PrimitiveOperation.OpenChild, name);
+        var result = _inner.OpenChild(folder, name, intent);
+        Log(result.Handle);
+        After?.Invoke(PrimitiveOperation.OpenChild, name);
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public string? ReadLink(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.ReadLink, name);
+        var target = _inner.ReadLink(folder, name);
+        After?.Invoke(PrimitiveOperation.ReadLink, name);
+        return target;
+    }
+
+    /// <inheritdoc/>
+    public KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent)
+    {
+        Before?.Invoke(PrimitiveOperation.KernelResolve, relative);
+        var result = _inner.TryKernelResolve(root, relative, mode, intent);
+        Log(result.Handle);
+        After?.Invoke(PrimitiveOperation.KernelResolve, relative);
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public EntryFacts GetInfo(FsHandle handle)
+    {
+        Before?.Invoke(PrimitiveOperation.GetInfo, null);
+        var facts = _inner.GetInfo(handle);
+        After?.Invoke(PrimitiveOperation.GetInfo, null);
+        return facts;
+    }
+
+    /// <inheritdoc/>
+    public string? GetRealPath(FsHandle handle)
+    {
+        Before?.Invoke(PrimitiveOperation.GetRealPath, null);
+        var path = _inner.GetRealPath(handle);
+        After?.Invoke(PrimitiveOperation.GetRealPath, null);
+        return path;
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder)
+    {
+        Before?.Invoke(PrimitiveOperation.ListNames, null);
+        var entries = _inner.ListNames(folder);
+        After?.Invoke(PrimitiveOperation.ListNames, null);
+        return entries;
+    }
+
+    /// <summary>
+    ///     Runs an operation that returns a handle between the hooks and logs the handle.
+    /// </summary>
+    /// <param name="operation">The operation.</param>
+    /// <param name="argument">The name or path argument.</param>
+    /// <param name="call">The call.</param>
+    /// <returns>The handle.</returns>
+    private FsHandle Track(PrimitiveOperation operation, string? argument, Func<FsHandle> call)
+    {
+        Before?.Invoke(operation, argument);
+        var handle = call();
+        Log(handle);
+        After?.Invoke(operation, argument);
+        return handle;
+    }
+
+    /// <summary>
+    ///     Records a returned handle and its real path.
+    /// </summary>
+    /// <param name="handle">The handle, or <see langword="null"/>.</param>
+    private void Log(FsHandle? handle)
+    {
+        if (handle is null)
+        {
+            return;
+        }
+
+        _returned.Enqueue(handle);
+        OpenedRealPaths.Enqueue(_inner.GetRealPath(handle) ?? string.Empty);
+    }
+}

@@ -45,21 +45,34 @@ files:
 
 # Project-specific technical terms and tool names
 words:
+  - afpfs
   - Allman
   - APFS
+  - cifs
   - CLOEXEC
+  - closedir
   - DEMA
   - dirfd
   - Deleter
+  - FDCWD
   - fcntl
+  - fdinfowithpath
   - fdopendir
+  - FILESCOPE
   - fstatfs
+  - fstypename
+  - fxstat
   - FSCTL
   - getattrlistbulk
   - getdents
+  - getpid
   - GETPATH
+  - Harddisk
   - hardlinks
   - MAGICLINKS
+  - mkfifo
+  - Newtonsoft
+  - NTSTATUS
   - openat
   - pathlib
   - pidfdinfo
@@ -68,8 +81,12 @@ words:
   - REMOVEDIR
   - rootfd
   - renameat
+  - renamex
   - seccomp
+  - smbfs
+  - statfs
   - unlinkat
+  - webdav
   - demaconsulting
   - distinguishability
   - gmock
@@ -97,6 +114,10 @@ words:
   - Werror
   - Wextra
   - yamlfix
+
+# Windows short (8.3) name fixtures such as LONGFO~1 are not words
+ignoreRegExpList:
+  - /\b[A-Za-z]{1,8}~\d+/
 
 # Exclude common build artifacts, dependencies, and vendored third-party code
 ignorePaths:

@@ -1,0 +1,424 @@
+using System.Text;
+
+namespace DemaConsulting.FileScope;
+
+/// <summary>
+///     The stable reason why FileScope refused a path, a name, or an access.
+/// </summary>
+/// <remarks>
+///     Every refusal in FileScope carries exactly one fault so that hosts can react to the reason without parsing
+///     message text. The values are part of the public contract: new values may be added, existing values are never
+///     renumbered or removed.
+/// </remarks>
+public enum PathFault
+{
+    /// <summary>No fault: the path or access is allowed.</summary>
+    None,
+
+    /// <summary>A fully qualified or otherwise rooted path where a relative path is required.</summary>
+    Rooted,
+
+    /// <summary>A relative path whose '..' segments leave the folder it must stay under.</summary>
+    Escapes,
+
+    /// <summary>A Windows drive-relative path such as 'C:docs', resolved against a hidden per-drive folder.</summary>
+    DriveRelative,
+
+    /// <summary>A Windows root-relative path such as '\docs', resolved against the current drive.</summary>
+    RootRelative,
+
+    /// <summary>A Windows device-namespace path such as '\\.\COM1' or '\\?\GLOBALROOT\...'.</summary>
+    DeviceNamespace,
+
+    /// <summary>A name that is empty, contains a forbidden character, or ends with a dot or space.</summary>
+    InvalidName,
+
+    /// <summary>A reserved Windows device name such as 'CON' or 'NUL.txt'.</summary>
+    ReservedName,
+
+    /// <summary>A name longer than 255 UTF-16 code units.</summary>
+    TooLong,
+
+    /// <summary>A name that selects an NTFS alternate data stream ('file:stream').</summary>
+    AlternateStream,
+
+    /// <summary>A short (8.3) alias such as 'PROGRA~1' that names an entry under another spelling.</summary>
+    ShortName,
+
+    /// <summary>A symbolic link or junction that the scope's link mode refuses.</summary>
+    LinkRefused,
+
+    /// <summary>A file with more than one hard link, refused in the contained link modes.</summary>
+    HardLinkRefused,
+
+    /// <summary>A path, as written or as opened, that is not under any allowed root.</summary>
+    OutsideRoots,
+
+    /// <summary>An entry on a network share that is not under a network root.</summary>
+    NetworkRefused,
+
+    /// <summary>An access that the scope's access rules deny (deny pattern or read-only scope).</summary>
+    Denied,
+
+    /// <summary>An entry that is not a regular file where a regular file is required.</summary>
+    NotRegularFile,
+
+    /// <summary>An entry that does not exist.</summary>
+    NotFound,
+
+    /// <summary>An entry that exists where it must not.</summary>
+    Exists,
+
+    /// <summary>A pattern that matched nothing.</summary>
+    NoMatch,
+
+    /// <summary>A spelling that matches more than one entry when case is ignored.</summary>
+    Ambiguous,
+
+    /// <summary>An entry that changed while it was being used.</summary>
+    Changed,
+
+    /// <summary>An undefined or empty variable in an expanded path.</summary>
+    UndefinedVariable,
+
+    /// <summary>An option or option value that is not valid.</summary>
+    InvalidOption,
+
+    /// <summary>A path or operation that is not supported in this call or on this platform.</summary>
+    Unsupported,
+}
+
+/// <summary>
+///     Reports an invalid path input: a form, name, or escape that FileScope refuses before any access.
+/// </summary>
+/// <remarks>
+///     Derives from <see cref="ArgumentException"/> so that tools which already catch argument errors handle it
+///     without change. <see cref="Exception.Message"/> is the one-line message of the shared message catalog, so it
+///     is identical to <see cref="PathDecision.Message"/> for the same fault and input. Instances are immutable.
+/// </remarks>
+public class PathException : ArgumentException
+{
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="PathException"/> class for a fault and the input as written.
+    /// </summary>
+    /// <remarks>
+    ///     The message is built from the shared message catalog, so callers never format messages themselves.
+    /// </remarks>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it; <see langword="null"/> is reported as empty.</param>
+    /// <param name="hint">One fix to suggest, or <see langword="null"/> to use the catalog's default fix.</param>
+    public PathException(PathFault fault, string input, string? hint = null)
+        : this(fault, input ?? string.Empty, PathMessages.ResolveHint(fault, input ?? string.Empty, hint), null)
+    {
+    }
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="PathException"/> class with an inner exception.
+    /// </summary>
+    /// <remarks>
+    ///     Used when an operating-system error is the cause of an input fault, so the original error is kept. The
+    ///     hint is used exactly as given (no catalog default is applied).
+    /// </remarks>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it; <see langword="null"/> is reported as empty.</param>
+    /// <param name="hint">The fix to suggest, or <see langword="null"/> for none.</param>
+    /// <param name="innerException">The exception that caused this one, or <see langword="null"/>.</param>
+    public PathException(PathFault fault, string input, string? hint, Exception? innerException)
+        : base(PathMessages.Format(fault, input ?? string.Empty, hint), innerException)
+    {
+        Fault = fault;
+        Input = input ?? string.Empty;
+        Hint = hint;
+    }
+
+    /// <summary>
+    ///     Gets the reason for the refusal.
+    /// </summary>
+    public PathFault Fault { get; }
+
+    /// <summary>
+    ///     Gets the path as the caller wrote it.
+    /// </summary>
+    public string Input { get; }
+
+    /// <summary>
+    ///     Gets the one fix suggested in the message, or <see langword="null"/> when there is none.
+    /// </summary>
+    public string? Hint { get; }
+
+    /// <summary>
+    ///     Gets the decision that the non-throwing form of the refused operation reports.
+    /// </summary>
+    /// <returns>A refused decision with the same fault, input, message, and hint as this exception.</returns>
+    public PathDecision ToDecision() => new(false, Fault, Input, Message, Hint);
+}
+
+/// <summary>
+///     Reports an access refusal: a valid path that the scope's link mode, roots, or access rules do not allow.
+/// </summary>
+/// <remarks>
+///     Derives from <see cref="UnauthorizedAccessException"/> so that tools which already catch access errors handle
+///     it without change. The message comes from the same catalog as <see cref="PathException"/>. Instances are
+///     immutable.
+/// </remarks>
+public class PathAccessException : UnauthorizedAccessException
+{
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="PathAccessException"/> class for a fault and the input as written.
+    /// </summary>
+    /// <remarks>
+    ///     The message is built from the shared message catalog, so callers never format messages themselves.
+    /// </remarks>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it; <see langword="null"/> is reported as empty.</param>
+    /// <param name="hint">One fix to suggest, or <see langword="null"/> to use the catalog's default fix.</param>
+    public PathAccessException(PathFault fault, string input, string? hint = null)
+        : this(fault, input ?? string.Empty, PathMessages.ResolveHint(fault, input ?? string.Empty, hint), null)
+    {
+    }
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="PathAccessException"/> class with an inner exception.
+    /// </summary>
+    /// <remarks>
+    ///     Used when an operating-system error is the cause of a refusal, so the original error is kept. The hint is
+    ///     used exactly as given (no catalog default is applied).
+    /// </remarks>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it; <see langword="null"/> is reported as empty.</param>
+    /// <param name="hint">The fix to suggest, or <see langword="null"/> for none.</param>
+    /// <param name="innerException">The exception that caused this one, or <see langword="null"/>.</param>
+    public PathAccessException(PathFault fault, string input, string? hint, Exception? innerException)
+        : base(PathMessages.Format(fault, input ?? string.Empty, hint), innerException)
+    {
+        Fault = fault;
+        Input = input ?? string.Empty;
+        Hint = hint;
+    }
+
+    /// <summary>
+    ///     Gets the reason for the refusal.
+    /// </summary>
+    public PathFault Fault { get; }
+
+    /// <summary>
+    ///     Gets the path as the caller wrote it.
+    /// </summary>
+    public string Input { get; }
+
+    /// <summary>
+    ///     Gets the one fix suggested in the message, or <see langword="null"/> when there is none.
+    /// </summary>
+    public string? Hint { get; }
+
+    /// <summary>
+    ///     Gets the decision that the non-throwing form of the refused operation reports.
+    /// </summary>
+    /// <returns>A refused decision with the same fault, input, message, and hint as this exception.</returns>
+    public PathDecision ToDecision() => new(false, Fault, Input, Message, Hint);
+}
+
+/// <summary>
+///     The outcome of a check: allowed, or refused with the same fault, message, and hint as the exception that the
+///     throwing form of the operation would raise.
+/// </summary>
+/// <param name="IsAllowed">True when the path or access is allowed.</param>
+/// <param name="Fault">The reason for a refusal; <see cref="PathFault.None"/> when allowed.</param>
+/// <param name="Input">The path as the caller wrote it.</param>
+/// <param name="Message">The one-line message of a refusal; empty when allowed.</param>
+/// <param name="Hint">The one fix suggested in the message, or <see langword="null"/>.</param>
+public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint)
+{
+    /// <summary>
+    ///     Creates the decision that allows an input.
+    /// </summary>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>An allowed decision with no fault, message, or hint.</returns>
+    internal static PathDecision Allow(string input) => new(true, PathFault.None, input, string.Empty, null);
+
+    /// <summary>
+    ///     Creates the decision that refuses an input with a fault, using the shared message catalog.
+    /// </summary>
+    /// <param name="fault">The reason for the refusal; must not be <see cref="PathFault.None"/>.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="hint">One fix to suggest, or <see langword="null"/> to use the catalog's default fix.</param>
+    /// <returns>A refused decision whose message matches the exception of the throwing form.</returns>
+    internal static PathDecision Refuse(PathFault fault, string input, string? hint = null)
+    {
+        var resolvedHint = PathMessages.ResolveHint(fault, input, hint);
+        return new PathDecision(false, fault, input, PathMessages.Format(fault, input, resolvedHint), resolvedHint);
+    }
+
+    /// <summary>
+    ///     Creates the exception that the throwing form of an operation raises for this refused decision.
+    /// </summary>
+    /// <remarks>
+    ///     Input faults become <see cref="PathException"/>, access refusals <see cref="PathAccessException"/>, and a
+    ///     missing entry <see cref="FileNotFoundException"/>, so callers keep their usual .NET exception types.
+    /// </remarks>
+    /// <returns>The exception to throw.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the decision is an allowed decision.</exception>
+    internal Exception ToException()
+    {
+        if (IsAllowed)
+        {
+            throw new InvalidOperationException("An allowed decision has no exception.");
+        }
+
+        return Fault switch
+        {
+            PathFault.NotFound => new FileNotFoundException(Message, Input),
+            _ when PathMessages.IsInputFault(Fault) => new PathException(Fault, Input, Hint, null),
+            _ => new PathAccessException(Fault, Input, Hint, null),
+        };
+    }
+}
+
+/// <summary>
+///     The message catalog shared by every FileScope refusal.
+/// </summary>
+/// <remarks>
+///     Every message follows one template - what (with the input in single quotes), why, and at most one fix - and is
+///     one line of US English, so tools can print it as their own error and agent hosts can pass it to a language
+///     model. Keeping the text in one place guarantees that the throwing and the non-throwing forms of an operation
+///     report identical messages. Stateless and thread-safe.
+/// </remarks>
+internal static class PathMessages
+{
+    /// <summary>
+    ///     Builds the one-line message for a fault, an input, and an optional fix.
+    /// </summary>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="hint">The fix to append, or <see langword="null"/> for none.</param>
+    /// <returns>The message, ending with a period.</returns>
+    public static string Format(PathFault fault, string input, string? hint)
+    {
+        var what = Describe(fault, Quote(input));
+        return hint is null ? what + "." : $"{what}; {OneLine(hint)}.";
+    }
+
+    /// <summary>
+    ///     Returns the caller's hint, or the catalog's default fix for the fault when the caller gave none.
+    /// </summary>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="hint">The caller's hint, or <see langword="null"/>.</param>
+    /// <returns>The hint to report, or <see langword="null"/> when there is no fix.</returns>
+    public static string? ResolveHint(PathFault fault, string input, string? hint) => hint ?? DefaultHint(fault, input);
+
+    /// <summary>
+    ///     Decides whether a fault is an input fault (reported as <see cref="PathException"/>) rather than an access
+    ///     refusal (reported as <see cref="PathAccessException"/>).
+    /// </summary>
+    /// <param name="fault">The fault to classify.</param>
+    /// <returns>True for faults that describe the written input itself.</returns>
+    public static bool IsInputFault(PathFault fault) => fault is PathFault.Rooted or PathFault.Escapes
+        or PathFault.DriveRelative or PathFault.RootRelative or PathFault.DeviceNamespace or PathFault.InvalidName
+        or PathFault.ReservedName or PathFault.TooLong or PathFault.AlternateStream or PathFault.ShortName
+        or PathFault.Ambiguous or PathFault.UndefinedVariable or PathFault.InvalidOption or PathFault.Unsupported
+        or PathFault.NoMatch or PathFault.Exists;
+
+    /// <summary>
+    ///     Describes what is wrong with the quoted input for a fault (the message without its fix).
+    /// </summary>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="quoted">The input, already quoted and made single-line.</param>
+    /// <returns>The description, without a trailing period.</returns>
+    private static string Describe(PathFault fault, string quoted) => fault switch
+    {
+        PathFault.None => $"Path {quoted} is allowed",
+        PathFault.Rooted => $"Path {quoted} is rooted where a relative path is required",
+        PathFault.Escapes => $"Path {quoted} escapes the folder it must stay under",
+        PathFault.DriveRelative => $"Path {quoted} is drive-relative",
+        PathFault.RootRelative => $"Path {quoted} is relative to the root of the current drive",
+        PathFault.DeviceNamespace => $"Path {quoted} is a device namespace path",
+        PathFault.InvalidName => $"Path {quoted} contains an invalid name",
+        PathFault.ReservedName => $"Path {quoted} contains a reserved device name",
+        PathFault.TooLong => $"Path {quoted} contains a name longer than 255 characters",
+        PathFault.AlternateStream => $"Path {quoted} names an alternate data stream",
+        PathFault.ShortName => $"Path {quoted} uses a short (8.3) name alias",
+        PathFault.LinkRefused => $"Path {quoted} passes through a symbolic link or junction that the scope refuses",
+        PathFault.HardLinkRefused => $"Path {quoted} names a file with more than one hard link",
+        PathFault.OutsideRoots => $"Path {quoted} is outside the allowed roots",
+        PathFault.NetworkRefused => $"Path {quoted} is on a network share outside the allowed roots",
+        PathFault.Denied => $"Path {quoted} is denied by the scope's access rules",
+        PathFault.NotRegularFile => $"Path {quoted} is not a regular file",
+        PathFault.NotFound => $"Path {quoted} does not exist",
+        PathFault.Exists => $"Path {quoted} already exists",
+        PathFault.NoMatch => $"Pattern {quoted} matched nothing",
+        PathFault.Ambiguous => $"Path {quoted} matches more than one entry when case is ignored",
+        PathFault.Changed => $"Path {quoted} changed while it was being used",
+        PathFault.UndefinedVariable => $"Path {quoted} uses an undefined or empty variable",
+        PathFault.InvalidOption => $"Option value {quoted} is not valid",
+        PathFault.Unsupported => $"Path {quoted} is not supported here",
+        _ => $"Path {quoted} is refused",
+    };
+
+    /// <summary>
+    ///     Returns the catalog's default fix for a fault, or <see langword="null"/> when no single fix exists.
+    /// </summary>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The default fix, or <see langword="null"/>.</returns>
+    private static string? DefaultHint(PathFault fault, string input) => fault switch
+    {
+        PathFault.Rooted => "write a path relative to its base folder",
+        PathFault.Escapes => "remove the '..' segments that leave the folder",
+        PathFault.DriveRelative => DriveRelativeHint(input),
+        PathFault.RootRelative => "write it with a drive letter or as a relative path",
+        PathFault.DeviceNamespace => "use an ordinary drive or relative path",
+        PathFault.InvalidName => "remove characters such as ': * ? \" < > |' and trailing dots or spaces",
+        PathFault.ReservedName => "rename the segment, for example by appending '_'",
+        PathFault.TooLong => "shorten the name",
+        PathFault.AlternateStream => "remove the ':' and the stream name",
+        PathFault.ShortName => "write the full long name",
+        PathFault.LinkRefused => "name the link's target directly or use a link mode that allows links",
+        PathFault.HardLinkRefused => "copy the file instead of hard-linking it",
+        PathFault.OutsideRoots => "add a folder that contains it to the allowed roots",
+        PathFault.NetworkRefused => "add the share to the allowed roots",
+        PathFault.Ambiguous => "write the exact case",
+        PathFault.Changed => "retry the operation",
+        PathFault.Exists => "choose another name or remove the existing entry",
+        PathFault.UndefinedVariable => "define the variable or write '$${' for a literal '${'",
+        _ => null,
+    };
+
+    /// <summary>
+    ///     Builds the fix for a drive-relative path: the same path with a separator after the drive designator.
+    /// </summary>
+    /// <param name="input">The drive-relative path as written, such as 'C:docs'.</param>
+    /// <returns>The fix text naming the fully qualified spelling.</returns>
+    private static string DriveRelativeHint(string input)
+    {
+        if (input.Length >= 2 && input[1] == ':')
+        {
+            return $"write '{OneLine(input[..2])}/{OneLine(input[2..])}' or a relative path";
+        }
+
+        return "write a fully qualified or relative path";
+    }
+
+    /// <summary>
+    ///     Quotes an input for a message, replacing control characters so the message stays on one line.
+    /// </summary>
+    /// <param name="input">The input as written.</param>
+    /// <returns>The input in single quotes.</returns>
+    private static string Quote(string input) => "'" + OneLine(input) + "'";
+
+    /// <summary>
+    ///     Replaces every control character with '?', so that no input can break a message across lines.
+    /// </summary>
+    /// <param name="text">The text to sanitize.</param>
+    /// <returns>The text without control characters.</returns>
+    private static string OneLine(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            builder.Append(char.IsControl(c) ? '?' : c);
+        }
+
+        return builder.ToString();
+    }
+}
