@@ -1,0 +1,10 @@
+# Banned APIs for FileScope (Microsoft.CodeAnalysis.BannedApiAnalyzers, rule RS0030).
+#
+# Path.Combine silently discards every earlier argument when a later one is rooted, which lets an
+# untrusted segment escape its base (CodeQL cs/path-combine). Use Path.Join, or FsPath.Join, which
+# refuses rooted segments. The query runs unfiltered and is never suppressed (decision D4).
+M:System.IO.Path.Combine(System.String,System.String);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.String,System.String,System.String);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.String,System.String,System.String,System.String);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.String[]);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.ReadOnlySpan{System.String});Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
