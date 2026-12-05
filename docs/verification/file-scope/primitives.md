@@ -70,6 +70,10 @@ operation opens an entry outside the folder it was given.
 - `FileScope-Primitives-Enumerate`:
   - `PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing` - a file, a folder, and a folder link are
     listed exactly once each as `File`, `Folder`, and `Link`; the link's target is not listed.
+- `FileScope-Primitives-SettleRemovals`:
+  - `PrimitivesSubsystem_SynchronizeFolder_HeldFileRemoved_PinnedOrSettled` - removing the name a held file was opened
+    by fails where opened names are pinned (Windows only); elsewhere it succeeds, and after the folder is synchronized
+    the handle reports a removed name and no real path.
 - `FileScope-Primitives-Capabilities`:
   - `PrimitivesSubsystem_Capabilities_Platform_RaceSafeReadAndProbe` - the platform implementation reports
     `RaceSafeRead` and `HandleRealPath`, and Windows reports no `KernelResolve`.

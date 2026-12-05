@@ -242,19 +242,23 @@ public class PathWalkerTests
     }
 
     /// <summary>
-    ///     Validates that a contained open reads the handle's facts before and after its real path, so the decision
-    ///     uses the last observation, while the follow mode reads the facts once.
+    ///     Validates that a contained open reads the handle's facts and real path, synchronizes the folder of the
+    ///     opened name where that name can be removed while open, and reads the facts and real path again, so the
+    ///     decision uses the last observation, while the follow mode reads them once.
     /// </summary>
     [Fact]
     public void PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath()
     {
+        // Platforms that pin opened names (Windows) need no synchronization
+        var settle = FileSystemPrimitives.ForCurrentPlatform().OpenedNamesPinned ? string.Empty : "SynchronizeFolder,";
         foreach (var (mode, expected) in new[]
                  {
-                     (LinkMode.Within, "GetInfo,GetRealPath,GetInfo"), (LinkMode.Block, "GetInfo,GetRealPath,GetInfo"),
+                     (LinkMode.Within, $"GetInfo,GetRealPath,{settle}GetInfo,GetRealPath"),
+                     (LinkMode.Block, $"GetInfo,GetRealPath,{settle}GetInfo,GetRealPath"),
                      (LinkMode.Follow, "GetInfo,GetRealPath"),
                  })
         {
-            // Arrange: record the fact and real-path observations of one read, after the scope is created
+            // Arrange: record the fact, real-path, and synchronization calls of one read, after the scope is created
             using var tree = new TestTree();
             tree.Write("f.txt");
             var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
@@ -262,7 +266,7 @@ public class PathWalkerTests
             var observed = new List<string>();
             primitives.Before = (operation, _) =>
             {
-                if (operation is PrimitiveOperation.GetInfo or PrimitiveOperation.GetRealPath)
+                if (operation is PrimitiveOperation.GetInfo or PrimitiveOperation.GetRealPath or PrimitiveOperation.SynchronizeFolder)
                 {
                     observed.Add(operation.ToString());
                 }
@@ -342,6 +346,9 @@ public class PathWalkerTests
         public PathRules Rules => Inner.Rules;
 
         /// <inheritdoc/>
+        public bool OpenedNamesPinned => false;
+
+        /// <inheritdoc/>
         public FsHandle OpenRoot(string fullyQualifiedPath) => Inner.OpenRoot(fullyQualifiedPath);
 
         /// <inheritdoc/>
@@ -364,6 +371,9 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder) => Inner.ListNames(folder);
+
+        /// <inheritdoc/>
+        public void SynchronizeFolder(FsHandle folder) => Inner.SynchronizeFolder(folder);
     }
 
     /// <summary>
@@ -395,6 +405,9 @@ public class PathWalkerTests
         public PathRules Rules => Inner.Rules;
 
         /// <inheritdoc/>
+        public bool OpenedNamesPinned => false;
+
+        /// <inheritdoc/>
         public FsHandle OpenRoot(string fullyQualifiedPath) => Inner.OpenRoot(fullyQualifiedPath);
 
         /// <inheritdoc/>
@@ -421,5 +434,8 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder) => Inner.ListNames(folder);
+
+        /// <inheritdoc/>
+        public void SynchronizeFolder(FsHandle folder) => Inner.SynchronizeFolder(folder);
     }
 }

@@ -53,7 +53,8 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed` - while a child folder is held, `Directory.Move` of it
     fails and the folder stays in place.
   - `WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved` - while an inside hard link to an outside file is
-    held, deleting or renaming the name it was opened by fails, the name stays, and the handle reports no removed name.
+    held, deleting or renaming the name it was opened by fails, the name stays, the handle reports no removed name, and
+    the unit reports opened names as pinned.
 - Supplementary, not linked to a requirement (Windows):
   - `WindowsPrimitives_GetInfo_AdministrativeShare_ReportsNetwork` - a file reached through the loopback
     administrative share of its drive is reported as on a network share; skipped when no such share is reachable.

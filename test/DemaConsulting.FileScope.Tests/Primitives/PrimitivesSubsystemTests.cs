@@ -131,6 +131,40 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the name a held file was opened by is either pinned against removal or, once removed and its
+    ///     folder synchronized, reported as removed with no real path.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_SynchronizeFolder_HeldFileRemoved_PinnedOrSettled()
+    {
+        // Arrange: an opened single-link file inside the root
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act: remove the opened name where the platform allows it, then synchronize its folder
+        var removed = true;
+        try
+        {
+            File.Delete(tree.R("f.txt"));
+        }
+        catch (IOException)
+        {
+            removed = false;
+        }
+
+        primitives.SynchronizeFolder(root);
+
+        // Assert: pinned names stay (Windows); otherwise the removal is complete and seen through the handle
+        Assert.Equal(primitives.OpenedNamesPinned, !removed);
+        Assert.Equal(OperatingSystem.IsWindows(), primitives.OpenedNamesPinned);
+        Assert.Equal(removed, primitives.GetInfo(file).NameRemoved);
+        Assert.Equal(removed, primitives.GetRealPath(file) is null);
+    }
+
+    /// <summary>
     ///     Validates that the platform implementation reports the race-safe read operations and the result of its
     ///     kernel fast-path probe.
     /// </summary>

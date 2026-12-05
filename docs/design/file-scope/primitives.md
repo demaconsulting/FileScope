@@ -37,6 +37,7 @@ internal interface IFileSystemPrimitives
     PrimitiveCapabilities Capabilities { get; }
     bool HardLinkPathsAmbiguous { get; }                                            // true on macOS
     PathRules Rules { get; }                                                        // to interpret link targets
+    bool OpenedNamesPinned { get; }                                                 // true on Windows
 
     FsHandle OpenRoot(string fullyQualifiedPath);                                   // follows links; trusted
     FsHandle ReopenDirectory(FsHandle folder);                                      // same folder, no path resolved
@@ -47,6 +48,7 @@ internal interface IFileSystemPrimitives
     EntryFacts GetInfo(FsHandle handle);                                            // kind, identity, link count
     string? GetRealPath(FsHandle handle);                                           // null when unavailable or gone
     IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);
+    void SynchronizeFolder(FsHandle folder);                                        // waits out removals in progress
 
     // Planned with the Writing subsystem:
     // FsHandle CreateNew(FsHandle folder, string name, CreateOptions options);     // exclusive, no follow
@@ -80,6 +82,7 @@ internal readonly record struct FileIdentity(ulong Volume, UInt128 FileId);
 internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)
 {
     public bool NameRemoved { get; init; }   // link count zero, or a deletion pending (Windows)
+    public long ChangeStamp { get; init; }   // inode change time in nanoseconds (Linux, macOS), else zero
 }
 
 internal sealed record DirectoryEntry(string Name, EntryKind Kind);
@@ -108,6 +111,13 @@ verified, so a platform that cannot report it fails closed when the scope is cre
 the name the handle was opened by is gone or the reported path cannot be confirmed, which the policy refuses as changed.
 Only a real path that is ambiguous for a hard-linked file (macOS) makes post-walk containment verification *walk-only*:
 the handle walk is the guarantee, and the handle-path check is defense in depth.
+
+`ChangeStamp` advances on every link and unlink of a file, so the policy compares it across two readings of the facts
+to see a name removed and re-created in between. `SynchronizeFolder` waits until every name removal that was in
+progress in a folder has finished: on Linux the kernel drops the link count of a file before its real path shows the
+removed name as deleted, holding the folder's lock for both steps, and reading the folder takes the same lock. Where
+`OpenedNamesPinned` is true (Windows) the name a handle was opened by cannot be removed while it is held, and the call
+does nothing (see the threat model, *Between the Open and the Decision*).
 
 ### Design
 

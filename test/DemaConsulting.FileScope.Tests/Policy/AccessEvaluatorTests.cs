@@ -157,9 +157,9 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that two observations of one handle that differ in kind, identity, or link count are refused as
-    ///     changed in the contained modes, and that equal observations, or any observations in the follow mode, are
-    ///     allowed.
+    ///     Validates that two observations of one handle that differ in kind, identity, link count, or change stamp
+    ///     are refused as changed in the contained modes, and that equal observations, or any observations in the
+    ///     follow mode, are allowed.
     /// </summary>
     [Fact]
     public void AccessEvaluator_CheckUnchanged_FactsDiffer_RefusedChanged()
@@ -172,12 +172,38 @@ public class AccessEvaluatorTests
             File1 with { Kind = EntryKind.Folder },
             File1 with { Identity = new FileIdentity(1, 3) },
             File1 with { LinkCount = 2 },
+            File1 with { ChangeStamp = 1 },
         };
 
         // Act / Assert
         Assert.All(differing, second => Assert.Equal(PathFault.Changed, within.Evaluator.CheckUnchanged(File1, second, "f.txt").Fault));
         Assert.True(within.Evaluator.CheckUnchanged(File1, new EntryFacts(EntryKind.File, 1, new FileIdentity(1, 2), false), "f.txt").IsAllowed);
         Assert.All(differing, second => Assert.True(follow.Evaluator.CheckUnchanged(File1, second, "f.txt").IsAllowed));
+    }
+
+    /// <summary>
+    ///     Validates that only a contained decision on a single-link regular file read or rewritten, with hard links not
+    ///     allowed, relies on its link count of one.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        var allowing = new AccessEvaluator(within.Roots, allowHardLinks: true);
+        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), false);
+
+        // Act / Assert: relied on for reading and rewriting a single-link file in a contained mode
+        Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
+        Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.WriteFile));
+
+        // Not relied on for other kinds, intents, link counts, modes, or when hard links are allowed
+        Assert.False(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.Facts));
+        Assert.False(within.Evaluator.ReliesOnSingleLink(folder, OpenIntent.ReadFolder));
+        Assert.False(within.Evaluator.ReliesOnSingleLink(File1 with { LinkCount = 2 }, OpenIntent.ReadFile));
+        Assert.False(follow.Evaluator.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
+        Assert.False(allowing.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
     }
 
     /// <summary>

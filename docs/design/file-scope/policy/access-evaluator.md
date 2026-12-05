@@ -35,9 +35,15 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
 
 **`CheckUnchanged(EntryFacts first, EntryFacts second, string input)`** - decides whether two observations of
 the facts of one handle, read before and after its real path, describe the same entry. In the contained modes a
-difference in kind, identity, or link count is refused with `Changed`; the follow mode allows any change. The link count
-can change at any time through any name of the file, so this makes the last observation the one decided on (see the
-threat model, *Between the Open and the Decision*).
+difference in kind, identity, link count, or change stamp is refused with `Changed`; the follow mode allows any change.
+The link count can change at any time through any name of the file, so this makes the last observation the one decided
+on; the change stamp (inode change time) advances on every link and unlink, so it also reveals a name removed and
+re-created between the two readings (see the threat model, *Between the Open and the Decision*).
+
+**`ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)`** - true exactly when a decision on these facts relies on a
+link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile` or
+`WriteFile`. `PathWalker` settles the folder of the opened name only for such a decision, because only it would be
+changed by a second link hidden by a removal in progress.
 
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
 intent, string input)`** - decides on the facts of an open handle, in this order:
@@ -70,7 +76,8 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 - `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`).
 - **Paths** - `PathSyntax`, `PathNormalizer` (`FaultOf`, `CollapseSegments`), `PathIdentity`, `FsPath`, `IdentityRules`,
   `PathDecision`, `PathFault`, and `PathHazards`.
-- **Primitives** - `EntryFacts` (including `NameRemoved`), `FileIdentity`, `EntryKind`, and `OpenIntent`.
+- **Primitives** - `EntryFacts` (including `NameRemoved` and `ChangeStamp`), `FileIdentity`, `EntryKind`, and
+  `OpenIntent`.
 
 #### Callers
 

@@ -87,6 +87,21 @@ sections:
             tests:
               - PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing
 
+          - id: FileScope-Primitives-SettleRemovals
+            title: >-
+              The Primitives subsystem shall report whether the name an open handle was opened by is pinned against
+              removal, and where it is not, wait on request until every name removal in progress in an open folder has
+              finished.
+            justification: |
+              Decomposes FileScope-System-HardLinks: a link count of one observed while the removal of the opened name
+              is half done hides the file's other link, so the policy settles the folder before trusting it.
+            children:
+              - FileScope-Primitives-PosixPrimitives-Synchronize
+              - FileScope-Primitives-WindowsPrimitives-Pinning
+              - FileScope-Primitives-ManagedPrimitives-NoCapabilities
+            tests:
+              - PrimitivesSubsystem_SynchronizeFolder_HeldFileRemoved_PinnedOrSettled
+
           - id: FileScope-Primitives-Capabilities
             title: >-
               The Primitives subsystem shall report which race-safe operations the current platform provides,

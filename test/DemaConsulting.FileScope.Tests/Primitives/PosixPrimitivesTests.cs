@@ -123,6 +123,52 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that synchronizing a folder reads it through a separate descriptor, so the caller's handle stays
+    ///     open and usable.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        primitives.SynchronizeFolder(root);
+
+        // Assert: opened names are not pinned, and the handle still lists the folder
+        Assert.False(primitives.OpenedNamesPinned);
+        Assert.False(root.IsDisposed);
+        Assert.Equal([new DirectoryEntry("f.txt", EntryKind.File)], primitives.ListNames(root));
+    }
+
+    /// <summary>
+    ///     Validates that a synchronization whose folder read fails reports the failure instead of returning as if the
+    ///     folder had settled.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a real folder handle, synchronized by primitives whose readdir fails with errno 5 (EIO)
+        using var tree = new TestTree();
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var failing = new FailingReadPrimitives();
+
+        // Act
+        var ex = Assert.Throws<IOException>(() => failing.SynchronizeFolder(root));
+
+        // Assert
+        Assert.Equal(5, ex.HResult);
+        Assert.Equal(1, failing.Reads);
+    }
+
+    /// <summary>
     ///     Validates that listing reports files, folders, links, and other entries with their kinds.
     /// </summary>
     [Fact]
@@ -237,12 +283,12 @@ public class PosixPrimitivesTests
 
     /// <summary>
     ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
-    ///     <c>ListNames</c> itself is exercised on a real folder descriptor.
+    ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
     /// </summary>
     /// <remarks>
     ///     The open flags are the platform's values, as <c>LinuxPrimitives</c> and <c>MacPrimitives</c> define them,
-    ///     because <c>ListNames</c> opens a separate descriptor of the folder before reading it. Operations the listing
-    ///     does not reach are not supported.
+    ///     because both calls open a separate descriptor of the folder before reading it. Operations they do not reach
+    ///     are not supported.
     /// </remarks>
     private sealed class FailingReadPrimitives : PosixPrimitives
     {
@@ -304,7 +350,7 @@ public class PosixPrimitivesTests
         }
 
         /// <inheritdoc/>
-        protected override (int Mode, ulong Device, ulong Inode, long Links) Stat(nint fd) =>
+        protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd) =>
             throw new NotSupportedException("not reached by the listing");
 
         /// <inheritdoc/>

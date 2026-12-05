@@ -67,7 +67,9 @@ In the contained modes FileScope makes every decision on the file or folder it a
 - A file that has more than one hard link is refused for reading and for in-place rewriting, because a hard link can
   make a file outside the roots appear inside them (except with reduced guarantees; see below).
 - A file whose name was removed, or whose location could not be confirmed, after it was opened is refused with
-  `Changed`: removing the inside name of a hard link would otherwise hide the second link.
+  `Changed`: removing the inside name of a hard link would otherwise hide the second link. On Linux and macOS a file
+  whose links or attributes another process changes at the moment it is opened is refused the same way; retrying the
+  call is safe.
 
 The FileScope Software Design document describes these mechanisms, the attacks they stop, and what remains possible on
 each operating system.

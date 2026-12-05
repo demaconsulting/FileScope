@@ -215,6 +215,7 @@ public class WindowsPrimitivesTests
         Assert.ThrowsAny<IOException>(() => File.Move(tree.R("hl.txt"), tree.R("moved.txt")));
         Assert.True(File.Exists(tree.R("hl.txt")));
         Assert.False(primitives.GetInfo(held).NameRemoved);
+        Assert.True(primitives.OpenedNamesPinned);
     }
 
     /// <summary>

@@ -123,6 +123,8 @@ sections:
               - FileScope-Policy-AccessEvaluator-HardLinks
               - FileScope-Policy-AccessEvaluator-Unverified
               - FileScope-Policy-AccessEvaluator-Unchanged
+              - FileScope-Policy-AccessEvaluator-SingleLink
+              - FileScope-Policy-PathWalker-PostCheck
             tests:
               - PolicySubsystem_HardLinks_ReadAndRewriteRefused
 

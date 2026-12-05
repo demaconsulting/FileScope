@@ -37,7 +37,9 @@ is selected on.
   even one into the root), `ENOENT`, `ENOTDIR`, and `ELOOP` in within, defers to the component walk, which can only
   be stricter.
 - **`Stat(fd)`**: `fstat` into a 256-byte buffer. On Arm64 the generic layout is read (`st_dev` at 0, `st_ino` at 8,
-  `st_mode` at 16, 32-bit `st_nlink` at 20); on x64 `st_nlink` is 64 bits at 16 and `st_mode` is at 24. On glibc
+  `st_mode` at 16, 32-bit `st_nlink` at 20); on x64 `st_nlink` is 64 bits at 16 and `st_mode` is at 24. On both,
+  `st_ctim` (seconds and nanoseconds, 64 bits each) is at 104; its granularity is the kernel's coarse clock tick, so
+  the change stamp only supplements the folder settling on Linux (threat model R14). On glibc
   before 2.33 the older versioned stat entry point is called with `_STAT_VER` 1 on x64 and 0 on Arm64.
 - **`IsNetwork(fd)`**: `fstatfs`, comparing `f_type` at offset 0 with the magic numbers of NFS, the SMB family
   (three values), AFS, Coda, and NCP.

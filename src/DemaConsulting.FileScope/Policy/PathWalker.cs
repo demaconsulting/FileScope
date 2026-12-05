@@ -197,9 +197,11 @@ internal sealed class PathWalker
     /// </summary>
     /// <remarks>
     ///     Every observation is taken on the held handle, never by path. In the contained modes the facts are read,
-    ///     then the real path, then the facts again: a name removed or a link added between the open and the decision
-    ///     is then either seen by the real path or the second facts, or the facts differ and the entry is refused as
-    ///     changed. The decision uses the last observation. The follow mode reads the facts once.
+    ///     then the real path, then (when the decision relies on a link count of one) the folder of that real path is
+    ///     synchronized so no removal in progress there is half done, then the facts and the real path are read again.
+    ///     The two readings must agree; a link added or a name removed between the open and the decision is then seen
+    ///     by the real path or the second facts, or refused as changed. The decision uses the last observation. The
+    ///     follow mode reads the facts and the real path once.
     /// </remarks>
     /// <param name="handle">The opened handle.</param>
     /// <param name="root">The root the walk ended under, or <see langword="null"/> in the follow mode.</param>
@@ -211,15 +213,13 @@ internal sealed class PathWalker
     {
         try
         {
-            // Facts, then the real path, then (contained modes) the facts again, all on the same handle
+            // Facts and real path, all on the same handle
             var facts = Primitives.GetInfo(handle);
             var realPath = Primitives.GetRealPath(handle);
             var decision = PathDecision.Allow(input);
             if (Roots.IsContained)
             {
-                var again = Primitives.GetInfo(handle);
-                decision = Evaluator.CheckUnchanged(facts, again, input);
-                facts = again;
+                (decision, facts, realPath) = Confirm(handle, facts, realPath, intent, input);
             }
 
             if (decision.IsAllowed)
@@ -239,6 +239,90 @@ internal sealed class PathWalker
         {
             handle.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>
+    ///     Confirms the first observations of an opened handle by settling removals in progress (where the decision
+    ///     relies on a link count of one) and observing the facts and the real path again.
+    /// </summary>
+    /// <param name="handle">The opened handle.</param>
+    /// <param name="facts">The facts read first.</param>
+    /// <param name="realPath">The real path read first, or <see langword="null"/>.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>Refused with <see cref="PathFault.Changed"/> when the observations disagree; and the last observations.</returns>
+    private (PathDecision Decision, EntryFacts Facts, string? RealPath) Confirm(
+        FsHandle handle,
+        EntryFacts facts,
+        string? realPath,
+        OpenIntent intent,
+        string input)
+    {
+        // A link count of one observed while a removal of the opened name is still in progress would hide the other
+        // link: wait for removals in the folder that holds the name before observing again
+        var settled = realPath is null || Primitives.OpenedNamesPinned || !Evaluator.ReliesOnSingleLink(facts, intent) ||
+                      SynchronizeFolderOf(realPath);
+
+        // The second observations must describe the same entry under the same live name
+        var again = Primitives.GetInfo(handle);
+        var realAgain = Primitives.GetRealPath(handle);
+        var decision = Evaluator.CheckUnchanged(facts, again, input);
+        if (decision.IsAllowed && (!settled || !string.Equals(realPath, realAgain, StringComparison.Ordinal)))
+        {
+            decision = PathDecision.Refuse(PathFault.Changed, input);
+        }
+
+        return (decision, again, realAgain);
+    }
+
+    /// <summary>
+    ///     Opens the folder that a real path names as its parent, walking from the root that contains it without
+    ///     following links, and synchronizes it.
+    /// </summary>
+    /// <param name="realPath">The real path of an opened entry.</param>
+    /// <returns>
+    ///     True when the folder was synchronized, or when the real path is under no root (the decision then refuses it
+    ///     anyway); false when the folder can no longer be reached as named, which is refused as changed.
+    /// </returns>
+    private bool SynchronizeFolderOf(string realPath)
+    {
+        var root = Roots.RootForRealPath(realPath);
+        if (root is null)
+        {
+            return true;
+        }
+
+        // The segments between the root and the entry's name, as the real path spells them
+        var parsed = PathSyntax.Parse(realPath, Roots.Rules);
+        var segments = PathNormalizer.CollapseSegments(parsed.Segments, rooted: true);
+        var between = segments.Skip(root.RealSegments.Count).Take(Math.Max(0, segments.Count - root.RealSegments.Count - 1)).ToList();
+
+        var held = new List<FsHandle>();
+        try
+        {
+            var folder = root.Handle;
+            foreach (var name in between)
+            {
+                var child = Primitives.OpenChild(folder, name, OpenIntent.ReadFolder);
+                if (child.Status != ChildStatus.Opened)
+                {
+                    return false;
+                }
+
+                held.Add(child.Handle!);
+                folder = child.Handle!;
+            }
+
+            Primitives.SynchronizeFolder(folder);
+            return true;
+        }
+        finally
+        {
+            foreach (var handle in held)
+            {
+                handle.Dispose();
+            }
         }
     }
 

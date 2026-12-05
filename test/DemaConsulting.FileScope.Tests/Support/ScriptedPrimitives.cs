@@ -26,6 +26,16 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public PathRules Rules { get; set; } = PathRules.Current;
 
     /// <summary>
+    ///     Gets or sets a value indicating whether opened names are pinned.
+    /// </summary>
+    public bool OpenedNamesPinned { get; set; }
+
+    /// <summary>
+    ///     Gets the number of folder synchronizations requested.
+    /// </summary>
+    public int Synchronizations { get; private set; }
+
+    /// <summary>
     ///     Gets the scripted facts by path; a path without facts that is opened as a root is a local folder.
     /// </summary>
     public Dictionary<string, EntryFacts> Facts { get; } = new(StringComparer.Ordinal);
@@ -82,4 +92,7 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder) =>
         Listings.TryGetValue(folder.Path!, out var entries) ? entries : [];
+
+    /// <inheritdoc/>
+    public void SynchronizeFolder(FsHandle folder) => Synchronizations++;
 }

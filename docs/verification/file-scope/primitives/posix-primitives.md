@@ -45,6 +45,10 @@ directory read is an error instead of a short listing.
     a hard-linked file has a link count of two and is not on a network share.
   - `PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved` - an opened single-link file reports no removed name; after
     its name is removed it reports a link count of zero and a removed name.
+  - `LinuxPrimitives_GetInfo_LinkAdded_ChangeStampAdvances` (Ubuntu) - an opened file reports a nonzero change stamp,
+    and a larger one after a second name is added once the kernel's coarse clock has ticked.
+  - `MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances` (macOS) - a second name added and removed again
+    leaves the link count unchanged and advances the change stamp, with no wait.
 - `FileScope-Primitives-PosixPrimitives-List` (Ubuntu and macOS):
   - `PosixPrimitives_ListNames_ReportsKinds` - a file, a folder, a symbolic link, and a named pipe are listed as
     `File`, `Folder`, `Link`, and `Other`.
@@ -57,3 +61,9 @@ directory read is an error instead of a short listing.
     whose `readdir` fails with error 5 (EIO), injected through the protected `ReadDirectoryEntry` seam; the call throws
     `IOException` with `HResult` 5 naming `readdir` instead of returning a short listing. On the code before the fix
     (commit `3bc941f^`) it returned an empty listing and the test failed.
+- `FileScope-Primitives-PosixPrimitives-Synchronize` (Ubuntu and macOS):
+  - `PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen` - synchronizing a real folder returns, the primitives
+    report opened names as not pinned, and the caller's handle stays open and lists the folder (normal operation).
+  - `PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException` - a synchronization whose `readdir` fails with error
+    5 (`EIO`), injected through the `ReadDirectoryEntry` seam, reads once and throws `IOException` with `HResult` 5
+    (error path).

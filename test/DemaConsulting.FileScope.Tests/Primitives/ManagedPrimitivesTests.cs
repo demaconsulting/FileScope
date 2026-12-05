@@ -17,6 +17,26 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the managed implementation reports opened names as not pinned and that synchronizing a
+    ///     folder does nothing to it.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_SynchronizeFolder_NotPinned_LeavesFolderUsable()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var root = ManagedPrimitives.Instance.OpenRoot(tree.Root);
+
+        // Act
+        ManagedPrimitives.Instance.SynchronizeFolder(root);
+
+        // Assert
+        Assert.False(ManagedPrimitives.Instance.OpenedNamesPinned);
+        Assert.Equal([new DirectoryEntry("f.txt", EntryKind.File)], ManagedPrimitives.Instance.ListNames(root));
+    }
+
+    /// <summary>
     ///     Validates that a folder link is reported as a link, and an ordinary child is opened.
     /// </summary>
     [Fact]

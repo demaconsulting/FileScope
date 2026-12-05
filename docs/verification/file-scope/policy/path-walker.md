@@ -115,10 +115,23 @@ Each requirement is followed by the tests that verify it.
   opened is refused, and the outside folder is unchanged.
 - `PathWalkerRace_FinalNameSwappedToHardLink_Refused` - a final file replaced by a hard link to an outside file just
   before it is opened is refused with `HardLinkRefused`, with no leaked handle.
-- `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - one read reads the facts, the real path, and the facts
-  again in within and block mode, and the facts and the real path once in the follow mode.
+- `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - one read reads the facts and the real path, synchronizes
+  the folder (unless the primitives pin opened names), and reads the facts and the real path again in within and block
+  mode, and reads the facts and the real path once in the follow mode.
 - `PathWalker_TryOpen_FactsChangedAcrossRealPath_RefusedChanged` - facts whose link count differs between the two
   readings are refused with `Changed`, and the refused handle is closed.
+- `PathWalkerRace_HardLinkNameToggledAroundRealPath_Refused` - the inside name of a hard link to an outside file is
+  removed before the first facts, re-created before the real path, and removed again before the second facts; the read
+  is refused in both contained modes, with and without the fast path, with no leaked handle (on Windows the removals
+  fail because the handle pins the name).
+- `PathWalkerRace_StaleNameConfirmedWhileRecreated_RefusedChanged` (macOS) - the same toggle with the real-path query
+  replaced by what it reports when the name is re-created between `proc_pidfdinfo` and its `lstat` confirmation; both
+  fact readings report one link, and only the change stamp refuses the read with `Changed`. Without the change stamp
+  (commit `f0562da`, scratch CI run 47483156146) within mode read `SECRET` on macOS.
+- `PathWalkerRace_RemovalInProgressAtFirstFacts_RefusedChanged` - the first facts report one link while the inside name
+  is still live, as during a Linux removal in progress, and the removal completes when the folder is synchronized; the
+  read is refused with `Changed`, the folder is synchronized exactly when the primitives do not pin opened names, and
+  no handle leaks.
 - `PathWalkerRace_HardLinkNameRemovedAfterOpen_Refused` - the inside name of a hard link to an outside file is removed
   after the walk opened it and before its facts are read; the read is refused in both contained modes, with and without
   the fast path, with no leaked handle. On Linux the refusal is `Changed` (the real path carries the ` (deleted)`
@@ -135,7 +148,9 @@ Each requirement is followed by the tests that verify it.
 - `PathWalkerRace_HardLinkUnlinkAttack_NeverReadsOutside` - hard-link flip attack in both contained modes, with and
   without the fast path; the output reports `refused:Changed` (the attack hit the window between the open and the
   decision), `refused:HardLinkRefused`, and `refused:NotFound` counts. Before the fix (commit `24074be`) the walker read
-  `SECRET` in 65 of 300 within-mode attempts on WSL.
+  `SECRET` in 65 of 300 within-mode attempts on WSL. Before the folder settling it read `SECRET` once on Ubuntu CI
+  (run 47481820622) and one to four times in 3,000 attempts per row on ext4 under WSL; with it, none in 48,000 ext4
+  attempts. The `FILESCOPE_RACE_ITERATIONS` environment variable raises the attempt count for such local runs.
 
 **FileScope-Policy-PathWalker-Follow** - the follow mode lets the operating system follow links and checks the kind:
 

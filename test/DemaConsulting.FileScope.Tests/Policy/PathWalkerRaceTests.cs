@@ -246,6 +246,181 @@ public class PathWalkerRaceTests
     }
 
     /// <summary>
+    ///     Validates that a hard link to an outside file whose inside name is removed before the first facts are read,
+    ///     re-created before the real path is read, and removed again before the second facts are read is refused and
+    ///     never read (deterministic race injection of the toggle that defeats a name check without a permanent
+    ///     removed-name signal).
+    /// </summary>
+    /// <remarks>
+    ///     Both fact readings report one link and the real path names a live inside name of the same file, so only a
+    ///     change detected between the two readings (the inode change time on macOS, the permanent " (deleted)"
+    ///     marker on Linux) can refuse it. Windows pins the opened name, so the removals fail there.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_HardLinkNameToggledAroundRealPath_Refused()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/hl.txt is a hard link to outside/secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var primitives = new FaultInjectingPrimitives(platform);
+                using var scope = tree.Open(mode, primitives, fast);
+
+                // The hooks are armed after the scope is created: remove, re-create, and remove the inside name around
+                // the real path of the opened file
+                var steps = new List<string>();
+                primitives.Before = (operation, _) =>
+                {
+                    if (operation is not (PrimitiveOperation.GetInfo or PrimitiveOperation.GetRealPath) || steps.Count >= 3)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        if (operation == PrimitiveOperation.GetRealPath)
+                        {
+                            LinkFactory.CreateHardLink(tree.R("hl.txt"), tree.O("secret.txt"));
+                        }
+                        else
+                        {
+                            File.Delete(tree.R("hl.txt"));
+                        }
+
+                        steps.Add(operation + ":done");
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Pinned (Windows) or already present: the step is recorded as blocked
+                        steps.Add(operation + ":blocked");
+                    }
+                };
+
+                // Act
+                var outcome = scope.Outcome("hl.txt");
+
+                // Assert: every injection point was reached, and the read was refused, never served
+                _output.WriteLine($"{name}/{mode}: steps={string.Join(",", steps)} outcome={outcome}");
+                Assert.True(steps.Count == 3, $"{name}/{mode}: injection points not reached ({string.Join(",", steps)})");
+                Assert.True(outcome.StartsWith("refused:", StringComparison.Ordinal), $"{name}/{mode}: {outcome}");
+                Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that on macOS a stale inside name that is confirmed while the attacker briefly re-creates it, with
+    ///     the name removed before both fact readings, is refused because the file's change stamp moved between the
+    ///     two readings (deterministic race injection of the interleaving the real race found on macOS CI).
+    /// </summary>
+    /// <remarks>
+    ///     The real-path query cannot be interrupted between <c>proc_pidfdinfo</c> and its <c>lstat</c>
+    ///     confirmation, so the test substitutes the query with what it reports in that interleaving: the inside name,
+    ///     re-created as a link to the outside file at that moment. Both fact readings come from the real handle and
+    ///     report one link, so only the change stamp can tell that a link was added and removed in between. macOS
+    ///     only: Linux refuses the removed name by its permanent " (deleted)" marker instead of the coarser change
+    ///     time, and Windows pins the opened name.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_StaleNameConfirmedWhileRecreated_RefusedChanged()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/hl.txt is a hard link to outside/secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var injecting = new FaultInjectingPrimitives(platform);
+                var primitives = new OneShotPrimitives(injecting);
+                using var scope = tree.Open(mode, primitives, fast);
+
+                // The inside name is removed before each fact reading, so both report one link
+                var removals = 0;
+                injecting.Before = (operation, _) =>
+                {
+                    if (operation == PrimitiveOperation.GetInfo && removals < 2)
+                    {
+                        File.Delete(tree.R("hl.txt"));
+                        removals++;
+                    }
+                };
+
+                // The attacker re-creates the inside name just as the stale name is confirmed
+                primitives.NextGetRealPath = _ =>
+                {
+                    LinkFactory.CreateHardLink(tree.R("hl.txt"), tree.O("secret.txt"));
+                    return tree.R("hl.txt");
+                };
+
+                // Act
+                var outcome = scope.Outcome("hl.txt");
+
+                // Assert
+                _output.WriteLine($"{name}/{mode}: removals={removals} outcome={outcome}");
+                Assert.Equal(2, removals);
+                Assert.True(outcome == "refused:Changed", $"{name}/{mode}: {outcome}");
+                Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link count of one read while a removal of the opened inside name is still in progress (the
+    ///     kernel drops the count before the name leaves its name cache) is refused, because the folder of the name is
+    ///     synchronized before the facts and the real path are read again (deterministic race injection).
+    /// </summary>
+    /// <remarks>
+    ///     The in-progress state cannot be produced on demand, so the first fact reading reports what it shows: one
+    ///     link while the inside name still reads as live. The removal then completes inside the synchronization, as the
+    ///     folder lock makes it do. Windows pins the opened name, so it needs no synchronization and the second reading
+    ///     shows the second link.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_RemovalInProgressAtFirstFacts_RefusedChanged()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/hl.txt is a hard link to outside/secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var injecting = new FaultInjectingPrimitives(platform);
+                var primitives = new OneShotPrimitives(injecting);
+                using var scope = tree.Open(mode, primitives, fast);
+
+                // The first facts show one link while the name is still live; the removal completes when the folder is
+                // synchronized
+                var synchronized = false;
+                primitives.NextGetInfo = handle => injecting.GetInfo(handle) with { LinkCount = 1 };
+                injecting.Before = (operation, _) =>
+                {
+                    if (operation == PrimitiveOperation.SynchronizeFolder && !synchronized)
+                    {
+                        synchronized = true;
+                        File.Delete(tree.R("hl.txt"));
+                    }
+                };
+
+                // Act
+                var outcome = scope.Outcome("hl.txt");
+
+                // Assert
+                _output.WriteLine($"{name}/{mode}: synchronized={synchronized} outcome={outcome}");
+                Assert.Equal(!platform.OpenedNamesPinned, synchronized);
+                Assert.True(outcome == "refused:Changed", $"{name}/{mode}: {outcome}");
+                Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a real attacker creating a hard link inside the root to an outside file and removing it again
     ///     never makes the walker read outside content, in both contained modes and with and without the kernel fast
     ///     path (real race).
@@ -401,5 +576,73 @@ public class PathWalkerRaceTests
         {
             return "error:" + ex.GetType().Name;
         }
+    }
+
+    /// <summary>
+    ///     Primitives that pass every call through, except that the next fact or real-path query can be answered once by
+    ///     a callback, to stand for a kernel state that cannot be produced on demand at the point under test.
+    /// </summary>
+    /// <param name="inner">The primitives every call goes to.</param>
+    private sealed class OneShotPrimitives(IFileSystemPrimitives inner) : IFileSystemPrimitives
+    {
+        /// <summary>
+        ///     Gets or sets the callback that answers the next fact query instead of the inner primitives, once.
+        /// </summary>
+        public Func<FsHandle, EntryFacts>? NextGetInfo { get; set; }
+
+        /// <summary>
+        ///     Gets or sets the callback that answers the next real-path query instead of the inner primitives, once.
+        /// </summary>
+        public Func<FsHandle, string?>? NextGetRealPath { get; set; }
+
+        /// <inheritdoc/>
+        public PrimitiveCapabilities Capabilities => inner.Capabilities;
+
+        /// <inheritdoc/>
+        public bool HardLinkPathsAmbiguous => inner.HardLinkPathsAmbiguous;
+
+        /// <inheritdoc/>
+        public PathRules Rules => inner.Rules;
+
+        /// <inheritdoc/>
+        public bool OpenedNamesPinned => inner.OpenedNamesPinned;
+
+        /// <inheritdoc/>
+        public FsHandle OpenRoot(string fullyQualifiedPath) => inner.OpenRoot(fullyQualifiedPath);
+
+        /// <inheritdoc/>
+        public FsHandle ReopenDirectory(FsHandle folder) => inner.ReopenDirectory(folder);
+
+        /// <inheritdoc/>
+        public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent) => inner.OpenChild(folder, name, intent);
+
+        /// <inheritdoc/>
+        public string? ReadLink(FsHandle folder, string name) => inner.ReadLink(folder, name);
+
+        /// <inheritdoc/>
+        public KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) =>
+            inner.TryKernelResolve(root, relative, mode, intent);
+
+        /// <inheritdoc/>
+        public EntryFacts GetInfo(FsHandle handle)
+        {
+            var answer = NextGetInfo;
+            NextGetInfo = null;
+            return answer is null ? inner.GetInfo(handle) : answer(handle);
+        }
+
+        /// <inheritdoc/>
+        public string? GetRealPath(FsHandle handle)
+        {
+            var answer = NextGetRealPath;
+            NextGetRealPath = null;
+            return answer is null ? inner.GetRealPath(handle) : answer(handle);
+        }
+
+        /// <inheritdoc/>
+        public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder) => inner.ListNames(folder);
+
+        /// <inheritdoc/>
+        public void SynchronizeFolder(FsHandle folder) => inner.SynchronizeFolder(folder);
     }
 }

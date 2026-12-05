@@ -38,6 +38,10 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public PathRules Rules => PathRules.Current;
 
     /// <inheritdoc/>
+    /// <remarks>False: System.IO opens files sharing deletion on Linux and macOS, and nothing here is race-safe.</remarks>
+    public bool OpenedNamesPinned => false;
+
+    /// <inheritdoc/>
     public FsHandle OpenRoot(string fullyQualifiedPath)
     {
         ArgumentNullException.ThrowIfNull(fullyQualifiedPath);
@@ -151,6 +155,13 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
             .Select(info => new DirectoryEntry(info.Name, KindOf(info)))
             .ToList();
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Does nothing: the managed implementation offers no race-safe guarantees, so there is no in-progress change
+    ///     its name-based checks could wait for.
+    /// </remarks>
+    public void SynchronizeFolder(FsHandle folder) => ArgumentNullException.ThrowIfNull(folder);
 
     /// <summary>
     ///     Classifies an entry by path, following links.

@@ -101,6 +101,34 @@ public class MacPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the change stamp of an open file advances when a hard link to it is added and removed again,
+    ///     which is how the policy detects the remove, re-create, and remove toggle that the real path cannot reveal.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: an open single-link file
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        var before = primitives.GetInfo(file);
+
+        // Act: add a second name and remove it again, so the link count is back where it was
+        LinkFactory.CreateHardLink(tree.R("second.txt"), tree.R("f.txt"));
+        File.Delete(tree.R("second.txt"));
+        var after = primitives.GetInfo(file);
+
+        // Assert
+        Assert.Equal(before.LinkCount, after.LinkCount);
+        Assert.NotEqual(0, before.ChangeStamp);
+        Assert.True(after.ChangeStamp > before.ChangeStamp, $"{before.ChangeStamp} -> {after.ChangeStamp}");
+    }
+
+    /// <summary>
     ///     Validates that the implementation reports hard-link real paths as ambiguous.
     /// </summary>
     [Fact]

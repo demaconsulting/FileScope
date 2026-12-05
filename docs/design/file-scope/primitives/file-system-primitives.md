@@ -27,7 +27,9 @@ no operating-system calls of its own; the platform units implement the interface
 - **`FileIdentity(ulong Volume, UInt128 FileId)`** - equal identities mean the same file object.
 - **`EntryFacts(EntryKind Kind, long LinkCount, FileIdentity Identity, bool IsNetwork)`** - the facts the policy
   decides on, with the init-only `NameRemoved` (default false): true when the name the handle was opened by has been
-  removed or is being removed (a link count of zero, or a pending deletion on Windows).
+  removed or is being removed (a link count of zero, or a pending deletion on Windows), and the init-only `ChangeStamp`
+  (default zero): a value that advances on every metadata change of the entry, including every link added or removed
+  through any of its names (the inode change time in nanoseconds on Linux and macOS; Windows reports zero).
 - **`DirectoryEntry(string Name, EntryKind Kind)`** - one listed entry; a link is reported as `Link`, never followed.
 - **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
   `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing

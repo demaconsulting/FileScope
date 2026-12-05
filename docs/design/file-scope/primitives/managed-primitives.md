@@ -34,6 +34,8 @@ in (decision D5).
   on each component.
 - **`ListNames(folder)`**: `DirectoryInfo.EnumerateFileSystemInfos`, reporting an entry with a `LinkTarget` as `Link`,
   else `Folder` or `File` (a named pipe, socket, or device is a `File`). Listing opens no entry.
+- **`OpenedNamesPinned`** is false and **`SynchronizeFolder(folder)`** does nothing: name-based calls give no
+  race-safe guarantee for a synchronization to protect. No change stamp is reported (zero).
 - **Identity**: the real path is prepared with `PathIdentity.Prepare`, upper-cased when the platform identity rule is
   not ordinal, hashed with SHA-256, and the first 128 bits become the `FileId` (with volume 0), so two names of one
   entry reached through links have one identity.

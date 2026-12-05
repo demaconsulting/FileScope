@@ -160,7 +160,7 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     }
 
     /// <inheritdoc/>
-    protected override (int Mode, ulong Device, ulong Inode, long Links) Stat(nint fd)
+    protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd)
     {
         var buffer = new byte[256];
         if (CallFStat((int)fd, buffer) != 0)
@@ -170,9 +170,11 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
 
         // Arm64 (generic): st_dev u64 @0, st_ino u64 @8, st_mode u32 @16, st_nlink u32 @20
         // x64: st_dev u64 @0, st_ino u64 @8, st_nlink u64 @16, st_mode u32 @24
+        // Both: st_ctim (tv_sec i64, tv_nsec i64) @104
+        var changeStamp = ReadTimespec(buffer, 104);
         return _arm64
-            ? (BitConverter.ToInt32(buffer, 16), BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, 8), BitConverter.ToUInt32(buffer, 20))
-            : (BitConverter.ToInt32(buffer, 24), BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, 8), BitConverter.ToInt64(buffer, 16));
+            ? (BitConverter.ToInt32(buffer, 16), BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, 8), BitConverter.ToUInt32(buffer, 20), changeStamp)
+            : (BitConverter.ToInt32(buffer, 24), BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, 8), BitConverter.ToInt64(buffer, 16), changeStamp);
     }
 
     /// <inheritdoc/>

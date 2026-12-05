@@ -98,4 +98,32 @@ public class LinuxPrimitivesTests
         Assert.Null(fileReal);
         Assert.Null(hardLinkReal);
     }
+
+    /// <summary>
+    ///     Validates that the change stamp is the inode change time and advances when a name of the file is added,
+    ///     once the coarse kernel clock has ticked.
+    /// </summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task LinuxPrimitives_GetInfo_LinkAdded_ChangeStampAdvances()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: an open single-link file
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        var before = primitives.GetInfo(file);
+
+        // Act: wait out the kernel's timestamp granularity, then add a second name
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        LinkFactory.CreateHardLink(tree.R("second.txt"), tree.R("f.txt"));
+        var after = primitives.GetInfo(file);
+
+        // Assert
+        Assert.NotEqual(0, before.ChangeStamp);
+        Assert.True(after.ChangeStamp > before.ChangeStamp, $"{before.ChangeStamp} -> {after.ChangeStamp}");
+    }
 }

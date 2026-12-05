@@ -80,8 +80,14 @@ Each requirement is followed by the tests that verify it.
 
 **FileScope-Policy-AccessEvaluator-Unchanged** - two readings of one handle must agree:
 
-- `AccessEvaluator_CheckUnchanged_FactsDiffer_RefusedChanged` - a second reading that differs in kind, identity, or link
-  count is refused with `Changed` in within mode; equal readings are allowed, and the follow mode allows every case.
+- `AccessEvaluator_CheckUnchanged_FactsDiffer_RefusedChanged` - a second reading that differs in kind, identity, link
+  count, or change stamp is refused with `Changed` in within mode; equal readings are allowed, and the follow mode
+  allows every case.
+
+**FileScope-Policy-AccessEvaluator-SingleLink** - only a decision that relies on one link settles the folder:
+
+- `AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True` - true for a single-link file read or
+  rewritten in within mode; false for the facts intent, a folder, two links, the follow mode, and hard links allowed.
 
 **FileScope-Policy-AccessEvaluator-Links** - the link mode decides a met link:
 

@@ -51,6 +51,8 @@ words:
   - cifs
   - CLOEXEC
   - closedir
+  - ctim
+  - ctimespec
   - DEMA
   - dirfd
   - Deleter
@@ -73,6 +75,7 @@ words:
   - MAGICLINKS
   - mkfifo
   - Newtonsoft
+  - nsec
   - NTSTATUS
   - openat
   - pathlib
@@ -87,6 +90,7 @@ words:
   - smbfs
   - statfs
   - statx
+  - timespec
   - unlinkat
   - webdav
   - demaconsulting

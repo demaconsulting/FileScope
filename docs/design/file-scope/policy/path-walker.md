@@ -56,10 +56,21 @@ refusal).
    a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
    UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
    refused with `OutsideRoots`: false refusals, never escapes.
-6. Decide on the final handle from observations on that handle only: read its facts, then its real path, then (in
-   the contained modes) its facts again; `CheckUnchanged` refuses with `Changed` when the two fact readings differ, and
-   `CheckOpened` then decides on the last facts, the real path, the root the walk ended under, and the requested
-   segments. A refused handle is closed before the refusal is returned. The follow mode reads the facts once.
+6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
+   contained modes `Confirm` then settles the folder and reads both again:
+   - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
+     `ReliesOnSingleLink` says the decision relies on a link count of one, `SynchronizeFolderOf` opens the folder that
+     the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and
+     `ReadFolder` (no link followed), and calls `SynchronizeFolder` on it. A name on that walk that is no longer a
+     folder is refused with `Changed`; a real path under no root needs no settling, because `CheckOpened` refuses it.
+   - The facts and the real path are read again. `CheckUnchanged` refuses with `Changed` when the two fact readings
+     differ, and a real path that differs from the first is refused with `Changed`.
+   - `CheckOpened` decides on the last facts, the last real path, the root the walk ended under, and the requested
+     segments.
+
+   A refused handle is closed before the refusal is returned. The follow mode reads the facts and the real path once.
+   The folder settling closes the Linux window in which a removal of the opened name has dropped the link count but
+   not yet marked the real path as deleted (threat model, *Between the Open and the Decision*).
 
 #### Error Handling
 
@@ -73,9 +84,9 @@ Null arguments throw `ArgumentNullException`.
 - `RootSet`, `HeldRoot`, and `AccessEvaluator`.
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
   conversion of `PathErrors`.
-- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, and
-  `GetRealPath`. On Windows held folder handles are opened without delete sharing, so the folders of an active walk
-  cannot be renamed; on Linux and macOS the `*at` calls never re-resolve a path.
+- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetRealPath`,
+  `OpenedNamesPinned`, and `SynchronizeFolder`. On Windows held folder handles are opened without delete sharing, so the
+  folders of an active walk cannot be renamed; on Linux and macOS the `*at` calls never re-resolve a path.
 
 #### Callers
 

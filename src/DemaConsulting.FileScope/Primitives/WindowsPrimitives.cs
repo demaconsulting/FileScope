@@ -139,6 +139,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public PathRules Rules => PathRules.Windows;
 
     /// <inheritdoc/>
+    public bool OpenedNamesPinned => true;
+
+    /// <inheritdoc/>
     public FsHandle OpenRoot(string fullyQualifiedPath)
     {
         ArgumentNullException.ThrowIfNull(fullyQualifiedPath);
@@ -288,6 +291,13 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Does nothing: every handle this unit opens does not share deletion, so the name it was opened by can be
+    ///     neither removed nor renamed while it is open (<see cref="OpenedNamesPinned"/>).
+    /// </remarks>
+    public void SynchronizeFolder(FsHandle folder) => ArgumentNullException.ThrowIfNull(folder);
 
     /// <inheritdoc/>
     public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder)

@@ -30,6 +30,9 @@ internal enum PrimitiveOperation
 
     /// <summary>Listing a folder.</summary>
     ListNames,
+
+    /// <summary>Waiting for name changes in progress in a folder.</summary>
+    SynchronizeFolder,
 }
 
 /// <summary>
@@ -79,6 +82,9 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
 
     /// <inheritdoc/>
     public PathRules Rules => _inner.Rules;
+
+    /// <inheritdoc/>
+    public bool OpenedNamesPinned => _inner.OpenedNamesPinned;
 
     /// <summary>
     ///     Returns the handles that were returned and are still open, except the given ones.
@@ -150,6 +156,14 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         var entries = _inner.ListNames(folder);
         After?.Invoke(PrimitiveOperation.ListNames, null);
         return entries;
+    }
+
+    /// <inheritdoc/>
+    public void SynchronizeFolder(FsHandle folder)
+    {
+        Before?.Invoke(PrimitiveOperation.SynchronizeFolder, null);
+        _inner.SynchronizeFolder(folder);
+        After?.Invoke(PrimitiveOperation.SynchronizeFolder, null);
     }
 
     /// <summary>

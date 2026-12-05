@@ -107,14 +107,20 @@ internal sealed class AccessEvaluator
     /// </summary>
     /// <remarks>
     ///     The link count of a file can change at any time, through any of its names, and the real path is read
-    ///     between the two observations. Requiring the kind, identity, and link count to be unchanged means the real
-    ///     path was read while the facts the decision uses held, and makes the last observation the one decided on.
-    ///     The follow mode trusts links and does not verify the opened entry, so it allows any change.
+    ///     between the two observations. Requiring the kind, identity, link count, and change stamp to be unchanged
+    ///     means the real path was read while the facts the decision uses held: an equal change stamp means no link
+    ///     was added or removed in between, even one added and removed again, which closes the toggle on platforms
+    ///     without a permanent removed-name signal. A metadata or content change in that short interval (for example
+    ///     a concurrent write) is refused too, which the caller may retry. The follow mode trusts links and does not
+    ///     verify the opened entry, so it allows any change.
     /// </remarks>
     /// <param name="first">The facts read before the real path.</param>
     /// <param name="second">The facts read after the real path, from the same handle.</param>
     /// <param name="input">The path as the caller wrote it.</param>
-    /// <returns>Refused with <see cref="PathFault.Changed"/> in the contained modes when the facts differ; allowed otherwise.</returns>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.Changed"/> in the contained modes when the kind, identity, link count, or
+    ///     change stamp differ; allowed otherwise.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
     public PathDecision CheckUnchanged(EntryFacts first, EntryFacts second, string input)
     {
@@ -122,8 +128,30 @@ internal sealed class AccessEvaluator
         ArgumentNullException.ThrowIfNull(second);
         ArgumentNullException.ThrowIfNull(input);
 
-        var unchanged = first.Kind == second.Kind && first.Identity == second.Identity && first.LinkCount == second.LinkCount;
+        var unchanged = first.Kind == second.Kind && first.Identity == second.Identity &&
+                        first.LinkCount == second.LinkCount && first.ChangeStamp == second.ChangeStamp;
         return !Roots.IsContained || unchanged ? PathDecision.Allow(input) : PathDecision.Refuse(PathFault.Changed, input);
+    }
+
+    /// <summary>
+    ///     Decides whether a decision on an opened entry relies on its link count of one to exclude names outside the
+    ///     roots, so the observation of that count must be settled against removals in progress before it is trusted.
+    /// </summary>
+    /// <remarks>
+    ///     A regular file read or rewritten in a contained mode is refused when it has more than one link, unless hard
+    ///     links are allowed; when it reports exactly one, the decision assumes that one link is the name the walk
+    ///     opened. A removal of that name that is still in progress breaks the assumption (see
+    ///     <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
+    /// </remarks>
+    /// <param name="facts">The facts of the open handle.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>True when the decision relies on the link count of one.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="facts"/> is null.</exception>
+    public bool ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return Roots.IsContained && !AllowHardLinks && facts.Kind == EntryKind.File && facts.LinkCount == 1 &&
+               intent is OpenIntent.ReadFile or OpenIntent.WriteFile;
     }
 
     /// <summary>
@@ -162,14 +190,10 @@ internal sealed class AccessEvaluator
         ArgumentNullException.ThrowIfNull(input);
 
         // The kind must match what the caller will do: reading a device or pipe can block a tool forever
-        if (intent is OpenIntent.ReadFile or OpenIntent.WriteFile && facts.Kind != EntryKind.File)
+        var kindFault = KindFault(facts.Kind, intent);
+        if (kindFault != PathFault.None)
         {
-            return PathDecision.Refuse(PathFault.NotRegularFile, input);
-        }
-
-        if (intent == OpenIntent.ReadFolder && facts.Kind != EntryKind.Folder)
-        {
-            return PathDecision.Refuse(PathFault.NotFound, input);
+            return PathDecision.Refuse(kindFault, input);
         }
 
         if (!Roots.IsContained)
@@ -216,6 +240,22 @@ internal sealed class AccessEvaluator
 
         return PathDecision.Allow(input);
     }
+
+    /// <summary>
+    ///     Decides whether the kind of an opened entry matches what the caller will do with it.
+    /// </summary>
+    /// <param name="kind">The kind of the opened entry.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>
+    ///     <see cref="PathFault.NotRegularFile"/> for a non-file read or rewritten as a file, <see cref="PathFault.NotFound"/>
+    ///     for a non-folder opened as a folder, and <see cref="PathFault.None"/> otherwise.
+    /// </returns>
+    private static PathFault KindFault(EntryKind kind, OpenIntent intent) => intent switch
+    {
+        OpenIntent.ReadFile or OpenIntent.WriteFile when kind != EntryKind.File => PathFault.NotRegularFile,
+        OpenIntent.ReadFolder when kind != EntryKind.Folder => PathFault.NotFound,
+        _ => PathFault.None,
+    };
 
     /// <summary>
     ///     Decides whether a real path below a root spells the requested segments, ignoring case.

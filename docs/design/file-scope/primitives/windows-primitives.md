@@ -44,7 +44,10 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
   `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` succeeds, which it does only for remote files.
   `NameRemoved` is set when the link count is zero or `GetFileInformationByHandleEx(FileStandardInfo)` reports
   `DeletePending` (the byte at offset 20 of `FILE_STANDARD_INFO`). Pinning keeps this from happening to a handle this
-  unit opened; it is defense in depth, and a failed query throws rather than reading as "not pending".
+  unit opened; it is defense in depth, and a failed query throws rather than reading as "not pending". No change stamp
+  is reported (zero): pinning keeps the opened name from being removed and re-created.
+- **`OpenedNamesPinned`** is true and **`SynchronizeFolder(folder)`** does nothing: no removal of a name a held handle
+  was opened by can be in progress.
 - **`GetRealPath(handle)`**: `GetFinalPathNameByHandleW` into a 32,768-character buffer, reported in the ordinary form
   (`\\?\C:\x` becomes `C:\x` and `\\?\UNC\server\share` becomes `\\server\share`), so short names in the temporary
   folder do not matter.

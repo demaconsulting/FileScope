@@ -32,7 +32,8 @@ omitted.
 - **Exposes internally** `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
   an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
-  `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, and
+  `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`,
+  `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, and
   `PathWalker.Resolve(root, relative, intent, input)`, which Traversal and Writing will use to reach entries.

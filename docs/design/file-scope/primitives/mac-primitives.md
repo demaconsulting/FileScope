@@ -35,7 +35,8 @@ x64.
   intent, and never adds `O_NOFOLLOW` (the combination fails on macOS 26). A descriptor is `Opened`, `ELOOP` is
   `Refused`, and every other error defers.
 - **`Stat(fd)`**: `fstat` (or `fstat$INODE64` on x64) into a 256-byte buffer: `st_dev` (32 bits) at 0, `st_mode`
-  (16 bits) at 4, `st_nlink` (16 bits) at 6, and `st_ino` (64 bits) at 8.
+  (16 bits) at 4, `st_nlink` (16 bits) at 6, `st_ino` (64 bits) at 8, and `st_ctimespec` (seconds and nanoseconds, 64
+  bits each) at 64, which APFS keeps in nanoseconds.
 - **`IsNetwork(fd)`**: `fstatfs` (or `fstatfs$INODE64`) into a 4,096-byte buffer, reading the 16-character
   file-system type name at offset 72 and looking it up in the network list.
 - **`GetRealPathOfDescriptor(fd)`**: `proc_pidfdinfo` for the own process with the flavor
@@ -43,7 +44,8 @@ x64.
   vnode path structure. The name is cached for the vnode and may be stale after the opened name was removed, so it is
   reported only when `lstat` (or `lstat$INODE64` on x64) of the path, without following a final link, gives the same
   device and inode as `fstat` of the descriptor; otherwise the real path is unavailable (`null`). The check only
-  confirms a name, it never grants access. macOS still has no permanent removed-name signal (threat model R12).
+  confirms a name, it never grants access. macOS still has no permanent removed-name signal, so the policy also
+  compares the change stamp (threat model R12).
 - **`OpenDirectoryStream` and `ReadDirectoryEntry`**: the `$INODE64` forms on x64, the shared forms on Arm64.
 
 #### Error Handling

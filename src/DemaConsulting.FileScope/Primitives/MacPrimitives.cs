@@ -118,7 +118,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     }
 
     /// <inheritdoc/>
-    protected override (int Mode, ulong Device, ulong Inode, long Links) Stat(nint fd)
+    protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd)
     {
         var buffer = new byte[256];
         var result = _x64 ? MacNative.FStatInode64((int)fd, buffer) : MacNative.FStat((int)fd, buffer);
@@ -127,8 +127,10 @@ internal sealed partial class MacPrimitives : PosixPrimitives
             throw Error(Marshal.GetLastPInvokeError(), "fstat", fd.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        // struct stat (64-bit inode): st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8
-        return (BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8), BitConverter.ToUInt16(buffer, 6));
+        // struct stat (64-bit inode): st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8,
+        // st_ctimespec (tv_sec i64, tv_nsec i64) @64
+        return (BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8),
+            BitConverter.ToUInt16(buffer, 6), ReadTimespec(buffer, 64));
     }
 
     /// <inheritdoc/>
@@ -185,7 +187,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
         try
         {
-            var (_, device, inode, _) = Stat(fd);
+            var (_, device, inode, _, _) = Stat(fd);
             return device == BitConverter.ToUInt32(buffer, 0) && inode == BitConverter.ToUInt64(buffer, 8);
         }
         catch (IOException)

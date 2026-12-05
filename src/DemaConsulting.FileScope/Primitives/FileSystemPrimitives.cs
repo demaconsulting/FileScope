@@ -31,6 +31,12 @@ internal interface IFileSystemPrimitives
     PathRules Rules { get; }
 
     /// <summary>
+    ///     Gets a value indicating whether the name an open handle was opened by can be neither removed nor renamed
+    ///     while the handle is open (true on Windows, whose handles do not share deletion).
+    /// </summary>
+    bool OpenedNamesPinned { get; }
+
+    /// <summary>
     ///     Opens a folder or file by fully qualified path, following links; used for trusted roots and the follow mode.
     /// </summary>
     /// <param name="fullyQualifiedPath">The normalized, fully qualified path.</param>
@@ -110,6 +116,21 @@ internal interface IFileSystemPrimitives
     /// <returns>The entries, excluding '.' and '..', in no particular order.</returns>
     /// <exception cref="IOException">Thrown for operating-system errors.</exception>
     IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);
+
+    /// <summary>
+    ///     Waits until every change to the names in an open folder that was in progress when the call started has
+    ///     finished.
+    /// </summary>
+    /// <remarks>
+    ///     Removing a name is not one step: on Linux the kernel drops the file's link count before the name disappears
+    ///     from its name cache, so for a moment a handle reports one link while its real path still shows the removed
+    ///     name as live. The kernel holds the folder's lock for the whole removal, and reading the folder takes the
+    ///     same lock, so after this call no removal that was in progress before it is still half done. Implementations
+    ///     whose opened names are pinned (<see cref="OpenedNamesPinned"/>) do nothing.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <exception cref="IOException">Thrown for operating-system errors.</exception>
+    void SynchronizeFolder(FsHandle folder);
 }
 
 /// <summary>
@@ -372,6 +393,18 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     ///     whose name was removed after it was opened can no longer prove that it was reached inside a root.
     /// </remarks>
     public bool NameRemoved { get; init; }
+
+    /// <summary>
+    ///     Gets a value that advances whenever the entry's metadata changes, including every link added or removed
+    ///     through any of its names (the inode change time in nanoseconds on Linux and macOS), or zero when the
+    ///     platform does not report one.
+    /// </summary>
+    /// <remarks>
+    ///     Only the kernel moves the change time, and only forward, so equal values in two readings of one handle
+    ///     mean no link was added or removed in between. This closes the remove, re-create, and remove toggle on
+    ///     platforms whose real path gives no permanent removed-name signal (macOS).
+    /// </remarks>
+    public long ChangeStamp { get; init; }
 }
 
 /// <summary>

@@ -69,6 +69,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     public PathRules Rules => PathRules.Posix;
 
+    /// <inheritdoc/>
+    public bool OpenedNamesPinned => false;
+
     /// <summary>Gets the O_NOFOLLOW flag value.</summary>
     protected abstract int ONoFollow { get; }
 
@@ -196,7 +199,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public EntryFacts GetInfo(FsHandle handle)
     {
         ArgumentNullException.ThrowIfNull(handle);
-        var (mode, device, inode, links) = handle.Use(Stat);
+        var (mode, device, inode, links, changeStamp) = handle.Use(Stat);
         var kind = (mode & TypeMask) switch
         {
             TypeDirectory => EntryKind.Folder,
@@ -206,7 +209,11 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         };
 
         // A link count of zero means every name of the entry was removed after it was opened
-        return new EntryFacts(kind, links, new FileIdentity(device, inode), handle.Use(IsNetwork)) { NameRemoved = links == 0 };
+        return new EntryFacts(kind, links, new FileIdentity(device, inode), handle.Use(IsNetwork))
+        {
+            NameRemoved = links == 0,
+            ChangeStamp = changeStamp,
+        };
     }
 
     /// <inheritdoc/>
@@ -235,8 +242,64 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder)
     {
         ArgumentNullException.ThrowIfNull(folder);
+        var stream = OpenFolderStream(folder);
 
-        // fdopendir takes ownership of its descriptor, so list a fresh descriptor of the same folder
+        // Read every entry; '.' and '..' are not entries of the folder
+        try
+        {
+            return ReadEntries(
+                () => ReadDirectoryEntry(stream),
+                entry =>
+                {
+                    var name = Marshal.PtrToStringUTF8(entry + DirentNameOffset) ?? string.Empty;
+                    return name is "." or ".." || name.Length == 0
+                        ? null
+                        : new DirectoryEntry(name, ClassifyEntry(folder, name, Marshal.ReadByte(entry, DirentTypeOffset)));
+                });
+        }
+        finally
+        {
+            Native.CloseDir(stream);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     One readdir call issues getdents, which takes the folder's lock shared; unlink and rename hold it exclusively
+    ///     from before the link count drops until the name is gone from the name cache, so the call returns only after
+    ///     every such change that was in progress has finished.
+    /// </remarks>
+    public void SynchronizeFolder(FsHandle folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        var stream = OpenFolderStream(folder);
+        try
+        {
+            if (ReadDirectoryEntry(stream) == 0)
+            {
+                var errno = Marshal.GetLastPInvokeError();
+                if (errno != 0)
+                {
+                    throw Error(errno, "readdir", ".");
+                }
+            }
+        }
+        finally
+        {
+            Native.CloseDir(stream);
+        }
+    }
+
+    /// <summary>
+    ///     Opens a directory stream on a separate descriptor of an open folder, so the caller's handle is never moved
+    ///     or closed.
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <returns>The DIR pointer, which owns the separate descriptor; close it with closedir.</returns>
+    /// <exception cref="IOException">Thrown when the descriptor or the stream cannot be opened.</exception>
+    private nint OpenFolderStream(FsHandle folder)
+    {
+        // fdopendir takes ownership of its descriptor, so open a fresh descriptor of the same folder
         var fd = folder.Use(dir => Native.OpenAt((int)dir, ".", ORdOnly | ODirectory | OCloExec));
         if (fd < 0)
         {
@@ -262,23 +325,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             throw Error(errno, "fdopendir", ".");
         }
 
-        // Read every entry; '.' and '..' are not entries of the folder
-        try
-        {
-            return ReadEntries(
-                () => ReadDirectoryEntry(stream),
-                entry =>
-                {
-                    var name = Marshal.PtrToStringUTF8(entry + DirentNameOffset) ?? string.Empty;
-                    return name is "." or ".." || name.Length == 0
-                        ? null
-                        : new DirectoryEntry(name, ClassifyEntry(folder, name, Marshal.ReadByte(entry, DirentTypeOffset)));
-                });
-        }
-        finally
-        {
-            Native.CloseDir(stream);
-        }
+        return stream;
     }
 
     /// <summary>
@@ -318,12 +365,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
-    ///     Reads the mode, device, inode, and link count of a descriptor with fstat.
+    ///     Reads the mode, device, inode, link count, and change time of a descriptor with fstat.
     /// </summary>
     /// <param name="fd">The descriptor.</param>
-    /// <returns>The st_mode, st_dev, st_ino, and st_nlink values.</returns>
+    /// <returns>The st_mode, st_dev, st_ino, and st_nlink values, and st_ctime in nanoseconds since the epoch.</returns>
     /// <exception cref="IOException">Thrown when fstat fails.</exception>
-    protected abstract (int Mode, ulong Device, ulong Inode, long Links) Stat(nint fd);
+    protected abstract (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd);
 
     /// <summary>
     ///     Decides whether a descriptor's file system is a network file system.
@@ -372,6 +419,15 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <returns>The exception to throw.</returns>
     protected static IOException Error(int errno, string operation, string name) =>
         new($"{operation} of '{name}' failed with errno {errno}.", errno);
+
+    /// <summary>
+    ///     Combines a timespec into nanoseconds since the epoch.
+    /// </summary>
+    /// <param name="buffer">The structure buffer.</param>
+    /// <param name="offset">The offset of the timespec (tv_sec, then tv_nsec, both 64-bit).</param>
+    /// <returns>The time in nanoseconds.</returns>
+    protected static long ReadTimespec(byte[] buffer, int offset) =>
+        (BitConverter.ToInt64(buffer, offset) * 1_000_000_000) + BitConverter.ToInt64(buffer, offset + 8);
 
     /// <summary>
     ///     Reads a NUL-terminated UTF-8 string from a buffer.

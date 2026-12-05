@@ -29,12 +29,15 @@ sections:
               - id: FileScope-Primitives-PosixPrimitives-Facts
                 title: >-
                   On Linux and macOS the PosixPrimitives unit shall report a named pipe as another kind, a hard-
-                  linked file's link count and identity, and a link count of zero as a removed name, from fstat on the
-                  open handle.
+                  linked file's link count and identity, a link count of zero as a removed name, and the inode change
+                  time in nanoseconds as the change stamp, from fstat on the open handle.
                 justification: |
                   Kind and link count drive the regular-file and hard-link refusals; a removed name is refused as
-                  changed.
+                  changed. The change time advances on every link and unlink, so two equal stamps of one handle mean
+                  no name was added or removed in between.
                 tests:
+                  - "ubuntu@LinuxPrimitives_GetInfo_LinkAdded_ChangeStampAdvances"
+                  - "macos@MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances"
                   - "ubuntu@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
                   - "macos@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
                   - "ubuntu@PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved"
@@ -56,3 +59,18 @@ sections:
                   - PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries
                   - "ubuntu@PosixPrimitives_ListNames_ReadFails_ThrowsIOException"
                   - "macos@PosixPrimitives_ListNames_ReadFails_ThrowsIOException"
+
+              - id: FileScope-Primitives-PosixPrimitives-Synchronize
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall synchronize an open folder by reading it once
+                  through a separate descriptor of the same folder, report opened names as not pinned, and report a
+                  failed read as an error.
+                justification: |
+                  The kernel removes a name in two steps (link count, then name cache) under the folder's lock, which a
+                  folder read also takes; reading once waits for a removal in progress to finish. A failed read must
+                  not pass for a settled folder.
+                tests:
+                  - "ubuntu@PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen"
+                  - "macos@PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen"
+                  - "ubuntu@PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException"
+                  - "macos@PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException"

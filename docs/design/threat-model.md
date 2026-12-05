@@ -91,10 +91,11 @@ The core mitigation for T1 to T4 is that, in the contained modes, every decision
 actually opened, never on path text alone.
 
 - **Reads** open the entry with no link following on the final name, query the kind, identity, and link count of the
-  open handle, then its real path, then its facts again, and decide on those facts. If the decision is a refusal, the
-  handle is closed unread. A link swapped in before the open is either not followed (block) or produces a real path
-  outside the roots (within), and a swap after the open is irrelevant because the handle already refers to the checked
-  file. What can still change after the open is covered in *Between the Open and the Decision*.
+  open handle and its real path, settle its folder where needed, read both again, and decide on the last readings. If
+  the decision is a refusal, the handle is closed unread. A link swapped in before the open is either not followed
+  (block) or produces a real path outside the roots (within), and a swap after the open is irrelevant because the handle
+  already refers to the checked file. What can still change after the open is covered in *Between the Open and the
+  Decision*.
 - **Writes, creations, and deletions** start from a handle to the root that the scope opened when it was created and
   walk one folder at a time, opening each child relative to its parent handle without following links. In block mode a
   link in the chain is refused; in within mode its target is read and re-walked from a held handle (an absolute target
@@ -123,16 +124,25 @@ closes this class is:
 
 1. **Observe only the held handle.** Facts and the real path are read from the handle, never by path, because a path
    can be re-pointed between two observations.
-2. **Read the facts, then the real path, then the facts again**, and refuse with `Changed` when kind, identity, or link
-   count differ. The decision uses the last observation.
+2. **Read the facts and the real path, settle the folder, then read both again**, and refuse with `Changed` when kind,
+   identity, link count, change stamp, or real path differ. The change stamp is the inode change time on Linux and
+   macOS, which only the kernel moves and only forward, and which every link or unlink of the file advances; equal
+   stamps mean no name of the file was added or removed between the two readings, even one added and removed again.
+   Settling the folder (only when the decision relies on a link count of one, on platforms whose opened names are not
+   pinned) reads the folder that the first real path names as the entry's parent, opened by a walk from its root that
+   follows no links. Removing a name is not one step: the kernel drops the link count first and only then removes the
+   name from its name cache, holding the folder's lock throughout, and reading the folder takes the same lock. Once the
+   read returns, no removal that was in progress at the first observation is still half done, so the second real path
+   shows it. The decision uses the last observation.
 3. **Refuse what cannot be confirmed.** A removed name (link count zero, or a pending deletion on Windows), or a real
    path that is unknown, truncated, marked as deleted, or that no longer names the handle's file, is refused with
    `Changed`. The contained modes therefore need the real path of a handle on every platform: it is part of the
    race-safe read operations, and a platform without it fails closed when the scope is created (R2).
 
 Why this is enough where the platform gives an irreversible signal: when the first facts report one link and the real
-path read afterwards still names a live name under a root, that name was live when the facts were read (a removed name
-never comes back for the same handle), so the single link then was the inside name and the file had no outside name.
+path read after the folder was settled still names a live name under a root, that name was live when the facts were
+read (a removed name never comes back for the same handle, and a removal in progress then has finished and shows),
+so the single link then was the inside name and the file had no outside name.
 Its content was inside content. The only way to keep one link while the inside name stays live is to remove the
 outside name, which moves the file into the roots (R8). Re-checking the link count after the real path, or confirming
 the name by path, would not be enough on its own, because an attacker can re-create the inside name between two
@@ -141,12 +151,19 @@ observations; only a signal the attacker cannot undo is race-free.
 Per platform:
 
 - **Linux** marks the real path of a handle whose opened name was removed with ` (deleted)`; that marker is permanent
-  for the handle, and the real path is then reported as unknown. A link count of zero is a removed name too.
+  for the handle, and the real path is then reported as unknown. A link count of zero is a removed name too. The marker
+  appears only when the removal drops the name from the name cache, after the link count has dropped; the real race test
+  found this window on Ubuntu CI and on ext4 under WSL (one to four secret reads in 3,000 attempts) once the marker
+  itself was handled, and the folder settling closes it (none in 48,000 attempts on ext4). R14 states what remains.
 - **Windows** opens every handle without sharing deletion, so the name a handle was opened by can be neither removed nor
   renamed while the walk holds it, and the attack cannot start. Another name of the same file can still be removed; that
   moves the file into the roots (R8). A pending deletion is reported as a removed name as defense in depth.
 - **macOS** reports a cached name that can be stale after removal; it is used only when `lstat` confirms that it names
-  the same device and inode as the handle. macOS has no permanent removed-name signal, which leaves R12.
+  the same device and inode as the handle. macOS has no permanent removed-name signal, so an attacker who removes the
+  inside name before the first facts are read, re-creates it just as the stale name is confirmed, and removes it again
+  before the second facts are read would pass both checks; the change stamp refuses this toggle, because the link and
+  the unlink in between advance it. The real race test read the secret once in 1,200 attempts on macOS CI before the
+  change stamp and the folder settling were added. R12 states what remains.
 
 ### Hard Links
 
@@ -209,16 +226,25 @@ variants cannot avoid them.
   - Identity is derived from the real path, so a race between a check and an open is not detected.
   Agent hosts on such platforms should not accept reduced guarantees.
 - **R12 - macOS names are not permanent.** macOS gives no permanent signal that the name a handle was opened by was
-  removed. An attacker who removes the inside name of a hard link to an outside file before the first facts are read,
-  re-creates it before the real path is read, and removes it again before the second facts are read, all within the few
-  system calls between the open and the decision, can still make a within-mode read of the outside file succeed.
-  The identity confirmation of the real path and the second reading of the facts make the window three precisely timed
-  steps wide; it has the same root cause as the ambiguous hard-link paths of the spike (caveat on hard links). Creating
-  the hard link still needs write access to the outside file (see *Hard Links*), so the attacker can only reach files
-  they could already change.
+  removed, so the refusal of the remove, re-create, and remove toggle rests on the inode change time advancing between
+  the two fact readings. A link and an unlink that both fall within one tick of the file system's clock, or a system
+  clock set back by an administrator (out of scope), could leave the change time equal. APFS stores nanoseconds, and
+  each of those operations is a separate system call, so no such case was observed; the real race test reports the
+  macOS counts on every CI run. Creating the hard link still needs write access to the outside file (see *Hard
+  Links*), so the attacker can only reach files they could already change. The same check refuses, as `Changed`, a
+  contained read of a file whose metadata or content another process changes between the two fact readings: a false
+  refusal the caller may retry.
 - **R13 - Linux names that end with " (deleted)".** On Linux a file whose real path ends with ` (deleted)` cannot be
   told apart from a file whose opened name was removed, so the contained modes refuse it as changed: a false refusal,
   never an escape. A real path longer than the 4 KiB read buffer is refused the same way.
+- **R14 - Settling a folder relies on how the kernel locks it.** Settling the folder of an opened name (see *Between
+  the Open and the Decision*) relies on the kernel holding the folder's lock for the whole removal of a name and on a
+  folder read taking that lock, as Linux does today and as the macOS and ext4 race runs found no exception to. A
+  future kernel that lets a removal and a folder read run in parallel, or an attacker who renames the opened name's
+  folder to another folder under a root while its removal is still in progress, could leave the second real path
+  showing a name whose removal has not finished. Both need write access to the outside file to plant the hard link,
+  and the rename needs the removal to stall between its two steps. The real race test reports the Linux and macOS
+  counts on every CI run.
 
 ## Platform Matrix
 
@@ -279,7 +305,8 @@ Notes:
 - **Unlink after open** (found later, by the cross-vendor review of pull request 4): removing the inside name of a hard
   link after the walk opened it hid the second link from the link count, and the Linux real path still read as a name
   under the root. The pre-fix code read the outside file in 65 of 300 within-mode attempts of the real race test on
-  WSL; *Between the Open and the Decision* describes the fix.
+  WSL; *Between the Open and the Decision* describes the fix. Its first version still read the secret once in about a
+  thousand attempts on Ubuntu and macOS CI, which led to the change stamp and the folder settling.
 
 The Primitives subsystem hides these calls behind one policy-free interface, and the policy lives in one shared walker
 (see *Primitives Subsystem Design* and *Policy Subsystem Design*).
