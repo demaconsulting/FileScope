@@ -1,0 +1,463 @@
+namespace DemaConsulting.FileScope.Tests.Writing;
+
+/// <summary>
+///     Unit tests of the OutputWriter unit: atomic replacement, exclusive creation, and single deletion relative to the
+///     verified folder, over real folders in every link mode, with deterministic race injection.
+/// </summary>
+public class OutputWriterTests
+{
+    /// <summary>
+    ///     Validates that an output is written new, then replaced whole, in every link mode, and that no temporary file is
+    ///     left behind.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_NewThenExisting_ReplacedWholeWithoutTemporaries()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var first = scope.Writer.WriteFile("out/report.txt", "FIRST-LONGER-CONTENT"u8, refuseReduced: false);
+            var second = scope.Writer.WriteFile("out/report.txt", "SECOND"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(first.IsAllowed, mode.ToString());
+            Assert.True(second.IsAllowed, mode.ToString());
+            Assert.False(second.ReducedGuarantees);
+            Assert.Equal("SECOND", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal(["report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a hard link to an outside file at the destination is replaced as a name in every link mode, so
+    ///     the outside file is never written.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_HardLinkAtDestination_ReplacedNeverWrittenThrough()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/hl.txt is a second name of outside/secret.txt
+            using var tree = new TestTree();
+            tree.HardLink("hl.txt", tree.O("secret.txt"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var decision = scope.Writer.WriteFile("hl.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link to an outside file at the destination is replaced by a regular file in every link
+    ///     mode, so the outside file is never written.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_SymbolicLinkAtDestination_ReplacedAsName()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/sl.txt is a symbolic link to outside/secret.txt
+            using var tree = new TestTree();
+            tree.SymbolicLink("sl.txt", tree.O("secret.txt"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var decision = scope.Writer.WriteFile("sl.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Null(new FileInfo(tree.R("sl.txt")).LinkTarget);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("sl.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a folder at the destination is refused as not a regular file and kept.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_FolderAtDestination_RefusedNotRegularFile()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("d/inner.txt");
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var decision = scope.Writer.WriteFile("d", "NEW"u8, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.NotRegularFile, decision.Fault);
+        Assert.True(File.Exists(tree.R("d/inner.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that replacing a file keeps its permissions on Linux and macOS.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_ExistingFile_PermissionsKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: an existing file with mode 0640
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var scope = tree.Open(LinkMode.Block);
+        var primitives = scope.Roots.Primitives;
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        using (var root = primitives.OpenRoot(tree.Root))
+        using (var file = primitives.OpenChild(root, "f.txt", OpenIntent.Facts).Handle!)
+        {
+            primitives.SetPermissions(file, mode);
+        }
+
+        // Act
+        var decision = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+        UnixFileMode? after;
+        using (var root = primitives.OpenRoot(tree.Root))
+        using (var file = primitives.OpenChild(root, "f.txt", OpenIntent.Facts).Handle!)
+        {
+            after = primitives.GetPermissions(file);
+        }
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(mode, after);
+    }
+
+    /// <summary>
+    ///     Validates that a failure after the temporary file was created (here at the replacement) removes the temporary
+    ///     file, keeps the destination unchanged, and lets the failure propagate.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_ReplaceFails_TemporaryRemovedDestinationKept()
+    {
+        // Arrange: the replacement fails
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            Before = (operation, _) =>
+            {
+                if (operation == PrimitiveOperation.ReplaceName)
+                {
+                    throw new IOException("injected failure");
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives);
+
+        // Act
+        var error = Assert.Throws<IOException>(() => scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false));
+
+        // Assert
+        Assert.Equal("injected failure", error.Message);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("f.txt")));
+        Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that a temporary name replaced by another entry before the rename (a writer of the same folder) leaves
+    ///     a destination that is not the written file, which is refused as changed where names are renamed by name, and that
+    ///     Windows, which renames the open handle and pins the temporary name, writes the file (deterministic race
+    ///     injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: just before the replacement, the temporary name is removed and re-created as another file
+            using var tree = new TestTree();
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(
+                platform is ManagedPrimitives,
+                "the name-based fallback cannot confirm a replacement (OutputWriter_WriteFile_NameBasedFallback_WrittenAndReducedWhenContained)");
+            var primitives = new FaultInjectingPrimitives(platform);
+            var swapped = false;
+            primitives.Before = (operation, _) =>
+            {
+                if (operation != PrimitiveOperation.ReplaceName)
+                {
+                    return;
+                }
+
+                var temporary = Directory.GetFiles(tree.Root, ".fs-*.tmp").Single();
+                try
+                {
+                    File.Delete(temporary);
+                    File.WriteAllText(temporary, "PLANTED");
+                    swapped = true;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Windows pins the open temporary file: the swap cannot happen
+                }
+            };
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var decision = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.Equal(!platform.OpenedNamesPinned, swapped);
+            if (swapped)
+            {
+                Assert.Equal(PathFault.Changed, decision.Fault);
+            }
+            else
+            {
+                Assert.True(decision.IsAllowed, mode.ToString());
+                Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the name-based fallback, injected on every operating system, writes a new output with missing
+    ///     folders and replaces an existing one without a post-rename confirmation, reports each write as allowed
+    ///     (reduced in the contained modes, whose folders it reaches by name), and leaves no temporary file behind.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_NameBasedFallback_WrittenAndReducedWhenContained()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("x.txt", "OLD");
+            using var scope = tree.Open(mode, ManagedPrimitives.Instance);
+
+            // Act
+            var created = scope.Writer.WriteFile("out/a/report.txt", "NEW"u8, refuseReduced: false);
+            var replaced = scope.Writer.WriteFile("x.txt", "SHORT"u8, refuseReduced: false);
+
+            // Assert
+            var contained = mode != LinkMode.Follow;
+            Assert.True(created.IsAllowed, mode.ToString());
+            Assert.True(replaced.IsAllowed, mode.ToString());
+            Assert.Equal(contained, created.ReducedGuarantees);
+            Assert.Equal(contained, replaced.ReducedGuarantees);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/a/report.txt")));
+            Assert.Equal("SHORT", File.ReadAllText(tree.R("x.txt")));
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the name-based fallback, injected on every operating system, creates a file exclusively with its
+    ///     missing folder and deletes it, reporting both as allowed (reduced in the contained modes).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateNewAndDelete_NameBasedFallback_AllowedAndReducedWhenContained()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            using var scope = tree.Open(mode, ManagedPrimitives.Instance);
+
+            // Act
+            var (stream, created) = scope.Writer.CreateNew("c/n.txt", refuseReduced: false);
+            using (stream)
+            {
+                stream?.Write("C"u8);
+            }
+
+            var content = File.ReadAllText(tree.R("c/n.txt"));
+            var deleted = scope.Writer.Delete("c/n.txt", refuseReduced: false);
+
+            // Assert
+            var contained = mode != LinkMode.Follow;
+            Assert.True(created.IsAllowed, mode.ToString());
+            Assert.True(deleted.IsAllowed, mode.ToString());
+            Assert.Equal(contained, created.ReducedGuarantees);
+            Assert.Equal(contained, deleted.ReducedGuarantees);
+            Assert.Equal("C", content);
+            Assert.False(File.Exists(tree.R("c/n.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the destination folder replaced by a link to the outside after it was reached never redirects the
+    ///     write: the temporary file is created in the folder that was verified, and nothing is written outside
+    ///     (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_FolderSwappedAfterReach_NeverWritesOutside()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: just before the temporary file is created, root/a is moved away and replaced by a link
+            using var tree = new TestTree();
+            tree.Write("a/keep.txt");
+            var before = tree.OutsideSnapshot();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var fired = false;
+            primitives.Before = (operation, _) =>
+            {
+                if (operation != PrimitiveOperation.CreateFile || fired)
+                {
+                    return;
+                }
+
+                fired = true;
+                try
+                {
+                    Directory.Move(tree.R("a"), tree.R("moved"));
+                    tree.FolderLink("a", tree.Outside);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Windows pins the held folder: the swap cannot happen
+                }
+            };
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var decision = scope.Writer.WriteFile("a/f.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert: the write lands in the verified folder, wherever it now is, and never outside
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.True(File.Exists(tree.R("a/f.txt")) || File.Exists(tree.R("moved/f.txt")), mode.ToString());
+            Assert.False(File.Exists(tree.O("f.txt")) && File.ReadAllText(tree.O("f.txt")) == "NEW");
+        }
+    }
+
+    /// <summary>
+    ///     Validates exclusive creation: a new name is created and written through the returned stream; an existing file or
+    ///     a link at the name is refused with Exists and never followed.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.FolderLink("link", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var (stream, created) = scope.Writer.CreateNew("sub/new.txt", refuseReduced: false);
+            using (stream)
+            {
+                stream?.Write("NEW"u8);
+            }
+
+            var (existingStream, existing) = scope.Writer.CreateNew("f.txt", refuseReduced: false);
+            var (linkStream, link) = scope.Writer.CreateNew("link", refuseReduced: false);
+
+            // Assert
+            Assert.True(created.IsAllowed, mode.ToString());
+            Assert.Equal("NEW", File.ReadAllText(tree.R("sub/new.txt")));
+            Assert.Null(existingStream);
+            Assert.Equal(PathFault.Exists, existing.Fault);
+            Assert.Null(linkStream);
+            Assert.Equal(PathFault.Exists, link.Fault);
+            Assert.Equal(TestTree.Inside, File.ReadAllText(tree.R("f.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates deletion of one entry: a file is removed, a link to the outside is removed as the link and its target
+    ///     kept, a folder is refused as not a regular file, and a missing entry is NotFound, in every link mode.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.Write("d/inner.txt");
+            tree.FolderLink("link", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var file = scope.Writer.Delete("f.txt", refuseReduced: false);
+            var link = scope.Writer.Delete("link", refuseReduced: false);
+            var folder = scope.Writer.Delete("d", refuseReduced: false);
+            var missing = scope.Writer.Delete("missing/f.txt", refuseReduced: false);
+
+            // Assert
+            Assert.True(file.IsAllowed, mode.ToString());
+            Assert.True(link.IsAllowed, mode.ToString());
+            Assert.Equal(PathFault.NotRegularFile, folder.Fault);
+            Assert.Equal(PathFault.NotFound, missing.Fault);
+            Assert.False(File.Exists(tree.R("f.txt")));
+            Assert.False(Directory.Exists(tree.R("link")));
+            Assert.True(File.Exists(tree.R("d/inner.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, when asked, a write, a creation, and a deletion whose folder was reached with reduced
+    ///     guarantees are refused with NetworkRefused without creating a temporary file or a folder, replacing, creating,
+    ///     or removing any name.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved()
+    {
+        // Arrange: root/mnt and everything below it is reported on an unknown file system, with the opt-in
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt", "OLD");
+        tree.Write("mnt/del.txt", "DEL");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                real is not null && real.StartsWith(mnt, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Unknown : locality,
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+        var before = Snapshot(mnt);
+
+        // Act
+        var write = scope.Writer.WriteFile("mnt/f.txt", "NEW"u8, refuseReduced: true);
+        var (stream, create) = scope.Writer.CreateNew("mnt/n.txt", refuseReduced: true);
+        var delete = scope.Writer.Delete("mnt/del.txt", refuseReduced: true);
+        var nested = scope.Writer.WriteFile("mnt/new/x.txt", "NEW"u8, refuseReduced: true);
+        var after = Snapshot(mnt);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, write.Fault);
+        Assert.Null(stream);
+        Assert.Equal(PathFault.NetworkRefused, create.Fault);
+        Assert.Equal(PathFault.NetworkRefused, delete.Fault);
+        Assert.Equal(PathFault.NetworkRefused, nested.Fault);
+        Assert.Equal(before, after);
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Lists every entry below a folder with the content of each file, to prove that nothing was changed.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <returns>The snapshot.</returns>
+    private static string Snapshot(string folder) => string.Join(
+        ";",
+        Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal)
+            .Select(entry => Path.GetRelativePath(folder, entry) + (File.Exists(entry) ? "=" + File.ReadAllText(entry) : "/")));
+}

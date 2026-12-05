@@ -1,0 +1,44 @@
+### ParentWalker Unit Verification Design
+
+#### Verification Approach
+
+`ParentWalker` is verified by the unit tests in `test/DemaConsulting.FileScope.Tests/Writing/ParentWalkerTests.cs` on
+real temporary trees through `TestTree.Open`, which builds the root set, evaluator, and walker the unit depends on.
+`FaultInjectingPrimitives` swaps a newly created folder for a link (deterministic race injection) and reports chosen
+folders on an unknown file system.
+
+#### Test Environment
+
+The standard test runner on Windows, Linux, and macOS, with the `TestTree` temporary trees described for the Policy
+units. The final-name refusals run under Windows rules on Windows only.
+
+#### Acceptance Criteria
+
+Every test passes on each operating system: an allowed result holds an open handle to the folder itself (its real path
+is checked), every refusal carries the expected fault, no folder is created outside the roots, and no handle leaks.
+
+#### Test Scenarios
+
+- `FileScope-Writing-ParentWalker-Reach`:
+  - `ParentWalker_Reach_ExistingFolder_ReturnsVerifiedFolderAndName` - in every link mode `a/f.txt` returns the open
+    folder `root/a` and the name `f.txt`, not marked reduced.
+  - `ParentWalker_Reach_LinkToOutsideInChain_AppliedPerMode` - through a folder link to the outside, the follow mode
+    returns the outside folder, the within mode refuses with `OutsideRoots`, the block mode with `LinkRefused`, and no
+    folder is created outside.
+  - `ParentWalker_Reach_FolderNotLocal_RefusedOrMarkedReduced` - a folder on an unknown file system is refused with
+    `NetworkRefused` without the opt-in and allowed but marked reduced with it; a local parent is not marked.
+- `FileScope-Writing-ParentWalker-CreateMissing`:
+  - `ParentWalker_Reach_MissingFolders_CreatedOnlyWhenAsked` - in every link mode `x/y/f.txt` is `NotFound` without
+    creation and creates `x/y` with it.
+  - `ParentWalker_Reach_CreatedFolderSwappedForLink_Refused` - `root/new`, replaced by a folder link to the outside
+    right after its creation, is refused with `LinkRefused` (block) or `OutsideRoots` (within); nothing is created
+    outside and no handle leaks.
+- `FileScope-Writing-ParentWalker-FinalName`:
+  - `ParentWalker_Reach_RootOutsideAndFinalNameHazards_Refused` - the root itself is `NotRegularFile`, a path outside
+    the roots is `OutsideRoots` before any folder is created, and on Windows `f.txt.` is `InvalidName` and `CON` and
+    `x/nul.txt` are `ReservedName` in the follow and within modes, with no folder created.
+- `FileScope-Writing-ParentWalker-RefuseReduced`:
+  - `ParentWalker_Reach_RefuseReduced_RefusedBeforeAnyFolderCreated` - with `root/mnt` reported on an unknown file
+    system and reduced guarantees accepted, asking for the refusal refuses an existing parent below `root/mnt` and a
+    missing one with `NetworkRefused` (hint naming the `Try` form), `root/mnt/sub` is not created, and no handle leaks;
+    without the request the same reach creates the folders and is marked reduced, and a local reach is not marked.

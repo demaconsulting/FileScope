@@ -1,0 +1,64 @@
+### OutputWriter Unit Verification Design
+
+#### Verification Approach
+
+`OutputWriter` is verified by the unit tests in `test/DemaConsulting.FileScope.Tests/Writing/OutputWriterTests.cs` on
+real temporary trees through `TestTree.Open`, which builds the walker the unit's `ParentWalker` uses.
+`FaultInjectingPrimitives` makes the replacement fail, swaps the temporary name before the replacement, and swaps the
+destination folder for a link before the temporary file is created (deterministic race injection).
+`ManagedPrimitives.Instance` is injected on every operating system to verify the name-based fallback.
+
+#### Test Environment
+
+The standard test runner on Windows, Linux, and macOS. The permission test runs on Linux and macOS; the symbolic-link
+test calls `Capability.RequireSymbolicLinks`.
+
+#### Acceptance Criteria
+
+Every test passes on each operating system: written content is complete, outside files are never created or changed,
+no temporary file remains after success or failure, and every refusal carries the expected fault.
+
+#### Test Scenarios
+
+- `FileScope-Writing-OutputWriter-AtomicReplace`:
+  - `OutputWriter_WriteFile_NewThenExisting_ReplacedWholeWithoutTemporaries` - in every mode a new output and a shorter
+    replacement leave exactly the new content and no temporary file.
+  - `OutputWriter_WriteFile_HardLinkAtDestination_ReplacedNeverWrittenThrough` - a hard link to an outside file is
+    replaced in every mode; the outside file is unchanged.
+  - `OutputWriter_WriteFile_SymbolicLinkAtDestination_ReplacedAsName` - a symbolic link to an outside file becomes a
+    regular file in every mode; the outside file is unchanged.
+  - `OutputWriter_WriteFile_FolderAtDestination_RefusedNotRegularFile` - a folder at the destination is refused and
+    kept.
+- `FileScope-Writing-OutputWriter-Cleanup`:
+  - `OutputWriter_WriteFile_ReplaceFails_TemporaryRemovedDestinationKept` - an injected failure at the replacement
+    propagates, the destination keeps its old content, no temporary file remains, and no handle leaks.
+- `FileScope-Writing-OutputWriter-Permissions`:
+  - `OutputWriter_WriteFile_ExistingFile_PermissionsKept` (Linux and macOS) - a file with mode 0640 keeps 0640 after it
+    is replaced.
+- `FileScope-Writing-OutputWriter-Confirm`:
+  - `OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned` - the temporary name re-created as
+    another file just before the replacement is refused with `Changed` on Linux and macOS; on Windows the swap fails
+    because the temporary file is pinned, and the write succeeds. The test is skipped where the platform has only the
+    name-based fallback, which cannot confirm a replacement.
+  - `OutputWriter_WriteFile_FolderSwappedAfterReach_NeverWritesOutside` - the destination folder moved away and
+    replaced by a link to the outside after it was reached receives the write wherever it now is (Linux and macOS) or
+    cannot be moved (Windows); the outside is never written.
+- `FileScope-Writing-OutputWriter-NameBasedFallback`:
+  - `OutputWriter_WriteFile_NameBasedFallback_WrittenAndReducedWhenContained` - with `ManagedPrimitives.Instance`, in
+    every mode, a new output in missing folders and a shorter replacement are allowed (not `Changed`) and hold the new
+    content; both are reduced in the within and block modes and not in the follow mode; no `.fs-*.tmp` file remains.
+  - `OutputWriter_CreateNewAndDelete_NameBasedFallback_AllowedAndReducedWhenContained` - with
+    `ManagedPrimitives.Instance`, in every mode, an exclusive creation in a missing folder is written through its stream
+    and then deleted; both are allowed and reduced in the within and block modes only.
+- `FileScope-Writing-OutputWriter-CreateNew`:
+  - `OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists` - in every mode a new file in a missing folder is
+    created and written through the stream; an existing file and a folder link are refused with `Exists`; nothing
+    changes outside.
+- `FileScope-Writing-OutputWriter-Delete`:
+  - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept` - in every mode a file and a folder link are
+    removed, a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`, and the outside is unchanged.
+- `FileScope-Writing-OutputWriter-RefuseReduced`:
+  - `OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved` - with `root/mnt` reported on an unknown file system
+    and reduced guarantees accepted, asking for the refusal refuses a write over an existing file, an exclusive creation
+    (no stream), a deletion, and a write into a missing folder with `NetworkRefused`; the content and names below
+    `root/mnt` are unchanged (no `.fs-*.tmp` file, no new folder), and no handle leaks.

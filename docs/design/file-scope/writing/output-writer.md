@@ -1,0 +1,73 @@
+### OutputWriter
+
+#### Purpose
+
+`OutputWriter` (internal, `src/DemaConsulting.FileScope/Writing/OutputWriter.cs`) writes outputs atomically, creates
+files exclusively, and deletes single entries, every change relative to the folder handle that `ParentWalker` verified.
+Writing a file in place writes through a symbolic link or a hard link at its name, and a killed run leaves a truncated
+output; replacing the name with a complete new file avoids both.
+
+#### Data Model
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `Parents` | `ParentWalker` | The unit that reaches the verified folder of a target. |
+| `MaxTemporaryAttempts` | `const int` | 8, how many random temporary names are tried. |
+
+The unit holds no other state and is thread-safe while the scope's root set is open.
+
+#### Key Methods
+
+**`WriteFile(string path, ReadOnlySpan<byte> content, bool refuseReduced)`**:
+
+1. `Parents.Reach(path, createMissing: true, refuseReduced)`; a refusal is returned. With `refuseReduced` set, a folder
+   reached with reduced guarantees is refused with `NetworkRefused` here, before any of the following steps, so no
+   temporary file is created and no name is replaced.
+2. Inspect the destination name with `OpenChild(Facts)`, which never follows a link: a folder or special file is
+   refused with `NotRegularFile`; a regular file's permission bits are kept (`GetPermissions`, Linux and macOS); a link
+   or a missing name needs nothing.
+3. Create `.fs-{12 random hex digits}.tmp` with `CreateFile`, owner-only when permissions were kept; a collision draws
+   another name, at most eight times (then `Changed`); a vanished folder is `Changed`.
+4. Write and flush the content through the temporary handle (`FsHandle.WriteAndFlush`), apply the kept permissions,
+   read the temporary file's identity (where the replacement is confirmed), and `ReplaceName` it over the destination
+   name. If any of these steps throws, the temporary handle is closed, the temporary name is removed (best effort), and
+   the exception propagates.
+5. Where opened names are not pinned and the primitives read identity from a handle (`HandleIdentity`), open the
+   destination name again without following a link and refuse with `Changed` unless it has the temporary file's
+   identity: POSIX renames by name, so another writer of the same folder could have swapped the temporary name; the
+   write itself never left the folder. On the name-based fallback the identity is derived from the path, so a renamed
+   file never keeps it. The confirmation is skipped there, and the write is allowed. In the contained modes it is
+   already marked reduced, because `ParentWalker` reached the folder with reduced guarantees. The follow mode claims no
+   race safety.
+6. Return the allowed decision, marked reduced when reaching the folder was.
+
+**`CreateNew(string path, bool refuseReduced)`** - `Reach` with missing folders created (and `refuseReduced`), then one
+`CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
+entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`.
+
+**`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`), then
+`DeleteChild` of the final name: `Done` is allowed, `IsFolder` is `NotRegularFile`, and `NotFound` is `NotFound`. A link
+is removed as the link and a hard link removes only that name.
+
+A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`, `CreateFile`, `ReplaceName`, or
+`DeleteChild` runs, so with `refuseReduced` set a change through a folder reached with reduced guarantees creates,
+replaces, and removes nothing.
+
+#### Error Handling
+
+Decisions are returned. `AccessDenied` from the primitives throws `UnauthorizedAccessException` with the path as
+written. Operating-system errors that are not decisions propagate unchanged: `IOException` for a full disk or, on
+Windows, a destination another process holds without delete sharing (threat model R9). A failure before the replacement
+leaves the destination unchanged and no temporary file behind.
+
+#### Dependencies
+
+- **Writing** - `ParentWalker` and `ParentResult`.
+- **Paths** - `PathDecision`, `PathFault`.
+- **Primitives** - `OpenChild`, `GetInfo`, `GetPermissions`, `SetPermissions`, `CreateFile`, `ReplaceName`,
+  `DeleteChild`, `OpenedNamesPinned`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`WriteAndFlush`,
+  `OpenWriteStream`).
+
+#### Callers
+
+The `Scope` facade, for `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, and their `Try` forms.

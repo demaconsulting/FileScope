@@ -82,6 +82,38 @@ internal sealed class PathWalker
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     public WalkResult TryOpen(string path, OpenIntent intent)
     {
+        var (resolved, written) = CheckPath(path);
+        if (!written.IsAllowed)
+        {
+            return WalkResult.Refused(written);
+        }
+
+        // The follow mode trusts links and opens by path; the contained modes walk from a held root
+        if (!Roots.IsContained)
+        {
+            return OpenFollowing(resolved!, intent, path);
+        }
+
+        var (root, relative) = Roots.RootFor(resolved!)!.Value;
+        return Resolve(root, relative, intent, path);
+    }
+
+    /// <summary>
+    ///     Resolves a path as written against the scope's base folder and makes the lexical decision on it, before any
+    ///     I/O.
+    /// </summary>
+    /// <remarks>
+    ///     Shared by every operation of the scope, so reads, listings, metadata queries, and changes refuse the same
+    ///     written forms with the same faults.
+    /// </remarks>
+    /// <param name="path">The path as the caller wrote it. Must not be null.</param>
+    /// <returns>
+    ///     The resolved path and the allowed decision; or the refusal (a parse fault or a <see cref="AccessEvaluator.CheckWritten"/>
+    ///     refusal), with the resolved path when it could be resolved. An allowed path in a contained mode is under a root.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    public (ResolvedPath? Resolved, PathDecision Decision) CheckPath(string path)
+    {
         ArgumentNullException.ThrowIfNull(path);
 
         // Lexical decisions come first: invalid forms are refused before any I/O
@@ -97,23 +129,10 @@ internal sealed class PathWalker
         }
         catch (PathException ex)
         {
-            return WalkResult.Refused(ex.ToDecision());
+            return (null, ex.ToDecision());
         }
 
-        var written = Evaluator.CheckWritten(parsed, resolved, path);
-        if (!written.IsAllowed)
-        {
-            return WalkResult.Refused(written);
-        }
-
-        // The follow mode trusts links and opens by path; the contained modes walk from a held root
-        if (!Roots.IsContained)
-        {
-            return OpenFollowing(resolved!, intent, path);
-        }
-
-        var (root, relative) = Roots.RootFor(resolved!)!.Value;
-        return Resolve(root, relative, intent, path);
+        return (resolved, Evaluator.CheckWritten(parsed, resolved, path));
     }
 
     /// <summary>
@@ -194,14 +213,26 @@ internal sealed class PathWalker
          (Primitives.Capabilities & PrimitiveCapabilities.RaceSafeRead) != PrimitiveCapabilities.RaceSafeRead);
 
     /// <summary>
-    ///     Opens a path in the follow mode (trusted: links are followed by the operating system).
+    ///     Opens a resolved path in the follow mode (trusted: links are followed by the operating system).
     /// </summary>
+    /// <remarks>
+    ///     Used by <see cref="TryOpen"/> and by the Writing subsystem to reach the folders of an output in the follow mode.
+    ///     It never applies roots, so it refuses to run for a contained scope.
+    /// </remarks>
     /// <param name="resolved">The resolved path.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>The open handle when allowed; otherwise the refusal.</returns>
-    private WalkResult OpenFollowing(ResolvedPath resolved, OpenIntent intent, string input)
+    /// <exception cref="InvalidOperationException">Thrown when the scope is contained.</exception>
+    public WalkResult OpenFollowing(ResolvedPath resolved, OpenIntent intent, string input)
     {
+        ArgumentNullException.ThrowIfNull(resolved);
+        ArgumentNullException.ThrowIfNull(input);
+        if (Roots.IsContained)
+        {
+            throw new InvalidOperationException("A contained scope never opens by path.");
+        }
+
         FsHandle handle;
         try
         {

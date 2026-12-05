@@ -218,9 +218,10 @@ public static class PortableName
     /// <summary>
     ///     Decides whether a name is a reserved device name, with or without an extension.
     /// </summary>
+    /// <remarks>Also used by the Writing subsystem to refuse an output that Windows would open as a device.</remarks>
     /// <param name="name">The name.</param>
     /// <returns>True when the base name (before the first dot, without trailing spaces) is reserved.</returns>
-    private static bool IsReserved(string name)
+    internal static bool IsReserved(string name)
     {
         var dot = name.IndexOf('.', StringComparison.Ordinal);
         var baseName = (dot < 0 ? name : name[..dot]).TrimEnd(' ');

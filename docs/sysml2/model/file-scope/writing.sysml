@@ -11,6 +11,7 @@ package FileScope_WritingSubsystem {
         doc /* Every operation that changes the file system: atomic outputs, exclusive creation, in-place rewriting, tree deletion, and scratch folders. */
 
         metadata info : SoftwareInfo {
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Writing/WritingSubsystemTests.cs");
             designFiles = ("docs/design/file-scope/writing.md");
             verificationFiles = ("docs/verification/file-scope/writing.md");
             requirementFiles = ("docs/reqstream/file-scope/writing.yaml");

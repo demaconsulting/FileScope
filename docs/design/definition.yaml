@@ -31,6 +31,8 @@ input-files:
   - docs/design/file-scope/glob.md
   - docs/design/file-scope/traversal.md
   - docs/design/file-scope/writing.md
+  - docs/design/file-scope/writing/parent-walker.md
+  - docs/design/file-scope/writing/output-writer.md
   - docs/design/file-scope-testing.md
   - docs/design/ots.md
   - docs/design/ots/tools/buildmark.md

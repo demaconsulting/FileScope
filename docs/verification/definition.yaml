@@ -27,6 +27,8 @@ input-files:
   - docs/verification/file-scope/glob.md
   - docs/verification/file-scope/traversal.md
   - docs/verification/file-scope/writing.md
+  - docs/verification/file-scope/writing/parent-walker.md
+  - docs/verification/file-scope/writing/output-writer.md
   - docs/verification/file-scope-testing.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/buildmark.md

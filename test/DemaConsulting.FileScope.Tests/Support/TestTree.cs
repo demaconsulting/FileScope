@@ -218,6 +218,16 @@ internal sealed class TestTree : IDisposable
 internal sealed record TestScope(RootSet Roots, PathWalker Walker) : IDisposable
 {
     /// <summary>
+    ///     Gets a parent walker over the walker.
+    /// </summary>
+    public ParentWalker Parents => new(Walker);
+
+    /// <summary>
+    ///     Gets an output writer over the walker.
+    /// </summary>
+    public OutputWriter Writer => new(Parents);
+
+    /// <summary>
     ///     Reads a file through the walker, returning its text, or the refusal fault.
     /// </summary>
     /// <param name="path">The path as written.</param>

@@ -38,6 +38,13 @@ the caller) with its `EntryFacts` and real path, or a refusal `PathDecision` wit
 (`PathException` for an input fault, `FileNotFoundException` for `NotFound`, and `PathAccessException` for an access
 refusal).
 
+**`CheckPath(string path)`** - steps 1 and 2 of `TryOpen` on their own: returns the resolved path and the lexical
+decision, so `Scope.Check`, `ParentWalker`, and every operation refuse the same written forms with the same faults.
+
+**`OpenFollowing(ResolvedPath resolved, OpenIntent intent, string input)`** - step 3 of `TryOpen`, exposed so that the
+Writing subsystem reaches the folders of an output in the follow mode; it throws `InvalidOperationException` for a
+contained scope, which never opens by path.
+
 **`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input)`**:
 
 1. With no segments, reopen the root handle so the caller owns what is returned.

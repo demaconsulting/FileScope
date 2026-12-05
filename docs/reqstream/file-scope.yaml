@@ -206,6 +206,7 @@ sections:
           - FileScope-Primitives-CreateBeneath
           - FileScope-Primitives-RenameBeneath
           - FileScope-Primitives-DeleteBeneath
+          - FileScope-Writing-ContainedWrites
 
       - id: FileScope-System-HardLinks
         title: >-
@@ -273,6 +274,21 @@ sections:
         tests:
           - FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees
 
+      - id: FileScope-System-UnreportedReductions
+        title: >-
+          In a contained scope that reports race safety, the library shall refuse with the NetworkRefused fault, before
+          any change, an operation that would run with reduced guarantees through a form whose result cannot report it.
+        tags: [system, security]
+        justification: |
+          Every operation must report whether its guarantee was reduced. The forms that return plain data or
+          nothing (reading whole files, the existence test, writing, exclusive creation, and deletion) cannot carry
+          the report, and in a scope that reports race safety nothing else would tell the caller, so they refuse,
+          as the operation is refused without the opt-in, and the message names the Try form, which performs and
+          reports it. In a scope that reports no race safety the scope's report covers every operation, so they
+          proceed.
+        children:
+          - FileScope-Writing-RefuseReduced
+
       - id: FileScope-System-NameHazards
         title: >-
           In the contained link modes the library shall refuse alternate data stream names, short (8.3) name aliases,
@@ -306,6 +322,41 @@ sections:
         tests:
           - FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported
           - FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety
+
+      - id: FileScope-System-AtomicOutputs
+        title: >-
+          The library shall write an output file by creating missing parent folders, writing a new temporary file
+          in the destination folder, and replacing the destination in one step, so that a link or hard link at
+          the destination is replaced and never written through.
+        tags: [system]
+        justification: |
+          Report writers in every tool overwrite in place and so write through links and hard links, and a
+          killed run leaves half-written files (decision C10; SpdxTool B9).
+        children:
+          - FileScope-Writing-AtomicReplace
+          - FileScope-Writing-CreateParents
+          - FileScope-Primitives-RenameBeneath
+
+      - id: FileScope-System-CreateNew
+        title: >-
+          The library shall create a new file only if no entry with that name exists, as one operation without a
+          separate existence check.
+        tags: [system]
+        justification: |
+          A check followed by a write lets another process create the file in between (AgentKit B2).
+        children:
+          - FileScope-Writing-CreateNew
+
+      - id: FileScope-System-DeleteEntry
+        title: >-
+          The library shall delete one file or link by name relative to its verified folder, removing a link itself
+          and never its target.
+        tags: [system]
+        justification: |
+          Tools remove stale outputs; a deletion that follows a link removes content the user never
+          granted. Deleting a folder tree needs the Traversal subsystem and arrives with it.
+        children:
+          - FileScope-Writing-DeleteEntry
 
       - id: FileScope-System-ErrorTypes
         title: >-
