@@ -46,7 +46,9 @@ Available now:
 Implemented internally, public with the scope API:
 
 - **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
-- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text
+- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text,
+  and roots and the entries below them are accepted only on known local file systems unless reduced guarantees are
+  accepted
 
 Planned:
 

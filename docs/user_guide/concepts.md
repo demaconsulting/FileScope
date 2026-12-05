@@ -66,6 +66,8 @@ In the contained modes FileScope makes every decision on the file or folder it a
   a link during the walk is detected instead of followed.
 - A file that has more than one hard link is refused for reading and for in-place rewriting, because a hard link can
   make a file outside the roots appear inside them (except with reduced guarantees; see below).
+- A root, folder, or file on a network share or a file system FileScope cannot identify as local is refused with
+  `NetworkRefused` (see *Local File Systems*).
 - A file whose name was removed, or whose location could not be confirmed, after it was opened is refused with
   `Changed`: removing the inside name of a hard link would otherwise hide the second link. On Linux and macOS a file
   whose links or attributes another process changes at the moment it is opened is refused the same way; retrying the
@@ -74,7 +76,7 @@ In the contained modes FileScope makes every decision on the file or folder it a
 The FileScope Software Design document describes these mechanisms, the attacks they stop, and what remains possible on
 each operating system.
 
-## Platforms Without Race-Safe Operations
+## Platforms and File Systems Without Race-Safe Operations
 
 FileScope has native, race-safe implementations for Windows, and for Linux and macOS on x64 and Arm64. On any other
 platform a contained scope (`within` or `block`) refuses to be created and reports `Unsupported`: it fails closed
@@ -82,7 +84,8 @@ instead of offering a boundary it cannot keep. The same happens where the real l
 read, for example on Linux without a mounted `/proc` file system.
 
 A caller can set the explicit `AcceptReducedGuarantees` option to create a contained scope anyway. FileScope then uses
-only `System.IO`, checks paths by name, and reports `HasRaceSafety` as false. With reduced guarantees:
+only `System.IO`, checks paths by name, and reports `HasRaceSafety` as false. With reduced guarantees on such a
+platform:
 
 - A file or folder swapped for a link between a check and its use is not detected.
 - Hard links are not detected, so a hard link to a file outside the roots is read.
@@ -91,6 +94,38 @@ only `System.IO`, checks paths by name, and reports `HasRaceSafety` as false. Wi
 
 Do not set `AcceptReducedGuarantees` for an agent host or any other security boundary on such a platform. The
 `follow` mode is not affected: it never promises a boundary.
+
+### Local File Systems
+
+The hard-link and removed-name refusals rely on the local operating system handling every change to the names in a
+folder. Another computer that changes a network share does not go through it, and a file system run by a program
+(FUSE, macFUSE) reports whatever that program says. In the contained modes FileScope therefore accepts a root, and uses
+every folder and file below it, only on a file system it positively identifies as local:
+
+| Operating system | Local file systems |
+| --- | --- |
+| Linux | ext2, ext3, ext4, XFS, Btrfs, F2FS, tmpfs, ramfs, ZFS |
+| macOS | APFS and HFS+ volumes the system marks as local (not FSKit or macFUSE mounts) |
+| Windows | NTFS and ReFS on a local disk (not a network share or a mapped network drive) |
+
+Everything else is refused with `NetworkRefused`: network shares (NFS, SMB, AFS, Ceph), FUSE and macFUSE file systems
+(`sshfs`, encrypted or cloud-synced folders), overlayfs (the root file system of most containers), the FAT family and
+exFAT, the WSL drives under `/mnt` (served over 9P), and any file system whose type cannot be read. A root on such a
+file system is refused when the scope is created, and a folder or file met during a walk (for example a share mounted
+inside a root) is refused when it is opened. A root written as a network path (`\\server\share`) is never local,
+whatever its server reports. In a container, place the roots on a bind-mounted volume or a tmpfs, which are classified
+by their real file system.
+
+The same `AcceptReducedGuarantees` option accepts such roots, folders, and files. The native operations are kept, so a
+link swapped in by a local process is still detected, but `HasRaceSafety` is false and these protections are lost:
+
+- Another computer can add or remove a hard link without FileScope seeing it, so the hard-link and removed-name
+  refusals can be defeated, and a cached link count may be stale.
+- The file identity, kind, and link count are reported by the server or the file-system program and may be false.
+- A file system mounted inside a root is entered without being checked.
+
+Do not accept reduced guarantees for untrusted content that relies on these refusals (the FileScope Software Design
+document, threat model R15 and R16).
 
 ## Hard Links and Outputs
 
@@ -109,16 +144,14 @@ reach outside the ordinary file system; others are refused only in the contained
 | Relative | `docs/guide.md` | Resolved against the base | Resolved against the base |
 | Fully qualified | `C:\work\a.md`, `/home/a.md` | Used as written | Must be under a root |
 | Extended-length | `\\?\C:\work\a.md`, `//?/C:/work/a.md` | Same as `C:\work\a.md` | Same as `C:\work\a.md` |
-| Network (UNC) | `\\server\share\a.md` | Allowed | Allowed only under a network root |
+| Network (UNC) | `\\server\share\a.md` | Allowed | Only under a root accepted with reduced guarantees |
 | Drive-relative | `C:a.md` | Refused | Refused |
 | Root-relative (Windows) | `\work\a.md` | Refused | Refused |
 | Device namespace | `\\.\C:\a.md`, `\\?\GLOBALROOT\...` | Refused | Refused |
 | Alternate data stream | `a.md:secret` | Refused | Refused |
 | Short (8.3) name | `PROGRA~1\a.md` | Allowed | Refused |
 
-A network root is accepted only when the caller declares it. On a network root a removal made by another computer may
-not be settled before a contained read decides, so do not declare network roots for untrusted content that relies on
-the hard-link refusal (the FileScope Software Design document, threat model R15).
+A network root is accepted only with reduced guarantees (see *Local File Systems*).
 
 `.` and `..` segments are collapsed by FileScope itself, including in extended-length paths, where the operating system
 does not collapse them. A name that contains two dots, such as `a..b.txt` or `..data`, is an ordinary name.
@@ -198,7 +231,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `LinkRefused` | A link where the link mode does not allow it |
 | `HardLinkRefused` | A file with more than one hard link in a contained mode |
 | `OutsideRoots` | A path, or the file actually opened, outside every root |
-| `NetworkRefused` | A network location outside every network root in a contained mode |
+| `NetworkRefused` | A network share or a file system not known to be local, in a contained mode |
 | `Denied` | A path matched by a deny pattern, or a write where writing is not allowed |
 | `NotRegularFile` | A device, pipe, or socket where a regular file is expected |
 | `NotFound`, `NoMatch`, `Ambiguous` | A missing file, an empty literal pattern, or an ambiguous spelling |

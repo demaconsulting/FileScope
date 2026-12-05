@@ -60,9 +60,12 @@ the permissions of the user that runs the host. The trusted mode assumes the sam
 | T12 | Redirection to a network share | A link to `\\attacker\share` that sends credentials on open |
 | T13 | Content change between read and rewrite | Edit a file after a `--fix` tool read it |
 
-Out of scope: an attacker with administrator or root rights, with the ability to create mounts or bind mounts, with
-code running inside the host process, or with write access to a root's ancestors *before* the scope is created. An
-agent host that also gives the model a shell has no file boundary at all; FileScope cannot add one.
+Out of scope: an attacker with administrator or root rights, with the ability to create privileged mounts or bind
+mounts, with code running inside the host process, or with write access to a root's ancestors *before* the scope is
+created. An agent host that also gives the model a shell has no file boundary at all; FileScope cannot add one. Mounts
+an unprivileged user can create inside a root (FUSE and macFUSE file systems, user-mounted disk images, network shares
+mounted by an automatic mounting service or a desktop session) are in scope: every folder and entry a contained walk
+opens is classified by file-system locality, and anything not positively identified as local is refused (R3, R15).
 
 ## Mitigations
 
@@ -77,12 +80,12 @@ fault and nothing outside the roots is touched.
 | T4 | Outputs replace, never write through | Refused for reads and in-place rewrites | Same as within |
 | T5 | Accepted | Refused | Refused |
 | T6 | Refused | Refused | Refused |
-| T7 | Normalized; device, drive- or root-relative refused | Same; network needs a network root | Same as within |
+| T7 | Normalized; device, drive- or root-relative refused | Same; network refused (R15) | Same as within |
 | T8 | Trailing dot or space refused for outputs | Deny patterns judged on the on-disk name | Same as within |
 | T9 | Walk reports the entry instead of crashing | Same | Same |
 | T10 | Identity-based visited set | Same | Links not entered |
 | T11 | Refused where a regular file is expected | Same | Same |
-| T12 | Allowed | Refused unless under a network root | Same as within |
+| T12 | Allowed | Refused unless reduced guarantees are accepted (R15) | Same as within |
 | T13 | `ReplaceInPlace` refuses changed content | Same | Same |
 
 ### Decisions on Handles
@@ -90,8 +93,9 @@ fault and nothing outside the roots is touched.
 The core mitigation for T1 to T4 is that, in the contained modes, every decision is made on what the operating system
 actually opened, never on path text alone.
 
-- **Reads** open the entry with no link following on the final name, query the kind, identity, and link count of the
-  open handle and its real path, settle its folder where needed, read both again, and decide on the last readings. If
+- **Reads** open the entry with no link following on the final name (every folder on the way classified as on a local
+  file system, R15), query the kind, identity, link count, and file-system locality of the open handle and its real
+  path, settle its folder where needed, read both again, and decide on the last readings. If
   the decision is a refusal, the handle is closed unread. A link swapped in before the open is either not followed
   (block) or produces a real path outside the roots (within), and a swap after the open is irrelevant because the handle
   already refers to the checked file. What can still change after the open is covered in *Between the Open and the
@@ -111,7 +115,7 @@ actually opened, never on path text alone.
 A handle refers to one file for its whole life, but not everything observed through it is fixed. Each observation the
 decision uses falls in one of two classes:
 
-- **Fixed for the handle**: the identity, the kind, the network location, and the data the handle reads. An attacker
+- **Fixed for the handle**: the identity, the kind, the file-system locality, and the data the handle reads. An attacker
   cannot change these after the open.
 - **Changed by others at any time**: the link count (a link added or removed through any name of the file) and the
   name the real path reports (the opened name renamed or removed).
@@ -222,8 +226,15 @@ variants cannot avoid them.
   offer the contained modes. The real path of a handle is one of them, so, for example, a Linux system without a
   mounted `/proc` needs the opt-in. The scope refuses to be created (fail closed) unless the caller explicitly accepts
   reduced, name-based guarantees; R11 lists what those reduced guarantees do not detect.
-- **R3 - Mounts are not links.** Bind mounts and mounted volumes inside a root are entered like folders. Creating a
-  mount needs administrator or root rights, which is out of scope.
+- **R3 - Mounts are not links.** A mount inside a root is entered like a folder when the mounted file system is on the
+  local allowlist (a local bind mount, a mounted local volume): it gives the same guarantees as the root. A mount of any
+  other file system (a network share, FUSE, macFUSE, overlayfs) is refused with `NetworkRefused` at the first folder of
+  it a contained walk opens, because every folder and entry the walk opens, and every folder of the settled chain, is
+  classified, and the kernel fast paths never cross a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers when the opened
+  entry is on another device than the root). Every handle is classified, not only one whose device differs from its
+  parent's: a classification cached per device could be inherited by a file system mounted later with a recycled
+  anonymous device number. On Windows a volume mounted inside a root is a mount-point reparse point, which block refuses
+  and within cannot map onto a root, so another volume can be reached only as a root the caller chose.
 - **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read
   checks the link count of the handle it opened, so a later read is refused too; a read of a single-link file is safe.
 - **R5 - Replaced outputs lose their own permissions.** Replacing an output creates a new file, so the destination's
@@ -265,27 +276,52 @@ variants cannot avoid them.
 - **R13 - Linux names that end with " (deleted)".** On Linux a file whose real path ends with ` (deleted)` cannot be
   told apart from a file whose opened name was removed, so the contained modes refuse it as changed: a false refusal,
   never an escape. A real path longer than the 4 KiB read buffer is refused the same way.
-- **R14 - Settling a folder relies on how the kernel locks it.** Settling the folder of an opened name (see *Between
-  the Open and the Decision*) relies on the kernel holding the folder's lock for the whole removal of a name and on a
-  folder read taking that lock, as Linux does today and as the macOS and ext4 race runs found no exception to. A
-  future kernel that lets a removal and a folder read run in parallel could leave the second real path showing a name
-  whose removal has not finished. Renaming the opened name's folder to another folder under a root while its removal
-  is still in progress (or exchanging the two in one call, `renameat2` with `RENAME_EXCHANGE` on Linux, `renamex_np`
-  with `RENAME_SWAP` on macOS) no longer helps: the name confirmation in the settled folder refuses a decoy folder,
-  because it holds no name with the handle's identity unless a hard link to the same file was planted there, which the
-  link count or the change stamp then reveals. What remains relies on the kernel lock argument for the removal of the
-  name itself. Planting the hard link needs write access to the outside file only on Linux with `protected_hardlinks`;
-  on macOS it needs no access to the file (see *Hard Links*). The owner of the folder can widen the in-kernel removal
-  window from microseconds to a journal commit by marking it synchronous (`chattr +D`, or a file system mounted with
-  `dirsync`); the lock argument still holds, because the folder read waits for the removal however long it takes. The
-  real race test reports the Linux and macOS counts on every CI run.
-- **R15 - Network roots.** Settling a folder relies on the local kernel's folder lock, which does not serialize a
-  removal made by another NFS or SMB client. A remote removal leaves the local name cache entry hashed (no
-  ` (deleted)` marker), and the link count may come from the client's attribute cache. The name confirmation opens the
-  name, which revalidates it with an NFS server under the default close-to-open consistency (not with `nocto`); SMB
-  clients revalidate subject to their caching leases. The contained modes accept network entries only under a root the
-  caller declared on a network share (*Contained Modes*, T12), which is the opt-in. Hosts should not declare network
-  roots for untrusted content that relies on the hard-link refusal.
+- **R14 - Settling a folder relies on how the kernel locks it.** Settling the folder of an opened name (see *Between the
+  Open and the Decision*) applies only to the local file systems the contained modes accept (R15). It relies on the
+  kernel holding the folder's lock for the whole removal of a name and on a folder read taking that lock, as Linux does
+  today and as the macOS and ext4 race runs found no exception to. A future kernel that lets a removal and a folder read
+  run in parallel could leave the second real path showing a name whose removal has not finished. Renaming the opened
+  name's folder to another folder under a root while its removal is still in progress (or exchanging the two in one
+  call, `renameat2` with `RENAME_EXCHANGE` on Linux, `renamex_np` with `RENAME_SWAP` on macOS) no longer helps: the name
+  confirmation in the settled folder refuses a decoy folder, because it holds no name with the handle's identity unless
+  a hard link to the same file was planted there, which the link count or the change stamp then reveals. What remains
+  relies on the kernel lock argument for the removal of the name itself. Planting the hard link needs write access to
+  the outside file only on Linux with `protected_hardlinks`; on macOS it needs no access to the file (see *Hard Links*).
+  The owner of the folder can widen the in-kernel removal window from microseconds to a journal commit by marking it
+  synchronous (`chattr +D`, or a file system mounted with `dirsync`); the lock argument still holds, because the folder
+  read waits for the removal however long it takes. The real race test reports the Linux and macOS counts on every CI
+  run.
+- **R15 - File systems that are not local.** The hard-link refusal, the removed-name refusal, and the settled name
+  confirmation rely on the local kernel serializing every name change under the folder lock and reporting identities and
+  link counts itself. Another client of a network file system (NFS, SMB, AFS, Ceph, 9P) removes and creates names on its
+  server without taking the local lock: a remote removal leaves the local name cache entry hashed (no ` (deleted)`
+  marker), the link count may come from the client's attribute cache, and the name confirmation's lookup revalidates
+  only under NFS close-to-open consistency (not with `nocto`) or SMB leases. A userspace file system (FUSE, macFUSE,
+  FSKit) answers every lookup and reports every identity and link count itself, and overlayfs changes identities and
+  link counts on copy-up. The contained modes therefore accept a root, and use a folder or entry, only on a file system
+  positively identified as local from an allowlist (see the platform matrix and note 5); anything network, unknown, or
+  that cannot be queried is refused with `NetworkRefused` (a `PathAccessException`), including a root written as a
+  network path whatever its server reports. With the explicit `AcceptReducedGuarantees` opt-in such roots, folders, and
+  entries are used and the scope reports no race safety; the native primitives are kept, so lexical checks,
+  handle-relative walks without following links (local link swaps are still defeated), and the real-path check remain.
+  Hosts should not accept reduced guarantees for untrusted content that relies on the guarantees that are lost:
+  - the hard-link refusal and the removed-name refusal can be defeated by another client, which links or unlinks names
+    without the local lock, and a cached attribute may report a stale link count;
+  - the settled-folder name confirmation is a best effort: a remote removal is invisible to the local lock, and the
+    lookup is only as fresh as the client's name-cache revalidation;
+  - the identity, kind, and link count are reported by a server or a userspace process and may be false;
+  - Windows name pinning is enforced by SMB servers for other clients but not by NFS servers;
+  - a file system mounted inside a root is entered without being classified as local.
+- **R16 - Limits of the local allowlist.** The allowlist trades availability for safety. False refusals: a workspace
+  on overlayfs (a container's root file system), FUSE (encrypted or cloud-synced home folders, `sshfs`), bcachefs,
+  the FAT family and exFAT, read-only images (squashfs, erofs, ISO 9660), WSL drives under `/mnt` (9P), and macOS
+  FSKit modules is refused unless reduced guarantees are accepted; container users should place roots on a
+  bind-mounted volume or a tmpfs, which are classified by their real file system. A file system can be added to the
+  allowlist only with evidence that the local kernel serializes its name changes and reports its identities and link
+  counts. On Windows the file-system name is reported by the driver, so a third-party file system on a disk device that
+  claims NTFS (a Dokan or WinFsp driver that does) is not detected; it can only be reached as a root the caller chose,
+  because a volume mounted inside a root is a mount-point reparse point (R3). Classification costs one `fstatfs` per
+  opened folder and entry on Linux and macOS and three volume queries on Windows.
 
 ## Platform Matrix
 
@@ -309,19 +345,21 @@ modes never read or listed a secret or changed the outside folder.
 | Replace a name beneath | `FileRenameInformation`, bare name | `renameat` after `fsync` | Same as Linux |
 | Delete beneath | `FileDispositionInformation` | `unlinkat` | `unlinkat` |
 | Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
-| Network location (note 5) | `FileRemoteProtocolInfo` | `fstatfs` file-system type | `fstatfs` file-system type name |
+| Local file system (note 5) | Name, device, remote checks | `fstatfs` type allowlist | `fstatfs` name, flags |
 
 All rows except the last are proven in the block and within modes, including the race tests; nothing in scope was found
-not achievable.
+not achievable. The last row was added after the spike, by the second independent security review of pull request 4.
 
 Notes:
 
 1. Probed once with `syscall(437)`; `ENOSYS` (kernel before 5.6) or `EPERM` (seccomp) uses the shared walker, which CI
-   forced in every test. Block uses `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`; within uses
-   `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS` and defers to the walker on `EXDEV`, because `RESOLVE_BENEATH` rejects
-   every absolute link, even one into the root.
+   forced in every test. Block uses `RESOLVE_BENEATH | RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`;
+   within uses `RESOLVE_BENEATH | RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS` and defers to the walker on `EXDEV`, because
+   `RESOLVE_BENEATH` rejects every absolute link, even one into the root, and `RESOLVE_NO_XDEV` rejects every mount
+   crossing, so the walker classifies the folders of every mounted file system.
 2. `O_NOFOLLOW_ANY` must be passed alone (with `O_NOFOLLOW` it fails on macOS 26) and is detected by probing `/etc`
-   (must fail with `ELOOP`) and `hosts` relative to `/private/etc` (must open). Within always walks.
+   (must fail with `ELOOP`) and `hosts` relative to `/private/etc` (must open). Within always walks. An opened entry on
+   another device than the root (a mount crossing; macOS has no `RESOLVE_NO_XDEV`) is closed and walked instead.
 3. Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`; the walker reclassifies
    without `O_DIRECTORY`.
 4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is
@@ -329,9 +367,16 @@ Notes:
    still names the handle's file: Linux refuses a name marked ` (deleted)`, and macOS confirms the name with `fstatat`
    and `AT_SYMLINK_NOFOLLOW_ANY`. Where a decision relies on a single link, the walker also confirms the name in its
    settled folder relative to a held handle.
-5. Implemented but not proven against a real share in CI: Windows is tested on a loopback administrative share where one
-   is reachable; Linux compares the `fstatfs` magic number with a list of network file systems; macOS compares the
-   file-system type name (for example `smbfs` or `nfs`) instead of the `MNT_LOCAL` flag the design first named.
+5. A positive allowlist on every platform; every other file system, and every failed query, is not local. Linux: the
+   full 64-bit `statfs.f_type` must be ext2/3/4, XFS, Btrfs, F2FS, tmpfs, ramfs, or ZFS (the kernel sets `f_type`, so
+   FUSE cannot claim ext4). macOS: the `f_fstypename` must be `apfs` or `hfs` and `MNT_LOCAL` set, and the mount must
+   not be served by FSKit (neither alone is trusted: macFUSE's `local` option sets `MNT_LOCAL`). Windows: the
+   `GetVolumeInformationByHandleW` file-system name must be `NTFS` or `ReFS` on a `FILE_DEVICE_DISK` or
+   `FILE_DEVICE_VIRTUAL_DISK` device without `FILE_REMOTE_DEVICE`, and `FileRemoteProtocolInfo` must fail; an SMB
+   share whose server reports NTFS (the loopback administrative share does) is network by the remote checks. CI proves
+   the CI temporary folders local (ext4, APFS, NTFS), procfs and devfs mounted inside `/` refused, and the mount
+   crossings deferred; network file systems are proven by the pure classification tests and, where reachable, the
+   Windows loopback administrative share and the WSL drives.
 
 ### Caveats Found by the Spike
 
