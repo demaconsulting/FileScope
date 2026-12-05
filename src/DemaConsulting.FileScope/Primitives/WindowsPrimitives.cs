@@ -349,8 +349,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         var offset = 0;
         while (true)
         {
-            // FILE_FULL_DIR_INFO: NextEntryOffset @0, FileAttributes @56, FileNameLength @60, EaSize (reparse tag
-            // for reparse points) @64, FileName @68
+            // FILE_FULL_DIR_INFO: NextEntryOffset @0, FileAttributes @56, FileNameLength @60, EaSize @64, FileName @68.
+            // MS-FSCC 2.4.17: EaSize holds the reparse tag when FILE_ATTRIBUTE_REPARSE_POINT is set (and the EA length
+            // otherwise), which is also where FindFirstFile gets dwReserved0; IsLink reads the tag only in that case
             var next = BitConverter.ToInt32(buffer, offset);
             var attributes = BitConverter.ToUInt32(buffer, offset + 56);
             var length = BitConverter.ToInt32(buffer, offset + 60);

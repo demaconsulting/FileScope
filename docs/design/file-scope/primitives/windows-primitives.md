@@ -45,7 +45,10 @@ source-generated `LibraryImport` and `DllImportSearchPath.System32`, so they are
 - **`ListNames(folder)`**: listing moves a handle's enumeration position, so a private handle from
   `ReopenDirectory` is listed with `GetFileInformationByHandleEx`, first `FileFullDirectoryRestartInfo` and then
   `FileFullDirectoryInfo`, into a 64 KiB buffer until `ERROR_NO_MORE_FILES`. Each `FILE_FULL_DIR_INFO` record is
-  classified by its attributes and by the reparse tag reported in its `EaSize` field.
+  classified by its attributes and by the reparse tag reported in its `EaSize` field: MS-FSCC section 2.4.17
+  (FileFullDirectoryInformation) specifies that `EaSize` holds the reparse tag when `FILE_ATTRIBUTE_REPARSE_POINT`
+  is set and the extended-attribute length otherwise, so the tag is read only for reparse points. The listing never
+  decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle.
 - **`IsLink` and `KindOf`**: internal static helpers that implement the name-surrogate rule on attributes and tags.
 
 #### Error Handling

@@ -229,6 +229,8 @@ internal sealed class FsHandle : IDisposable
         }
 
         IsDisposed = true;
+
+        // bufferSize 0 disables FileStream's own buffer (.NET 6+): reads go straight to the opened handle
         return new FileStream(Native, FileAccess.Read, bufferSize: 0);
     }
 
