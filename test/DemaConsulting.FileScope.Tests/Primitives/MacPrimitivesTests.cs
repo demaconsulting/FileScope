@@ -72,6 +72,37 @@ public class MacPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the confirmation of a reported name does not follow a symbolic link in a folder component: a
+    ///     path through a link to the file's folder is not confirmed as naming the held file, while its real path is.
+    /// </summary>
+    /// <remarks>
+    ///     A confirmation that followed folder links would accept a stale name re-pointed by an attacker who swaps a
+    ///     parent folder with a link to the folder of an outside file.
+    /// </remarks>
+    [Fact]
+    public void MacPrimitives_NamesSameFile_FolderComponentIsLink_ReturnsFalse()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: root/real/f.txt, and root/alias, a symbolic link to root/real
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        tree.SymbolicLink("alias", tree.R("real"), folder: true);
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var real = primitives.OpenChild(root, "real", OpenIntent.ReadFolder).Handle!;
+        using var file = primitives.OpenChild(real, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var direct = file.Use(fd => primitives.NamesSameFile(tree.R("real/f.txt"), (int)fd));
+        var throughLink = file.Use(fd => primitives.NamesSameFile(tree.R("alias/f.txt"), (int)fd));
+
+        // Assert
+        Assert.True(direct, "the real path was not confirmed");
+        Assert.False(throughLink, "NamesSameFile returned true for a path through a folder link");
+    }
+
+    /// <summary>
     ///     Validates that the real path of a file whose opened name was removed is never the removed name: it is not
     ///     reported, or it names a remaining link of the same file.
     /// </summary>

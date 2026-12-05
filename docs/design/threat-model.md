@@ -173,8 +173,16 @@ Per platform:
   file system from the handle's current name, not from a cache that can go stale, so a confirmation would pass
   trivially. The R8 case (another name removed) is not detectable by any name check, because the inside name is then
   truly the file's only live name.
-- **macOS** reports a cached name that can be stale after removal; it is used only when `lstat` confirms that it names
-  the same device and inode as the handle. macOS has no permanent removed-name signal, so an attacker who removes the
+- **macOS** reports a cached name that can be stale after removal; it is used only when `fstatat` with
+  `AT_SYMLINK_NOFOLLOW_ANY` confirms, without following a link in any component of the path, that it names the same
+  device and inode as the handle. The quality review of the first fix found that the former `lstat` confirmation
+  followed links in folder components: an attacker who removes the inside name `root/a/hl.txt` of a hard link to
+  `~/.ssh/id_rsa` before the first facts and swaps `root/a` with a link to `~/.ssh` (`renamex_np` with `RENAME_SWAP`)
+  between `proc_pidfdinfo` and the confirmation makes the stale name confirm, while both fact readings, both real
+  paths, and the settle walk agree. The walker's name confirmation in the settled folder refuses this stale name even
+  if a swap is timed between `proc_pidfdinfo` and the confirmation, because the removed name is absent from the real
+  folder; `PathWalkerRace_StaleNameConfirmedThroughSwappedFolder_RefusedChanged` reproduces the interleaving
+  deterministically. macOS has no permanent removed-name signal, so an attacker who removes the
   inside name before the first facts are read, re-creates it just as the stale name is confirmed, and removes it again
   before the second facts are read would pass both checks; the change stamp refuses this toggle, because the link and
   the unlink in between advance it. The real race test read the secret once in 1,200 attempts on macOS CI before the
@@ -302,7 +310,9 @@ Notes:
    without `O_DIRECTORY`.
 4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is
    walk-only on macOS. Linux and Windows report the name used to open the file. A reported name is used only when it
-   still names the handle's file: Linux refuses a name marked ` (deleted)`, and macOS confirms the name with `lstat`.
+   still names the handle's file: Linux refuses a name marked ` (deleted)`, and macOS confirms the name with `fstatat`
+   and `AT_SYMLINK_NOFOLLOW_ANY`. Where a decision relies on a single link, the walker also confirms the name in its
+   settled folder relative to a held handle.
 5. Implemented but not proven against a real share in CI: Windows is tested on a loopback administrative share where one
    is reachable; Linux compares the `fstatfs` magic number with a list of network file systems; macOS compares the
    file-system type name (for example `smbfs` or `nfs`) instead of the `MNT_LOCAL` flag the design first named.

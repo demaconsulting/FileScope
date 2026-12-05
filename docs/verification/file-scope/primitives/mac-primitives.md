@@ -36,5 +36,10 @@ spelling; and hard-link real paths are reported as ambiguous.
   - `MacPrimitives_GetRealPath_NameRemoved_ReturnsNullOrRemainingLink` - after the opened names of a file and of an
     inside hard link to an outside file were removed, the file reports no real path and the hard link reports no real
     path or its remaining outside name, never a removed name.
+  - `MacPrimitives_NamesSameFile_FolderComponentIsLink_ReturnsFalse` - for an open `real/f.txt` and a symbolic link
+    `alias` to `real`, the confirmation accepts `real/f.txt` and rejects `alias/f.txt`, so a stale name steered through
+    a parent folder swapped for a link is not confirmed. Runs on macOS CI only. With the former `lstat` confirmation
+    (commit `31b5471`, scratch CI run 47488164409, macOS job) it failed with "NamesSameFile returned true for a path
+    through a folder link".
 - `FileScope-Primitives-MacPrimitives-AmbiguousHardLinks` (macOS):
   - `MacPrimitives_HardLinkPathsAmbiguous_IsTrue` - the unit reports `HardLinkPathsAmbiguous`.

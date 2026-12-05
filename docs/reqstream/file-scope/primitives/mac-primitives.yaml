@@ -32,14 +32,18 @@ sections:
               - id: FileScope-Primitives-MacPrimitives-RealPath
                 title: >-
                   On macOS the MacPrimitives unit shall report the real path of an open handle with its on-disk
-                  spelling, and only when the reported path names the same device and inode as the handle.
+                  spelling, and only when the reported path names the same device and inode as the handle, read
+                  without following a link in any component of the path.
                 justification: |
                   The real path of what was opened, not of what was named. proc_pidfdinfo reports a cached name that
                   may be stale after the opened name was removed; the identity confirmation keeps a removed name from
-                  passing for a live one.
+                  passing for a live one. A confirmation that followed a link in a folder component would accept a
+                  stale name steered through a parent folder swapped for a link, so the path is read with fstatat and
+                  AT_SYMLINK_NOFOLLOW_ANY.
                 tests:
                   - "macos@MacPrimitives_GetRealPath_ProcPidFdInfo_ReportsRealSpelling"
                   - "macos@MacPrimitives_GetRealPath_NameRemoved_ReturnsNullOrRemainingLink"
+                  - "macos@MacPrimitives_NamesSameFile_FolderComponentIsLink_ReturnsFalse"
 
               - id: FileScope-Primitives-MacPrimitives-AmbiguousHardLinks
                 title: >-

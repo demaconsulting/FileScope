@@ -12,7 +12,8 @@ namespace DemaConsulting.FileScope;
 ///     no equivalent of <c>RESOLVE_BENEATH</c>, so the within mode always uses the component walk. The real path of a
 ///     file with more than one hard link may name any of its links, so <see cref="HardLinkPathsAmbiguous"/> is true,
 ///     and the name <c>proc_pidfdinfo</c> reports may be stale after the opened name was removed, so a real path is
-///     reported only when <c>lstat</c> confirms that it names the same device and inode as the descriptor.
+///     reported only when <c>fstatat</c> with <c>AT_SYMLINK_NOFOLLOW_ANY</c> confirms, without following a link in
+///     any component, that it names the same device and inode as the descriptor.
 ///     The 64-bit-inode structure layouts are used on Arm64 and x64 (the latter through the <c>$INODE64</c> entry
 ///     points). Thread-safe.
 /// </remarks>
@@ -20,6 +21,12 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 {
     /// <summary>Refuse a link in any component of the path (O_NOFOLLOW_ANY).</summary>
     private const int ONoFollowAny = 0x20000000;
+
+    /// <summary>The current-folder descriptor of the *at calls; unused for absolute paths (AT_FDCWD, sys/fcntl.h).</summary>
+    private const int AtFdCwd = -2;
+
+    /// <summary>Refuse a link in any component of the path in the *at calls (AT_SYMLINK_NOFOLLOW_ANY, sys/fcntl.h).</summary>
+    private const int AtSymlinkNoFollowAny = 0x0800;
 
     /// <summary>The proc_pidfdinfo flavor that reports a descriptor's vnode path (PROC_PIDFDVNODEPATHINFO).</summary>
     private const int VnodePathInfo = 2;
@@ -153,7 +160,8 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         }
 
         // proc_pidfdinfo reports a name cached for the vnode, which may be stale after the opened name was removed:
-        // report it only when it still names this very file (same device and inode, without following a link)
+        // report it only when it still names this very file (same device and inode, without following a link in any
+        // component, since a folder swapped for a link would otherwise confirm a stale name)
         var path = ReadString(buffer, VnodePathOffset);
         return NamesSameFile(path, fd) ? path : null;
     }
@@ -166,20 +174,25 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
     /// <summary>
     ///     Decides whether a path names the file a descriptor holds, by comparing the device and inode of the path
-    ///     (read with lstat, without following a final link) with those of the descriptor.
+    ///     (read with fstatat and AT_SYMLINK_NOFOLLOW_ANY, without following a link in any component) with those of the
+    ///     descriptor.
     /// </summary>
     /// <remarks>
     ///     A path check is used only to confirm a reported name, never to grant access: a path that no longer exists,
-    ///     now names another file, or cannot be read makes the real path unknown, which the policy refuses.
+    ///     now names another file, contains a link in any component, or cannot be read (including on a kernel that does
+    ///     not know the flag) makes the real path unknown, which the policy refuses. The policy also confirms the name
+    ///     relative to a held folder handle before relying on it.
     /// </remarks>
     /// <param name="path">The reported path.</param>
     /// <param name="fd">The descriptor.</param>
     /// <returns>True when the path names the descriptor's file.</returns>
-    private bool NamesSameFile(string path, int fd)
+    internal bool NamesSameFile(string path, int fd)
     {
         // struct stat (64-bit inode): st_dev i32 @0, st_ino u64 @8, as for fstat
         var buffer = new byte[256];
-        var result = _x64 ? MacNative.LStatInode64(path, buffer) : MacNative.LStat(path, buffer);
+        var result = _x64
+            ? MacNative.FStatAtInode64(AtFdCwd, path, buffer, AtSymlinkNoFollowAny)
+            : MacNative.FStatAt(AtFdCwd, path, buffer, AtSymlinkNoFollowAny);
         if (result != 0)
         {
             return false;
@@ -285,21 +298,25 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int FStatInode64(int fd, [Out] byte[] buffer);
 
-        /// <summary>Reads the status of a path without following a final link (lstat, Arm64).</summary>
+        /// <summary>Reads the status of a path relative to a folder descriptor (fstatat, Arm64).</summary>
+        /// <param name="folder">The folder descriptor, or AT_FDCWD.</param>
         /// <param name="path">The path.</param>
         /// <param name="buffer">The struct stat buffer.</param>
+        /// <param name="flags">The AT_* flags.</param>
         /// <returns>Zero, or -1.</returns>
-        [LibraryImport("libc", EntryPoint = "lstat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [LibraryImport("libc", EntryPoint = "fstatat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial int LStat(string path, [Out] byte[] buffer);
+        public static partial int FStatAt(int folder, string path, [Out] byte[] buffer, int flags);
 
-        /// <summary>Reads the status of a path without following a final link (lstat$INODE64, x64).</summary>
+        /// <summary>Reads the status of a path relative to a folder descriptor (fstatat$INODE64, x64).</summary>
+        /// <param name="folder">The folder descriptor, or AT_FDCWD.</param>
         /// <param name="path">The path.</param>
         /// <param name="buffer">The struct stat buffer.</param>
+        /// <param name="flags">The AT_* flags.</param>
         /// <returns>Zero, or -1.</returns>
-        [LibraryImport("libc", EntryPoint = "lstat$INODE64", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [LibraryImport("libc", EntryPoint = "fstatat$INODE64", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial int LStatInode64(string path, [Out] byte[] buffer);
+        public static partial int FStatAtInode64(int folder, string path, [Out] byte[] buffer, int flags);
 
         /// <summary>Reads the file-system status of a descriptor (fstatfs, Arm64).</summary>
         /// <param name="fd">The descriptor.</param>
