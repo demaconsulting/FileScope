@@ -101,6 +101,11 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   scopes were created. `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Ubuntu) and
   `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) refuse real procfs and devfs mounts
   inside the local root `/`.
+- **ReducedGuarantees**: `FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees` reports `root/mnt`
+  of a real tree on an unknown file system: without the opt-in the read of `mnt/f.txt` is refused with
+  `NetworkRefused`; with reduced guarantees accepted it is allowed and marked `ReducedGuarantees`, a read of `f.txt` on
+  the local root is not marked, and the scope still reports race safety. Before the fix (this pull request) the read
+  through the mount was allowed with no marker while the scope reported race safety.
 
 ### Errors and Packaging
 

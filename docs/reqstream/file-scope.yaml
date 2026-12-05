@@ -226,9 +226,10 @@ sections:
           allowlist of local file systems (second independent security review of pull request 4). A file system
           can be mounted inside a local root, so every handle a contained walk opens is classified, and the kernel
           fast paths never cross a mount point. With the opt-in the native walk is kept, such roots, folders, and
-          entries are classified and then allowed, and the scope reports no race safety only when a root is not
-          local (a folder or entry met during a walk does not change it); the guarantees lost are listed in the
-          threat model (residual risk R15).
+          entries are classified and then allowed, the scope reports no race safety when a root is not local, and
+          every operation that used a root, folder, or entry that is not local reports its guarantee as reduced
+          (FileScope-System-ReducedGuarantees), because a mount met during a walk cannot change the scope's report;
+          the guarantees lost are listed in the threat model (residual risk R15).
         children:
           - FileScope-Policy-LocalFileSystems
           - FileScope-Primitives-FileSystemLocality
@@ -236,6 +237,23 @@ sections:
           - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
           - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
           - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
+
+      - id: FileScope-System-ReducedGuarantees
+        title: >-
+          With reduced guarantees accepted, the library shall report for every operation whether its guarantee was
+          reduced, and shall report as reduced an operation that used a root, folder, or entry not on a known local
+          file system, or the name-based fallback.
+        tags: [system, security]
+        justification: |
+          Under the opt-in a local root can contain a mount of a network or userspace file system, and a read
+          through it loses the hard-link and removed-name refusals (threat model residual risk R15) while the
+          scope, whose roots are local, still reports race safety. The scope's report describes the platform and
+          the roots at creation and cannot change when a mount is met, so each operation reports its own reduced
+          guarantee; without the opt-in such an operation stays refused (FileScope-System-LocalFileSystems).
+        children:
+          - FileScope-Policy-LocalFileSystems
+        tests:
+          - FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees
 
       - id: FileScope-System-NameHazards
         title: >-

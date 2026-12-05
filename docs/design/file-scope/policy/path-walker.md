@@ -94,6 +94,14 @@ refusal).
    root without following links is live there and is the held file only when the file truly had that inside name
    (threat model, *Between the Open and the Decision*). Windows skips both steps, because the opened name is pinned
    and its real path is built from the handle's current name.
+7. Report reduced guarantees: an allowed decision of a contained walk is marked `PathDecision.ReducedGuarantees` when
+   the walk started from a root that is not local (`HeldRoot.IsLocal` false), the primitives lack `RaceSafeRead` (the
+   managed fallback), a link target was mapped onto a root that is not local, or `CheckLocality` allowed a folder the
+   walk passed, the opened entry, or a folder of the settled chain only because reduced guarantees were accepted. The
+   marker accumulates across the steps and is carried by `WalkResult.Decision`; a refusal is never marked, and the
+   follow mode is never marked. The scope's `HasRaceSafety` describes only the platform and the roots at creation, so
+   this marker is the only report that a given operation crossed a file system mounted inside a local root (threat
+   model R15).
 
 #### Error Handling
 

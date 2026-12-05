@@ -304,9 +304,15 @@ variants cannot avoid them.
   network path whatever its server reports. With the explicit `AcceptReducedGuarantees` opt-in such roots, folders, and
   entries are used; the native primitives are kept, so lexical checks, handle-relative walks without following links
   (local link swaps are still defeated), and the real-path check remain. The scope reports no race safety
-  (`HasRaceSafety` false) only when a root is not local: `HasRaceSafety` describes the platform and the roots, and a
-  folder or entry met during a walk is still classified but, with the opt-in, allowed when it is not local without
-  changing it, so a scope whose roots are all local keeps reporting race safety (RootSet design, step 6).
+  (`HasRaceSafety` false) when a root is not local: `HasRaceSafety` describes the platform and the roots when the scope
+  was created. A file system mounted inside a local root is met only during a walk, so every operation reports its
+  own reduced guarantee: an operation that started from a root that is not local, ran on the name-based fallback, or
+  opened a folder, an entry, or a folder of the settled chain that is not local returns a decision with
+  `PathDecision.ReducedGuarantees` set, and its result (`ScopedFile`, `ScopedListing`, `ScopedEntryInfo`) carries the
+  same marker. A scope whose roots are all local therefore keeps reporting race safety, while a read through a FUSE or
+  network mount inside it is marked as reduced; hosts that accept reduced guarantees should use the Try forms or the
+  result objects, which carry the marker, rather than the convenience forms that return plain data. Without the opt-in
+  such an operation is refused with `NetworkRefused`, as before.
   Hosts should not accept reduced guarantees for untrusted content that relies on the guarantees that are lost:
   - the hard-link refusal and the removed-name refusal can be defeated by another client, which links or unlinks names
     without the local lock, and a cached attribute may report a stale link count;
@@ -314,8 +320,8 @@ variants cannot avoid them.
     lookup is only as fresh as the client's name-cache revalidation;
   - the identity, kind, and link count are reported by a server or a userspace process and may be false;
   - Windows name pinning is enforced by SMB servers for other clients but not by NFS servers;
-  - a file system mounted inside a root is still classified when the walk enters it, but it is allowed whatever its
-    class, and the scope's race-safety report does not change.
+  - a file system mounted inside a root is still classified when the walk enters it and allowed whatever its class;
+    the scope's race-safety report does not change, but the operation that crossed it is marked as reduced.
 - **R16 - Limits of the local allowlist.** The allowlist trades availability for safety. False refusals: a workspace
   on overlayfs (a container's root file system), FUSE (encrypted or cloud-synced home folders, `sshfs`), bcachefs,
   the FAT family and exFAT, read-only images (squashfs, erofs, ISO 9660), WSL drives under `/mnt` (9P), and macOS

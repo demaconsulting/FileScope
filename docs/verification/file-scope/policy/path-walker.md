@@ -199,6 +199,26 @@ system:
   `dev/null`, on the devfs mount, are refused the same way. Runs on macOS CI only; before the fix it was allowed
   (scratch CI evidence in the developer report).
 
+**FileScope-Policy-PathWalker-ReducedGuarantees** - with the opt-in, an allowed contained open reports whether it lost
+a guarantee:
+
+- `PathWalker_TryOpen_NotLocalWithReducedGuarantees_MarkedReduced` - inside a local root, with `root/mnt` and
+  `root/remote.txt` reported on an unknown file system and reduced guarantees accepted, `mnt/f.txt` (a folder that is
+  not local on the way) and `remote.txt` (an entry that is not local) are allowed and marked `ReducedGuarantees`,
+  while `local.txt` in the same scope is allowed and not marked, in within and block mode, with and without the fast
+  path; the scope keeps reporting race safety, and no handle leaks. Before the fix (this pull request) all three reads
+  were allowed without any marker.
+- `PathWalker_TryOpen_RootNotLocalOrFallback_EveryReadMarkedReduced` - a read under a root on an unknown file system
+  and a read on the managed fallback are marked; a follow-mode read is not.
+- `PathWalkerRace_FileSystemMountedOverSettledFolderAccepted_MarkedReduced` - the mount-over-settled-folder injection
+  above in a scope that accepted reduced guarantees: the read is allowed and marked on Linux and macOS (only the
+  settled chain met the mount) and not marked on Windows, which settles nothing; the scope keeps reporting race safety.
+- `PathWalker_TryOpen_MountedProcFileSystemAccepted_MarkedReduced` (Linux) - with `/` as the root and reduced
+  guarantees accepted, `proc/version` on the real procfs mount is allowed and marked in within and block mode, with and
+  without the fast path, while the scope reports race safety.
+- `PathWalker_TryOpen_MountedDevFileSystemAccepted_MarkedReduced` (macOS) - the same for the facts of `dev/null` on
+  devfs; runs on macOS CI only.
+
 **FileScope-Policy-PathWalker-Follow** - the follow mode lets the operating system follow links and checks the kind:
 
 - `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - the outside file is read through the link.

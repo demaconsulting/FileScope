@@ -277,6 +277,42 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a file system that is not local is allowed under reduced guarantees only with the reduced
+    ///     marker, that a local one is never marked, and that the follow mode is never marked.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced()
+    {
+        // Arrange: an opted-in contained scope, a contained scope without the opt-in, and a follow scope
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var acceptedRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Block, acceptReducedGuarantees: true);
+        var accepted = new AccessEvaluator(acceptedRoots);
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+
+        // Act
+        var marked = accepted.CheckLocality(FileSystemLocality.Network, "mnt/f");
+        var local = accepted.CheckLocality(FileSystemLocality.Local, "f");
+        var refused = within.Evaluator.CheckLocality(FileSystemLocality.Unknown, "mnt/f");
+        var trusted = follow.Evaluator.CheckLocality(FileSystemLocality.Unknown, "mnt/f");
+        var opened = accepted.CheckOpened(
+            File1 with { Locality = FileSystemLocality.Unknown }, "/root/mnt/f", acceptedRoots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
+
+        // Assert
+        Assert.True(marked.IsAllowed);
+        Assert.True(marked.ReducedGuarantees);
+        Assert.True(local.IsAllowed);
+        Assert.False(local.ReducedGuarantees);
+        Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+        Assert.False(refused.ReducedGuarantees);
+        Assert.True(trusted.IsAllowed);
+        Assert.False(trusted.ReducedGuarantees);
+        Assert.True(opened.IsAllowed);
+        Assert.True(opened.ReducedGuarantees);
+    }
+
+    /// <summary>
     ///     Validates that in block mode an entry reached under another spelling than requested is refused.
     /// </summary>
     [Fact]

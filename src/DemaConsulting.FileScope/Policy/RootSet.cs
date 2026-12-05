@@ -64,6 +64,11 @@ internal sealed class RootSet : IDisposable
     ///     Gets a value indicating whether every operation is race-safe: false when the platform lacks race-safe reads or
     ///     a root is not on a known local file system, both of which are accepted only with reduced guarantees.
     /// </summary>
+    /// <remarks>
+    ///     Describes the scope as created. A file system that is not local can be mounted inside a local root at any
+    ///     time, so only the <see cref="PathDecision.ReducedGuarantees"/> marker of each operation tells whether that
+    ///     operation crossed one.
+    /// </remarks>
     public bool HasRaceSafety { get; }
 
     /// <summary>
@@ -102,7 +107,8 @@ internal sealed class RootSet : IDisposable
     ///     True to accept a contained scope on primitives that lack race-safe reads (the scope then uses the managed
     ///     primitives) or with roots, folders, and entries not on a known local file system. The scope reports
     ///     <see cref="HasRaceSafety"/> as false when the primitives lack race-safe reads or a root is not local; a
-    ///     folder or entry that is not local met during a walk is allowed without changing it.
+    ///     folder or entry that is not local met during a walk is allowed, and the decision of that operation is marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/>.
     /// </param>
     /// <returns>The open root set.</returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>

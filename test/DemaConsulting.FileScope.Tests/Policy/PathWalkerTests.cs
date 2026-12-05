@@ -388,6 +388,81 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that, with reduced guarantees accepted, a read that crossed a folder or reached an entry not on a
+    ///     known local file system inside a local root is marked as reduced in both contained modes, with and without
+    ///     the kernel fast path, while a read that stays on the local file system of the same scope is not marked.
+    /// </summary>
+    /// <param name="fast">True to use the kernel fast path where the platform offers one.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathWalker_TryOpen_NotLocalWithReducedGuarantees_MarkedReduced(bool fast)
+    {
+        // Arrange: root/mnt and everything below it, and root/remote.txt, are on an unknown file system
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        tree.Write("remote.txt");
+        tree.Write("local.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var below = Below(tree.R("mnt"), includeFolder: true);
+        var remote = tree.R("remote.txt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                string.Equals(real, remote, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Unknown : below(real, locality),
+        };
+        using var within = tree.Open(LinkMode.Within, primitives, fast, acceptReducedGuarantees: true);
+        using var block = tree.Open(LinkMode.Block, primitives, fast, acceptReducedGuarantees: true);
+
+        // Act
+        var results = new[] { within, block }
+            .SelectMany(scope => new[] { "mnt/f.txt", "remote.txt", "local.txt" }.Select(path => (path, scope.Walker.TryOpen(path, OpenIntent.ReadFile))))
+            .ToList();
+        foreach (var (_, result) in results)
+        {
+            result.Handle?.Dispose();
+        }
+
+        // Assert: the root is local, so only the operations that met the other file system are marked
+        Assert.True(within.Roots.HasRaceSafety);
+        Assert.All(results, r => Assert.True(r.Item2.Decision.IsAllowed, r.path));
+        Assert.All(results, r => Assert.Equal(r.path != "local.txt", r.Item2.Decision.ReducedGuarantees));
+        Assert.Empty(primitives.Leaked(within.Roots.Roots[0].Handle, block.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that every allowed contained read of a scope whose root is not local, or that runs on the name-based
+    ///     fallback primitives, is marked as reduced, and that a follow-mode read is never marked.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_RootNotLocalOrFallback_EveryReadMarkedReduced()
+    {
+        // Arrange: a root on an unknown file system, the managed fallback, and a follow scope
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var unknown = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Unknown };
+        using var remoteRoot = tree.Open(LinkMode.Within, unknown, acceptReducedGuarantees: true);
+        using var fallback = tree.Open(LinkMode.Block, ManagedPrimitives.Instance);
+        using var follow = tree.Open(LinkMode.Follow, unknown);
+
+        // Act
+        var decisions = new[] { remoteRoot, fallback, follow }.Select(scope =>
+        {
+            var result = scope.Walker.TryOpen("f.txt", OpenIntent.ReadFile);
+            result.Handle?.Dispose();
+            return result.Decision;
+        }).ToList();
+
+        // Assert
+        Assert.All(decisions, decision => Assert.True(decision.IsAllowed));
+        Assert.True(decisions[0].ReducedGuarantees);
+        Assert.True(decisions[1].ReducedGuarantees);
+        Assert.False(decisions[2].ReducedGuarantees);
+    }
+
+    /// <summary>
     ///     Validates on a real mount that procfs, mounted inside the root folder '/', is refused in both contained modes
     ///     with and without the kernel fast path, although '/' itself is a local file system (Linux only).
     /// </summary>
@@ -425,6 +500,46 @@ public class PathWalkerTests
 
         // Act / Assert
         ExpectRealMount(platform, "dev/null", OpenIntent.Facts);
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that, with reduced guarantees accepted, a read of procfs mounted inside the local root
+    ///     folder '/' is allowed only with the reduced marker, although the scope reports race safety (Linux only).
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_MountedProcFileSystemAccepted_MarkedReduced()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange: '/' as the root, which must itself be local (not inside an overlay container)
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using (var slash = platform.OpenRoot("/"))
+        {
+            Assert.SkipUnless(platform.GetLocality(slash) == FileSystemLocality.Local, "'/' is not on a local file system");
+        }
+
+        // Act / Assert
+        ExpectRealMountMarked(platform, "proc/version", OpenIntent.ReadFile);
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that, with reduced guarantees accepted, the facts of an entry on devfs mounted inside
+    ///     the local root folder '/' are allowed only with the reduced marker (macOS only).
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_MountedDevFileSystemAccepted_MarkedReduced()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: '/' as the root, which must itself be local
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using (var slash = platform.OpenRoot("/"))
+        {
+            Assert.SkipUnless(platform.GetLocality(slash) == FileSystemLocality.Local, "'/' is not on a local file system");
+        }
+
+        // Act / Assert
+        ExpectRealMountMarked(platform, "dev/null", OpenIntent.Facts);
     }
 
     /// <summary>
@@ -466,6 +581,35 @@ public class PathWalkerTests
         }
 
         Assert.True(failures.Count == 0, $"'{path}' expected NetworkRefused but: {string.Join("; ", failures)}");
+    }
+
+    /// <summary>
+    ///     Expects a path below the root folder '/' that enters a real mount of a file system that is not local to be
+    ///     allowed and marked as reduced in both contained modes, with and without the kernel fast path, when reduced
+    ///     guarantees are accepted, while the scope itself keeps reporting race safety.
+    /// </summary>
+    /// <param name="platform">The platform primitives.</param>
+    /// <param name="path">The path below '/'.</param>
+    /// <param name="intent">The intent.</param>
+    private static void ExpectRealMountMarked(IFileSystemPrimitives platform, string path, OpenIntent intent)
+    {
+        var failures = new List<string>();
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var fast in new[] { true, false })
+            {
+                using var roots = RootSet.Open(platform, "/", ["/"], mode, acceptReducedGuarantees: true);
+                var result = new PathWalker(roots, new AccessEvaluator(roots), fast).TryOpen(path, intent);
+                result.Handle?.Dispose();
+                if (!roots.HasRaceSafety || !result.Decision.IsAllowed || !result.Decision.ReducedGuarantees)
+                {
+                    failures.Add($"{mode}/fast={fast}: allowed={result.Decision.IsAllowed} fault={result.Decision.Fault} " +
+                                 $"reduced={result.Decision.ReducedGuarantees} raceSafety={roots.HasRaceSafety}");
+                }
+            }
+        }
+
+        Assert.True(failures.Count == 0, $"'{path}' expected an allowed read marked reduced but: {string.Join("; ", failures)}");
     }
     /// <summary>
     ///     Expects the same outcome for a path in a mode over every primitives row.

@@ -103,20 +103,29 @@ internal sealed class AccessEvaluator
     ///     client of a network file system changes names without that lock, and a userspace or unrecognized file system
     ///     reports whatever it likes, so in the contained modes every handle the walk opens must be on a positively
     ///     identified local file system, unless the scope accepted reduced guarantees. This is the single decision point
-    ///     for file-system locality; the walker calls it for every folder it opens and for the opened entry.
+    ///     for file-system locality; the walker calls it for every folder it opens and for the opened entry. With the
+    ///     opt-in a file system that is not local is allowed, but the decision is marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/>, so the operation that used it reports the reduction instead of
+    ///     silently relying on guarantees that do not hold (threat model residual risk R15).
     /// </remarks>
     /// <param name="locality">The locality of the handle's file system.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Refused with <see cref="PathFault.NetworkRefused"/> in the contained modes when the file system is not local
-    ///     and reduced guarantees were not accepted; allowed otherwise.
+    ///     and reduced guarantees were not accepted; allowed and marked as reduced in the contained modes when it is not
+    ///     local and reduced guarantees were accepted; allowed otherwise.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
     public PathDecision CheckLocality(FileSystemLocality locality, string input)
     {
         ArgumentNullException.ThrowIfNull(input);
-        return !Roots.IsContained || locality == FileSystemLocality.Local || Roots.AcceptsReducedGuarantees
-            ? PathDecision.Allow(input)
+        if (!Roots.IsContained || locality == FileSystemLocality.Local)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        return Roots.AcceptsReducedGuarantees
+            ? PathDecision.Allow(input).WithReducedGuarantees(true)
             : PathDecision.Refuse(PathFault.NetworkRefused, input);
     }
 
@@ -267,7 +276,8 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.ShortName, input);
         }
 
-        return PathDecision.Allow(input);
+        // An entry allowed only because reduced guarantees were accepted keeps the marker of its locality decision
+        return PathDecision.Allow(input).WithReducedGuarantees(locality.ReducedGuarantees);
     }
 
     /// <summary>

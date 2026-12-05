@@ -55,6 +55,11 @@ Each requirement is followed by the tests that verify it.
   system under a local root is refused with `NetworkRefused`, not `HardLinkRefused` (boundary: locality is decided
   first); it is allowed in a scope that accepted reduced guarantees (with hard links allowed) and in the follow mode,
   and a local file system passes `CheckLocality`.
+- `AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced` - with reduced guarantees accepted, a
+  network file system is allowed and marked `ReducedGuarantees`, a local one is allowed unmarked, and `CheckOpened` of
+  an entry on an unknown file system keeps the marker; without the opt-in it is refused with `NetworkRefused` and not
+  marked, and the follow mode is never marked. Before the fix (this pull request) the opt-in returned an unmarked
+  allowed decision.
 
 **FileScope-Policy-AccessEvaluator-HardLinks** - hard-linked files are refused unless allowed:
 

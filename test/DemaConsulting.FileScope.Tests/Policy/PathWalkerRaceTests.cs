@@ -553,6 +553,54 @@ public class PathWalkerRaceTests
             }
         }
     }
+
+    /// <summary>
+    ///     Validates that, with reduced guarantees accepted, a read whose settled folder had a file system that is not
+    ///     local mounted over it after the walk passed it is allowed only with the reduced marker, although the root and
+    ///     every folder the walk itself classified were local (deterministic race injection).
+    /// </summary>
+    /// <remarks>
+    ///     This is the crossing that the scope's race-safety report cannot show: the scope was created on a local root and
+    ///     keeps reporting race safety, so the read itself must report that it ran with reduced guarantees. Windows pins
+    ///     the opened name and needs no settle step, so there the walk's local classification is the only one and the
+    ///     read is not marked.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_FileSystemMountedOverSettledFolderAccepted_MarkedReduced()
+    {
+        foreach (var (name, platform, _) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/a/f.txt, walked component by component so the walk classifies root/a first
+                using var tree = new TestTree();
+                tree.Write("a/f.txt");
+                var folder = tree.R("a");
+                var classifications = 0;
+                var injecting = new FaultInjectingPrimitives(platform)
+                {
+                    MapLocality = (real, locality) =>
+                        !string.Equals(real, folder, StringComparison.OrdinalIgnoreCase) || ++classifications == 1
+                            ? locality
+                            : FileSystemLocality.Unknown,
+                };
+                using var scope = tree.Open(mode, injecting, useKernelFastPath: false, acceptReducedGuarantees: true);
+
+                // Act
+                var result = scope.Walker.TryOpen("a/f.txt", OpenIntent.ReadFile);
+                result.Handle?.Dispose();
+
+                // Assert
+                var label = $"{name}/{mode}";
+                _output.WriteLine($"{label}: classifications={classifications} reduced={result.Decision.ReducedGuarantees}");
+                Assert.True(scope.Roots.HasRaceSafety, label);
+                Assert.True(result.Decision.IsAllowed, label);
+                Assert.Equal(!platform.OpenedNamesPinned, result.Decision.ReducedGuarantees);
+                Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+
     /// <summary>
     ///     Validates that a link count of one read while a removal of the opened inside name is still in progress (the
     ///     kernel drops the count before the name leaves its name cache) is refused, because the folder of the name is

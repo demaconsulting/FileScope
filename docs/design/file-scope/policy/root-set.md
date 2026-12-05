@@ -50,7 +50,8 @@ the set is immutable after `Open`; every held handle names a folder; duplicate a
    confirmation rely on the local kernel's folder lock and link counts (threat model R15). With the opt-in the root is
    kept, the given primitives are kept (their handle-relative walk still defeats local link swaps), and
    `HasRaceSafety` is false when any root is not local. `HasRaceSafety` describes the platform and the roots; with the
-   opt-in, a folder or entry on a file system that is not local met later during a walk is allowed without changing it.
+   opt-in, a folder or entry on a file system that is not local met later during a walk is allowed, and the operation
+   that met it is marked `PathDecision.ReducedGuarantees` by `PathWalker` (see *PathWalker*, step 7).
 
 If any root fails, the handles already opened are closed before the exception propagates.
 

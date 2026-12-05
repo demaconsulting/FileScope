@@ -32,7 +32,8 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
    `null` resolved path is under no root.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
-allowed in the follow mode, for a `Local` file system, and when the root set accepted reduced guarantees; otherwise
+allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
+contained modes when the file system is not local and the root set accepted reduced guarantees; otherwise
 refused with `NetworkRefused`. `Network` and `Unknown` are treated alike. `PathWalker` calls it for every folder it
 opens (in the walk and in the settled chain) and for the opened entry before its confirmation; `CheckOpened` repeats
 it. The hard-link refusal, the removed-name refusal, and the settled name confirmation rely on the local kernel
@@ -63,7 +64,7 @@ intent, string input)`** - decides on the facts of an open handle, in this order
 2. In the follow mode, allow.
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
    unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never
-   reported as changed or hard-linked instead.
+   reported as changed or hard-linked instead. An allowed decision keeps the reduced marker of this step.
 4. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
    `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
    after the open would otherwise pass as a single-link file inside a root.

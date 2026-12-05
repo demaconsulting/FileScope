@@ -679,6 +679,48 @@ public class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a read through a file system that is not identified as local, mounted inside a local root, is
+    ///     refused without the opt-in and, with reduced guarantees accepted, is allowed only with the reduced marker,
+    ///     while the scope keeps reporting race safety and a read on the local file system is not marked.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees()
+    {
+        // Arrange: root/mnt and everything below it is on an unknown file system, as when FUSE is mounted there
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        tree.Write("f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                real is not null && (string.Equals(real, mnt, StringComparison.OrdinalIgnoreCase) ||
+                                     real.StartsWith(mnt + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    ? FileSystemLocality.Unknown
+                    : locality,
+        };
+        using var refusing = tree.Open(LinkMode.Within, primitives);
+        using var accepting = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        var refused = refusing.Walker.TryOpen("mnt/f.txt", OpenIntent.ReadFile);
+        var crossed = accepting.Walker.TryOpen("mnt/f.txt", OpenIntent.ReadFile);
+        var local = accepting.Walker.TryOpen("f.txt", OpenIntent.ReadFile);
+        crossed.Handle?.Dispose();
+        local.Handle?.Dispose();
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, refused.Decision.Fault);
+        Assert.True(crossed.Decision.IsAllowed);
+        Assert.True(crossed.Decision.ReducedGuarantees);
+        Assert.True(local.Decision.IsAllowed);
+        Assert.False(local.Decision.ReducedGuarantees);
+        Assert.True(accepting.Roots.HasRaceSafety);
+    }
+
+    /// <summary>
     ///     Validates that input faults are argument exceptions.
     /// </summary>
     [Fact]

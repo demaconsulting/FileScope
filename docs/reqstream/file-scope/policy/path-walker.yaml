@@ -148,6 +148,25 @@ sections:
                   - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
                   - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
 
+              - id: FileScope-Policy-PathWalker-ReducedGuarantees
+                title: >-
+                  In the contained modes, with reduced guarantees accepted, the PathWalker unit shall mark an allowed
+                  open as reduced when it started from a root that is not local, ran on primitives without race-safe
+                  reads, or opened a folder, an entry, or a folder of the settled chain that is not on a known local
+                  file system, and shall not mark an open that used only local file systems or the follow mode.
+                justification: |
+                  A file system can be mounted inside a local root at any time, so the scope's race-safety report,
+                  which describes the platform and the roots at creation, cannot tell a caller that one read crossed
+                  a network or userspace mount (security review of pull request 4). The mark travels with the open,
+                  so every operation built on it can report its own reduced guarantee (threat model residual risk
+                  R15).
+                tests:
+                  - PathWalker_TryOpen_NotLocalWithReducedGuarantees_MarkedReduced
+                  - PathWalker_TryOpen_RootNotLocalOrFallback_EveryReadMarkedReduced
+                  - PathWalkerRace_FileSystemMountedOverSettledFolderAccepted_MarkedReduced
+                  - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemAccepted_MarkedReduced"
+                  - "macos@PathWalker_TryOpen_MountedDevFileSystemAccepted_MarkedReduced"
+
               - id: FileScope-Policy-PathWalker-Follow
                 title: >-
                   In the follow mode the PathWalker unit shall open the resolved path letting the operating system

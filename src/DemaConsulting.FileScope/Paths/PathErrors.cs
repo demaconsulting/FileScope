@@ -233,11 +233,38 @@ public class PathAccessException : UnauthorizedAccessException
 public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint)
 {
     /// <summary>
+    ///     Gets a value indicating whether an allowed operation of a contained scope ran with reduced guarantees.
+    /// </summary>
+    /// <remarks>
+    ///     True only on an allowed decision of a scope in the within or block mode that accepted reduced guarantees,
+    ///     when the operation used the name-based fallback primitives, started from a root that is not on a known
+    ///     local file system, or opened a folder or entry that is not on one (for example a network or userspace file
+    ///     system mounted inside a local root). Such an operation is still contained by the handle-relative walk, but
+    ///     the hard-link and removed-name refusals may not hold for it (threat model residual risks R11 and R15). False
+    ///     for every refusal, for the follow mode, which has no containment to reduce, and for lexical checks that
+    ///     perform no I/O. Without the opt-in such an operation is refused instead, and in a scope that reports race
+    ///     safety a form whose result cannot carry this marker refuses it too (<see cref="RefuseUnreported"/>).
+    /// </remarks>
+    public bool ReducedGuarantees { get; init; }
+
+    /// <summary>
     ///     Creates the decision that allows an input.
     /// </summary>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>An allowed decision with no fault, message, or hint.</returns>
     internal static PathDecision Allow(string input) => new(true, PathFault.None, input, string.Empty, null);
+
+    /// <summary>
+    ///     Returns this decision marked as reduced when an allowed operation lost a guarantee.
+    /// </summary>
+    /// <remarks>
+    ///     A refusal is never marked: nothing was read or changed, so no guarantee was relied on. A decision that is
+    ///     already marked stays marked, so markers from several steps of one operation accumulate.
+    /// </remarks>
+    /// <param name="reduced">True when a step of the operation ran with reduced guarantees.</param>
+    /// <returns>The decision, marked when it is allowed and <paramref name="reduced"/> is true.</returns>
+    internal PathDecision WithReducedGuarantees(bool reduced) =>
+        IsAllowed && reduced && !ReducedGuarantees ? this with { ReducedGuarantees = true } : this;
 
     /// <summary>
     ///     Creates the decision that refuses an input with a fault, using the shared message catalog.
@@ -251,6 +278,21 @@ public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, stri
         var resolvedHint = PathMessages.ResolveHint(fault, input, hint);
         return new PathDecision(false, fault, input, PathMessages.Format(fault, input, resolvedHint), resolvedHint);
     }
+
+    /// <summary>
+    ///     Creates the refusal of an operation that ran with reduced guarantees through a form whose result cannot report
+    ///     it.
+    /// </summary>
+    /// <remarks>
+    ///     No operation may run with reduced guarantees without reporting it. In a scope that reports race safety, the
+    ///     reduction can only come from a folder or entry that is not on a known local file system, so the refusal is
+    ///     <see cref="PathFault.NetworkRefused"/>, what the operation gets without the opt-in, with a fix that names the
+    ///     <c>Try</c> form, whose decision carries the report. This is the single source of that message.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>A refused decision with <see cref="PathFault.NetworkRefused"/>, never marked reduced.</returns>
+    internal static PathDecision RefuseUnreported(string input) =>
+        Refuse(PathFault.NetworkRefused, input, "use the Try form of the operation, which reports the reduced guarantee");
 
     /// <summary>
     ///     Creates the exception that the throwing form of an operation raises for this refused decision.

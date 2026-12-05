@@ -42,3 +42,13 @@ including the template check for every `PathFault` value.
 - `PathErrors_ToDecision_MatchesException` - `ToDecision()` of a `HardLinkRefused` exception is refused, equals
   `PathDecision.Refuse` for the same fault and input, and has the same message.
 - `PathErrors_Allow_HasNoFault` - an allowed decision has `PathFault.None`, an empty message, and no hint.
+
+##### FileScope-Paths-PathErrors-ReducedGuarantees: Reduced-Guarantee Marker
+
+- `PathErrors_WithReducedGuarantees_MarksOnlyAllowedDecisions` - an allowed decision is marked by `true` and keeps the
+  marker when combined with `false`; an allowed decision combined with `false` is not marked; a refusal is never marked
+  and is returned unchanged.
+- `PathErrors_Allow_HasNoFault` - an allowed decision is not marked.
+- `PathErrors_RefuseUnreported_NetworkRefusedNamingTryForm` - the refusal of an unreported reduced operation is a
+  `NetworkRefused` decision that is not allowed and not marked, quotes the input, has a hint that names the `Try` form,
+  and maps to a `PathAccessException` with the same message.

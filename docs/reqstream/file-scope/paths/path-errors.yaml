@@ -45,3 +45,20 @@ sections:
                 tests:
                   - PathErrors_ToDecision_MatchesException
                   - PathErrors_Allow_HasNoFault
+
+              - id: FileScope-Paths-PathErrors-ReducedGuarantees
+                title: >-
+                  The PathErrors unit shall let an allowed decision carry a marker that the operation ran with reduced
+                  guarantees, never mark a refusal, and keep a marker once it is set, and shall provide the refusal of
+                  an operation whose result cannot carry the marker, with the NetworkRefused fault and a hint that
+                  names the Try form.
+                justification: |
+                  Every operation of a contained scope that accepted reduced guarantees reports whether its own
+                  guarantee was reduced (FileScope-System-ReducedGuarantees); the decision is the value every Try form
+                  returns, so it carries the marker, and markers from several steps of one operation accumulate. A
+                  form that returns plain data cannot carry it and refuses such an operation instead
+                  (FileScope-System-UnreportedReductions), with one shared message that points to the Try form.
+                tests:
+                  - PathErrors_WithReducedGuarantees_MarksOnlyAllowedDecisions
+                  - PathErrors_Allow_HasNoFault
+                  - PathErrors_RefuseUnreported_NetworkRefusedNamingTryForm

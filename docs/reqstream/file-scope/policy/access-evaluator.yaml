@@ -46,13 +46,16 @@ sections:
                   In the contained modes, unless reduced guarantees were accepted, the AccessEvaluator unit shall refuse
                   with NetworkRefused a folder or opened entry whose file system is not classified as local, before
                   its other checks on the opened entry, and a written network path that is not under a root accepted
-                  with reduced guarantees.
+                  with reduced guarantees; with reduced guarantees accepted it shall allow such a folder or entry and
+                  mark the decision as reduced.
                 justification: |
                   One decision point for file-system locality; refusing it first keeps a file system that is not
-                  trusted from being reported as changed or hard-linked instead.
+                  trusted from being reported as changed or hard-linked instead. Marking an allowed decision lets the
+                  operation that relied on it report that its guarantee was reduced (threat model residual risk R15).
                 tests:
                   - AccessEvaluator_CheckWritten_NetworkPath_NeedsRootAcceptedWithReducedGuarantees
                   - AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted
+                  - AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced
 
               - id: FileScope-Policy-AccessEvaluator-HardLinks
                 title: >-
