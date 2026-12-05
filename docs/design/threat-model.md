@@ -171,7 +171,7 @@ modes never read or listed a secret or changed the outside folder.
 | Replace a name beneath | `FileRenameInformation`, bare name | `renameat` after `fsync` | Same as Linux |
 | Delete beneath | `FileDispositionInformation` | `unlinkat` | `unlinkat` |
 | Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
-| Network location | Planned, not tested | Planned, not tested | Planned, not tested |
+| Network location | Implemented (`FileRemoteProtocolInfo`); tested on a loopback administrative share where one is reachable | Implemented (`fstatfs` file-system type); no network share in CI | Implemented (`fstatfs` `MNT_LOCAL`); no network share in CI |
 
 All rows except the last are proven in the block and within modes, including the race tests; nothing in scope was found
 not achievable.

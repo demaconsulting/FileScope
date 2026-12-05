@@ -3,9 +3,11 @@
 This document provides the design for FileScope, a dependency-free .NET library that gives tools, agent hosts, and
 their tests one consistent, safe way to work with the file system, and for its companion testing package.
 
-> **Status: design approved, not yet implemented.** The owner decided the design's decisions on 2026-12-04 (see
-> *Decisions*). Every API in this document is planned, and until the first implementation step the code base contains
-> only the placeholder `Demo` unit from the project template.
+> **Status: design approved, partially implemented.** The owner decided the design's decisions on 2026-12-04 (see
+> *Decisions*). The first implementation step delivers the Paths subsystem (without `ConfigLocator` and
+> `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem
+> (`LinkMode`, `RootSet`, `AccessEvaluator`, and `PathWalker`). Every other API in this document is planned (see
+> *Implementation Plan*).
 
 ## Purpose
 
@@ -32,13 +34,12 @@ This document covers the design of two systems, each delivered as its own NuGet 
   - **Glob (Subsystem)** - pattern language and in-memory matching
   - **Traversal (Subsystem)** - loop-safe, pruned walks and glob enumeration
   - **Writing (Subsystem)** - atomic outputs, exclusive creation, in-place rewriting, deletion, scratch folders
-  - **Demo (Unit)** - placeholder greeting class carried over from the project template, removed by the first
-    implementation step
 - **FileScopeTesting (System)**, package `DemaConsulting.FileScope.Testing` - temporary workspaces, fixtures, link
   factories, permissions, and an out-of-process runner for tests
 
-The units of each subsystem are planned. Until a unit is implemented it is described in its subsystem's design, and
-the unit's own design, requirements, and verification files are created with its code.
+Until a unit is implemented it is described in its subsystem's design, and the unit's own design, requirements, and
+verification files are created with its code. The implemented units have their own design, requirements, and
+verification files; the others are marked as planned in their subsystem's design.
 
 The following OTS items are also covered. All of them are OTS tools that build, test, and document the libraries but
 never ship with them (the libraries have no runtime OTS items): BuildMark, CanvasNet, FileAssert, LintMark, Pandoc,
@@ -70,18 +71,19 @@ the FileScope.Testing package](architecture.svg)
 
 ## Folder Layout
 
-The planned source folder structure mirrors the software structure:
+The source folder structure mirrors the software structure; entries marked *(planned)* arrive with later steps:
 
 ```text
 src/DemaConsulting.FileScope/
-├── Paths/            — PathSyntax, PathNormalizer, PathIdentity, PathErrors, FsPath, PortableName, ConfigLocator,
-│                       VariableExpander
-├── Policy/           — ScopeOptions, RootSet, AccessEvaluator, PathWalker, Scope, FileAccessCommandLine
-├── Primitives/       — FileSystemPrimitives, WindowsPrimitives, LinuxPrimitives, MacPrimitives, ManagedPrimitives
-├── Glob/             — GlobPattern, PatternList, PatternSplitter
-├── Traversal/        — VisitedSet, TreeWalker, GlobEnumerator
-├── Writing/          — ParentWalker, OutputWriter, InPlaceRewriter, TreeDeleter, ScratchDirectory
-└── Demo.cs           — Placeholder from the project template (removed by the first implementation step)
+├── Paths/            — PathSyntax.cs, PathNormalizer.cs, PathIdentity.cs, PathErrors.cs, FsPath.cs,
+│                       PortableName.cs; ConfigLocator.cs, VariableExpander.cs (planned)
+├── Policy/           — LinkMode.cs (part of ScopeOptions), RootSet.cs, AccessEvaluator.cs, PathWalker.cs;
+│                       ScopeOptions.cs, Scope.cs, FileAccessCommandLine.cs (planned)
+├── Primitives/       — FileSystemPrimitives.cs, PosixPrimitives.cs, WindowsPrimitives.cs, LinuxPrimitives.cs,
+│                       MacPrimitives.cs, ManagedPrimitives.cs
+├── Glob/             — GlobPattern, PatternList, PatternSplitter (planned)
+├── Traversal/        — VisitedSet, TreeWalker, GlobEnumerator (planned)
+└── Writing/          — ParentWalker, OutputWriter, InPlaceRewriter, TreeDeleter, ScratchDirectory (planned)
 
 src/DemaConsulting.FileScope.Testing/
 └── TempWorkspace.cs, TempFile.cs, TestPaths.cs, Fixtures.cs, LinkFactory.cs, Permissions.cs, CliRunner.cs,
@@ -96,7 +98,10 @@ Each software item has corresponding artifacts in parallel directory trees:
 - Design docs: `docs/design/{system}/.../{item}.md` (kebab-case)
 - Verification design: `docs/verification/{system}/.../{item}.md` (kebab-case)
 - Source code: `src/{System}/.../{Item}.cs` (PascalCase for C#)
-- Tests: `test/{System}.Tests/.../{Item}Tests.cs` (PascalCase for C#)
+- Tests: `test/{System}.Tests/.../{Item}Tests.cs` (PascalCase for C#); subsystem tests are
+  `test/{System}.Tests/{Subsystem}/{Subsystem}SubsystemTests.cs`, and local test support (temporary trees, link
+  factories, fault-injecting primitives, race harness) is in `test/{System}.Tests/Support/` until the testing package
+  exists
 - SysML2 model: `docs/sysml2/model/{system}/.../{item}.sysml` (kebab-case)
 - Review-sets: defined in `.reviewmark.yaml`
 
@@ -133,6 +138,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
 - **D2 - Hard links in contained modes**: Reading or rewriting in place a file with more than one hard link is refused.
 - **D3 - Target frameworks**: `net10.0;net11.0` only; see below.
+- **D4 to D7**: CodeQL `cs/path-combine`, fail closed, internal primitives, and requirements with their
+  implementation; see below.
 
 The reasons for C1 to C12 are recorded in the path-handling audit (see *References*).
 
@@ -160,36 +167,43 @@ never writes through a hard link.
 
 ### D3 - Target Frameworks
 
-The libraries target `net10.0` and `net11.0` only; .NET 8 and .NET 9 reached end of support on 2026-11-10, and
-`netstandard2.0` is not targeted. The project files still list the template's targets; the first implementation step
-changes them.
+The library and its tests target `net10.0` and `net11.0` only. FileScope is new code with no downstream consumers yet,
+and adding an older target later is a non-breaking change, so it starts minimal (owner policy: drop or omit a framework
+only when its APIs cannot reasonably be polyfilled or there are no downstream consumers). Modern .NET is used freely:
+source-generated `LibraryImport` interop, spans, and the link APIs of `System.IO`.
 
 > **Note:** consumers that still ship `net8.0` assets - SysML2Tools.Core and the CanvasNet libraries
-> (`net8.0;net9.0;net10.0;net11.0`), AgentKit (`net8.0;net9.0;net10.0`), and HelpCards (`net8.0` to `net11.0`) - must
-> move to `net10.0` or later to adopt FileScope.
+> (`net8.0;net9.0;net10.0;net11.0`), AgentKit (`net8.0;net9.0;net10.0`), and HelpCards (`net8.0` to `net11.0`) - adopt
+> FileScope after moving to `net10.0`, or FileScope adds an older target then, which is a non-breaking change.
 
-### Remaining Open Items
+### D4 to D7 - Formerly Open Items
 
-The owner has not yet decided these items; the design follows the recommendation until a decision is recorded:
+The owner decided the remaining open items on 2026-12-04:
 
-- **CodeQL `cs/path-combine` end state** - recommendation: re-enable the query in every repository, ban `Path.Combine`
-  in FileScope with the banned-API analyzer, and remove consumers' `query-filters` entries as they adopt the library.
-- **Contained modes without race-safe operations** - recommendation: fail closed (refuse to create the scope), with an
-  explicit `AcceptReducedGuarantees` opt-in; the spike showed that Windows, Linux, and macOS all provide the operations.
-- **Visibility of the primitive layer** - recommendation: internal for 1.0, made public later if hosts need race
+- **D4 - CodeQL `cs/path-combine`**: the query runs unfiltered in every repository with no suppressions. FileScope bans
+  `Path.Combine` in its library and test code with the banned-API analyzer (`BannedSymbols.txt`), and consumers remove
+  their `query-filters` entries as they adopt the library. GitHub applies query filters to the whole repository, so a
+  filter for one path disables the query everywhere.
+- **D5 - Contained modes without race-safe operations**: fail closed. A contained scope is refused when the platform
+  lacks a race-safe operation, unless the caller sets the explicit `AcceptReducedGuarantees` opt-in.
+- **D6 - Visibility of the primitive layer**: internal for 1.0; it may be made public later if hosts need race
   injection in their own tests (an additive change).
-- **Untested requirements in CI** - recommendation: keep pull request #2 unmerged; each implementation step brings its
-  subsystem's requirements together with their tests, so the CI requirements enforcement is never weakened.
+- **D7 - Requirements with their implementation**: pull request #2 stays unmerged; each implementation step brings the
+  design together with the requirements it satisfies and their tests, so the CI requirements enforcement is never
+  weakened.
 
 ## Implementation Plan
 
 The implementation is planned in four right-sized steps, each one pull request with its tests and documents:
 
-1. **Paths and errors** - the Paths subsystem, the fault model, the target frameworks, and removal of the `Demo` unit.
-2. **Glob and trusted traversal** - the Glob subsystem, the Traversal subsystem in the follow mode on the managed
-   primitives, and the ReviewMark-derived conformance suite.
-3. **Contained modes and writing** - the platform primitives (built on the TOCTOU spike), the Policy subsystem, the
-   Writing subsystem, the race tests, and the shared command-line options.
+1. **Paths and the contained-read core** (this step) - the Paths subsystem without `ConfigLocator` and
+   `VariableExpander`, the fault model, the read side of the Primitives subsystem for Windows, Linux, and macOS (built
+   on the TOCTOU spike), the contained-read core of the Policy subsystem (`LinkMode`, `RootSet`, `AccessEvaluator`,
+   and `PathWalker`) with deterministic and real race tests, the target frameworks, and removal of the `Demo` unit.
+2. **Glob and traversal** - the Glob subsystem, the Traversal subsystem, `ConfigLocator`, `VariableExpander`, and the
+   ReviewMark-derived conformance suite.
+3. **Scope and writing** - the `Scope` facade and `ScopeOptions`, deny patterns and read-only scopes, the try forms,
+   the Writing subsystem with the write side of the Primitives subsystem, and the shared command-line options.
 4. **Testing package** - the FileScope.Testing system, then adoption in TemplateDotNetTool and
    TemplateDotNetLibrary.
 

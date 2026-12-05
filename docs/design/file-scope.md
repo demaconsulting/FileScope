@@ -47,7 +47,10 @@ The subsystems collaborate as follows:
 ## External Interfaces
 
 The public API lives in the namespace `DemaConsulting.FileScope`. The sketch below shows the key types and signatures;
-it is a design sketch, not the final declaration, and every API is planned.
+it is a design sketch, not the final declaration. The Paths types (`PathForm`, `FsPath`, `PathIdentity`,
+`PortableName`), the error types (`PathFault`, `PathException`, `PathAccessException`, `PathDecision`), and `LinkMode`
+are implemented as sketched; `ConfigLocator`, `VariableExpander`, `PathDiagnostic`, `EntryKind`, and every other type
+are planned.
 
 ### Scope and Policy
 
@@ -269,8 +272,8 @@ public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEnt
 FileScope has no runtime OTS items and no Shared Packages. It is implemented against the .NET Base Class Library and,
 in the Primitives subsystem, against operating-system libraries through P/Invoke (`kernel32` and `ntdll` on Windows,
 `libc` on Linux and macOS), which are part of the platform rather than shipped dependencies. Its package references
-(analyzers, SourceLink, SBOM generation, the banned-API analyzer, and Polyfill) are private build-time assets that do
-not flow to consumers. The OTS tools that build, test, and document the library never ship; they are described in *OTS
+(analyzers, SourceLink, SBOM generation, and the banned-API analyzer) are private build-time assets that do not flow to
+consumers. The OTS tools that build, test, and document the library never ship; they are described in *OTS
 Integration Design*.
 
 The unit-level dependencies are recorded in the SysML2 model as `dependency` statements and shown per subsystem in the
@@ -285,8 +288,9 @@ and the following segregation controls the security risks identified in the *Thr
   reach the file system except through it and the Primitives subsystem.
 - **Single platform boundary** - only the Primitives subsystem calls the operating system, so every native call is
   reviewed and tested in one place, and every implementation is tested against the same race suite.
-- **Fail closed** - a contained scope refuses to be created when the platform reports a missing race-safe operation,
-  and every decision that cannot be completed (for example an unknown real path) is a refusal.
+- **Fail closed** - a contained root set (and so a contained scope) refuses to be created when the platform reports a
+  missing race-safe operation unless the caller explicitly accepts reduced guarantees, and every decision that cannot
+  be completed (for example a link target that maps onto no root) is a refusal.
 - **Decide on handles** - in the contained modes no decision is made from path text alone after the lexical
   pre-check; the final decision uses the facts of the open handle.
 
@@ -324,7 +328,7 @@ and the following segregation controls the security risks identified in the *Thr
 ### Platform Support
 
 The library is supported on Windows, Linux, and macOS and targets `net10.0` and `net11.0` (decision D3, see
-*Decisions*). The project file keeps the template's targets until the first implementation step changes them.
+*Decisions*).
 
 ### Cross-Platform Strategy
 
@@ -337,8 +341,9 @@ The library is supported on Windows, Linux, and macOS and targets `net10.0` and 
   contained modes, opening with link following, so identities and diagnostics are the same in every mode.
 - **Managed fallback** - a platform without a native implementation gets the `System.IO` implementation, which supports
   the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees.
-- **Native interop** - native calls use `DllImport`, which the TOCTOU spike proved on .NET Framework and .NET 8 to 11
-  and on x64 and Apple Arm64, with `SafeHandle` types for every handle.
+- **Native interop** - native calls use source-generated `LibraryImport` with `SafeHandle` types for every handle. The
+  TOCTOU spike proved the same calls and signatures with `DllImport` on .NET 8 to 11 and on x64 and Apple Arm64;
+  `LibraryImport` generates the same marshalling at compile time.
 - **Same tests on every platform** - the race and link suites run on Windows, Linux, and macOS in CI; tests that need
   a capability the runner lacks report it instead of passing silently.
 
