@@ -19,6 +19,11 @@ local test support folder `test/DemaConsulting.FileScope.Tests/Support/` (until 
 The tree is created under the system temporary folder, uses the real spelling of its base folder, and is removed when
 disposed. All other scenarios are lexical and need no setup.
 
+#### Acceptance Criteria
+
+The unit passes when all twenty-four tests below pass on every target framework and operating system in the CI matrix,
+each producing the exact expected path, Boolean, decision, or fault, and the temporary trees are removed afterwards.
+
 #### Test Scenarios
 
 ##### FileScope-Paths-FsPath-Join: Join Without Dropping Segments
@@ -80,8 +85,3 @@ disposed. All other scenarios are lexical and need no setup.
 
 - `FsPath_ToForwardSlashes_ByRules_ConvertsOnlyWindowsSeparators` - `\` becomes `/` under the Windows rules and is
   kept under the POSIX rules.
-
-#### Acceptance Criteria
-
-The unit passes when all twenty-four tests above pass on every target framework and operating system in the CI matrix,
-each producing the exact expected path, Boolean, decision, or fault, and the temporary trees are removed afterwards.

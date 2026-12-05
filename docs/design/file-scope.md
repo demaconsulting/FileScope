@@ -346,7 +346,9 @@ The library is supported on Windows, Linux, and macOS and targets `net10.0` and 
 - **Managed fallback** - a platform without a native implementation gets the `System.IO` implementation, which supports
   the follow mode and, only with an explicit opt-in, contained scopes with reduced guarantees: name-based checks
   without hard-link detection or file-type checks (*Threat Model* residual risk R11).
-- **Native interop** - native calls use source-generated `LibraryImport` with `SafeHandle` types for every handle. The
+- **Native interop** - native calls use source-generated `LibraryImport`. Every native handle is owned by a
+  `SafeFileHandle` inside `FsHandle`; a call receives the raw value through `FsHandle.Use`, which holds a reference on
+  the safe handle for the duration of the call, so a concurrent dispose cannot close and recycle the handle. The
   TOCTOU spike proved the same calls and signatures with `DllImport` on .NET 8 to 11 and on x64 and Apple Arm64;
   `LibraryImport` generates the same marshalling at compile time.
 - **Same tests on every platform** - the race and link suites run on Windows, Linux, and macOS in CI; tests that need

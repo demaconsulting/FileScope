@@ -30,17 +30,6 @@ Available now:
 
 - **Path Handling**: Path joining, normalization, and resolution against an explicit base; lexical containment; the
   platform's path identity; portable names
-
-Implemented internally, public with the scope API:
-
-- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
-- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text
-
-Planned:
-
-- **Globbing**: File matching with link- and loop-aware traversal
-- **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links
-- **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
 - **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
 - **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
 - **Multi-Runtime Support**: Targets .NET 10 and 11
@@ -53,6 +42,17 @@ Planned:
 - **Documentation Generation**: Automated build notes, user guide, code quality reports,
   requirements, justifications, and trace matrix
 - **Requirements Traceability**: Requirements linked to passing tests with auto-generated trace matrix
+
+Implemented internally, public with the scope API:
+
+- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
+- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text
+
+Planned:
+
+- **Globbing**: File matching with link- and loop-aware traversal
+- **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links
+- **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
 
 ## Installation
 

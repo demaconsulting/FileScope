@@ -14,6 +14,10 @@ test runs on. Nothing is mocked; the unit uses only the .NET base class library.
 No setup beyond the standard test runner. The platform-dependent test reads `OperatingSystem.IsLinux()` to choose its
 expectation, so it is meaningful on each runner of the CI matrix (Windows, Linux, and macOS).
 
+#### Acceptance Criteria
+
+The unit passes when all four tests below pass on every target framework and on Windows, Linux, and macOS.
+
 #### Test Scenarios
 
 ##### FileScope-Paths-PathIdentity-Comparer: One Identity Rule per Operating System
@@ -24,7 +28,3 @@ expectation, so it is meaningful on each runner of the CI matrix (Windows, Linux
   differently cased spelling are equal with equal hash codes, and `Prepare` returns normalization form C.
 - `PathIdentity_Comparer_CurrentPlatform_FollowsOperatingSystem` - the public comparer ignores case except on Linux,
   and `Comparison` is `Ordinal` on Linux and `OrdinalIgnoreCase` elsewhere.
-
-#### Acceptance Criteria
-
-The unit passes when all four tests above pass on every target framework and on Windows, Linux, and macOS.

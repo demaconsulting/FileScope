@@ -14,6 +14,11 @@ nothing is mocked; `PathException` from *PathErrors* is used as the real type.
 No setup beyond the standard test runner. Because the rule set is a parameter, every scenario runs under both rule sets
 on every operating system in the CI matrix; no file system is touched.
 
+#### Acceptance Criteria
+
+The unit passes when all ten tests below pass on every target framework and operating system in the CI matrix, with
+the exact form, root, segments, hazard flags, and fault asserted; any other exception type or value is a failure.
+
 #### Test Scenarios
 
 ##### FileScope-Paths-PathSyntax-Classify: Classification of Every Form
@@ -42,8 +47,3 @@ on every operating system in the CI matrix; no file system is touched.
 - `PathSyntax_Parse_TrailingDotOrSpace_FlagsHazard` - a final dot or space sets `TrailingDotOrSpace`; a `..` segment
   sets no hazard.
 - `PathSyntax_Parse_PosixRules_NoHazards` - `a:b/PROGRA~1/file.` under the POSIX rules reports no hazard.
-
-#### Acceptance Criteria
-
-The unit passes when all ten tests above pass on every target framework and operating system in the CI matrix, with
-the exact form, root, segments, hazard flags, and fault asserted; any other exception type or value is a failure.

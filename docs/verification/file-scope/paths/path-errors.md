@@ -13,6 +13,11 @@ conforming message. Nothing is mocked; the unit has no dependencies.
 
 No setup beyond the standard test runner; the unit performs no I/O.
 
+#### Acceptance Criteria
+
+The unit passes when all eight tests below pass on every target framework and operating system in the CI matrix,
+including the template check for every `PathFault` value.
+
 #### Test Scenarios
 
 ##### FileScope-Paths-PathErrors-ExceptionTypes: Exception Types and Their Facts
@@ -37,8 +42,3 @@ No setup beyond the standard test runner; the unit performs no I/O.
 - `PathErrors_ToDecision_MatchesException` - `ToDecision()` of a `HardLinkRefused` exception is refused, equals
   `PathDecision.Refuse` for the same fault and input, and has the same message.
 - `PathErrors_Allow_HasNoFault` - an allowed decision has `PathFault.None`, an empty message, and no hint.
-
-#### Acceptance Criteria
-
-The unit passes when all eight tests above pass on every target framework and operating system in the CI matrix,
-including the template check for every `PathFault` value.

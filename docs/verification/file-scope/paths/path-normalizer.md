@@ -14,6 +14,11 @@ the fault of the `PathException`. *PathSyntax* is used as a real collaborator ra
 No setup beyond the standard test runner. Every scenario passes the rule set explicitly, so the Windows and the POSIX
 cases run on every operating system; no file system is touched.
 
+#### Acceptance Criteria
+
+The unit passes when all seven tests below pass on every target framework and operating system in the CI matrix, each
+producing the exact expected text or fault.
+
 #### Test Scenarios
 
 ##### FileScope-Paths-PathNormalizer-Collapse: Collapsing Dot Segments and Separators
@@ -33,8 +38,3 @@ cases run on every operating system; no file system is touched.
 ##### FileScope-Paths-PathNormalizer-KeepNames: Names Kept as Written
 
 - `PathNormalizer_Normalize_TrailingDotsAndSpaces_Kept` - `C:\a.\b` followed by a space is returned unchanged.
-
-#### Acceptance Criteria
-
-The unit passes when all seven tests above pass on every target framework and operating system in the CI matrix, each
-producing the exact expected text or fault.

@@ -12,6 +12,11 @@ so no rule set is passed and nothing is mocked; `PathFault` from *PathErrors* is
 
 No setup beyond the standard test runner; the unit performs no I/O.
 
+#### Acceptance Criteria
+
+The unit passes when all thirteen tests below pass on every target framework and operating system in the CI matrix,
+with the exact result and fault for every table entry.
+
 #### Test Scenarios
 
 ##### FileScope-Paths-PortableName-Validate: The Portable Rule
@@ -47,8 +52,3 @@ No setup beyond the standard test runner; the unit performs no I/O.
   `1.2.3-beta.4+build_5` are safe.
 - `PortableName_IsSafePackageSegment_UnsafeSegments_False` - `..`, separators, a space, a reserved name, a non-ASCII
   letter, and empty text are not safe.
-
-#### Acceptance Criteria
-
-The unit passes when all thirteen tests above pass on every target framework and operating system in the CI matrix,
-with the exact result and fault for every table entry.
