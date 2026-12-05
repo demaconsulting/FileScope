@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace DemaConsulting.FileScope.Tests.Primitives;
 
 /// <summary>
@@ -121,5 +123,65 @@ public class PosixPrimitivesTests
                 new DirectoryEntry("l", EntryKind.Link), new DirectoryEntry("p", EntryKind.Other),
             ],
             entries);
+    }
+
+    /// <summary>
+    ///     Validates that a directory read that fails part-way is reported as an error instead of a short listing.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadEntries_ReadFails_ThrowsIOException()
+    {
+        // Arrange: one entry, then a NULL with errno 5 (EIO), as a failing readdir reports it
+        var calls = 0;
+        nint ReadNext()
+        {
+            calls++;
+            if (calls == 1)
+            {
+                return 1;
+            }
+
+            Marshal.SetLastPInvokeError(5);
+            return 0;
+        }
+
+        // Act
+        var ex = Assert.Throws<IOException>(
+            () => PosixPrimitives.ReadEntries(ReadNext, _ => new DirectoryEntry("a", EntryKind.File)));
+
+        // Assert: the error number is carried and the listing was not returned
+        Assert.Equal(5, ex.HResult);
+        Assert.Contains("readdir", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, calls);
+    }
+
+    /// <summary>
+    ///     Validates that the end of a folder (NULL with errno cleared) returns every converted entry and skips the
+    ///     entries the conversion rejects.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries()
+    {
+        // Arrange: three entries, the second skipped, then a NULL with errno 0 as the generated stub leaves it
+        var next = 0;
+        nint ReadNext()
+        {
+            next++;
+            if (next <= 3)
+            {
+                return next;
+            }
+
+            Marshal.SetLastPInvokeError(0);
+            return 0;
+        }
+
+        // Act
+        var entries = PosixPrimitives.ReadEntries(
+            ReadNext,
+            pointer => pointer == 2 ? null : new DirectoryEntry($"e{pointer}", EntryKind.File));
+
+        // Assert
+        Assert.Equal([new DirectoryEntry("e1", EntryKind.File), new DirectoryEntry("e3", EntryKind.File)], entries);
     }
 }

@@ -261,26 +261,58 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         }
 
         // Read every entry; '.' and '..' are not entries of the folder
-        var entries = new List<DirectoryEntry>();
         try
         {
-            for (var entry = ReadDirectoryEntry(stream); entry != 0; entry = ReadDirectoryEntry(stream))
-            {
-                var name = Marshal.PtrToStringUTF8(entry + DirentNameOffset) ?? string.Empty;
-                if (name is "." or ".." || name.Length == 0)
+            return ReadEntries(
+                () => ReadDirectoryEntry(stream),
+                entry =>
                 {
-                    continue;
-                }
-
-                entries.Add(new DirectoryEntry(name, ClassifyEntry(folder, name, Marshal.ReadByte(entry, DirentTypeOffset))));
-            }
+                    var name = Marshal.PtrToStringUTF8(entry + DirentNameOffset) ?? string.Empty;
+                    return name is "." or ".." || name.Length == 0
+                        ? null
+                        : new DirectoryEntry(name, ClassifyEntry(folder, name, Marshal.ReadByte(entry, DirentTypeOffset)));
+                });
         }
         finally
         {
             Native.CloseDir(stream);
         }
+    }
 
-        return entries;
+    /// <summary>
+    ///     Reads every entry of a directory stream, reporting a failed read as an error instead of a short listing.
+    /// </summary>
+    /// <remarks>
+    ///     readdir returns NULL both at the end of the folder and on an error; only errno tells them apart. The
+    ///     source-generated <c>SetLastError</c> stub clears errno before each call and stores it as the last P/Invoke
+    ///     error after the call, so the error read right after a NULL belongs to that readdir call.
+    /// </remarks>
+    /// <param name="readNext">Reads the next entry (readdir); zero means the end or an error.</param>
+    /// <param name="toEntry">Converts a struct dirent pointer to an entry, or to null to skip it.</param>
+    /// <returns>Every converted entry.</returns>
+    /// <exception cref="IOException">Thrown when a read fails.</exception>
+    internal static List<DirectoryEntry> ReadEntries(Func<nint> readNext, Func<nint, DirectoryEntry?> toEntry)
+    {
+        var entries = new List<DirectoryEntry>();
+        while (true)
+        {
+            var entry = readNext();
+            if (entry == 0)
+            {
+                var errno = Marshal.GetLastPInvokeError();
+                if (errno != 0)
+                {
+                    throw Error(errno, "readdir", ".");
+                }
+
+                return entries;
+            }
+
+            if (toEntry(entry) is { } converted)
+            {
+                entries.Add(converted);
+            }
+        }
     }
 
     /// <summary>

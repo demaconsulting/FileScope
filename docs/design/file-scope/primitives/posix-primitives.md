@@ -46,20 +46,25 @@ The C library entry points are declared once in a nested `Native` class with sou
   opened with `openat(dirfd, ".")` and the caller's handle is never moved or closed. Each `readdir` entry except `.`
   and `..` is classified from `d_type`; for `DT_UNKNOWN`, which some file systems report, the name is opened without
   following it to learn its kind. The directory stream, and with it the fresh descriptor, is closed afterwards.
+  The loop is the internal static helper `ReadEntries(readNext, toEntry)`: `readdir` returns NULL both at the end of
+  the folder and on an error, and only `errno` tells them apart. The source-generated `SetLastError` stub clears
+  `errno` before each call and stores it after, so the last P/Invoke error read right after a NULL belongs to that
+  call: zero ends the listing, anything else is an error.
 - **`OpenBeneath(root, relative, flags)`**: a helper for the derived fast paths, `openat` of a whole relative path.
 
 #### Error Handling
 
-`OpenRoot` maps `ENOENT` and `ENOTDIR` to `FileNotFoundException`, `EACCES` to `UnauthorizedAccessException`, and
-every other error to an `IOException` whose message and `HResult` carry the error number. `OpenChild` maps `ELOOP` to
-`Link`, `ENOENT` to `NotFound`, `EACCES` to `AccessDenied`, and `ENOTDIR` without the folder intent to `NotFound`;
-other errors throw `IOException`. `ReadLink` returns `null` for `EINVAL` and `ENOENT` (the name was replaced by a
-non-link or removed since it was classified) and throws `IOException` otherwise. `GetRealPath` returns `null` when
-`dup` fails. `ListNames` throws `IOException` when the fresh descriptor or the directory stream cannot be opened,
-closing whatever it opened, and the fresh descriptor is also closed when opening the stream throws (for example a
-missing `fdopendir` entry point). A failing `fstat` in the derived `Stat` throws `IOException`. A handle opened
-before a failing classification (the `fstat` of `OpenChild` and of the `ENOTDIR` reclassification) is closed
-through `FsHandle.CloseOnFailure` before the exception propagates, so no descriptor waits for finalization.
+`OpenRoot` maps `ENOENT` and `ENOTDIR` to `FileNotFoundException`, `EACCES` to `UnauthorizedAccessException`, and every
+other error to an `IOException` whose message and `HResult` carry the error number. `OpenChild` maps `ELOOP` to `Link`,
+`ENOENT` to `NotFound`, `EACCES` to `AccessDenied`, and `ENOTDIR` without the folder intent to `NotFound`; other errors
+throw `IOException`. `ReadLink` returns `null` for `EINVAL` and `ENOENT` (the name was replaced by a non-link or removed
+since it was classified) and throws `IOException` otherwise. `GetRealPath` returns `null` when `dup` fails. `ListNames`
+throws `IOException` when `readdir` fails, so a listing is never silently short, and when the fresh descriptor or the
+directory stream cannot be opened, closing whatever it opened, and the fresh descriptor is also closed when opening the
+stream throws (for example a missing `fdopendir` entry point). A failing `fstat` in the derived `Stat` throws
+`IOException`. A handle opened before a failing classification (the `fstat` of `OpenChild` and of the `ENOTDIR`
+reclassification) is closed through `FsHandle.CloseOnFailure` before the exception propagates, so no descriptor waits
+for finalization.
 
 #### Dependencies
 

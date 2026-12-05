@@ -38,10 +38,15 @@ sections:
 
               - id: FileScope-Primitives-PosixPrimitives-List
                 title: >-
-                  On Linux and macOS the PosixPrimitives unit shall list an open folder through a duplicated
-                  descriptor, reporting each entry's kind without following links.
+                  On Linux and macOS the PosixPrimitives unit shall list an open folder through a separate descriptor
+                  of the same folder, reporting each entry's kind without following links, and report a failed
+                  directory read as an error instead of a partial listing.
                 justification: |
-                  Listing must not move the caller's handle or follow a link while classifying.
+                  Listing must not move the caller's handle or follow a link while classifying. readdir returns NULL
+                  both at the end and on an error, and a silently short listing would hide entries from a glob or a
+                  case lookup, so the error number decides between the two.
                 tests:
                   - "ubuntu@PosixPrimitives_ListNames_ReportsKinds"
                   - "macos@PosixPrimitives_ListNames_ReportsKinds"
+                  - PosixPrimitives_ReadEntries_ReadFails_ThrowsIOException
+                  - PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries

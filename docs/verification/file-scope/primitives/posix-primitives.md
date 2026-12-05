@@ -6,22 +6,27 @@ The PosixPrimitives unit is abstract, so it is verified through the platform imp
 (`LinuxPrimitives` on Linux, `MacPrimitives` on macOS), selected by `FileSystemPrimitives.ForCurrentPlatform()`. The
 tests in `Primitives/PosixPrimitivesTests.cs` run the shared operations on real temporary folders built by `TestTree`
 with real symbolic links, hard links, and named pipes from `LinkFactory`. Nothing is mocked: the behavior under test is
-the response of the kernel to the `openat` family.
+the response of the kernel to the `openat` family. The exception is the directory-read loop `ReadEntries`, which is
+tested on its own with scripted read functions that return entries and set the last P/Invoke error, because a failing
+`readdir` (for example `EIO`) cannot be produced on demand on a real file system.
 
 #### Test Environment
 
-Every test skips itself on Windows (`Assert.SkipWhen`). Each requirement links every test twice, with the `ubuntu@`
-and `macos@` source filters, so the evidence must come from both the Ubuntu and the macOS CI test results. macOS
+Every test that uses the platform implementation skips itself on Windows (`Assert.SkipWhen`). Each requirement links
+every such test twice, with the `ubuntu@` and `macos@` source filters, so the evidence must come from both the Ubuntu
+and the macOS CI test results. The two `ReadEntries` tests call no native function, so they run on every operating
+system and are linked without a source filter. macOS
 evidence comes from CI only; developer machines run the Linux side (for example under WSL). Symbolic links are created
 through `TestTree.SymbolicLink`, which calls `Capability.Require`: a missing capability skips the test locally and
 fails it in CI. On Linux and macOS symbolic links are always available.
 
 #### Acceptance Criteria
 
-All five tests pass on Ubuntu and on macOS: links are reported as links for every intent, a file opened with the folder
-intent is not a folder, a missing name is not found, link targets are read as written, a named pipe opens without
-blocking and is reported as another kind, hard-link counts are reported, and listings report every kind without
-following links.
+The five platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
+links are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is
+not found, link targets are read as written, a named pipe opens without blocking and is reported as another kind,
+hard-link counts are reported, listings report every kind without following links, and a failed directory read is an
+error instead of a short listing.
 
 #### Test Scenarios
 
@@ -39,3 +44,8 @@ following links.
 - `FileScope-Primitives-PosixPrimitives-List` (Ubuntu and macOS):
   - `PosixPrimitives_ListNames_ReportsKinds` - a file, a folder, a symbolic link, and a named pipe are listed as
     `File`, `Folder`, `Link`, and `Other`.
+  - `PosixPrimitives_ReadEntries_ReadFails_ThrowsIOException` (every operating system) - after one entry the read
+    returns NULL with error number 5 (`EIO`); the loop throws `IOException` carrying the error number instead of
+    returning the one entry (error path).
+  - `PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries` (every operating system) - three entries, one rejected
+    by the conversion, then NULL with the error cleared; the two converted entries are returned (normal operation).
