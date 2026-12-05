@@ -132,6 +132,10 @@ Each requirement is followed by the tests that verify it.
   is still live, as during a Linux removal in progress, and the removal completes when the folder is synchronized; the
   read is refused with `Changed`, the folder is synchronized exactly when the primitives do not pin opened names, and
   no handle leaks.
+- `PathWalkerRace_HardLinkedRealPathMovesBetweenReadings_DecidesOnLast` - a file with two inside names and hard links
+  allowed reports one name at the first reading and the other at the second, as macOS may; the read succeeds in both
+  contained modes, with and without the fast path. Comparing the real paths for every decision refused it with `Changed`
+  (commit `8a5409d`; macOS CI run 47484007804 failed `PolicySubsystem_HardLinks_ReadAndRewriteRefused` the same way).
 - `PathWalkerRace_HardLinkNameRemovedAfterOpen_Refused` - the inside name of a hard link to an outside file is removed
   after the walk opened it and before its facts are read; the read is refused in both contained modes, with and without
   the fast path, with no leaked handle. On Linux the refusal is `Changed` (the real path carries the ` (deleted)`

@@ -125,15 +125,15 @@ closes this class is:
 1. **Observe only the held handle.** Facts and the real path are read from the handle, never by path, because a path
    can be re-pointed between two observations.
 2. **Read the facts and the real path, settle the folder, then read both again**, and refuse with `Changed` when kind,
-   identity, link count, change stamp, or real path differ. The change stamp is the inode change time on Linux and
-   macOS, which only the kernel moves and only forward, and which every link or unlink of the file advances; equal
-   stamps mean no name of the file was added or removed between the two readings, even one added and removed again.
-   Settling the folder (only when the decision relies on a link count of one, on platforms whose opened names are not
-   pinned) reads the folder that the first real path names as the entry's parent, opened by a walk from its root that
-   follows no links. Removing a name is not one step: the kernel drops the link count first and only then removes the
-   name from its name cache, holding the folder's lock throughout, and reading the folder takes the same lock. Once the
-   read returns, no removal that was in progress at the first observation is still half done, so the second real path
-   shows it. The decision uses the last observation.
+   identity, link count, or change stamp differ, or (for a decision that relies on a single link) the real path does.
+   The change stamp is the inode change time on Linux and macOS, which only the kernel moves and only forward, and which
+   every link or unlink of the file advances; equal stamps mean no name of the file was added or removed between the two
+   readings, even one added and removed again. Settling the folder (only when the decision relies on a link count of
+   one, on platforms whose opened names are not pinned) reads the folder that the first real path names as the entry's
+   parent, opened by a walk from its root that follows no links. Removing a name is not one step: the kernel drops the
+   link count first and only then removes the name from its name cache, holding the folder's lock throughout, and
+   reading the folder takes the same lock. Once the read returns, no removal that was in progress at the first
+   observation is still half done, so the second real path shows it. The decision uses the last observation.
 3. **Refuse what cannot be confirmed.** A removed name (link count zero, or a pending deletion on Windows), or a real
    path that is unknown, truncated, marked as deleted, or that no longer names the handle's file, is refused with
    `Changed`. The contained modes therefore need the real path of a handle on every platform: it is part of the

@@ -64,7 +64,9 @@ refusal).
      `ReadFolder` (no link followed), and calls `SynchronizeFolder` on it. A name on that walk that is no longer a
      folder is refused with `Changed`; a real path under no root needs no settling, because `CheckOpened` refuses it.
    - The facts and the real path are read again. `CheckUnchanged` refuses with `Changed` when the two fact readings
-     differ, and a real path that differs from the first is refused with `Changed`.
+     differ, and, for a decision that relies on a single link, a real path that differs from the first is refused with
+     `Changed`. Other decisions do not compare the two, because macOS reports whichever name of a hard-linked file its
+     name cache last saw, which can move between readings.
    - `CheckOpened` decides on the last facts, the last real path, the root the walk ended under, and the requested
      segments.
 

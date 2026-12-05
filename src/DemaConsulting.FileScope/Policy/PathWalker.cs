@@ -199,8 +199,9 @@ internal sealed class PathWalker
     ///     Every observation is taken on the held handle, never by path. In the contained modes the facts are read,
     ///     then the real path, then (when the decision relies on a link count of one) the folder of that real path is
     ///     synchronized so no removal in progress there is half done, then the facts and the real path are read again.
-    ///     The two readings must agree; a link added or a name removed between the open and the decision is then seen
-    ///     by the real path or the second facts, or refused as changed. The decision uses the last observation. The
+    ///     The two fact readings must agree, and so must the two real paths of a decision that relies on one link; a
+    ///     link added or a name removed between the open and the decision is then seen by the real path or the second
+    ///     facts, or refused as changed. The decision uses the last observation. The
     ///     follow mode reads the facts and the real path once.
     /// </remarks>
     /// <param name="handle">The opened handle.</param>
@@ -251,7 +252,10 @@ internal sealed class PathWalker
     /// <param name="realPath">The real path read first, or <see langword="null"/>.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
-    /// <returns>Refused with <see cref="PathFault.Changed"/> when the observations disagree; and the last observations.</returns>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.Changed"/> when the facts disagree or, for a decision that relies on one
+    ///     link, the real paths do; and the last observations.
+    /// </returns>
     private (PathDecision Decision, EntryFacts Facts, string? RealPath) Confirm(
         FsHandle handle,
         EntryFacts facts,
@@ -261,14 +265,15 @@ internal sealed class PathWalker
     {
         // A link count of one observed while a removal of the opened name is still in progress would hide the other
         // link: wait for removals in the folder that holds the name before observing again
-        var settled = realPath is null || Primitives.OpenedNamesPinned || !Evaluator.ReliesOnSingleLink(facts, intent) ||
-                      SynchronizeFolderOf(realPath);
+        var relies = realPath is not null && Evaluator.ReliesOnSingleLink(facts, intent);
+        var settled = !relies || Primitives.OpenedNamesPinned || SynchronizeFolderOf(realPath!);
 
-        // The second observations must describe the same entry under the same live name
+        // The second observations must describe the same entry and, where the decision relies on a single link, under
+        // the same live name; a file with several links may report any of them on macOS, so its name may differ
         var again = Primitives.GetInfo(handle);
         var realAgain = Primitives.GetRealPath(handle);
         var decision = Evaluator.CheckUnchanged(facts, again, input);
-        if (decision.IsAllowed && (!settled || !string.Equals(realPath, realAgain, StringComparison.Ordinal)))
+        if (decision.IsAllowed && (!settled || (relies && !string.Equals(realPath, realAgain, StringComparison.Ordinal))))
         {
             decision = PathDecision.Refuse(PathFault.Changed, input);
         }

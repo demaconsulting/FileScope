@@ -79,14 +79,16 @@ sections:
                   The PathWalker unit shall decide on the opened handle's facts and real path, observed on the handle
                   in the order facts and real path, then (in the contained modes) facts and real path again after
                   synchronizing the folder of the first real path when the decision relies on a link count of one and
-                  opened names are not pinned, refuse with Changed when the two real paths differ or the folder can no
-                  longer be reached as named, and close the handle when it refuses.
+                  opened names are not pinned, refuse with Changed when such a decision sees two different real paths or
+                  the folder can no longer be reached as named, and close the handle when it refuses.
                 justification: |
                   The decision is made on what was opened, which no later swap can change. Reading the facts and the
                   real path again makes the last observation the one decided on, so a link added or a name removed
                   between the open and the decision is seen or refused as changed. On Linux a removal drops the link
                   count before the real path shows the name as deleted, and the kernel holds the folder's lock through
                   both steps; reading the folder waits for that removal to finish, so the second real path shows it.
+                  Other decisions do not compare the real paths, because macOS may report any name of a file with
+                  several links, and the name it reports can move between two readings.
                 tests:
                   - PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed
                   - PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath
@@ -97,6 +99,7 @@ sections:
                   - PathWalkerRace_HardLinkNameToggledAroundRealPath_Refused
                   - PathWalkerRace_RemovalInProgressAtFirstFacts_RefusedChanged
                   - "macos@PathWalkerRace_StaleNameConfirmedWhileRecreated_RefusedChanged"
+                  - PathWalkerRace_HardLinkedRealPathMovesBetweenReadings_DecidesOnLast
 
               - id: FileScope-Policy-PathWalker-Races
                 title: >-

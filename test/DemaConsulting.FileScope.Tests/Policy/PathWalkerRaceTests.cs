@@ -421,6 +421,42 @@ public class PathWalkerRaceTests
     }
 
     /// <summary>
+    ///     Validates that a file with several allowed hard links whose reported real path moves from one of its inside
+    ///     names to another between the two readings is decided on the last reading, not refused as changed.
+    /// </summary>
+    /// <remarks>
+    ///     macOS reports whichever name of a hard-linked file its name cache last saw, and background processes such as
+    ///     the indexer look files up by name, so the reported name can move between two readings of one handle. Only a
+    ///     decision that relies on a single link needs the two names to agree; macOS CI refused this case as changed
+    ///     while the walker compared them for every decision.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_HardLinkedRealPathMovesBetweenReadings_DecidesOnLast()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: two inside names of one file, hard links allowed; the first reading reports the other name
+                using var tree = new TestTree();
+                tree.Write("a.txt");
+                tree.HardLink("b.txt", tree.R("a.txt"));
+                var primitives = new OneShotPrimitives(platform);
+                using var scope = tree.Open(mode, primitives, fast, allowHardLinks: true);
+                var realA = primitives.GetRealPath(scope.Roots.Roots[0].Handle) + tree.R("a.txt")[tree.Root.Length..];
+                primitives.NextGetRealPath = _ => realA;
+
+                // Act
+                var outcome = scope.Outcome("b.txt");
+
+                // Assert
+                _output.WriteLine($"{name}/{mode}: outcome={outcome}");
+                Assert.True(outcome == "read:INSIDE", $"{name}/{mode}: {outcome}");
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a real attacker creating a hard link inside the root to an outside file and removing it again
     ///     never makes the walker read outside content, in both contained modes and with and without the kernel fast
     ///     path (real race).
