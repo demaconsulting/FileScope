@@ -12,9 +12,10 @@ package to build workspaces, fixtures, and links.
 matches globs, applies the access policy, and reads and writes the file system through a handle-based operating-system
 layer; tests also use the FileScope.Testing package](architecture.svg)
 
-> **Status: design approved, not yet implemented.** This guide describes the behavior and API decided on 2026-12-04.
-> Every code sample is planned API. Until the first implementation step, the package contains only the placeholder
-> `Demo` class from the project template.
+> **Status: partially implemented.** This guide describes the behavior and API decided on 2026-12-04. The path API
+> (`FsPath`, `PathIdentity`, `PortableName`, `LinkMode`, and the error types `PathFault`, `PathException`,
+> `PathAccessException`, and `PathDecision`) is available; the code samples that use `Scope`, glob patterns, writing,
+> and the testing package are planned API.
 
 ## Purpose
 

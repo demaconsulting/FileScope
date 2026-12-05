@@ -1,7 +1,8 @@
 # Usage
 
-The examples in this chapter use the **planned API**. Names and signatures may change before the first release; the
-FileScope Software Design document holds the current API sketch.
+The examples in this chapter that use `Scope`, `PatternList`, or the command-line helper use the **planned API**; names
+and signatures may change before the first release, and the FileScope Software Design document holds the current API
+sketch. The `FsPath`, `PathIdentity`, and `PortableName` calls and the error types are available now.
 
 ## Resolving Command-Line Paths in a Tool
 

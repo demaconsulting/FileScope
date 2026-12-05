@@ -9,13 +9,14 @@
 [![Security][badge-security]][link-security]
 [![NuGet][badge-nuget]][link-nuget]
 
-FileScope is a planned dependency-free .NET library that will give tools, agent hosts and their tests one consistent,
+FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one consistent,
 safe way to work with the file system: globbing with link- and loop-aware traversal, path normalization and resolution
 against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe output
 writing. A planned companion testing package will provide temporary workspaces, fixture location and link factories.
 
-FileScope is in early development: its design is approved, and the package currently contains only a
-placeholder unit carried over from the project template. The diagram below shows the planned library in context:
+FileScope is in early development: its design is approved, the path model is implemented, and the race-safe read
+core of the access policy is implemented internally; globbing, writing, and the public scope API follow. The diagram
+below shows the library in context:
 command-line tools, agent hosts, and tests call it, and it reaches the file system through a handle-based operating
 system layer.
 
@@ -25,13 +26,20 @@ the FileScope.Testing package][architecture]
 
 ## Features
 
-None of these capabilities is available yet. FileScope is planned to provide:
+Available now:
+
+- **Path Handling**: Path joining, normalization, and resolution against an explicit base; lexical containment; the
+  platform's path identity; portable names
+
+Implemented internally, public with the scope API:
+
+- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
+- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text
+
+Planned:
 
 - **Globbing**: File matching with link- and loop-aware traversal
-- **Path Handling**: Path normalization and resolution against an explicit base
-- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
 - **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links
-- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text
 - **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
 - **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
 - **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
@@ -56,22 +64,30 @@ dotnet add package DemaConsulting.FileScope
 
 ## Usage
 
-The FileScope API is designed but not implemented yet. The planned API looks like this:
+The path model is implemented: joining that never drops the base, resolution against an explicit base folder,
+lexical containment, the platform's path identity, and portable names.
 
 ```csharp
 using DemaConsulting.FileScope;
 
-// A tool's run: trusted by default, contained when its user passes --file-access within or block
+// Join refuses a rooted later segment instead of silently dropping the base (unlike Path.Combine)
+var output = FsPath.Join(outputFolder, "reports", "summary.md");
+
+// Resolve against the caller's base, never the process working directory
+var input = FsPath.Resolve(configFolder, entry.Path);
+
+// Zip-slip check for an untrusted archive entry: throws PathException with PathFault.Escapes
+var target = FsPath.ResolveUnder(extractFolder, zipEntry.FullName);
+```
+
+The scope API that applies the link modes (`follow`, `within`, `block`) and roots to every read and write is designed
+and its race-safe read core is implemented internally; the public `Scope` type comes next:
+
+```csharp
+// Planned API: a tool's run is trusted by default, contained when its user passes --file-access within or block
 var scope = Scope.Trusted(Environment.CurrentDirectory);
 var result = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
 scope.WriteAllText("reports/summary.md", Summarize(result.Matches));
-```
-
-Until it is implemented, the package contains only the placeholder `Demo` class carried over from the project template:
-
-```csharp
-var demo = new Demo();
-var greeting = demo.DemoMethod("World"); // greeting = "Hello, World!"
 ```
 
 ## Documentation

@@ -18,82 +18,57 @@ run for all scenarios constitutes evidence that both requirements are satisfied.
 
 ### Test Scenarios
 
-#### Demo_DemoMethod_DefaultPrefix_ReturnsGreeting
+The scenarios use lexical unit tests that run on every platform and target framework, so the evidence does not
+depend on file-system capabilities.
 
-**Scenario**: xUnit discovers and runs this test; the test verifies that DemoMethod returns the
-expected greeting using the default prefix.
+#### PathSyntax_Parse_WindowsForms_ClassifiedInOrder
 
-**Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
-
-**Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
-
-#### Demo_DemoMethod_CustomPrefix_ReturnsGreeting
-
-**Scenario**: xUnit discovers and runs this test; the test verifies that DemoMethod returns the
-expected greeting using a custom prefix.
+**Scenario**: xUnit discovers and runs this test; the test verifies that the PathSyntax unit classifies every Windows
+path form.
 
 **Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
 
 **Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
 
-#### Demo_DemoMethod_NullInput_ThrowsArgumentNullException
+#### PathSyntax_Parse_PosixForms_LeadingSlashIsFullyQualified
 
-**Scenario**: xUnit discovers and runs this test; the test verifies that DemoMethod rejects a null
-argument with ArgumentNullException.
-
-**Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
-
-**Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
-
-#### Demo_DemoMethod_EmptyInput_ThrowsArgumentException
-
-**Scenario**: xUnit discovers and runs this test; the test verifies that DemoMethod rejects an
-empty string argument with ArgumentException.
+**Scenario**: xUnit discovers and runs this test; the test verifies that the PathSyntax unit classifies POSIX path
+forms.
 
 **Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
 
 **Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
 
-#### Demo_Constructor_NullPrefix_ThrowsArgumentNullException
+#### PathNormalizer_Normalize_DotAndDotDot_Collapsed
 
-**Scenario**: xUnit discovers and runs this test; the test verifies that the constructor rejects a
-null prefix with ArgumentNullException.
-
-**Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
-
-**Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
-
-#### Demo_Constructor_EmptyPrefix_ThrowsArgumentException
-
-**Scenario**: xUnit discovers and runs this test; the test verifies that the constructor rejects an
-empty string prefix with ArgumentException.
+**Scenario**: xUnit discovers and runs this test; the test verifies that the PathNormalizer unit collapses '.' and '..'
+segments.
 
 **Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
 
 **Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
 
-#### Demo_DefaultPrefix_Read_IsHello
+#### FsPath_Join_RootedSegment_ThrowsRooted
 
-**Scenario**: xUnit discovers and runs this test; the test verifies that the DefaultPrefix constant
-has the value "Hello".
-
-**Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
-
-**Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
-
-#### Demo_Prefix_WithCustomConstruction_ReturnsCustomPrefix
-
-**Scenario**: xUnit discovers and runs this test; the test verifies that the Prefix property
-returns the value supplied at construction.
+**Scenario**: xUnit discovers and runs this test; the test verifies that FsPath.Join refuses a rooted later segment.
 
 **Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
 
 **Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
 
-#### Demo_DefaultConstructor_WithNoArgs_SetsDefaultPrefix
+#### PortableName_IsValid_ReservedWithExtension_ReservedName
 
-**Scenario**: xUnit discovers and runs this test; the test verifies that the default constructor
-sets Prefix to the DefaultPrefix constant.
+**Scenario**: xUnit discovers and runs this test; the test verifies that PortableName refuses a reserved device name
+with an extension.
+
+**Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
+
+**Requirement coverage**: `FileScope-OTS-xUnit-Execute`, `FileScope-OTS-xUnit-Report`.
+
+#### PathErrors_Message_EveryFault_OneLineQuotedWithPeriod
+
+**Scenario**: xUnit discovers and runs this test; the test verifies that every fault message is one line that quotes the
+input.
 
 **Expected**: xUnit executes the test, the test passes, and the result appears in the TRX output.
 
@@ -101,19 +76,11 @@ sets Prefix to the DefaultPrefix constant.
 
 ### Requirements Coverage
 
-- **`FileScope-OTS-xUnit-Execute`**: Demo_DemoMethod_DefaultPrefix_ReturnsGreeting,
-  Demo_DemoMethod_CustomPrefix_ReturnsGreeting,
-  Demo_DemoMethod_NullInput_ThrowsArgumentNullException,
-  Demo_DemoMethod_EmptyInput_ThrowsArgumentException,
-  Demo_Constructor_NullPrefix_ThrowsArgumentNullException,
-  Demo_Constructor_EmptyPrefix_ThrowsArgumentException, Demo_DefaultPrefix_Read_IsHello,
-  Demo_Prefix_WithCustomConstruction_ReturnsCustomPrefix,
-  Demo_DefaultConstructor_WithNoArgs_SetsDefaultPrefix
-- **`FileScope-OTS-xUnit-Report`**: Demo_DemoMethod_DefaultPrefix_ReturnsGreeting,
-  Demo_DemoMethod_CustomPrefix_ReturnsGreeting,
-  Demo_DemoMethod_NullInput_ThrowsArgumentNullException,
-  Demo_DemoMethod_EmptyInput_ThrowsArgumentException,
-  Demo_Constructor_NullPrefix_ThrowsArgumentNullException,
-  Demo_Constructor_EmptyPrefix_ThrowsArgumentException, Demo_DefaultPrefix_Read_IsHello,
-  Demo_Prefix_WithCustomConstruction_ReturnsCustomPrefix,
-  Demo_DefaultConstructor_WithNoArgs_SetsDefaultPrefix
+- **`FileScope-OTS-xUnit-Execute`**: PathSyntax_Parse_WindowsForms_ClassifiedInOrder,
+  PathSyntax_Parse_PosixForms_LeadingSlashIsFullyQualified, PathNormalizer_Normalize_DotAndDotDot_Collapsed,
+  FsPath_Join_RootedSegment_ThrowsRooted, PortableName_IsValid_ReservedWithExtension_ReservedName,
+  PathErrors_Message_EveryFault_OneLineQuotedWithPeriod
+- **`FileScope-OTS-xUnit-Report`**: PathSyntax_Parse_WindowsForms_ClassifiedInOrder,
+  PathSyntax_Parse_PosixForms_LeadingSlashIsFullyQualified, PathNormalizer_Normalize_DotAndDotDot_Collapsed,
+  FsPath_Join_RootedSegment_ThrowsRooted, PortableName_IsValid_ReservedWithExtension_ReservedName,
+  PathErrors_Message_EveryFault_OneLineQuotedWithPeriod

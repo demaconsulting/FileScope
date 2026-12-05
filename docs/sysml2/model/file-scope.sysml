@@ -5,7 +5,6 @@ package FileScope {
     public import FileScope_GlobSubsystem::*;
     public import FileScope_TraversalSubsystem::*;
     public import FileScope_WritingSubsystem::*;
-    public import FileScope_Demo::*;
     private import FileScope_Interfaces::*;
     private import SoftwareItemMetadata::*;
 
@@ -36,6 +35,5 @@ package FileScope {
         part glob : GlobSubsystem;
         part traversal : TraversalSubsystem;
         part writing : WritingSubsystem;
-        part demo : Demo;
     }
 }

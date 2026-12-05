@@ -43,8 +43,7 @@ body:
       placeholder: |
         ```csharp
         // Example usage
-        var demo = new Demo("Greetings");
-        var result = demo.DemoMethod("User");
+        var path = FsPath.ResolveUnder(root, entryName);
         ```
       render: csharp
 

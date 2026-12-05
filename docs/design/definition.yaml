@@ -11,12 +11,26 @@ input-files:
   - docs/design/threat-model.md
   - docs/design/file-scope.md
   - docs/design/file-scope/paths.md
+  - docs/design/file-scope/paths/path-syntax.md
+  - docs/design/file-scope/paths/path-normalizer.md
+  - docs/design/file-scope/paths/path-identity.md
+  - docs/design/file-scope/paths/path-errors.md
+  - docs/design/file-scope/paths/fs-path.md
+  - docs/design/file-scope/paths/portable-name.md
   - docs/design/file-scope/policy.md
+  - docs/design/file-scope/policy/root-set.md
+  - docs/design/file-scope/policy/access-evaluator.md
+  - docs/design/file-scope/policy/path-walker.md
   - docs/design/file-scope/primitives.md
+  - docs/design/file-scope/primitives/file-system-primitives.md
+  - docs/design/file-scope/primitives/posix-primitives.md
+  - docs/design/file-scope/primitives/linux-primitives.md
+  - docs/design/file-scope/primitives/mac-primitives.md
+  - docs/design/file-scope/primitives/windows-primitives.md
+  - docs/design/file-scope/primitives/managed-primitives.md
   - docs/design/file-scope/glob.md
   - docs/design/file-scope/traversal.md
   - docs/design/file-scope/writing.md
-  - docs/design/file-scope/demo.md
   - docs/design/file-scope-testing.md
   - docs/design/ots.md
   - docs/design/ots/tools/buildmark.md

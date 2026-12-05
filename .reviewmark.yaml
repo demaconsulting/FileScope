@@ -116,6 +116,7 @@ reviews:
       - "docs/verification/file-scope/paths.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/paths.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/paths/*.sysml"                # unit models
+      - "test/DemaConsulting.FileScope.Tests/Paths/PathsSubsystemTests.cs"  # subsystem tests
   # FileScope-Policy Review (one per subsystem)
   - id: FileScope-Policy
     title: Review that the FileScope Policy Subsystem Design Satisfies its Requirements
@@ -129,6 +130,7 @@ reviews:
       - "docs/verification/file-scope/policy.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/policy.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/policy/*.sysml"                # unit models
+      - "test/DemaConsulting.FileScope.Tests/Policy/PolicySubsystemTests.cs"  # subsystem tests
   # FileScope-Primitives Review (one per subsystem)
   - id: FileScope-Primitives
     title: Review that the FileScope Primitives Subsystem Design Satisfies its Requirements
@@ -142,6 +144,7 @@ reviews:
       - "docs/verification/file-scope/primitives.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/primitives.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/primitives/*.sysml"                # unit models
+      - "test/DemaConsulting.FileScope.Tests/Primitives/PrimitivesSubsystemTests.cs"  # subsystem tests
   # FileScope-Glob Review (one per subsystem)
   - id: FileScope-Glob
     title: Review that the FileScope Glob Subsystem Design Satisfies its Requirements
@@ -150,7 +153,6 @@ reviews:
       - "docs/design/threat-model.md"
       - "docs/reqstream/file-scope.yaml"
     paths:
-      - "docs/reqstream/file-scope/glob.yaml"                      # subsystem requirements
       - "docs/design/file-scope/glob.md"                           # subsystem design
       - "docs/verification/file-scope/glob.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/glob.sysml"                  # subsystem model
@@ -163,7 +165,6 @@ reviews:
       - "docs/design/threat-model.md"
       - "docs/reqstream/file-scope.yaml"
     paths:
-      - "docs/reqstream/file-scope/traversal.yaml"                      # subsystem requirements
       - "docs/design/file-scope/traversal.md"                           # subsystem design
       - "docs/verification/file-scope/traversal.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/traversal.sysml"                  # subsystem model
@@ -176,7 +177,6 @@ reviews:
       - "docs/design/threat-model.md"
       - "docs/reqstream/file-scope.yaml"
     paths:
-      - "docs/reqstream/file-scope/writing.yaml"                      # subsystem requirements
       - "docs/design/file-scope/writing.md"                           # subsystem design
       - "docs/verification/file-scope/writing.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/writing.sysml"                  # subsystem model
@@ -189,23 +189,223 @@ reviews:
       - "docs/user_guide/**/*.md"
       - "docs/design/introduction.md"
     paths:
-      - "docs/reqstream/file-scope-testing.yaml"                  # system requirements
       - "docs/design/file-scope-testing.md"                       # system design
       - "docs/verification/file-scope-testing.md"                 # system verification
       - "docs/sysml2/model/file-scope-testing.sysml"              # system model
       - "docs/sysml2/model/file-scope-testing/*.sysml"            # unit models
-  # FileScope-Demo Review (one per unit)
-  - id: FileScope-Demo
-    title: Review that FileScope Demo Implementation is Correct
+  # FileScope-Paths-PathSyntax Review (one per unit)
+  - id: FileScope-Paths-PathSyntax
+    title: Review that FileScope PathSyntax Implementation is Correct
     context:
-      - "docs/design/file-scope.md"
-      - "docs/reqstream/file-scope.yaml"
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
     paths:
-      - "docs/reqstream/file-scope/demo.yaml"                 # unit requirements
-      - "docs/design/file-scope/demo.md"                     # unit design
-      - "docs/verification/file-scope/demo.md"               # unit verification
-      - "src/DemaConsulting.FileScope/Demo.cs"                  # unit source
-      - "test/DemaConsulting.FileScope.Tests/DemoTests.cs"      # unit tests
+      - "docs/reqstream/file-scope/paths/path-syntax.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/path-syntax.md"  # unit design
+      - "docs/verification/file-scope/paths/path-syntax.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/PathSyntax.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/PathSyntaxTests.cs"  # unit tests
+
+  # FileScope-Paths-PathNormalizer Review (one per unit)
+  - id: FileScope-Paths-PathNormalizer
+    title: Review that FileScope PathNormalizer Implementation is Correct
+    context:
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
+    paths:
+      - "docs/reqstream/file-scope/paths/path-normalizer.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/path-normalizer.md"  # unit design
+      - "docs/verification/file-scope/paths/path-normalizer.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/PathNormalizer.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/PathNormalizerTests.cs"  # unit tests
+
+  # FileScope-Paths-PathIdentity Review (one per unit)
+  - id: FileScope-Paths-PathIdentity
+    title: Review that FileScope PathIdentity Implementation is Correct
+    context:
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
+    paths:
+      - "docs/reqstream/file-scope/paths/path-identity.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/path-identity.md"  # unit design
+      - "docs/verification/file-scope/paths/path-identity.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/PathIdentity.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/PathIdentityTests.cs"  # unit tests
+
+  # FileScope-Paths-PathErrors Review (one per unit)
+  - id: FileScope-Paths-PathErrors
+    title: Review that FileScope PathErrors Implementation is Correct
+    context:
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
+    paths:
+      - "docs/reqstream/file-scope/paths/path-errors.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/path-errors.md"  # unit design
+      - "docs/verification/file-scope/paths/path-errors.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/PathErrors.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/PathErrorsTests.cs"  # unit tests
+
+  # FileScope-Paths-FsPath Review (one per unit)
+  - id: FileScope-Paths-FsPath
+    title: Review that FileScope FsPath Implementation is Correct
+    context:
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
+    paths:
+      - "docs/reqstream/file-scope/paths/fs-path.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/fs-path.md"  # unit design
+      - "docs/verification/file-scope/paths/fs-path.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/FsPath.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/FsPathTests.cs"  # unit tests
+
+  # FileScope-Paths-PortableName Review (one per unit)
+  - id: FileScope-Paths-PortableName
+    title: Review that FileScope PortableName Implementation is Correct
+    context:
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
+    paths:
+      - "docs/reqstream/file-scope/paths/portable-name.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/portable-name.md"  # unit design
+      - "docs/verification/file-scope/paths/portable-name.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/PortableName.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/PortableNameTests.cs"  # unit tests
+
+  # FileScope-Primitives-FileSystemPrimitives Review (one per unit)
+  - id: FileScope-Primitives-FileSystemPrimitives
+    title: Review that FileScope FileSystemPrimitives Implementation is Correct
+    context:
+      - "docs/design/file-scope/primitives.md"
+      - "docs/reqstream/file-scope/primitives.yaml"
+    paths:
+      - "docs/reqstream/file-scope/primitives/file-system-primitives.yaml"  # unit requirements
+      - "docs/design/file-scope/primitives/file-system-primitives.md"  # unit design
+      - "docs/verification/file-scope/primitives/file-system-primitives.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Primitives/FileSystemPrimitives.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Primitives/FileSystemPrimitivesTests.cs"  # unit tests
+
+  # FileScope-Primitives-PosixPrimitives Review (one per unit)
+  - id: FileScope-Primitives-PosixPrimitives
+    title: Review that FileScope PosixPrimitives Implementation is Correct
+    context:
+      - "docs/design/file-scope/primitives.md"
+      - "docs/reqstream/file-scope/primitives.yaml"
+    paths:
+      - "docs/reqstream/file-scope/primitives/posix-primitives.yaml"  # unit requirements
+      - "docs/design/file-scope/primitives/posix-primitives.md"  # unit design
+      - "docs/verification/file-scope/primitives/posix-primitives.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Primitives/PosixPrimitives.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Primitives/PosixPrimitivesTests.cs"  # unit tests
+
+  # FileScope-Primitives-LinuxPrimitives Review (one per unit)
+  - id: FileScope-Primitives-LinuxPrimitives
+    title: Review that FileScope LinuxPrimitives Implementation is Correct
+    context:
+      - "docs/design/file-scope/primitives.md"
+      - "docs/reqstream/file-scope/primitives.yaml"
+    paths:
+      - "docs/reqstream/file-scope/primitives/linux-primitives.yaml"  # unit requirements
+      - "docs/design/file-scope/primitives/linux-primitives.md"  # unit design
+      - "docs/verification/file-scope/primitives/linux-primitives.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Primitives/LinuxPrimitives.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Primitives/LinuxPrimitivesTests.cs"  # unit tests
+
+  # FileScope-Primitives-MacPrimitives Review (one per unit)
+  - id: FileScope-Primitives-MacPrimitives
+    title: Review that FileScope MacPrimitives Implementation is Correct
+    context:
+      - "docs/design/file-scope/primitives.md"
+      - "docs/reqstream/file-scope/primitives.yaml"
+    paths:
+      - "docs/reqstream/file-scope/primitives/mac-primitives.yaml"  # unit requirements
+      - "docs/design/file-scope/primitives/mac-primitives.md"  # unit design
+      - "docs/verification/file-scope/primitives/mac-primitives.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Primitives/MacPrimitives.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Primitives/MacPrimitivesTests.cs"  # unit tests
+
+  # FileScope-Primitives-WindowsPrimitives Review (one per unit)
+  - id: FileScope-Primitives-WindowsPrimitives
+    title: Review that FileScope WindowsPrimitives Implementation is Correct
+    context:
+      - "docs/design/file-scope/primitives.md"
+      - "docs/reqstream/file-scope/primitives.yaml"
+    paths:
+      - "docs/reqstream/file-scope/primitives/windows-primitives.yaml"  # unit requirements
+      - "docs/design/file-scope/primitives/windows-primitives.md"  # unit design
+      - "docs/verification/file-scope/primitives/windows-primitives.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Primitives/WindowsPrimitives.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Primitives/WindowsPrimitivesTests.cs"  # unit tests
+
+  # FileScope-Primitives-ManagedPrimitives Review (one per unit)
+  - id: FileScope-Primitives-ManagedPrimitives
+    title: Review that FileScope ManagedPrimitives Implementation is Correct
+    context:
+      - "docs/design/file-scope/primitives.md"
+      - "docs/reqstream/file-scope/primitives.yaml"
+    paths:
+      - "docs/reqstream/file-scope/primitives/managed-primitives.yaml"  # unit requirements
+      - "docs/design/file-scope/primitives/managed-primitives.md"  # unit design
+      - "docs/verification/file-scope/primitives/managed-primitives.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Primitives/ManagedPrimitives.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Primitives/ManagedPrimitivesTests.cs"  # unit tests
+
+  # FileScope-Policy-RootSet Review (one per unit)
+  - id: FileScope-Policy-RootSet
+    title: Review that FileScope RootSet Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+    paths:
+      - "docs/reqstream/file-scope/policy/root-set.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/root-set.md"  # unit design
+      - "docs/verification/file-scope/policy/root-set.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/RootSet.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Policy/RootSetTests.cs"  # unit tests
+
+  # FileScope-Policy-AccessEvaluator Review (one per unit)
+  - id: FileScope-Policy-AccessEvaluator
+    title: Review that FileScope AccessEvaluator Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+    paths:
+      - "docs/reqstream/file-scope/policy/access-evaluator.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/access-evaluator.md"  # unit design
+      - "docs/verification/file-scope/policy/access-evaluator.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Policy/AccessEvaluatorTests.cs"  # unit tests
+
+  # FileScope-Policy-PathWalker Review (one per unit)
+  - id: FileScope-Policy-PathWalker
+    title: Review that FileScope PathWalker Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+    paths:
+      - "docs/reqstream/file-scope/policy/path-walker.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/path-walker.md"  # unit design
+      - "docs/verification/file-scope/policy/path-walker.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/PathWalker.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Policy/PathWalkerTests.cs"  # unit tests
+      - "test/DemaConsulting.FileScope.Tests/Policy/PathWalkerRaceTests.cs"  # unit tests
+
+  # FileScope-Policy-ScopeOptions Review (one per unit; only LinkMode is implemented so far)
+  - id: FileScope-Policy-ScopeOptions
+    title: Review that FileScope ScopeOptions Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+    paths:
+      - "src/DemaConsulting.FileScope/Policy/LinkMode.cs"  # unit source (LinkMode)
+
+  # FileScope-TestSupport Review (local test support until the FileScope.Testing package exists)
+  - id: FileScope-TestSupport
+    title: Review that FileScope Test Support is Correct
+    context:
+      - "docs/design/introduction.md"
+      - "docs/verification/file-scope/policy.md"
+    paths:
+      - "test/DemaConsulting.FileScope.Tests/Support/*.cs"  # temporary trees, link factory, seams, race harness
 
   # OTS-BuildMark Review (one per OTS item)
   - id: OTS-BuildMark
