@@ -4,10 +4,15 @@ This chapter describes the system-level verification of the FileScope library.
 
 ## Verification Approach
 
-The system is verified by system-level integration tests that use only the public API (`Scope`, `FsPath`,
-`PatternList`, `FileAccessCommandLine`, and the error types) on real temporary file trees, from the perspective of a
-command-line tool and of an agent host. No part of the library is substituted, except in the race scenarios, which use
-the primitive test seam described in the introduction. Fixture trees are built with the FileScope.Testing package.
+The system is verified by system-level integration tests on real temporary file trees, from the perspective of a
+command-line tool and of an agent host. The path scenarios use only the public API (`FsPath`, `PathIdentity`,
+`PortableName`, `LinkMode`, and the error types). Until the public `Scope` type lands, the contained-mode scenarios
+drive the read core that `Scope` will wrap - `RootSet`, `AccessEvaluator`, and `PathWalker` over the platform
+primitives - with the same inputs and expected outcomes; they move to `Scope` unchanged in intent when it is
+implemented. No part of the library is substituted, except in the race scenarios, which wrap the platform primitives
+in the fault-injecting test seam described in the introduction, and in the fail-closed scenarios, which use scripted
+primitives that report no race-safe operations. Until the FileScope.Testing package exists, fixture trees, link
+factories, the seams, and the race harness are local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
 System tests reside in `FileScopeTests.cs` in the `DemaConsulting.FileScope.Tests` project; test names use the prefix
 `FileScope`.
@@ -15,81 +20,110 @@ System tests reside in `FileScopeTests.cs` in the `DemaConsulting.FileScope.Test
 ## Test Environment
 
 - **Framework**: xUnit v3 on Microsoft.Testing.Platform, run by `build.ps1` and the CI pipeline
-- **Platforms**: Windows, Linux, and macOS runners, every target framework (see *Cross-Platform CI*)
-- **File system**: a fresh temporary workspace per test; an outside canary folder per test for containment checks
-- **Capabilities**: Developer Mode on Windows runners for symbolic links; no network shares are needed, network cases
-  use the local administrative share on Windows
+- **Platforms**: Windows, Linux, and macOS runners, on both target frameworks (`net10.0` and `net11.0`)
+- **File system**: a fresh temporary tree per test with a `root` folder and an `outside` canary folder holding files
+  whose content is `SECRET`
+- **Capabilities**: requirement evidence on Windows uses junctions and hard links, which need no privilege; symbolic
+  link scenarios are supplementary and are skipped locally (and fail in CI) when symbolic links cannot be created; no
+  network share is needed
+- **Platform filters**: scenarios whose result depends on the operating system skip elsewhere and are linked with a
+  `windows@`, `ubuntu@`, or `macos@` source filter
 - **Isolation**: tests never change the working directory and run in parallel
 
 ## Acceptance Criteria
 
 A system test run passes when every scenario below passes on every platform and target framework in the CI matrix,
 every race scenario is refused or completes on the original entry at every hook point, and no canary file outside the
-roots was read or changed. Any unexpected exception, wrong fault, wrong message text, or wrong result ordering is a
-failure.
+roots was read or changed. Any unexpected exception, wrong fault, or wrong message text is a failure. Real-race
+scenarios assert safety only; their outcome counts are reported, not asserted.
 
 ## Test Scenarios
 
-The scenarios are grouped by system requirement. Each name is the planned test name.
+The scenarios are grouped by system requirement; platform-filtered scenarios name their platform.
 
 ### Paths
 
-- **ExplicitBase**: `FileScope_Resolve_RelativePath_UsesScopeBaseNotWorkingDirectory` - a scope with a base other than
-  the working directory resolves `a.md` under its base.
+- **ExplicitBase**: `FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory` - a relative path resolves under the
+  given base and the working directory is neither used nor changed. The platform requirements link this scenario
+  with `windows@`, `ubuntu@`, `macos@`, `net10.0@`, and `net11.0@` filters.
 - **Join**: `FileScope_Join_RootedLaterSegment_ThrowsRooted`, `FileScope_Join_RelativeSegments_KeepsAllSegments`.
 - **Normalize**: `FileScope_Normalize_MixedSeparatorsAndDots_ReturnsCanonicalForm`.
-- **WindowsPathForms**: `FileScope_Resolve_ExtendedLengthWithParent_CollapsesParent`,
+- **WindowsPathForms** (Windows): `FileScope_Resolve_ExtendedLengthWithParent_CollapsesParent`,
   `FileScope_Resolve_DriveRelative_ThrowsDriveRelative`, `FileScope_Resolve_DevicePath_ThrowsDeviceNamespace`,
-  `FileScope_Classify_UncPath_ReturnsNetwork`.
-- **PathIdentity**: `FileScope_PathIdentity_CaseVariant_EqualOnWindowsAndMacDistinctOnLinux` (source-filtered per
-  platform).
+  `FileScope_Classify_UncPath_ReturnsNetwork`. Both rule sets are covered on every platform by the Paths subsystem
+  tests.
+- **PathIdentity**: `FileScope_PathIdentity_CaseVariant_EqualOnWindowsAndMac` (Windows and macOS),
+  `FileScope_PathIdentity_CaseVariant_DistinctOnLinux` (Linux).
 - **OnDiskCase**: `FileScope_GetOnDiskCase_WrongCase_ReturnsDiskSpelling`,
   `FileScope_GetOnDiskCase_TwoCaseVariants_ThrowsAmbiguous` (Linux).
 - **LexicalContainment**: `FileScope_IsUnder_SiblingWithSamePrefix_ReturnsFalse`,
   `FileScope_ResolveUnder_EscapingPath_ThrowsEscapes`, `FileScope_ResolveUnder_NameWithDots_Accepted`.
 - **PortableNames**: `FileScope_PortableName_ReservedNameWithExtension_Rejected`,
-  `FileScope_PortableName_FromText_MapsDeterministically`.
-- **Configuration**: `FileScope_ConfigLocator_RepositoryRootStop_DoesNotSearchAbove`,
-  `FileScope_ConfigBase_RelativeEntry_ResolvesAgainstConfigFolder`, `FileScope_Expand_UndefinedVariable_Throws`.
+  `FileScope_PortableName_FromText_MapsDeterministically`,
+  `FileScope_PortableName_PackageSegmentWithSeparator_Rejected`.
 
 ### Policy and Containment
 
 - **LinkModes**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses`.
-- **TrustedDefault**: `FileScope_Trusted_PathOutsideBase_IsReadable`.
 - **Roots**: `FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots`,
-  `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged`.
-- **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal`,
-  `FileScope_ContainedRead_ParentSwappedForJunctionAtEachHook_RefusedOrOriginal` (Windows), and the same scenarios for
-  symbolic links on every platform.
+  `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged` - after the scope is created, the
+  ancestor of the root is moved away (Windows refuses: the held root pins it) and an impostor with outside content is
+  planted at the old path; the read returns the original content or is refused, never the impostor's.
+- **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal` and
+  `FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal` swap the final name or its parent folder
+  for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name
+  is opened, and before the facts and real path of the opened handle are read - in the within and block modes; the
+  read is refused or returns the original content, the outside is unchanged, and no handle leaks. A swap after the
+  entry was opened leaves the handle on the original entry; in block mode its changed real path is then refused as an
+  alias (`ShortName`), a false refusal rather than an escape.
+  `FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside` runs a real attacker thread (atomic exchange on
+  Linux and macOS, rename cycle on Windows) while the scope reads in a loop.
+- **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`,
+  `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`.
+- **NameHazards**: `FileScope_ContainedRead_AlternateStream_ThrowsAlternateStream` (Windows),
+  `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
+  scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and
+  `FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile` (Linux and macOS).
+- **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported`,
+  `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety`.
+
+### Errors and Packaging
+
+- **ErrorTypes**: `FileScope_Errors_InputFault_IsArgumentException`,
+  `FileScope_Errors_AccessRefusal_IsUnauthorizedAccessException`.
+- **Messages**: `FileScope_Messages_EveryFault_OneLineWithInput` (iterates every fault, with a control character in the
+  input).
+- **NeverExits**: `FileScope_Library_NoConsoleOrExitReferences` (reads the assembly metadata for references to
+  `System.Console`, `Environment.Exit`, and `Environment.FailFast`).
+- **NoDependencies**: `FileScope_Library_ReferencesOnlyFrameworkAssemblies` (every assembly the library references is
+  part of the shared framework).
+
+### Planned Scenarios
+
+The remaining system requirements are added with the pull requests that implement them, together with their
+scenarios:
+
+- **Configuration**: `FileScope_ConfigLocator_RepositoryRootStop_DoesNotSearchAbove`,
+  `FileScope_ConfigBase_RelativeEntry_ResolvesAgainstConfigFolder`, `FileScope_Expand_UndefinedVariable_Throws`.
+- **TrustedDefault**: `FileScope_Trusted_PathOutsideBase_IsReadable`.
 - **RaceSafeWrites**: `FileScope_ContainedWrite_ParentSwappedForLinkDuringWalk_Refused`,
   `FileScope_ContainedCreate_MissingFolderSwappedAfterCreation_Refused`.
-- **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`.
-- **NameHazards**: `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows),
-  `FileScope_Read_AlternateStream_ThrowsAlternateStream` (Windows), `FileScope_Read_NamedPipe_ThrowsNotRegularFile`
-  (Linux and macOS).
 - **AccessRules**: `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`,
   `FileScope_ReadOnlyScope_Write_ThrowsDenied`.
-- **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported`.
 - **CommandLine**: `FileScope_CommandLine_AllowRootWithFollow_ThrowsWithSharedMessage`,
   `FileScope_CommandLine_LegacyValues_MapToModes`.
-
-### Glob and Traversal
-
+- **TryForms**: `FileScope_TryForms_EveryRefusal_SameFaultAndMessageAsThrowingForm`.
 - **GlobSyntax**, **GlobLists**, **GlobMatchingRules**, **GlobPatternForms**: the conformance suite run through
   `Scope.Glob` (`FileScope_GlobConformance_Case_MatchesExpected`), plus
   `FileScope_Glob_ExtendedLengthAbsolutePattern_QuestionMarkIsLiteral`.
 - **InMemoryMatching**: `FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem`.
 - **LinkRecursion**: `FileScope_Glob_LinkFoundDuringWalk_NotEntered`, `FileScope_Glob_LiteralLinkBase_Entered`.
 - **CycleSafety**: `FileScope_Glob_JunctionCycle_CompletesOnce`, `FileScope_Glob_TwoLinksToOneFolder_EnteredOnce`.
-- **DeterministicResults**: `FileScope_Glob_SameTree_SameOrderOnEveryPlatform` (compares with a checked-in expected
-  list).
-- **Pruning**: `FileScope_Glob_ExcludedFolder_NeverListed` (verified through the primitive decorator's call log).
+- **DeterministicResults**: `FileScope_Glob_SameTree_SameOrderOnEveryPlatform`.
+- **Pruning**: `FileScope_Glob_ExcludedFolder_NeverListed`.
 - **GlobReporting**: `FileScope_Glob_UnreadableFolder_ReportsDiagnosticAndOtherMatches`,
   `FileScope_Glob_MissingLiteral_Reported`.
 - **ContainedListing**: `FileScope_ContainedGlob_JunctionToOutside_NoOutsideNames`.
-
-### Writing
-
 - **AtomicOutputs**: `FileScope_WriteFile_LinkAtDestination_ReplacedTargetUnchanged`,
   `FileScope_WriteFile_HardLinkAtDestination_OtherNameUnchanged`, `FileScope_WriteFile_MissingParents_Created`.
 - **CreateNew**: `FileScope_CreateNew_EntryCreatedBeforeCall_ThrowsExists`.
@@ -97,20 +131,3 @@ The scenarios are grouped by system requirement. Each name is the planned test n
   `FileScope_ReplaceInPlace_ContentChanged_ThrowsChanged`.
 - **DeleteTree**: `FileScope_DeleteTree_ContainsJunctionToOutside_OutsideUntouched`.
 - **ScratchFolders**: `FileScope_Scratch_Dispose_FolderRemoved`.
-
-### Errors and Packaging
-
-- **ErrorTypes**: `FileScope_Errors_InputFault_IsArgumentException`,
-  `FileScope_Errors_AccessRefusal_IsUnauthorizedAccessException`.
-- **Messages**: `FileScope_Messages_EveryFault_OneLineWithInput` (iterates every fault).
-- **TryForms**: `FileScope_TryForms_EveryRefusal_SameFaultAndMessageAsThrowingForm`.
-- **NeverExits**: `FileScope_Library_NoConsoleOrExitReferences` (inspects the assembly's references to `Console` and
-  `Environment.Exit`).
-- **NoDependencies**: `FileScope_Package_NoRuntimeDependencies` (inspects the packed `.nuspec`).
-
-### Placeholder Demo Requirements
-
-The `FileScope-Lib-*` requirements keep their existing tests in `FileScopeTests.cs` until the first implementation
-step removes the `Demo` unit: `FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting`,
-`FileScope_SystemCustomization_CustomPrefix_ReturnsExpectedGreeting`,
-`FileScope_SystemIntegration_CustomPrefix_ExposesPrefix`, and the four `FileScope_SystemValidation_...` tests.

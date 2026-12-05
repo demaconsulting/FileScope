@@ -4,7 +4,7 @@
 # These requirements specify the platforms and frameworks the library must support.
 # They ensure the library works across the required execution environments.
 #
-# Test links can include a source filter prefix (e.g. "windows@", "ubuntu@", "net8.0@") to restrict
+# Test links can include a source filter prefix (e.g. "windows@", "ubuntu@", "net10.0@") to restrict
 # which test results count as evidence for a requirement. This is critical for platform and framework
 # requirements - removing these filters invalidates the evidence-based proof.
 #
@@ -12,11 +12,8 @@
 #   windows@TestName  - proves the test passed on a Windows platform
 #   ubuntu@TestName   - proves the test passed on a Linux (Ubuntu) platform
 #   macos@TestName    - proves the test passed on a macOS platform
-#   net8.0@TestName   - proves the test passed under the .NET 8 runtime
-#   net9.0@TestName   - proves the test passed under the .NET 9 runtime
 #   net10.0@TestName  - proves the test passed under the .NET 10 runtime
 #   net11.0@TestName  - proves the test passed under the .NET 11 runtime
-#   net481@TestName   - proves the test passed under .NET Framework 4.8.1 (implements .NET Standard 2.0)
 
 sections:
   - title: Platform Support
@@ -28,7 +25,7 @@ sections:
           DEMA Consulting libraries must support Windows as a major development platform.
         tests:
           # Tests link to "windows" to ensure results come from Windows platform
-          - "windows@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
+          - "windows@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
 
       - id: FileScope-Platform-Linux
         title: The library shall build and run on Linux platforms.
@@ -37,7 +34,7 @@ sections:
           DEMA Consulting libraries must support Linux for CI/CD and containerized environments.
         tests:
           # Tests link to "ubuntu" to ensure results come from Linux platform
-          - "ubuntu@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
+          - "ubuntu@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
 
       - id: FileScope-Platform-MacOS
         title: The library shall build and run on macOS platforms.
@@ -46,37 +43,18 @@ sections:
           DEMA Consulting libraries must support macOS for developers using Apple platforms.
         tests:
           # Tests link to "macos" to ensure results come from macOS platform
-          - "macos@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
-
-      - id: FileScope-Platform-Net8
-        title: The library shall support .NET 8 runtime.
-        tags: [system]
-        justification: |
-          .NET 8 is a Long-Term Support (LTS) release that reached end of support in November 2026.
-          The library continues to support this runtime so that users who have not yet migrated to
-          a newer release, such as enterprise environments with slow upgrade cycles, can keep
-          using it.
-        tests:
-          - "net8.0@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
-
-      - id: FileScope-Platform-Net9
-        title: The library shall support .NET 9 runtime.
-        tags: [system]
-        justification: |
-          .NET 9 is a Standard-Term Support (STS) release that has reached end of support. The
-          library continues to support this runtime so that users who have not yet migrated to a
-          newer release can keep using it.
-        tests:
-          - "net9.0@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
+          - "macos@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
 
       - id: FileScope-Platform-Net10
         title: The library shall support .NET 10 runtime.
         tags: [system]
         justification: |
           .NET 10 is the current Long-Term Support (LTS) release. Supporting this runtime provides
-          a stable, long-term supported target for users who prefer LTS releases.
+          a stable, long-term supported target for users who prefer LTS releases. The library targets
+          only net10.0 and net11.0 (design decision D3): it is new code with no downstream consumers
+          yet, and adding older targets later is non-breaking.
         tests:
-          - "net10.0@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
+          - "net10.0@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
 
       - id: FileScope-Platform-Net11
         title: The library shall support .NET 11 runtime.
@@ -85,17 +63,4 @@ sections:
           .NET 11 is the latest release in the .NET platform roadmap. Supporting this runtime
           ensures the library works for users as they adopt the newest .NET version.
         tests:
-          - "net11.0@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
-
-      - id: FileScope-Platform-NetStd20
-        title: The library shall support the .NET Standard 2.0 target framework.
-        tags: [system]
-        justification: |
-          .NET Standard 2.0 is a widely-supported target framework that enables the library to
-          be used in MSBuild extensions and other tooling that requires .NET Standard compatibility.
-          Supporting this target framework ensures the library can be integrated into a broader
-          range of .NET projects, including those targeting .NET Framework and older .NET Core versions.
-          Because .NET Framework 4.8.1 implements .NET Standard 2.0, a passing test on net481
-          demonstrates .NET Standard 2.0 compatibility.
-        tests:
-          - "net481@FileScope_SystemIntegration_DefaultConstruction_ReturnsExpectedGreeting"
+          - "net11.0@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"

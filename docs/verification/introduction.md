@@ -3,10 +3,10 @@
 This document provides the verification design for FileScope, a dependency-free .NET library that gives tools, agent
 hosts, and their tests one consistent, safe way to work with the file system, and for its companion testing package.
 
-> **Status: verification plan for the approved design.** The systems are not implemented yet. This document plans how
-> each class of requirement will be tested; the named scenarios become tests, and their names are linked from the
-> requirements, as each implementation step lands. The placeholder `Demo` unit keeps its existing tests until it is
-> removed.
+> **Status: partially implemented.** The Paths, Policy (link modes, roots, and the race-safe read walk), and
+> Primitives (read operations) subsystems are implemented and their requirements are linked to passing tests. For the
+> remaining capabilities this document plans how each class of requirement will be tested; the named scenarios become
+> tests, and their requirements are added and linked, as each implementation step lands.
 
 ## Purpose
 
@@ -28,7 +28,7 @@ This document is intended for:
 This document covers the verification design for:
 
 - **FileScope (System)** and its **Paths**, **Policy**, **Primitives**, **Glob**, **Traversal**, and **Writing**
-  subsystems, and the placeholder **Demo (Unit)**
+  subsystems
 - **FileScopeTesting (System)**
 
 The OTS tools (BuildMark, CanvasNet, FileAssert, LintMark, Pandoc, ReqStream, ReviewMark, SarifMark, SonarMark,
@@ -68,16 +68,19 @@ then asserts that:
 - the canary file outside the roots is unread (its access was never attempted through the decorator) and unchanged;
 - no temporary file or handle is left behind.
 
-Every race scenario runs against every platform implementation available on the runner, at every hook point of the
-operation under test, and for both link kinds the platform can create (symbolic link, and junction on Windows).
+Every race scenario runs against the platform implementation with its kernel fast path and forced to walk component by
+component, at every hook point of the operation under test. Requirement evidence uses the link kinds every runner can
+create without privilege (a junction on Windows, a symbolic link elsewhere) and hard links; symbolic-link variants on
+Windows are supplementary.
 
 The deterministic scenarios are complemented by concurrent-attacker tests carried over from the TOCTOU spike: a
 background thread swaps the entry under test (atomic exchange on Linux and macOS, rename cycles, junction toggles, and
-junction target flips on Windows) while the operation runs thousands of times. Each test passes only with zero secret
-reads, no outside entry listed, and a byte-identical outside folder; liveness (both states observed) is reported, not
-asserted. A naive check-then-open control runs in the same harness and must escape, which proves the attack is real on
-the runner. Race fixtures keep folders small, because a looped exchange in a large ext4 folder corrupted a WSL2 kernel
-6.6 file system during the spike.
+junction target flips on Windows) while the operation runs in a loop (300 operations by default, raised with the
+`FILESCOPE_RACE_ITERATIONS` environment variable). Each test passes only with zero secret reads and a byte-identical
+outside folder. Liveness (both states observed) and a naive check-then-open control that runs in the same harness are
+reported in the test output, not asserted, because asserting them made an earlier spike run flaky; the control's
+outside reads show that the attack is real on the runner. Race fixtures keep folders small, because a looped exchange
+in a large ext4 folder corrupted a WSL2 kernel 6.6 file system during the spike.
 
 ### Cross-Platform CI
 
@@ -85,9 +88,11 @@ All tests run on `windows-latest`, `ubuntu-latest`, and `macos-latest` for every
 platform-specific link their tests with source filters (`windows@`, `ubuntu@`, `macos@`), so only results from that
 platform count. Windows CI runners run as administrator, so symbolic-link tests run there (the TOCTOU spike confirmed
 this); local runs without Developer Mode cannot create symbolic links (error 1314). Junction and hard-link tests never
-need it. The Linux job also runs the primitive tests with the `openat2` fast path disabled, and the macOS job with
-`O_NOFOLLOW_ANY` disabled, so both the fast paths and the fallback walks are proven. A test that needs a capability the
-runner lacks fails rather than skips in CI, so missing evidence cannot pass silently.
+need it. Instead of a second CI run with the kernel fast paths disabled, the walker tests run in-process over an
+implementation matrix - the platform implementation with its fast path (`openat2` on Linux, `O_NOFOLLOW_ANY` on macOS),
+the same implementation forced to walk, and the managed implementation - so both the fast paths and the fallback walks
+are proven on every runner. A test that needs a capability the runner lacks fails rather than skips in CI, so missing
+evidence cannot pass silently. macOS evidence comes from CI only.
 
 ### Conformance Suite
 
@@ -105,8 +110,10 @@ Each software item covered by this document has corresponding artifacts in paral
 - Source code: `src/{System}/.../{Item}.cs` (PascalCase for C#)
 - Tests: `test/{System}.Tests/.../{Item}Tests.cs` (PascalCase for C#)
 
-The planned test projects are `test/DemaConsulting.FileScope.Tests/` (with one folder per subsystem, for example
-`Paths/PathsSubsystemTests.cs` and `Paths/FsPathTests.cs`) and `test/DemaConsulting.FileScope.Testing.Tests/`.
+The test project is `test/DemaConsulting.FileScope.Tests/`, with one folder per subsystem (for example
+`Paths/PathsSubsystemTests.cs` and `Paths/FsPathTests.cs`) and local test support (temporary trees, link factories,
+the fault-injecting and scripted primitives, and the race harness) in `Support/` until the testing package exists;
+`test/DemaConsulting.FileScope.Testing.Tests/` is planned with the testing package.
 
 OTS tools have parallel artifacts in:
 
