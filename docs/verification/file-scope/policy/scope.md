@@ -149,6 +149,13 @@ Each requirement is followed by the tests that verify it.
 - `Scope_Dispose_ClosesRootsAndRefusesOperations` - the held root handles are closed and every later operation throws
   `ObjectDisposedException`.
 
+**FileScope-Policy-Scope-Glob** - a glob runs through the scope and never throws for a refusal:
+
+- `Scope_Glob_AfterDispose_ThrowsObjectDisposed` - a null list throws `ArgumentNullException`, a pattern that braces
+  make invalid throws `InvalidPattern`, and a glob after `Dispose` throws `ObjectDisposedException`.
+- `Scope_Glob_RefusedBase_DiagnosticNotException` - a pattern whose base is outside the roots gives a `Refused`
+  diagnostic with `OutsideRoots` while the other pattern still matches.
+
 **FileScope-Policy-Scope-Races** - changes are safe against concurrent link swaps:
 
 - `ScopeRace_WriteFile_ParentSwappedAtEachStep_NeverWritesOutside` - the destination folder replaced by a link to the

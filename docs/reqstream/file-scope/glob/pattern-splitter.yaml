@@ -52,3 +52,11 @@ sections:
                 tests:
                   - PatternSplitter_Split_LeadingParents_FoldedIntoBase
                   - PatternSplitter_Split_ParentAfterWildcard_ThrowsEscapes
+
+              - id: FileScope-Glob-PatternSplitter-LiteralTail
+                title: >-
+                  The PatternSplitter unit shall report the literal segments of every alternative's tail.
+                justification: |
+                  A link named by a literal tail segment is entered even when links are not followed.
+                tests:
+                  - PatternSplitter_Split_LiteralTailSegments_Reported

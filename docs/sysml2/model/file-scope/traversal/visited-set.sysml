@@ -3,12 +3,14 @@ package FileScope_VisitedSet {
     private import SoftwareItemMetadata::*;
 
     part def VisitedSet {
-        doc /* The set of folder identities entered during one walk. (Planned; documented in the Traversal subsystem design until it is implemented.) */
+        doc /* The set of folder identities entered during one glob, so cycles and aliases are entered once. */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/traversal.md");
-            verificationFiles = ("docs/verification/file-scope/traversal.md");
-            requirementFiles = ("docs/reqstream/file-scope/traversal.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Traversal/VisitedSet.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Traversal/VisitedSetTests.cs");
+            designFiles = ("docs/design/file-scope/traversal/visited-set.md");
+            verificationFiles = ("docs/verification/file-scope/traversal/visited-set.md");
+            requirementFiles = ("docs/reqstream/file-scope/traversal/visited-set.yaml");
         }
     }
 

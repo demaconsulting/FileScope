@@ -76,6 +76,17 @@ result; their polynomial cost is a design property (see the design), not asserte
 - `GlobSubsystem_ParentSegments_LeadingAndAfterWildcard_MatchExpected` - `../shared/**/*.cs` matches paths that spell
   the `..`, and `src/**/../x` is refused with `Escapes`.
 
+**FileScope-Glob-Prune**:
+
+- `GlobSubsystem_Prune_OrderedListAndIgnore_FoldersDecided` - a folder is listed while an include could match below it,
+  not once a later exclusion or an ignore pattern removes it whole, and again when a later include could match below
+  it.
+
+**FileScope-Glob-LiteralSegments**:
+
+- `GlobSubsystem_LiteralSegments_BaseAndTail_Reported` - a pattern's literal base and its literal tail segment, at its
+  position only.
+
 **FileScope-Glob-InMemory**:
 
 - `GlobSubsystem_InMemory_PathList_FilteredWithoutFileSystem` - package entry names that exist nowhere are filtered by

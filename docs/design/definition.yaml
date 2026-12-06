@@ -35,6 +35,9 @@ input-files:
   - docs/design/file-scope/glob/pattern-list.md
   - docs/design/file-scope/glob/pattern-splitter.md
   - docs/design/file-scope/traversal.md
+  - docs/design/file-scope/traversal/visited-set.md
+  - docs/design/file-scope/traversal/tree-walker.md
+  - docs/design/file-scope/traversal/glob-enumerator.md
   - docs/design/file-scope/writing.md
   - docs/design/file-scope/writing/parent-walker.md
   - docs/design/file-scope/writing/output-writer.md

@@ -74,6 +74,12 @@ private `OpenForPlainResult` and read with the static `ReadBytes` and `ReadText`
 `Exists` runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete` call the private cores with
 `refuseReduced` set to `RefusesUnreported` (the scope's `HasRaceSafety`).
 
+**Glob** - `Glob(patterns, options)` checks its arguments and the disposal, then delegates to
+`GlobEnumerator.Run(patterns, options ?? GlobOptions.Default, walker)` with the scope's `PathWalker`, so every base,
+folder, link, and matched file is decided by the same walk as the other operations. Every refusal is a diagnostic of
+the returned `GlobResult`, which reports `ReducedGuarantees` like the other result objects; only a pattern that the
+options make invalid throws `PathException` with `InvalidPattern`.
+
 #### Reduced Guarantees
 
 An operation that runs with reduced guarantees is always reported:
@@ -117,11 +123,11 @@ after `Dispose` throws `ObjectDisposedException`.
 #### Dependencies
 
 - **Policy** - `ScopeOptions`, `RootSet`, `AccessEvaluator`, `PathWalker`.
+- **Traversal** - `GlobEnumerator` for `Glob`; **Glob** - `PatternList` and `GlobOptions`.
 - **Writing** - `ParentWalker` and `OutputWriter`.
 - **Paths** - `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exceptions.
 - **Primitives** - `FileSystemPrimitives.ForCurrentPlatform`, `ManagedPrimitives`, `ListNames`, `EntryKind`, `FsHandle`.
 
 #### Callers
 
-Tools and agent hosts (the public API). The planned `FileAccessCommandLine` will create scopes, and the planned
-Traversal subsystem will add `Glob`.
+Tools and agent hosts (the public API). The planned `FileAccessCommandLine` will create scopes.

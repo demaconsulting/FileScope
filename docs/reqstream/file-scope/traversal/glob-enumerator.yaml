@@ -1,0 +1,73 @@
+---
+# Software Unit Requirements for GlobEnumerator
+#
+# These requirements describe the design-level behavior of the GlobEnumerator unit of the Traversal
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Traversal Requirements
+        sections:
+          - title: GlobEnumerator Requirements
+            requirements:
+              - id: FileScope-Traversal-GlobEnumerator-Anchor
+                title: >-
+                  The GlobEnumerator unit shall resolve the literal base of every include, exclusion, and ignore pattern
+                  against the scope's base folder, so every pattern applies to every fully qualified path it walks.
+                justification: |
+                  Patterns with different bases ('docs/**', '!**/*.g.cs', '../src/**') must decide the same files.
+                tests:
+                  - GlobEnumerator_Run_PatternsWithDifferentBases_AppliedUniformly
+
+              - id: FileScope-Traversal-GlobEnumerator-Literals
+                title: >-
+                  The GlobEnumerator unit shall open each wildcard-free include the list selects through the scope for
+                  its facts, select it when it is a regular file, list it as a missing literal when it does not exist,
+                  and report any other refusal.
+                justification: |
+                  A literal name is a request for one file; its absence is reported, and the caller decides whether that
+                  is an error (decision C6).
+                tests:
+                  - GlobEnumerator_Run_LiteralMissing_MissingLiteralsAndDiagnostic
+                  - GlobEnumerator_Run_WildcardNoMatch_NoMatchCountZero
+
+              - id: FileScope-Traversal-GlobEnumerator-Bases
+                title: >-
+                  The GlobEnumerator unit shall walk each distinct literal base of the wildcard includes once, covering
+                  a base under another base (by the operating system's path identity) by the outer walk, and report a
+                  refused base once.
+                justification: |
+                  Walking nested bases separately would list folders twice and report them twice.
+                tests:
+                  - GlobEnumerator_Run_NestedBases_WalkedOnce
+                  - GlobEnumerator_Run_RefusedBase_ReportedOnce
+                  - GlobEnumerator_Run_NestedBaseOtherSpellingCaseSensitive_OtherMatchesKept
+
+              - id: FileScope-Traversal-GlobEnumerator-Dedupe
+                title: >-
+                  The GlobEnumerator unit shall return a file selected by several patterns or bases once, by path
+                  identity, attributed to the last include that selected it.
+                justification: |
+                  Duplicate processing of one file is a defect found in several tools (ReviewMark bug 21).
+                tests:
+                  - GlobEnumerator_Run_DuplicatesAcrossPatterns_OnceAttributedToLastInclude
+
+              - id: FileScope-Traversal-GlobEnumerator-Order
+                title: >-
+                  The GlobEnumerator unit shall sort matches by ordinal comparison of their forward-slash path relative
+                  to the scope's base folder, and diagnostics by path and kind.
+                justification: |
+                  Generated reports must not change between Windows and Linux (core D5; DictionaryMark bug 8).
+                tests:
+                  - GlobEnumerator_Run_OrderAndKeys_OrdinalRelativeToBase
+
+              - id: FileScope-Traversal-GlobEnumerator-Counts
+                title: >-
+                  The GlobEnumerator unit shall count, for every pattern as written, the files it decided, and report
+                  each include that selected nothing and was not already reported.
+                justification: |
+                  A typo in a pattern must be visible (decision C6).
+                tests:
+                  - GlobEnumerator_Run_OrderAndKeys_OrdinalRelativeToBase
+                  - GlobEnumerator_Run_WildcardNoMatch_NoMatchCountZero

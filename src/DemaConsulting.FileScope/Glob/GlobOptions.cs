@@ -1,7 +1,7 @@
 namespace DemaConsulting.FileScope;
 
 /// <summary>
-///     The options of one glob match: how patterns compare names and, for <c>Scope.Glob</c>, how the walk treats links
+///     The options of one glob match: how patterns compare names and, for <see cref="Scope.Glob"/>, how the walk treats links
 ///     and depth.
 /// </summary>
 /// <remarks>
@@ -26,9 +26,11 @@ public sealed record GlobOptions
     /// </summary>
     /// <remarks>
     ///     Case folding is ordinal and culture-independent, and names are compared in Unicode normalization form C, so a
-    ///     macOS name stored decomposed matches a pattern written composed. The literal base of a pattern used with
-    ///     <c>Scope.Glob</c> names a folder that is opened as a path, so its spelling follows the identity rule of the
-    ///     operating system (<see cref="PathIdentity"/>) whatever this option says.
+    ///     macOS name stored decomposed matches a pattern written composed. The scope's base folder and the literal base of
+    ///     a pattern used with <see cref="Scope.Glob"/> name a folder that is opened as a path, so their spelling follows
+    ///     the identity rule of the operating system (<see cref="PathIdentity"/>) whatever this option says; only the part
+    ///     from the first wildcard on follows this option. In-memory matching opens nothing, so it applies this option to
+    ///     the whole pattern.
     /// </remarks>
     public bool CaseSensitive { get; init; }
 
@@ -53,8 +55,8 @@ public sealed record GlobOptions
     public bool DotEntriesLiteralOnly { get; init; }
 
     /// <summary>
-    ///     Gets a value indicating whether <c>Scope.Glob</c> enters links to folders that it finds while walking; by
-    ///     default such links are reported and not entered.
+    ///     Gets a value indicating whether <see cref="Scope.Glob"/> enters links to folders that it finds while walking; by
+    ///     default such links are reported with <see cref="PathDiagnosticKind.LinkNotEntered"/> and not entered.
     /// </summary>
     /// <remarks>
     ///     Following stays cycle-safe (no folder is entered twice) and subject to the scope's link mode: a contained scope
@@ -64,12 +66,13 @@ public sealed record GlobOptions
     public bool FollowLinks { get; init; }
 
     /// <summary>
-    ///     Gets the number of folder levels below a pattern's literal base that <c>Scope.Glob</c> lists, or
+    ///     Gets the number of folder levels below a pattern's literal base that <see cref="Scope.Glob"/> lists, or
     ///     <see langword="null"/> (the default) for no limit.
     /// </summary>
     /// <remarks>
     ///     Zero lists only the base folder's own entries; one also lists its subfolders, and so on. A folder that could
-    ///     hold matches but is deeper than the limit is reported, so a limited result is never silently short. Ignored by
+    ///     hold matches but is deeper than the limit is reported with <see cref="PathDiagnosticKind.DepthLimited"/>, so a limited
+    ///     result is never silently short. Ignored by
     ///     in-memory matching.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when set to a negative value.</exception>

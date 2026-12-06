@@ -51,3 +51,13 @@ sections:
                 tests:
                   - PatternList_Add_ReturnsNewListOriginalUnchanged
                   - PatternList_Of_InvalidPatterns_Refused
+
+              - id: FileScope-Glob-PatternList-Prune
+                title: >-
+                  The PatternList unit shall decide whether a walk lists a folder: yes while an include could match
+                  below it, no once a later exclusion or any ignore pattern removes it whole until a later include could
+                  match below it again, and depth-limited when only an include deeper than the limit could.
+                justification: |
+                  Excluded trees are never read, and a depth limit never silently shortens a result.
+                tests:
+                  - PatternList_CouldMatchBelow_ExcludedWholeFolder_False

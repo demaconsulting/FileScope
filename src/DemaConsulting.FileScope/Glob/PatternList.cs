@@ -17,7 +17,7 @@ namespace DemaConsulting.FileScope;
 ///     </para>
 ///     <para>
 ///         The same list matches paths in memory (<see cref="IsMatch(string, GlobOptions?)"/>, <see cref="Filter"/>: zip entries,
-///         static-analysis URIs, deleted files) and on disk through <c>Scope.Glob</c>. The list is immutable:
+///         static-analysis URIs, deleted files) and on disk through <see cref="Scope.Glob"/>. The list is immutable:
 ///         <see cref="Add"/> and <see cref="Ignore"/> return new lists. Compiled patterns are cached per option set, so a
 ///         list is cheap to match repeatedly; it is safe to use from several threads.
 ///     </para>

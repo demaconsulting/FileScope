@@ -47,7 +47,7 @@ public sealed class GlobPattern
     /// <remarks>
     ///     Examples: "" for '**/*.md', 'docs' for 'docs/**/*.md', '../src' for '../src/**/*.cs', and 'C:/data' for
     ///     'C:\data\*.csv' on Windows. For a pattern without wildcards, which names one entry, it is that entry's folder.
-    ///     <c>Scope.Glob</c> starts its walk here and reports each match relative to it.
+    ///     <see cref="Scope.Glob"/> starts its walk here and reports each match relative to it.
     /// </remarks>
     public string LiteralBase => Split.LiteralBase;
 

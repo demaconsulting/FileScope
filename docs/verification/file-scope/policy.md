@@ -102,5 +102,9 @@ Each requirement is followed by the test that verifies it.
   local, `ReadAllText` and `WriteAllText` in that folder are refused with `NetworkRefused` and the file is unchanged,
   while `TryReadAllText` and `TryWriteAllText` perform the same operations and mark them reduced.
 
+- **FileScope-Policy-Glob** - `PolicySubsystem_Glob_LinkModesApplied`: a link named by a pattern is entered in the
+  follow and within modes and refused in the block mode, and a link to the outside met while following links is
+  entered in the follow mode, refused with `OutsideRoots` in the within mode, and with `LinkRefused` in the block mode.
+
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

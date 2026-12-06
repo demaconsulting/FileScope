@@ -369,4 +369,21 @@ public class GlobPatternTests
         Assert.False(pattern.IsMatch("docs/api/b.md"));
         Assert.True(pattern.IsMatch("Docs/api/b.md"));
     }
+
+    /// <summary>
+    ///     Validates that the depth limit of the options accepts zero and no limit, and refuses a negative value with an
+    ///     argument-out-of-range error naming the option.
+    /// </summary>
+    [Fact]
+    public void GlobPattern_Options_NegativeMaxDepth_ThrowsArgumentOutOfRange()
+    {
+        // Act
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => new GlobOptions { MaxDepth = -1 });
+        var zero = new GlobOptions { MaxDepth = 0 };
+
+        // Assert
+        Assert.Equal("MaxDepth", ex.ParamName);
+        Assert.Equal(0, zero.MaxDepth);
+        Assert.Null(GlobOptions.Default.MaxDepth);
+    }
 }

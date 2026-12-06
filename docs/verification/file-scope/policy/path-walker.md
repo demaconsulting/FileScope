@@ -225,6 +225,20 @@ a guarantee:
 - `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - the outside file is read through the link.
 - `PathWalker_TryOpen_MissingAndWrongKind_Refused` - a folder read as a file is refused with `NotRegularFile`.
 
+**FileScope-Policy-PathWalker-OpenChild** - one name opened relative to a held folder and decided on its handle:
+
+- `PathWalker_OpenChild_FolderAndFile_DecidedOnHandle` - in every mode a folder and a file are opened and allowed with
+  their kinds, and a missing name is `NotFound`.
+- `PathWalker_OpenChild_Link_ReportedNotOpened` - a folder link is reported as a link with `LinkRefused`, and its
+  outside target is never opened.
+- `PathWalker_OpenChild_HardLinkedFileFacts_RefusedInContainedModes` - a file with two links is refused with
+  `HardLinkRefused` in the within and block modes and allowed in the follow mode.
+- `PathWalker_OpenChild_FolderNotLocal_RefusedOrReduced` - a folder not on a local file system is refused with
+  `NetworkRefused` without the opt-in and allowed and marked reduced with it.
+- `PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged` - a folder whose real path is reported under another name
+  after it was opened (through the fault-injection hook) is refused with `Changed`, not `ShortName`, in the block mode
+  and allowed in the within mode, with no handle leaked.
+
 **FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
 
 - `PathWalker_Open_RefusalAndSuccess_ThrowOrReturn` - `Open` returns a readable handle when allowed and throws

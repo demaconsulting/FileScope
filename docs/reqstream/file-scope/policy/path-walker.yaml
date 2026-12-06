@@ -185,3 +185,19 @@ sections:
                   Callers choose between decisions and exceptions with the same fault and message.
                 tests:
                   - PathWalker_Open_RefusalAndSuccess_ThrowOrReturn
+
+              - id: FileScope-Policy-PathWalker-OpenChild
+                title: >-
+                  The PathWalker unit shall open one name relative to a held folder without following a link and decide
+                  on the opened entry as it decides the end of a walk, reporting a link as a link without opening it,
+                  and in the block mode reporting an entry whose real path no longer spells its listed name as changed.
+                justification: |
+                  A recursive walk opens listed names relative to the folder it holds; the decision on each child must
+                  be as strong as a path decision. The names come from the held folder's listing, so a spelling
+                  mismatch is a rename, not an alias.
+                tests:
+                  - PathWalker_OpenChild_FolderAndFile_DecidedOnHandle
+                  - PathWalker_OpenChild_Link_ReportedNotOpened
+                  - PathWalker_OpenChild_HardLinkedFileFacts_RefusedInContainedModes
+                  - PathWalker_OpenChild_FolderNotLocal_RefusedOrReduced
+                  - PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged

@@ -82,8 +82,8 @@ fault and nothing outside the roots is touched.
 | T6 | Refused | Refused | Refused |
 | T7 | Normalized; device, drive- or root-relative refused | Same; network refused (R15) | Same as within |
 | T8 | Trailing dot or space refused for outputs | Deny patterns judged on the on-disk name | Same as within |
-| T9 | Walk reports the entry instead of crashing | Same | Same |
-| T10 | Identity-based visited set | Same | Links not entered |
+| T9 | Glob walks by handle and reports the entry instead of crashing | Same | Same |
+| T10 | Found links not entered unless asked; identity-based visited set | Same | Links not entered |
 | T11 | Refused where a regular file is expected | Same | Same |
 | T12 | Allowed | Refused unless reduced guarantees are accepted (R15) | Same as within |
 | T13 | `ReplaceInPlace` refuses changed content | Same | Same |
@@ -113,6 +113,14 @@ actually opened, never on path text alone.
   other folder of the walk. A deletion removes a link itself, never its target, and refuses a folder.
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
+- **Globs** (`Scope.Glob`) open each pattern's literal base through the same walk as a read, then list each folder
+  through the handle that was decided and open each listed name relative to it without following
+  (`PathWalker.OpenChild`), deciding on the opened handle like a read before listing or selecting it. A folder swapped
+  for a link between the listing and the open is met as a link, which is entered only when the caller asks and only as
+  the link mode allows (followed, re-walked from a held root, or refused), and every folder entered is recorded by
+  identity, so a cycle or an alias is entered once (T10). In the contained modes every selected file is opened for its
+  facts and decided like a metadata query, so a hard link to an outside file is refused rather than listed as a match
+  (T4).
 - **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder
   above a root later cannot move the boundary.
 
@@ -259,9 +267,11 @@ variants cannot avoid them.
   replaced file's owner or group privileges. Ownership, access-control lists, and extended attributes are not kept.
   Outputs are generated files; `ReplaceInPlace` keeps the permissions of a file that is fixed in place.
 - **R6 - Large trees.** A walk over a very large tree can take a long time or return many results. Hosts should bound
-  result counts; patterns prune excluded folders before they are entered.
-- **R7 - Names outside the roots in the follow mode.** In the contained modes listings stay under the roots; in the
-  follow mode names outside them are listed by design.
+  result counts and can bound the walk with `GlobOptions.MaxDepth` (each folder not entered is reported); patterns
+  prune excluded folders before they are entered.
+- **R7 - Names outside the roots in the follow mode.** In the contained modes listings and globs stay under the roots;
+  in the follow mode names outside them are listed by design, and a glob in the follow mode enters a link found while
+  walking only with `GlobOptions.FollowLinks`.
 - **R8 - Data provenance.** Content copied into the roots from outside is inside the roots. FileScope controls
   file-system access, not where data came from.
 - **R9 - Pinned folders on Windows.** While a contained operation holds a folder, other processes cannot rename or
@@ -384,6 +394,11 @@ variants cannot avoid them.
   file system mounted under such a folder. Mount points listed with a real `d_type` are unaffected, because the kernel
   reports the covered folder's type without crossing. Windows lists from the folder's own records and never opens or
   looks up a child, and the name-based fallback is covered by the scope's report (R11).
+- **R19 - A glob result is a snapshot.** A match was decided when the glob ran; a file read later through the scope is
+  decided again when it is opened, but a caller that opens a matched path by other means gets no guarantee. In the
+  contained modes each selected file costs one open and, where the decision relies on a single link, the settled name
+  confirmation of a read (a walk from the root on Linux and macOS), so a contained glob over many files costs more
+  than a listing; the follow mode opens no files.
 
 ## Platform Matrix
 

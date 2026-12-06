@@ -50,9 +50,10 @@ The public API lives in the namespace `DemaConsulting.FileScope`. The sketch bel
 it is a design sketch, not the final declaration. The Paths types (`PathForm`, `FsPath`, `PathIdentity`,
 `PortableName`), the error types (`PathFault`, `PathException`, `PathAccessException`, `PathDecision`), and the scope
 types (`LinkMode`, `ScopeAccess`, `ScopeOptions`, `Scope`, `ScopedFile`, `ScopedListing`, `ScopedEntry`,
-`ScopedEntryInfo`, and `EntryKind`) are implemented as sketched, with the deviations listed after the sketch; members
-marked *planned* in the sketch, `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, `PathDiagnostic`, and
-the Glob and Writing types below are planned.
+`ScopedEntryInfo`, and `EntryKind`), and the glob types (`GlobOptions`, `GlobPattern`, `PatternList`, `GlobResult`,
+`GlobMatch`, `PathDiagnostic`, and `PathDiagnosticKind`) are implemented as sketched, with the deviations listed after
+each sketch; members marked *planned* in the sketch, `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and
+the Writing types below are planned.
 
 ### Scope and Policy
 
@@ -96,7 +97,7 @@ public sealed class Scope : IDisposable
     public bool Exists(string path);                         // false only for NotFound; other refusals throw
     public ScopedEntryInfo GetInfo(string path);             // contained: a hard-linked file throws HardLinkRefused
 
-    public GlobResult Glob(PatternList patterns, GlobOptions? options = null);   // planned
+    public GlobResult Glob(PatternList patterns, GlobOptions? options = null);   // refusals are diagnostics
 
     public void WriteFile(string path, ReadOnlySpan<byte> content);
     public void WriteAllText(string path, string text);
@@ -148,8 +149,8 @@ public sealed class FileAccessCommandLine
 The implemented scope API deviates from the approved sketch in these points (see the Policy subsystem design for the
 reasons): `PathDecision`, `ScopedFile`, `ScopedListing`, and `ScopedEntryInfo` carry `ReducedGuarantees`; `List` returns
 a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`, and `IsReadOnly` are added; `Delete`
-removes one entry while `DeleteTree` waits for the Traversal subsystem; and `DenyPatterns`, `Glob`, `ReplaceInPlace`,
-and `FileAccessCommandLine` arrive with later steps.
+removes one entry while `DeleteTree` arrives with a later step; and `DenyPatterns`, `ReplaceInPlace`, and
+`FileAccessCommandLine` arrive with later steps.
 
 ### Paths
 
@@ -206,10 +207,12 @@ public static class VariableExpander
 ```csharp
 public sealed record GlobOptions
 {
+    public static GlobOptions Default { get; }
     public bool CaseSensitive { get; init; }
     public bool Braces { get; init; }
     public bool DotEntriesLiteralOnly { get; init; }
     public bool FollowLinks { get; init; }
+    public int? MaxDepth { get; init; }                      // null: no limit; 0: the base folder's own entries
 }
 
 public sealed class GlobPattern
@@ -221,13 +224,17 @@ public sealed class GlobPattern
     public bool IsMatch(string relativePath);
 }
 
-public sealed class PatternList
+public sealed class PatternList                             // immutable; Add and Ignore return new lists
 {
+    public static PatternList Empty { get; }
     public static PatternList Of(params string[] patterns);
+    public static PatternList Of(IEnumerable<string> patterns);
+    public IReadOnlyList<string> Patterns { get; }
+    public IReadOnlyList<string> IgnorePatterns { get; }
     public PatternList Add(string pattern);                 // "!pattern" excludes
     public PatternList Ignore(string pattern);
-    public bool IsMatch(string relativePath);
-    public IEnumerable<string> Filter(IEnumerable<string> relativePaths);
+    public bool IsMatch(string relativePath, GlobOptions? options = null);
+    public IEnumerable<string> Filter(IEnumerable<string> relativePaths, GlobOptions? options = null);
 }
 
 public sealed record GlobMatch(string FullPath, string RelativePath, string Pattern);
@@ -238,8 +245,15 @@ public sealed class GlobResult
     public IReadOnlyDictionary<string, int> MatchCounts { get; }
     public IReadOnlyList<string> MissingLiterals { get; }
     public IReadOnlyList<PathDiagnostic> Diagnostics { get; }
+    public bool ReducedGuarantees { get; }
 }
 ```
+
+The implemented glob API deviates from the approved sketch in these points (see the Glob and Traversal subsystem
+designs for the reasons): `GlobOptions.MaxDepth` limits the walk; `PatternList` is immutable and takes the options per
+call; `GlobResult.ReducedGuarantees` reports a reduced decision; `PathDiagnostic` carries a `Fault` and
+`PathDiagnosticKind` adds `Refused` and `DepthLimited`; and a malformed pattern is refused with the new
+`PathFault.InvalidPattern`.
 
 ### Writing
 
@@ -258,7 +272,8 @@ public enum PathFault
 {
     None, Rooted, Escapes, DriveRelative, RootRelative, DeviceNamespace, InvalidName, ReservedName, TooLong,
     AlternateStream, ShortName, LinkRefused, HardLinkRefused, OutsideRoots, NetworkRefused, Denied,
-    NotRegularFile, NotFound, Exists, NoMatch, Ambiguous, Changed, UndefinedVariable, InvalidOption, Unsupported
+    NotRegularFile, NotFound, Exists, NoMatch, Ambiguous, Changed, UndefinedVariable, InvalidOption, Unsupported,
+    InvalidPattern
 }
 
 public class PathException : ArgumentException
@@ -281,9 +296,12 @@ public class PathAccessException : UnauthorizedAccessException
 
 public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint);
 
-public sealed record PathDiagnostic(PathDiagnosticKind Kind, string Path, string Message);
+public sealed record PathDiagnostic(PathDiagnosticKind Kind, string Path, string Message)
+{
+    public PathFault Fault { get; init; }                    // for Refused (and NotFound for a missing literal)
+}
 
-public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEntered, CycleSkipped }
+public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEntered, CycleSkipped, Refused, DepthLimited }
 ```
 
 ### Interface Summary
@@ -334,8 +352,8 @@ and the following segregation controls the security risks identified in the *Thr
 
 1. **Input**: the path as the caller wrote it.
 2. **Lexical check**: Paths classifies and normalizes it; forms refused in the mode end here with a fault.
-3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (and, once the Glob subsystem lands, the
-   deny patterns).
+3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (and, once deny patterns land, against
+   them).
 4. **Open**: `PathWalker` walks from the held root handle, using a kernel fast path where available, and opens the
    final name without following it (in within mode a link target is re-walked from a held handle).
 5. **Decision**: `AccessEvaluator` checks the handle's file-system locality (and that of every folder walked), real
@@ -346,10 +364,18 @@ and the following segregation controls the security risks identified in the *Thr
 **Glob** (`Scope.Glob`):
 
 1. **Input**: a pattern list and options.
-2. **Split**: Glob splits each pattern into a literal base and a wildcard tail.
-3. **Walk**: Traversal opens each base, enumerates by handle, prunes, applies the link mode, and records identities.
-4. **Match**: each entry's relative path is matched against the list and the ignore set.
-5. **Output**: deduplicated, sorted matches with counts, missing literals, and diagnostics.
+2. **Split and anchor**: Glob splits each pattern into a literal base and a wildcard tail, and every pattern, exclusion,
+   and ignore pattern is resolved against the scope's base folder, so one decision applies to every full path.
+3. **Literals**: each wildcard-free include the list selects is opened through `PathWalker` like a metadata query; a
+   missing one is a missing literal.
+4. **Walk**: Traversal opens each distinct base through `PathWalker` (a named link is entered subject to the link
+   mode), lists each folder through its held handle, prunes, opens each name relative to the held folder without
+   following, decides on the opened handle, and records each folder's identity; links found while walking are entered
+   only when asked and only through the link mode.
+5. **Match**: each file's path is matched against the ordered list and the ignore set; in the contained modes a
+   selected file is opened and decided like a metadata query (hard links, locality, containment).
+6. **Output**: deduplicated, sorted matches with counts, missing literals, diagnostics, and the reduced-guarantee
+   marker.
 
 **Output write** (`Scope.WriteFile`):
 
@@ -402,15 +428,17 @@ The library is supported on Windows, Linux, and macOS and targets `net10.0` and 
   throw `PathAccessException`, which derives from `UnauthorizedAccessException`.
 - **Operating-system errors** that are not decisions (a missing file, a sharing violation, a full disk) keep their
   .NET exception type (`FileNotFoundException`, `IOException`), with the path as the caller wrote it in the message.
-- **Walk problems** never throw for a single entry: an unreadable folder, a link not entered, or a skipped cycle is a
-  `PathDiagnostic` in the result, so a result is never silently short.
+- **Walk problems** never throw for a single entry: an unreadable folder, a link not entered, a skipped cycle, a
+  folder beyond the depth limit, or an entry the scope refused (with its fault) is a `PathDiagnostic` in the result,
+  so a result is never silently short; only an invalid pattern throws `PathException` (`InvalidPattern` or a path
+  fault) when the list is built, or, for brace expansion, when the glob is called.
 - **Try forms** return a `PathDecision` with the same fault and message as the exception the throwing form would raise.
 - Exceptions and decisions carry the `PathFault`, the input as written, the one-line message, and an optional hint.
 
 ### Command-Line Messages and Exit Codes
 
 - Messages are one line of US English, name the input in single quotes as the user wrote it, state the reason, and
-  end with one fix where one exists, for example `Pattern 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a
+  end with one fix where one exists, for example `Path 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a
   relative path.`
 - The library never writes to the console and never ends the process. A tool prints `Error: {message}` for exceptions
   and `Warning: {message}` for diagnostics on its error stream.

@@ -42,7 +42,7 @@ Every test passes on every platform with the expected literal base, segments, ta
 - `PatternSplitter_Split_ParentAfterWildcard_ThrowsEscapes` - `..` after a wildcard is refused with `Escapes`; `.` in
   the tail is dropped.
 
-The literal-tail report is verified here and linked from the Traversal requirements that use it:
+**FileScope-Glob-PatternSplitter-LiteralTail**:
 
 - `PatternSplitter_Split_LiteralTailSegments_Reported` - the literal segments of every brace alternative's tail are
   reported, and a wildcard-free pattern has none.

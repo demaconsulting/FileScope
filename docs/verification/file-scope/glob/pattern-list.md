@@ -40,7 +40,7 @@ Every test passes on every platform with the expected selections, refusals, and 
 - `PatternList_Of_InvalidPatterns_Refused` - a lone `!`, `**` in a segment, `..` after a wildcard, an unterminated
   class, and null arguments are refused when the list is built or used.
 
-The pruning decision is verified here and linked from the Traversal requirements that use it:
+**FileScope-Glob-PatternList-Prune**:
 
 - `PatternList_CouldMatchBelow_ExcludedWholeFolder_False` - a folder an exclusion covers is pruned unless a later
   include could match below it, an ignore pattern that covers it prunes it for good, and a folder no include reaches is

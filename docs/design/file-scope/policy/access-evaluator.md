@@ -6,7 +6,7 @@
 FileScope decides whether a written path, a link met during a walk, or an opened entry is allowed. In the contained
 modes it decides twice: once on the written path before any I/O, and again on the facts of the open handle, which makes
 reads safe against links created or swapped after the first check. It also makes the read-only decision of a scope;
-deny patterns are planned with the Glob subsystem.
+deny patterns are planned for a later step.
 
 #### Data Model
 
@@ -107,4 +107,5 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 #### Callers
 
 `PathWalker` calls the walk decisions; `Scope` calls `CheckChange`. `ParentWalker` and `OutputWriter` reach entries
-through `PathWalker` and so through the same decisions; later steps add `GlobEnumerator` and `TreeWalker` the same way.
+through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call
+`CheckListing` and `CheckLink` for the folders and links they meet.

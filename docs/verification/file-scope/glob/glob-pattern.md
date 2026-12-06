@@ -59,9 +59,17 @@ assertion gives its expected result.
 - `GlobPattern_IsMatch_AdversarialStarsAndDoubleStars_CorrectResult` - thirty stars in one segment against a
   200-character name, and twenty-five `**/a` segments against a 200-segment path, give the right results.
 
-The walk queries are verified here and linked from the Traversal requirements that use them:
+**FileScope-Glob-GlobPattern-CouldMatchBelow**:
+
+- `GlobPattern_CouldMatchBelow_Folders_Expected` - folders on the way to a match could match below; others not.
+
+**FileScope-Glob-GlobPattern-LiteralSegments**:
 
 - `GlobPattern_LiteralBase_Forms_Expected` - the literal base and wildcard flag of each pattern form.
-- `GlobPattern_CouldMatchBelow_Folders_Expected` - folders on the way to a match could match below; others not.
 - `GlobPattern_NamesLiteralSegment_LiteralTail_Reported` - a literal segment is reported at its position only,
   ignoring case.
+
+**FileScope-Glob-GlobPattern-DepthOption**:
+
+- `GlobPattern_Options_NegativeMaxDepth_ThrowsArgumentOutOfRange` - a depth limit of `-1` is refused with
+  `ArgumentOutOfRangeException` naming `MaxDepth`; `0` is accepted, and the default has no limit.

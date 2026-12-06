@@ -122,3 +122,31 @@ sections:
             tests:
               - GlobSubsystem_InMemory_PathList_FilteredWithoutFileSystem
               - GlobSubsystem_Conformance_EveryCase_MatchesExpectedOrDocumentedDelta
+
+          - id: FileScope-Glob-Prune
+            title: >-
+              The Glob subsystem shall tell a walk whether anything below a folder can still be selected, following the
+              order of includes and exclusions, the ignore set, and a depth limit counted from each include's literal
+              base.
+            justification: |
+              Decomposes FileScope-System-Pruning and FileScope-System-GlobDepth: only the pattern list knows whether a
+              later include brings back what an exclusion removed.
+            children:
+              - FileScope-Glob-GlobPattern-CouldMatchBelow
+              - FileScope-Glob-GlobPattern-DepthOption
+              - FileScope-Glob-PatternList-Prune
+            tests:
+              - GlobSubsystem_Prune_OrderedListAndIgnore_FoldersDecided
+
+          - id: FileScope-Glob-LiteralSegments
+            title: >-
+              The Glob subsystem shall report a pattern's literal base and whether a pattern spells a name literally at
+              a position after its first wildcard segment.
+            justification: |
+              Decomposes FileScope-System-LinkRecursion: a walk starts at the literal base and enters a link the user
+              named literally.
+            children:
+              - FileScope-Glob-GlobPattern-LiteralSegments
+              - FileScope-Glob-PatternSplitter-LiteralTail
+            tests:
+              - GlobSubsystem_LiteralSegments_BaseAndTail_Reported

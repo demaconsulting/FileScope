@@ -84,3 +84,33 @@ sections:
                   check the results of adversarial patterns.
                 tests:
                   - GlobPattern_IsMatch_AdversarialStarsAndDoubleStars_CorrectResult
+
+              - id: FileScope-Glob-GlobPattern-CouldMatchBelow
+                title: >-
+                  The GlobPattern unit shall decide whether some path strictly below a folder could match, and whether
+                  every path below it matches, by following the pattern's segments over the folder's segments.
+                justification: |
+                  Pruning needs both answers: an include that cannot match below a folder, and an exclusion that removes
+                  it whole.
+                tests:
+                  - GlobPattern_CouldMatchBelow_Folders_Expected
+
+              - id: FileScope-Glob-GlobPattern-LiteralSegments
+                title: >-
+                  The GlobPattern unit shall report its literal base in forward-slash form and whether it spells a name
+                  literally at the position after a folder.
+                justification: |
+                  The walk starts at the base and enters a link only when the user named it.
+                tests:
+                  - GlobPattern_LiteralBase_Forms_Expected
+                  - GlobPattern_NamesLiteralSegment_LiteralTail_Reported
+
+              - id: FileScope-Glob-GlobPattern-DepthOption
+                title: >-
+                  The GlobPattern unit's options shall accept a depth limit of zero or more, or none, and refuse a
+                  negative depth limit with an argument-out-of-range error when it is set.
+                justification: |
+                  A negative limit has no meaning, and refusing it where the options are built reports the caller's
+                  error at its source.
+                tests:
+                  - GlobPattern_Options_NegativeMaxDepth_ThrowsArgumentOutOfRange

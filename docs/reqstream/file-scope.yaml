@@ -243,8 +243,11 @@ sections:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts
           - FileScope-Primitives-SettleRemovals
+          - FileScope-Traversal-DecideMatches
         tests:
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
+          - FileScope_ContainedGlob_HardLinkedFile_RefusedNotMatched
+          - FileScope_ContainedGlob_HardLinkFlip_NeverMatchesOutside
           - FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside
           - FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused
@@ -271,8 +274,11 @@ sections:
           - FileScope-Policy-LocalFileSystems
           - FileScope-Policy-ReducedGuarantees
           - FileScope-Primitives-FileSystemLocality
+          - FileScope-Traversal-ReducedGuarantees
         tests:
           - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
+          - "ubuntu@FileScope_ContainedGlob_ProcMountedUnderLocalRoot_RefusedOrMarked"
+          - "macos@FileScope_ContainedGlob_DevMountedUnderLocalRoot_RefusedOrMarked"
           - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
           - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
           - "ubuntu@FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked"
@@ -295,8 +301,12 @@ sections:
           (FileScope-System-UnreportedReductions).
         children:
           - FileScope-Policy-ReducedGuarantees
+          - FileScope-Traversal-ReducedGuarantees
         tests:
           - FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees
+          - FileScope_ContainedGlob_AcceptReducedGuarantees_ResultMarked
+          - "ubuntu@FileScope_ContainedGlob_ProcMountedUnderLocalRoot_RefusedOrMarked"
+          - "macos@FileScope_ContainedGlob_DevMountedUnderLocalRoot_RefusedOrMarked"
           - FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety
           - "ubuntu@FileScope_Contained_ProcMountedUnderLocalRoot_ReadMarkedReduced"
           - "macos@FileScope_Contained_DevMountedUnderLocalRoot_InfoMarkedReduced"
@@ -364,8 +374,8 @@ sections:
         tags: [system]
         justification: |
           Agent hosts grant read-only folders (AgentKit PathRule). The deny patterns that exclude subtrees
-          such as '.git' and secret stores from otherwise allowed roots need the Glob subsystem's pattern
-          lists and arrive with it.
+          such as '.git' and secret stores from otherwise allowed roots arrive in a later step that uses the
+          Glob subsystem's pattern lists.
         children:
           - FileScope-Policy-AccessRules
         tests:
@@ -373,20 +383,28 @@ sections:
 
       - id: FileScope-System-ContainedListing
         title: >-
-          In the contained link modes the library shall list a folder only after deciding on the folder actually
-          opened, and shall report the links it contains as links without following them.
+          In the contained link modes the library shall list and match only entries under the allowed roots, deciding
+          on each folder and matched file actually opened, and shall report the links it contains as links without
+          following them.
         tags: [system, security]
         justification: |
-          A listing that follows a junction reveals file names outside the grant (AgentKit B1, probe P4).
-          Matching and recursive listing arrive with the Glob and Traversal subsystems. A folder that does not record
+          A listing that follows a junction reveals file names outside the grant (AgentKit B1, probe P4), and a
+          recursive match decided on names alone would do the same through a folder swapped for a link during the
+          walk. A folder that does not record
           the types of its entries is classified from the metadata of each name, never by opening it, and a mount
           point met that way is a file system no locality decision classified, so the listing is refused or marked
           reduced (review of pull request 6).
         children:
           - FileScope-Policy-Listing
           - FileScope-Primitives-Enumerate
+          - FileScope-Traversal-ContainedListing
+          - FileScope-Traversal-DecideMatches
+          - FileScope-Policy-Glob
         tests:
           - FileScope_ContainedList_LinkToOutside_ReportedNotFollowed
+          - FileScope_ContainedGlob_JunctionToOutside_NoOutsideNames
+          - FileScope_ContainedGlob_ConcurrentDirectorySwap_NeverListsOutside
+          - "windows@FileScope_ContainedGlob_JunctionToggle_NeverListsOutside"
           - "ubuntu@FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked"
           - "macos@FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked"
 
@@ -419,6 +437,8 @@ sections:
           - FileScope-Glob-Braces
         tests:
           - FileScope_PatternList_WildcardsAndBraces_MatchExpected
+          - FileScope_GlobConformance_Case_MatchesExpected
+          - FileScope_Glob_BracesOptIn_ExpandedOnlyWhenEnabled
 
       - id: FileScope-System-GlobLists
         title: >-
@@ -433,6 +453,8 @@ sections:
           - FileScope-Glob-IgnoreSet
         tests:
           - FileScope_PatternList_ExcludeReIncludeAndIgnore_LastMatchDecides
+          - FileScope_Glob_ExcludeThenReInclude_LastMatchWins
+          - FileScope_Glob_CommandLinePatternsWithConfigExcludes_LiteralNamesKept
 
       - id: FileScope-System-GlobMatchingRules
         title: >-
@@ -447,6 +469,9 @@ sections:
           - FileScope-Glob-Case
         tests:
           - FileScope_PatternList_CaseAndDotEntries_SameOnEveryPlatform
+          - FileScope_Glob_DotAndHiddenEntries_Matched
+          - FileScope_Glob_PatternCaseDiffers_MatchesUnlessCaseSensitive
+          - "ubuntu@FileScope_Glob_CaseVariantFiles_BothMatchedOrdinalOrder"
 
       - id: FileScope-System-GlobPatternForms
         title: >-
@@ -461,6 +486,11 @@ sections:
           - FileScope-Glob-ParentSegments
         tests:
           - FileScope_GlobPattern_AbsoluteAndParentForms_SplitExpected
+          - "windows@FileScope_Glob_ExtendedLengthAbsolutePattern_QuestionMarkIsLiteral"
+          - "windows@FileScope_Glob_DriveRelativePattern_ThrowsDriveRelative"
+          - FileScope_Glob_LeadingParentSegments_MoveBase
+          - FileScope_Glob_ParentAfterWildcard_ThrowsEscapes
+          - FileScope_Glob_AbsolutePattern_SplitAtFirstWildcard
 
       - id: FileScope-System-InMemoryMatching
         title: >-
@@ -474,6 +504,96 @@ sections:
         tests:
           - FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem
 
+      - id: FileScope-System-LinkRecursion
+        title: >-
+          During recursive matching the library shall not enter a link to a folder that it discovers, unless the
+          caller enables link following, and shall always enter an explicitly named root or literal link segment,
+          subject to the scope's link mode.
+        tags: [system]
+        justification: |
+          Not following discovered links can never loop or leave the tree, matches ripgrep, fd, and git,
+          and can be relaxed later without breaking callers (decision C2).
+        children:
+          - FileScope-Traversal-LinkRecursion
+          - FileScope-Traversal-ExplicitRoots
+          - FileScope-Glob-LiteralSegments
+          - FileScope-Policy-Glob
+        tests:
+          - FileScope_Glob_LinkFoundDuringWalk_NotEntered
+          - FileScope_Glob_LiteralLinkBase_Entered
+          - FileScope_Glob_FollowLinksOption_EnteredOnce
+
+      - id: FileScope-System-CycleSafety
+        title: >-
+          The library shall never enter the same folder twice during one walk, whether reached through a link
+          cycle or through two different links.
+        tags: [system]
+        justification: |
+          A link cycle crashes or silently empties traversal in nine consumers (bug 6); an ancestor-only
+          guard still processes sibling aliases twice (LintMark bug 23).
+        children:
+          - FileScope-Traversal-CycleSafe
+        tests:
+          - FileScope_Glob_JunctionCycle_CompletesOnce
+          - FileScope_Glob_TwoLinksToOneFolder_EnteredOnce
+
+      - id: FileScope-System-DeterministicResults
+        title: >-
+          The library shall return glob results without duplicates, sorted by ordinal comparison of the
+          forward-slash path relative to the scope's base folder (the full path when outside it), each with its full
+          path, its path relative to its pattern's base, and the pattern that decided it.
+        tags: [system]
+        justification: |
+          OS-dependent ordering and deduplication change generated reports between Windows and Linux
+          (core D5; DictionaryMark bug 8; ReviewMark bug 21).
+        children:
+          - FileScope-Traversal-Results
+        tests:
+          - FileScope_Glob_SameTree_SameOrderOnEveryPlatform
+          - FileScope_Glob_DuplicatesAcrossPatterns_ReturnedOnce
+
+      - id: FileScope-System-Pruning
+        title: >-
+          The library shall not enumerate a folder excluded by the pattern list or outside the literal base of a
+          pattern.
+        tags: [system]
+        justification: |
+          Walking excluded trees such as '.git' and 'node_modules' wastes time and reads folders the user
+          excluded on purpose.
+        children:
+          - FileScope-Traversal-Prune
+          - FileScope-Glob-Prune
+        tests:
+          - FileScope_Glob_ExcludedFolder_NeverListed
+
+      - id: FileScope-System-GlobReporting
+        title: >-
+          The library shall report the number of matches of each pattern, report missing literal paths, and
+          report enumeration errors per entry instead of silently returning fewer results.
+        tags: [system]
+        justification: |
+          A typo in a compliance input that passes silently means missing evidence (decision C6), and a
+          swallowed exception empties a listing (AgentKit B1).
+        children:
+          - FileScope-Traversal-Reporting
+        tests:
+          - FileScope_Glob_UnreadableFolder_ReportsDiagnosticAndOtherMatches
+          - FileScope_Glob_MissingLiteral_Reported
+          - FileScope_Glob_WildcardNoMatch_ReportsNoMatch
+
+      - id: FileScope-System-GlobDepth
+        title: >-
+          The library shall let the caller limit the number of folder levels a glob lists below each pattern's
+          literal base, and shall report each folder not entered because of the limit.
+        tags: [system]
+        justification: |
+          A depth limit bounds the cost of matching in a very large tree (threat model residual risk R6); a
+          limited result that does not say so would be silently short (decision C6).
+        children:
+          - FileScope-Traversal-DepthLimit
+          - FileScope-Glob-Prune
+        tests:
+          - FileScope_Glob_MaxDepth_DeeperFoldersReported
       - id: FileScope-System-AtomicOutputs
         title: >-
           The library shall write an output file by creating missing parent folders, writing a new temporary file

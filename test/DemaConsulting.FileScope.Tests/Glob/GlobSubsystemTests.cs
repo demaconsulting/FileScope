@@ -242,4 +242,38 @@ public class GlobSubsystemTests
             Assert.True(c.Expected == matched, $"[{string.Join(", ", c.Patterns)}] '{c.Path}': {matched} {c.Delta}");
         })).ToArray());
     }
+
+    /// <summary>
+    ///     Validates the pruning answers a walk gets: a folder is listed while an include could match below it, not when a
+    ///     later exclusion or an ignore pattern removes it whole, and again when a later include could match below it.
+    /// </summary>
+    [Fact]
+    public void GlobSubsystem_Prune_OrderedListAndIgnore_FoldersDecided()
+    {
+        // Arrange
+        var list = PatternList.Of("**/*.cs", "!build/**", "build/keep/*.cs", "!gen/**").Ignore(".git/**");
+
+        // Act / Assert
+        Assert.True(list.CouldMatchBelow("src"));
+        Assert.True(list.CouldMatchBelow("build"));
+        Assert.False(list.CouldMatchBelow("gen"));
+        Assert.False(list.CouldMatchBelow(".git"));
+        Assert.False(GlobPattern.Parse("docs/*.md").CouldMatchBelow("src"));
+    }
+
+    /// <summary>
+    ///     Validates that the literal base and the literal names after the first wildcard are reported for a walk.
+    /// </summary>
+    [Fact]
+    public void GlobSubsystem_LiteralSegments_BaseAndTail_Reported()
+    {
+        // Arrange
+        var pattern = GlobPattern.Parse("repo/*/data/**/*.csv");
+
+        // Act / Assert
+        Assert.Equal("repo", pattern.LiteralBase);
+        Assert.Equal(["data"], pattern.Split.GetLiteralTailSegments());
+        Assert.True(pattern.NamesLiteralSegment("repo/x", "data"));
+        Assert.False(pattern.NamesLiteralSegment("repo", "data"));
+    }
 }
