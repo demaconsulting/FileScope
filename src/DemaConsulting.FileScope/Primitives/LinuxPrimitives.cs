@@ -46,6 +46,12 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     /// <summary>The marker the kernel appends to a /proc/self/fd link whose opened name was removed.</summary>
     private const string DeletedMarker = " (deleted)";
 
+    /// <summary>Do not follow a link at the name in the *at calls (AT_SYMLINK_NOFOLLOW, include/uapi/linux/fcntl.h).</summary>
+    private const int AtSymlinkNoFollow = 0x100;
+
+    /// <summary>Do not trigger an automount at the name in the *at calls (AT_NO_AUTOMOUNT, include/uapi/linux/fcntl.h).</summary>
+    private const int AtNoAutomount = 0x800;
+
     /// <summary>
     ///     The statfs f_type values of the local file systems whose name changes are serialized by the local kernel's
     ///     folder lock and whose identities and link counts come from the local kernel (include/uapi/linux/magic.h,
@@ -95,6 +101,9 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
 
     /// <summary>True when the C library lacks an fstat symbol (glibc before 2.33) and __fxstat must be used.</summary>
     private volatile bool _useFxStat;
+
+    /// <summary>True when the C library lacks an fstatat symbol (glibc before 2.33) and __fxstatat must be used.</summary>
+    private volatile bool _useFxStatAt;
 
     /// <summary>
     ///     Initializes a new instance of the <see cref="LinuxPrimitives"/> class and probes for openat2.
@@ -250,6 +259,17 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     }
 
     /// <inheritdoc/>
+    protected override StatResult? StatAt(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        var buffer = new byte[256];
+        return folder.Use(dir => CallFStatAt((int)dir, name, buffer, AtSymlinkNoFollow | AtNoAutomount)) == 0
+            ? ParseStat(buffer, _arm64)
+            : StatAtFailure(Marshal.GetLastPInvokeError(), name);
+    }
+
+    /// <inheritdoc/>
     protected override FileSystemLocality ClassifyFileSystem(nint fd)
     {
         // struct statfs: f_type (a long, the superblock magic set by the kernel) @0 on x64 and Arm64
@@ -321,6 +341,32 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
 
         // _STAT_VER is 1 on x64 and 0 on Arm64
         return LinuxNative.FxStat(_arm64 ? 0 : 1, fd, buffer);
+    }
+
+    /// <summary>
+    ///     Calls fstatat, falling back to __fxstatat on C libraries that export no fstatat symbol.
+    /// </summary>
+    /// <param name="folder">The folder descriptor.</param>
+    /// <param name="name">The name relative to the folder.</param>
+    /// <param name="buffer">The struct stat buffer.</param>
+    /// <param name="flags">The AT_* flags.</param>
+    /// <returns>Zero, or -1.</returns>
+    private int CallFStatAt(int folder, string name, byte[] buffer, int flags)
+    {
+        if (!_useFxStatAt)
+        {
+            try
+            {
+                return LinuxNative.FStatAt(folder, name, buffer, flags);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _useFxStatAt = true;
+            }
+        }
+
+        // _STAT_VER is 1 on x64 and 0 on Arm64, as for __fxstat
+        return LinuxNative.FxStatAt(_arm64 ? 0 : 1, folder, name, buffer, flags);
     }
 
     /// <summary>
@@ -416,6 +462,27 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
         [LibraryImport("libc", EntryPoint = "__fxstat", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int FxStat(int version, int fd, [Out] byte[] buffer);
+
+        /// <summary>Reads the status of a name relative to a folder descriptor (fstatat, glibc 2.33 and later, musl).</summary>
+        /// <param name="folder">The folder descriptor.</param>
+        /// <param name="path">The name.</param>
+        /// <param name="buffer">The struct stat buffer.</param>
+        /// <param name="flags">The AT_* flags.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fstatat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FStatAt(int folder, string path, [Out] byte[] buffer, int flags);
+
+        /// <summary>Reads the status of a name relative to a folder descriptor (__fxstatat, glibc before 2.33).</summary>
+        /// <param name="version">The _STAT_VER value.</param>
+        /// <param name="folder">The folder descriptor.</param>
+        /// <param name="path">The name.</param>
+        /// <param name="buffer">The struct stat buffer.</param>
+        /// <param name="flags">The AT_* flags.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "__fxstatat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FxStatAt(int version, int folder, string path, [Out] byte[] buffer, int flags);
 
         /// <summary>Reads the file-system status of a descriptor (fstatfs).</summary>
         /// <param name="fd">The descriptor.</param>

@@ -47,7 +47,10 @@ requested and final paths and `ReducedGuarantees`), `ScopedEntry(FullPath, Name,
 another encoding, as `File.ReadAllText` does.
 
 **Listing** - `TryList` runs `TryOpen(folder, ReadFolder)`, lists the opened handle with `ListNames`, closes it, and
-sorts the entries by ordinal name; each `FullPath` continues the resolved folder path. Names and kinds come from the
+decides the listing with `AccessEvaluator.CheckListing` of whether any entry is `OtherFileSystem` (a mount point
+classified from its metadata in a folder that records no entry types): a refusal (`NetworkRefused`) replaces the
+listing, and an allowed decision keeps its reduced marker. It then sorts the entries by ordinal name; each `FullPath`
+continues the resolved folder path. Names and kinds come from the
 folder's own entries: a hard link is listed as `File`, and no metadata of the linked file is read.
 
 **Metadata** - `TryGetInfo` runs `TryOpen(path, Facts)` and reports the facts of the opened handle; `Exists` is true

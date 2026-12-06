@@ -78,6 +78,11 @@ operation opens an entry outside the folder it was given.
 - `FileScope-Primitives-Enumerate`:
   - `PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing` - a file, a folder, and a folder link are
     listed exactly once each as `File`, `Folder`, and `Link`; the link's target is not listed.
+  - `PrimitivesSubsystem_ListNames_UnknownEntryTypes_KindsWithoutOpening` (Ubuntu and macOS) - with the entry types
+    ignored (`IgnoreEntryTypes`, as on a file system that reports `DT_UNKNOWN`), a file and an empty folder with mode
+    0000 are listed as `File` and `Folder` and a link as `Link`, because each kind comes from the name's metadata, not
+    from opening it. Before the fix (review of pull request 6) both 0000 entries were reported as `Other` on WSL 2,
+    because opening them failed with `EACCES`.
 - `FileScope-Primitives-SettleRemovals`:
   - `PrimitivesSubsystem_SynchronizeFolder_HeldFileRemoved_PinnedOrSettled` - removing the name a held file was opened
     by fails where opened names are pinned (Windows only); elsewhere it succeeds, and after the folder is synchronized

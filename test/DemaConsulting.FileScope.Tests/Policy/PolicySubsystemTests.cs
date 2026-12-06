@@ -372,6 +372,38 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that a listing through the policy in which an entry was classified on another file system than the
+    ///     listed folder (a mount point the folder records without its type) is refused with NetworkRefused, and allowed
+    ///     only marked reduced when the scope accepted reduced guarantees.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted()
+    {
+        // Arrange: 'mnt' is reported as classified on another file system
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        Directory.CreateDirectory(tree.R("mnt"));
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapEntries = entries => entries.Select(entry => entry with { OtherFileSystem = entry.Name == "mnt" }).ToList(),
+        };
+        using var block = tree.OpenScope(LinkMode.Block, primitives);
+        using var accepting = tree.OpenScope(LinkMode.Block, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        var refused = block.TryList(".", out _, out var decision);
+        var listing = accepting.List(".");
+
+        // Assert
+        Assert.False(refused);
+        Assert.Equal(PathFault.NetworkRefused, decision.Fault);
+        Assert.True(listing.ReducedGuarantees);
+        Assert.Equal(["a.txt", "mnt"], listing.Select(entry => entry.Name));
+    }
+
+    /// <summary>
     ///     Validates metadata through the policy: the facts of the opened entry are reported for a file, and a missing
     ///     entry does not exist.
     /// </summary>

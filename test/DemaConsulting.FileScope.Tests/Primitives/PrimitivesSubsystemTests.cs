@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace DemaConsulting.FileScope.Tests.Primitives;
 
 /// <summary>
@@ -127,6 +129,42 @@ public class PrimitivesSubsystemTests
         // Assert: three entries with their kinds; the link's target is not listed
         Assert.Equal(
             [new DirectoryEntry("file.txt", EntryKind.File), new DirectoryEntry("link", EntryKind.Link), new DirectoryEntry("sub", EntryKind.Folder)],
+            entries);
+    }
+
+    /// <summary>
+    ///     Validates that listing a folder that records no entry types classifies each entry from the metadata of its
+    ///     name, never by opening it, so a file and a folder the process may not open (mode 0000) keep their kinds
+    ///     (Linux and macOS, with the entry types ignored).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PrimitivesSubsystem_ListNames_UnknownEntryTypes_KindsWithoutOpening()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file and an empty folder nobody may open, and a link
+        using var tree = new TestTree();
+        tree.Write("locked.txt");
+        Directory.CreateDirectory(tree.R("locked"));
+        tree.SymbolicLink("link", tree.Outside, folder: true);
+        File.SetUnixFileMode(tree.R("locked.txt"), UnixFileMode.None);
+        File.SetUnixFileMode(tree.R("locked"), UnixFileMode.None);
+        IFileSystemPrimitives primitives = OperatingSystem.IsLinux()
+            ? new LinuxPrimitives { IgnoreEntryTypes = true }
+            : new MacPrimitives { IgnoreEntryTypes = true };
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+        File.SetUnixFileMode(tree.R("locked"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        // Assert
+        Assert.Equal(
+            [
+                new DirectoryEntry("link", EntryKind.Link), new DirectoryEntry("locked", EntryKind.Folder),
+                new DirectoryEntry("locked.txt", EntryKind.File),
+            ],
             entries);
     }
 

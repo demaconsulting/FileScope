@@ -49,6 +49,10 @@ x64.
   leaving it would need a second mount of the root's volume inside another file system, which needs privilege. Any
   other opened descriptor is `Opened`, `ELOOP` is `Refused`, and every other error defers.
 - **`Stat(fd)`**: `fstat` (or `fstat$INODE64` on x64) into a 256-byte buffer, parsed by `ParseStat`.
+- **`StatAt(folder, name)`**: `fstatat` (or `fstatat$INODE64` on x64) of the name relative to the folder descriptor
+  with `AT_SYMLINK_NOFOLLOW` (0x20, `sys/fcntl.h`), parsed by `ParseStat`, without opening the entry. macOS has no flag
+  that keeps the lookup from triggering an automount; autofs is not local, so whatever it reaches is marked as another
+  file system. A missing name is `null` and `EACCES` throws `UnauthorizedAccessException`.
 - **`ParseStat(buffer)`** (internal, static, pure): reads the 64-bit-inode `struct stat` (xnu `bsd/sys/stat.h`,
   `__DARWIN_STRUCT_STAT64`), the native layout on Arm64 and the one the `$INODE64` entry points return on x64: `st_dev`
   (32 bits) at 0, `st_mode` (16 bits) at 4, `st_nlink` (16 bits) at 6, `st_ino` (64 bits) at 8, `st_uid` at 16,

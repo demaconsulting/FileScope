@@ -68,6 +68,16 @@ and a failed directory read is an error instead of a short listing.
     whose `readdir` fails with error 5 (EIO), injected through the protected `ReadDirectoryEntry` seam; the call throws
     `IOException` with `HResult` 5 naming `readdir` instead of returning a short listing. On the code before the fix
     (commit `3bc941f^`) it returned an empty listing and the test failed.
+  - `PosixPrimitives_ClassifyUnknown_DeviceDiffers_MarkedOtherFileSystem` (every operating system, pure) - an entry of
+    unknown type takes its kind from the mode of its metadata (folder, file, link), is marked as on another file
+    system only when its device differs from the folder's (a mount root on device 9 under a folder on device 7), and
+    is `Other` when it has no metadata (vanished or denied).
+  - `PosixPrimitives_ListNames_UnknownTypes_ClassifiedWithoutOpening` - with the entry types ignored, a file, a folder,
+    a symbolic link, and a named pipe keep their kinds and a file with mode 0000 is still a `File`, none marked. Before
+    the fix (review of pull request 6) the 0000 file was `Other` on WSL 2, because classifying it opened it.
+  - `PosixPrimitives_ListNames_UnknownTypeMountRoot_MarkedOtherFileSystem` - with the entry types ignored, listing `/`
+    reports `proc` (Ubuntu) or `dev` (macOS) as a `Folder` marked as on another file system, and other entries
+    unmarked. Before the fix `proc` was not marked on WSL 2.
 - `FileScope-Primitives-PosixPrimitives-Synchronize` (Ubuntu and macOS):
   - `PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen` - synchronizing a real folder returns, the primitives
     report opened names as not pinned, and the caller's handle stays open and lists the folder (normal operation).

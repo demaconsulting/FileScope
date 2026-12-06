@@ -242,7 +242,10 @@ variants cannot avoid them.
   classified, and the kernel fast paths never cross a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers when the opened
   entry is on another device than the root). Every handle is classified, not only one whose device differs from its
   parent's: a classification cached per device could be inherited by a file system mounted later with a recycled
-  anonymous device number. On Windows a volume mounted inside a root is a mount-point reparse point, which block refuses
+  anonymous device number. A listing on a file system that does not record entry types (`DT_UNKNOWN`) classifies each
+  entry from the metadata of its name, never by opening it, and an entry on another device than the folder (a mount
+  point) makes the listing refused with `NetworkRefused` in the contained modes, or allowed and marked reduced with the
+  opt-in (R18). On Windows a volume mounted inside a root is a mount-point reparse point, which block refuses
   and within cannot map onto a root, so another volume can be reached only as a root the caller chose.
 - **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read or
   metadata query checks the link count of the handle it opened, so a later one is refused too; a read of a single-link
@@ -362,6 +365,17 @@ variants cannot avoid them.
   identities read from handles. On the name-based fallback (R11) identity is derived from the path, so the confirmation
   is skipped and the write is reported as written. Every step there is name based anyway. A contained write is reported
   reduced (`HasRaceSafety` false), and the follow mode claims no race safety.
+- **R18 - Classifying listed entries of unknown type.** A folder on a file system that does not fill `d_type` (for
+  example XFS without `ftype`) reports `DT_UNKNOWN`, so each entry is classified with `fstatat` and
+  `AT_SYMLINK_NOFOLLOW`. No POSIX call learns the kind or device of a mount point without reaching the mounted root:
+  the lookup crosses the mount and the mounted file system's attribute operation runs (a FUSE daemon or an NFS server
+  may answer from a cache or receive a request). What is guaranteed: nothing at the name is opened (no open handler,
+  no FIFO, device, or autofs side effect of an open), Linux `AT_NO_AUTOMOUNT` keeps an automount point from being
+  mounted (macOS has no such flag), and a crossed entry is never trusted as local: the listing is refused with
+  `NetworkRefused` unless reduced guarantees are accepted, then marked reduced. The cost is a false refusal of a local
+  file system mounted under such a folder. Mount points listed with a real `d_type` are unaffected, because the kernel
+  reports the covered folder's type without crossing. Windows lists from the folder's own records and never opens or
+  looks up a child, and the name-based fallback is covered by the scope's report (R11).
 
 ## Platform Matrix
 

@@ -638,7 +638,18 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
 /// </summary>
 /// <param name="Name">The entry's name.</param>
 /// <param name="Kind">The entry's kind; a link is reported as <see cref="EntryKind.Link"/>, never followed.</param>
-internal sealed record DirectoryEntry(string Name, EntryKind Kind);
+internal sealed record DirectoryEntry(string Name, EntryKind Kind)
+{
+    /// <summary>
+    ///     Gets a value indicating whether classifying the entry reached a file system other than the listed folder's.
+    /// </summary>
+    /// <remarks>
+    ///     Set only for an entry whose kind the folder does not record (<c>DT_UNKNOWN</c>) and whose metadata, read
+    ///     without opening it, reports another device than the folder: a mount point. Such a mount was reached without
+    ///     a locality decision, so the policy decides on it before reporting the listing.
+    /// </remarks>
+    public bool OtherFileSystem { get; init; }
+}
 
 /// <summary>
 ///     The race-safe operations an implementation provides.

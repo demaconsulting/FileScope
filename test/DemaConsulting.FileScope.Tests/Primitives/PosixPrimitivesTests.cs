@@ -237,6 +237,96 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the classification of an entry whose folder does not record its type, from the metadata read
+    ///     without opening it: the kind comes from the mode, an entry on another device than the folder is marked as on
+    ///     another file system, and an entry that vanished or cannot be read is reported as another kind. Pure; runs on
+    ///     every operating system.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ClassifyUnknown_DeviceDiffers_MarkedOtherFileSystem()
+    {
+        // Arrange: a folder on device 7; a folder, a file, and a link on it; a mount root on device 9
+        static PosixPrimitives.StatResult Entry(int mode, ulong device) => new(mode, device, 42, 1, 0, 0, 0);
+
+        // Act
+        var folder = PosixPrimitives.ClassifyUnknown("d", Entry(0x41ED, 7), 7);
+        var file = PosixPrimitives.ClassifyUnknown("f", Entry(0x8000, 7), 7);
+        var link = PosixPrimitives.ClassifyUnknown("l", Entry(0xA1FF, 7), 7);
+        var mount = PosixPrimitives.ClassifyUnknown("mnt", Entry(0x416D, 9), 7);
+        var vanished = PosixPrimitives.ClassifyUnknown("gone", null, 7);
+
+        // Assert
+        Assert.Equal(new DirectoryEntry("d", EntryKind.Folder), folder);
+        Assert.Equal(new DirectoryEntry("f", EntryKind.File), file);
+        Assert.Equal(new DirectoryEntry("l", EntryKind.Link), link);
+        Assert.Equal(new DirectoryEntry("mnt", EntryKind.Folder) { OtherFileSystem = true }, mount);
+        Assert.Equal(new DirectoryEntry("gone", EntryKind.Other), vanished);
+    }
+
+    /// <summary>
+    ///     Validates that entries whose folder records no type are classified from their metadata without being opened:
+    ///     a file the process cannot open (mode 0000) is still a file, and a folder, a link, and a named pipe keep their
+    ///     kinds, none marked as on another file system (Linux and macOS, with the entry types ignored).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_ListNames_UnknownTypes_ClassifiedWithoutOpening()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file, a folder, a symbolic link, a named pipe, and a file nobody may open
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("d/x.txt");
+        tree.SymbolicLink("l", tree.Outside, folder: true);
+        LinkFactory.CreateNamedPipe(tree.R("p"));
+        tree.Write("locked.txt");
+        File.SetUnixFileMode(tree.R("locked.txt"), UnixFileMode.None);
+        PosixPrimitives primitives = OperatingSystem.IsLinux()
+            ? new LinuxPrimitives { IgnoreEntryTypes = true }
+            : new MacPrimitives { IgnoreEntryTypes = true };
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+
+        // Assert
+        Assert.Equal(
+            [
+                new DirectoryEntry("d", EntryKind.Folder), new DirectoryEntry("f.txt", EntryKind.File),
+                new DirectoryEntry("l", EntryKind.Link), new DirectoryEntry("locked.txt", EntryKind.File),
+                new DirectoryEntry("p", EntryKind.Other),
+            ],
+            entries);
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that an entry whose folder records no type and that is the root of another file
+    ///     system is marked as on another file system: procfs at '/proc' on Linux, devfs at '/dev' on macOS.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ListNames_UnknownTypeMountRoot_MarkedOtherFileSystem()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: '/' listed with the entry types ignored; the mount below it differs by platform
+        PosixPrimitives primitives = OperatingSystem.IsLinux()
+            ? new LinuxPrimitives { IgnoreEntryTypes = true }
+            : new MacPrimitives { IgnoreEntryTypes = true };
+        var mountName = OperatingSystem.IsLinux() ? "proc" : "dev";
+        using var root = primitives.OpenRoot("/");
+
+        // Act
+        var entries = primitives.ListNames(root);
+
+        // Assert: the mount root is a folder on another file system; not every entry is
+        var mount = Assert.Single(entries, entry => entry.Name == mountName);
+        Assert.Equal(EntryKind.Folder, mount.Kind);
+        Assert.True(mount.OtherFileSystem, mountName);
+        Assert.Contains(entries, entry => !entry.OtherFileSystem);
+    }
+
+    /// <summary>
     ///     Validates that listing a folder whose read fails reports the failure through <c>ListNames</c> itself instead
     ///     of returning a short (here empty) listing.
     /// </summary>
@@ -461,6 +551,10 @@ public class PosixPrimitivesTests
 
         /// <inheritdoc/>
         protected override StatResult Stat(nint fd) =>
+            throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override StatResult? StatAt(FsHandle folder, string name) =>
             throw new NotSupportedException("not reached by the listing");
 
         /// <inheritdoc/>

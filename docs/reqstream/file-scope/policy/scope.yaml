@@ -98,11 +98,15 @@ sections:
               - id: FileScope-Policy-Scope-List
                 title: >-
                   The Scope unit shall list the entries of a folder opened through the policy walk, not recursively,
-                  sorted by ordinal name, reporting links as links without resolving them.
+                  sorted by ordinal name, reporting links as links without resolving them, and refusing with
+                  NetworkRefused, unless reduced guarantees are accepted, in which case marking it reduced, a listing in
+                  a contained mode that classified an entry on another file system.
                 justification: |
-                  Listing the opened handle keeps a listing inside the roots even when the folder is swapped later.
+                  Listing the opened handle keeps a listing inside the roots even when the folder is swapped later. A
+                  mount point classified from its metadata was reached without a locality decision.
                 tests:
                   - Scope_List_FolderWithLinkAndFiles_SortedKindsPerMode
+                  - Scope_List_EntryOnOtherFileSystem_RefusedOrMarkedReduced
 
               - id: FileScope-Policy-Scope-Metadata
                 title: >-

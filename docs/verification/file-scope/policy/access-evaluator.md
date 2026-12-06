@@ -61,6 +61,15 @@ Each requirement is followed by the tests that verify it.
   marked, and the follow mode is never marked. Before the fix (this pull request) the opt-in returned an unmarked
   allowed decision.
 
+**FileScope-Policy-AccessEvaluator-ListedEntries** - a listing that crossed onto another file system is never trusted
+as local:
+
+- `AccessEvaluator_CheckListing_EntryOnOtherFileSystem_RefusedUnlessAccepted` - a listing whose entry was classified
+  on another file system is refused with `NetworkRefused` in within mode, allowed and marked reduced with reduced
+  guarantees accepted, and allowed unmarked in the follow mode; a listing that stayed on the folder's file system is
+  allowed unmarked (boundary). Before the fix (review of pull request 6) no listing decision existed; a stub that always
+  allowed failed the test.
+
 **FileScope-Policy-AccessEvaluator-HardLinks** - hard-linked files are refused unless allowed:
 
 - `AccessEvaluator_CheckOpened_HardLink_RefusedUnlessAllowed` - a file with two links is refused with

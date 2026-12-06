@@ -57,6 +57,18 @@ sections:
                   - AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted
                   - AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced
 
+              - id: FileScope-Policy-AccessEvaluator-ListedEntries
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall decide a listing whose entry was classified on
+                  another file system than the listed folder as on a file system of unknown locality: refused with
+                  NetworkRefused unless reduced guarantees were accepted, and otherwise allowed and marked reduced.
+                justification: |
+                  A mount point met through an entry of unknown type was reached without a locality decision, and no
+                  POSIX call classifies it without reaching the mounted root, so it is never trusted as local; deciding
+                  it through the locality rule keeps one decision point for locality.
+                tests:
+                  - AccessEvaluator_CheckListing_EntryOnOtherFileSystem_RefusedUnlessAccepted
+
               - id: FileScope-Policy-AccessEvaluator-HardLinks
                 title: >-
                   In the contained modes the AccessEvaluator unit shall refuse with HardLinkRefused a file with more

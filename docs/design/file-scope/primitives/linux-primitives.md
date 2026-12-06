@@ -35,7 +35,7 @@ the only architectures it is selected on.
   common file system (procfs, sysfs, bcachefs, NILFS2, read-only images). They are classified unknown and are refused
   in the contained modes unless reduced guarantees are accepted (threat model R16).
 - **`_useFxStat`**: a volatile flag set when the C library exports no `fstat` symbol (glibc before 2.33), after which
-  the older versioned stat entry point of glibc is used.
+  the older versioned stat entry point of glibc is used. `_useFxStatAt` does the same for `fstatat` and `__fxstatat`.
 
 #### Key Methods
 
@@ -56,6 +56,10 @@ the only architectures it is selected on.
   be stricter.
 - **`Stat(fd)`**: `fstat` into a 256-byte buffer, parsed by `ParseStat`. On glibc before 2.33 the older versioned stat
   entry point is called with `_STAT_VER` 1 on x64 and 0 on Arm64.
+- **`StatAt(folder, name)`**: `fstatat(dirfd, name, buffer, AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT)` (0x100 and 0x800,
+  `include/uapi/linux/fcntl.h`) into a 256-byte buffer, parsed by `ParseStat`; on glibc before 2.33 `__fxstatat` with
+  the same `_STAT_VER`. The entry is never opened, and `AT_NO_AUTOMOUNT` keeps an automount point from being mounted
+  by the lookup. A missing name is `null` and `EACCES` throws `UnauthorizedAccessException`.
 - **`ParseStat(buffer, arm64)`** (internal, static, pure): reads `struct stat` with the layout of the kernel headers,
   which glibc (`sysdeps/unix/sysv/linux/bits/struct_stat.h`) and musl pass through. Being pure, both layouts are
   verified by table tests on every runner, including the Linux Arm64 layout that CI has no runner for:
@@ -105,8 +109,8 @@ created.
 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
-- The Linux C library through source-generated `LibraryImport`: `syscall`, `fstat` and its older
-  versioned form, `fstatfs`, and the shared POSIX entry points
+- The Linux C library through source-generated `LibraryImport`: `syscall`, `fstat` and `fstatat` and their older
+  versioned forms, `fstatfs`, and the shared POSIX entry points
 - The `/proc` file system for real paths
 
 #### Callers

@@ -51,6 +51,7 @@ words:
   - atimespec
   - APFS
   - autofs
+  - automount
   - bcachefs
   - birthtimespec
   - Btrfs
@@ -78,7 +79,9 @@ words:
   - fstatat
   - fstatfs
   - fstypename
+  - ftype
   - fxstat
+  - fxstatat
   - FSCC
   - FSCTL
   - getattrlistbulk

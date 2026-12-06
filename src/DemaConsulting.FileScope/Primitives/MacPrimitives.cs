@@ -31,6 +31,9 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <summary>Refuse a link in any component of the path in the *at calls (AT_SYMLINK_NOFOLLOW_ANY, sys/fcntl.h).</summary>
     private const int AtSymlinkNoFollowAny = 0x0800;
 
+    /// <summary>Do not follow a link at the final name in the *at calls (AT_SYMLINK_NOFOLLOW, sys/fcntl.h).</summary>
+    private const int AtSymlinkNoFollow = 0x0020;
+
     /// <summary>The proc_pidfdinfo flavor that reports a descriptor's vnode path (PROC_PIDFDVNODEPATHINFO).</summary>
     private const int VnodePathInfo = 2;
 
@@ -206,6 +209,22 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     internal static StatResult ParseStat(byte[] buffer) =>
         new(BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8),
             BitConverter.ToUInt16(buffer, 6), ReadTimespec(buffer, 64), BitConverter.ToInt64(buffer, 96), ReadTimespec(buffer, 48));
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     macOS has no flag that keeps an automount point from being triggered by the lookup; autofs mounts are not
+    ///     local, so whatever the lookup reaches is marked as another file system.
+    /// </remarks>
+    protected override StatResult? StatAt(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        var buffer = new byte[256];
+        var result = folder.Use(dir => _x64
+            ? MacNative.FStatAtInode64((int)dir, name, buffer, AtSymlinkNoFollow)
+            : MacNative.FStatAt((int)dir, name, buffer, AtSymlinkNoFollow));
+        return result == 0 ? ParseStat(buffer) : StatAtFailure(Marshal.GetLastPInvokeError(), name);
+    }
 
     /// <inheritdoc/>
     /// <remarks>

@@ -73,7 +73,9 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
   classified by its attributes and by the reparse tag reported in its `EaSize` field: MS-FSCC section 2.4.17
   (FileFullDirectoryInformation) specifies that `EaSize` holds the reparse tag when `FILE_ATTRIBUTE_REPARSE_POINT`
   is set and the extended-attribute length otherwise, so the tag is read only for reparse points. The listing never
-  decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle.
+  decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle. Listing never
+  opens or looks up a child, so a volume mounted inside the folder is a mount-point reparse point reported as `Link`
+  and never crossed, and `OtherFileSystem` is never set.
 - **`IsLink` and `KindOf`**: internal static helpers that implement the name-surrogate rule on attributes and tags.
 
 **Write side** - `CreateFile` calls `NtCreateFile` relative to the folder with `GENERIC_READ | GENERIC_WRITE | DELETE`,

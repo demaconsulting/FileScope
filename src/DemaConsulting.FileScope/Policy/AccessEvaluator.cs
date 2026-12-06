@@ -153,6 +153,30 @@ internal sealed class AccessEvaluator
     }
 
     /// <summary>
+    ///     Decides on a listing whose entries the primitives classified, given whether classifying an entry reached a file
+    ///     system other than the listed folder's.
+    /// </summary>
+    /// <remarks>
+    ///     A folder that does not record the types of its entries (<c>DT_UNKNOWN</c>) makes the primitives classify each
+    ///     entry from the metadata of its name, which for a mount point is the metadata of the mounted root: the listing
+    ///     then reached a file system that no locality decision classified. Such an entry is never trusted as local; the
+    ///     listing is decided through <see cref="CheckLocality"/> as on a file system of unknown locality, so the single
+    ///     decision point for locality also decides listings.
+    /// </remarks>
+    /// <param name="crossesFileSystem">True when classifying an entry reached another file system than the folder's.</param>
+    /// <param name="input">The folder path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.NetworkRefused"/> in the contained modes when an entry crossed and reduced
+    ///     guarantees were not accepted; allowed and marked reduced when they were; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckListing(bool crossesFileSystem, string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return crossesFileSystem ? CheckLocality(FileSystemLocality.Unknown, input) : PathDecision.Allow(input);
+    }
+
+    /// <summary>
     ///     Decides on a link met during a walk.
     /// </summary>
     /// <param name="input">The path as the caller wrote it.</param>

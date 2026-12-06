@@ -103,16 +103,21 @@ sections:
           - id: FileScope-Primitives-Enumerate
             title: >-
               The Primitives subsystem shall list the entries of an open folder with the kind of each entry, without
-              following links.
+              following links, classifying an entry whose type the folder does not record from the metadata of its
+              name without opening it, and marking such an entry that lies on another file system than the folder.
             justification: |
               Decomposes FileScope-System-ContainedListing.
               Listing an open folder also serves the on-disk spelling lookup, so this requirement also
-              decomposes FileScope-System-OnDiskCase.
+              decomposes FileScope-System-OnDiskCase. Opening an entry to classify it would call the open handler of
+              a file system mounted there and misreport an entry the process may not open; the metadata of a mount
+              point is the mounted root's, whose device reveals the crossing for the policy to decide on.
             children:
               - FileScope-Primitives-PosixPrimitives-List
               - FileScope-Primitives-WindowsPrimitives-List
             tests:
               - PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing
+              - "ubuntu@PrimitivesSubsystem_ListNames_UnknownEntryTypes_KindsWithoutOpening"
+              - "macos@PrimitivesSubsystem_ListNames_UnknownEntryTypes_KindsWithoutOpening"
 
           - id: FileScope-Primitives-SettleRemovals
             title: >-

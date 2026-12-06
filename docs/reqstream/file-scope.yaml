@@ -275,6 +275,8 @@ sections:
           - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
           - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
           - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
+          - "ubuntu@FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked"
+          - "macos@FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked"
 
       - id: FileScope-System-ReducedGuarantees
         title: >-
@@ -376,12 +378,17 @@ sections:
         tags: [system, security]
         justification: |
           A listing that follows a junction reveals file names outside the grant (AgentKit B1, probe P4).
-          Matching and recursive listing arrive with the Glob and Traversal subsystems.
+          Matching and recursive listing arrive with the Glob and Traversal subsystems. A folder that does not record
+          the types of its entries is classified from the metadata of each name, never by opening it, and a mount
+          point met that way is a file system no locality decision classified, so the listing is refused or marked
+          reduced (review of pull request 6).
         children:
           - FileScope-Policy-Listing
           - FileScope-Primitives-Enumerate
         tests:
           - FileScope_ContainedList_LinkToOutside_ReportedNotFollowed
+          - "ubuntu@FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked"
+          - "macos@FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked"
 
       - id: FileScope-System-EntryMetadata
         title: >-

@@ -58,6 +58,10 @@ Each requirement is followed by the test that verifies it.
   as a network path is refused with `NetworkRefused` and accepted only with reduced guarantees (then the scope reports
   no race safety); a network path is refused without such a root and allowed under it; and a local path whose entry is
   on a network or an unknown file system is refused with `NetworkRefused`.
+  `PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted` (also for *Listing*): a listing whose entry
+  the primitives classified on another file system than the folder (injected) is refused with `NetworkRefused` in
+  block mode and allowed only marked reduced with reduced guarantees accepted. Before the fix (review of pull request
+  6) it was listed without a decision or marker.
 - **FileScope-Policy-DecideOnHandle** - `PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased`: a file
   replaced by a link to the outside at the moment it is opened is refused with `OutsideRoots`, and no handle leaks.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk
@@ -87,7 +91,7 @@ Each requirement is followed by the test that verifies it.
   `TryReadAllText` has the same fault, message, and hint as the exception of `ReadAllText`.
 - **FileScope-Policy-Listing** - `PolicySubsystem_Listing_OpenedFolderListedWithoutFollowing`: a block scope lists a
   folder sorted by name with its folder link reported as `Link`, and refuses to list through that link with
-  `LinkRefused`.
+  `LinkRefused`; and `PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted` (see *LocalFileSystems*).
 - **FileScope-Policy-Metadata** - `PolicySubsystem_Metadata_DecidedOnOpenedHandle`: the length, kind, and link count of
   a file are reported from the opened entry, and a missing entry does not exist.
 - **FileScope-Policy-ReducedGuarantees** - `PolicySubsystem_ReducedGuarantees_ReportedPerOperation`: with reduced

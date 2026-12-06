@@ -759,6 +759,30 @@ public class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates on a real mount that a contained listing of the local root folder '/' whose folder records no entry
+    ///     types, so that classifying procfs at '/proc' reaches another file system, is refused with NetworkRefused
+    ///     without the opt-in and, with reduced guarantees accepted, is allowed only marked reduced (Linux only).
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+        AssertUnknownEntryTypesListingMarked(new LinuxPrimitives { IgnoreEntryTypes = true });
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that a contained listing of the local root folder '/' whose folder records no entry
+    ///     types, so that classifying devfs at '/dev' reaches another file system, is refused with NetworkRefused without
+    ///     the opt-in and, with reduced guarantees accepted, is allowed only marked reduced (macOS only).
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+        AssertUnknownEntryTypesListingMarked(new MacPrimitives { IgnoreEntryTypes = true });
+    }
+
+    /// <summary>
     ///     Validates on a real mount that the metadata of an entry on devfs, mounted inside the local root folder '/', is
     ///     refused without the opt-in and, with reduced guarantees accepted, is reported only with the reduced marker
     ///     (macOS only).
@@ -1412,6 +1436,37 @@ public class FileScopeTests
         Assert.True(crossed.IsAllowed, path);
         Assert.True(crossed.ReducedGuarantees);
         Assert.True(resultReduced);
+        Assert.True(accepting.HasRaceSafety);
+    }
+
+    /// <summary>
+    ///     Asserts on the local root folder '/', listed by primitives that ignore the entry types, that a contained listing
+    ///     is refused with NetworkRefused without the opt-in and allowed and marked reduced with it, while the scope
+    ///     reports race safety.
+    /// </summary>
+    /// <param name="primitives">The platform primitives with the entry types ignored.</param>
+    private static void AssertUnknownEntryTypesListingMarked(IFileSystemPrimitives primitives)
+    {
+        // Arrange: '/' as the root, which must itself be local (not inside an overlay container)
+        using (var slash = primitives.OpenRoot("/"))
+        {
+            Assert.SkipUnless(primitives.GetLocality(slash) == FileSystemLocality.Local, "'/' is not on a local file system");
+        }
+
+        var options = new ScopeOptions { BaseDirectory = "/", LinkMode = LinkMode.Within, Roots = ["/"] };
+        using var refusing = Scope.Create(options, primitives);
+        using var accepting = Scope.Create(options with { AcceptReducedGuarantees = true }, primitives);
+
+        // Act
+        var refused = refusing.TryList("/", out var none, out var decision);
+        var listing = accepting.List("/");
+
+        // Assert
+        Assert.False(refused);
+        Assert.Null(none);
+        Assert.Equal(PathFault.NetworkRefused, decision.Fault);
+        Assert.True(listing.ReducedGuarantees);
+        Assert.NotEmpty(listing);
         Assert.True(accepting.HasRaceSafety);
     }
 

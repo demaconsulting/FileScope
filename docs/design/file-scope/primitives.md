@@ -49,7 +49,7 @@ internal interface IFileSystemPrimitives
     EntryFacts GetInfo(FsHandle handle);                                            // kind, identity, link count
     FileSystemLocality GetLocality(FsHandle handle);                                // local only when allowlisted
     string? GetRealPath(FsHandle handle);                                           // null when unavailable or gone
-    IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);
+    IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);                       // DT_UNKNOWN: metadata, never opened
     void SynchronizeFolder(FsHandle folder);                                        // waits out removals in progress
 
     CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions); // exclusive, no follow
@@ -99,7 +99,10 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     public DateTime LastWriteTimeUtc { get; init; }
 }
 
-internal sealed record DirectoryEntry(string Name, EntryKind Kind);
+internal sealed record DirectoryEntry(string Name, EntryKind Kind)
+{
+    public bool OtherFileSystem { get; init; }   // classified from metadata on another device than the folder (a mount)
+}
 
 public enum EntryKind { File, Folder, Link, Other }   // public: reported by scope listings and metadata
 

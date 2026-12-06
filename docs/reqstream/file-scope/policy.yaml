@@ -70,10 +70,11 @@ sections:
           - id: FileScope-Policy-LocalFileSystems
             title: >-
               In the within and block modes, unless reduced guarantees were accepted, the Policy subsystem shall refuse
-              with NetworkRefused a root, a written network path, and every folder and entry a walk or its name
-              confirmation opens that is not on a known local file system; with reduced guarantees accepted it shall
+              with NetworkRefused a root, a written network path, every folder and entry a walk or its name
+              confirmation opens that is not on a known local file system, and a listing whose entry was classified on
+              another file system than the listed folder; with reduced guarantees accepted it shall
               keep the native walk, allow them, report that the scope has no race safety when a root is not local, and
-              mark every operation that used such a root, folder, or entry as reduced.
+              mark every operation that used such a root, folder, entry, or listing as reduced.
             justification: |
               Decomposes FileScope-System-LocalFileSystems (CanvasPilot refuses UNC; CanvasNet refuses links to
               shares). One fault for every refusal of a file system that is not trusted lets a host tell it apart from
@@ -83,10 +84,12 @@ sections:
               - FileScope-Policy-RootSet-Locality
               - FileScope-Policy-Scope-LocalRoots
               - FileScope-Policy-AccessEvaluator-Locality
+              - FileScope-Policy-AccessEvaluator-ListedEntries
               - FileScope-Policy-PathWalker-MountCrossing
               - FileScope-Policy-PathWalker-ReducedGuarantees
             tests:
               - PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted
+              - PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted
 
           - id: FileScope-Policy-DecideOnHandle
             title: >-
@@ -243,6 +246,7 @@ sections:
               - FileScope-Policy-Scope-List
             tests:
               - PolicySubsystem_Listing_OpenedFolderListedWithoutFollowing
+              - PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted
 
           - id: FileScope-Policy-Metadata
             title: >-

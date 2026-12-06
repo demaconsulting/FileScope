@@ -98,6 +98,12 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public Func<string?, FileSystemLocality, FileSystemLocality>? MapLocality { get; set; }
 
     /// <summary>
+    ///     Gets or sets a function that replaces the entries the wrapped primitives list for a folder, so a test can
+    ///     mark an entry as classified on another file system.
+    /// </summary>
+    public Func<IReadOnlyList<DirectoryEntry>, IReadOnlyList<DirectoryEntry>>? MapEntries { get; set; }
+
+    /// <summary>
     ///     Gets the real paths of every handle returned, in order.
     /// </summary>
     public ConcurrentQueue<string> OpenedRealPaths { get; } = new();
@@ -201,6 +207,11 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     {
         Before?.Invoke(PrimitiveOperation.ListNames, null);
         var entries = _inner.ListNames(folder);
+        if (MapEntries is not null)
+        {
+            entries = MapEntries(entries);
+        }
+
         After?.Invoke(PrimitiveOperation.ListNames, null);
         return entries;
     }

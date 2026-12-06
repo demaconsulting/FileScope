@@ -241,6 +241,50 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that a listing in which the primitives classified an entry on another file system than the folder's
+    ///     (a mount point in a folder that does not record entry types) is refused with NetworkRefused in the contained
+    ///     modes, allowed and marked reduced with reduced guarantees accepted, and allowed unmarked in the follow mode.
+    /// </summary>
+    [Fact]
+    public void Scope_List_EntryOnOtherFileSystem_RefusedOrMarkedReduced()
+    {
+        // Arrange: the entry 'mnt' of 'd' is reported as classified on another file system
+        using var tree = new TestTree();
+        tree.Write("d/f.txt");
+        Directory.CreateDirectory(tree.R("d/mnt"));
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapEntries = entries => entries.Select(entry => entry.Name == "mnt" ? entry with { OtherFileSystem = true } : entry).ToList(),
+        };
+        var options = new ScopeOptions { BaseDirectory = tree.Root, LinkMode = LinkMode.Within, Roots = [tree.Root] };
+        using var within = Scope.Create(options, primitives);
+        using var block = Scope.Create(options with { LinkMode = LinkMode.Block }, primitives);
+        using var accepting = Scope.Create(options with { AcceptReducedGuarantees = true }, primitives);
+        using var follow = Scope.Create(new ScopeOptions { BaseDirectory = tree.Root }, primitives);
+
+        // Act
+        var withinListed = within.TryList("d", out var withinListing, out var withinDecision);
+        var blockError = Assert.Throws<PathAccessException>(() => block.List("d"));
+        var acceptedListing = accepting.List("d");
+        accepting.TryList("d", out _, out var acceptedDecision);
+        var followListing = follow.List("d");
+
+        // Assert
+        Assert.False(withinListed);
+        Assert.Null(withinListing);
+        Assert.Equal(PathFault.NetworkRefused, withinDecision.Fault);
+        Assert.Equal(PathFault.NetworkRefused, blockError.Fault);
+        Assert.Equal(["f.txt", "mnt"], acceptedListing.Select(entry => entry.Name));
+        Assert.True(acceptedListing.ReducedGuarantees);
+        Assert.True(acceptedDecision.ReducedGuarantees);
+        Assert.True(accepting.HasRaceSafety);
+        Assert.False(followListing.ReducedGuarantees);
+        Assert.Equal(2, followListing.Count);
+    }
+
+    /// <summary>
     ///     Validates metadata queries: a file's kind, length, last write time, and link count, a folder's kind, existence of
     ///     present and missing entries, and a refused link that makes the existence query throw in the block mode.
     /// </summary>

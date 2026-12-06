@@ -309,6 +309,39 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a listing whose classification reached an entry on another file system than the folder's is
+    ///     decided as on a file system not known to be local: refused with NetworkRefused in a contained mode, allowed and
+    ///     marked reduced with reduced guarantees accepted, and allowed unmarked in the follow mode; a listing that stayed
+    ///     on the folder's file system is allowed unmarked.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckListing_EntryOnOtherFileSystem_RefusedUnlessAccepted()
+    {
+        // Arrange: an opted-in contained scope, a contained scope without the opt-in, and a follow scope
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var acceptedRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, acceptReducedGuarantees: true);
+        var accepted = new AccessEvaluator(acceptedRoots);
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+
+        // Act
+        var refused = within.Evaluator.CheckListing(crossesFileSystem: true, "d");
+        var marked = accepted.CheckListing(crossesFileSystem: true, "d");
+        var trusted = follow.Evaluator.CheckListing(crossesFileSystem: true, "d");
+        var local = within.Evaluator.CheckListing(crossesFileSystem: false, "d");
+
+        // Assert: an entry on an unclassified file system is never trusted as local
+        Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+        Assert.True(marked.IsAllowed);
+        Assert.True(marked.ReducedGuarantees);
+        Assert.True(trusted.IsAllowed);
+        Assert.False(trusted.ReducedGuarantees);
+        Assert.True(local.IsAllowed);
+        Assert.False(local.ReducedGuarantees);
+    }
+
+    /// <summary>
     ///     Validates that a file system that is not local is allowed under reduced guarantees only with the reduced
     ///     marker, that a local one is never marked, and that the follow mode is never marked.
     /// </summary>

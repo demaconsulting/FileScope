@@ -91,6 +91,12 @@ Each requirement is followed by the tests that verify it.
 - `Scope_List_FolderWithLinkAndFiles_SortedKindsPerMode` - entries are sorted by ordinal name with their kinds and full
   paths, and a link is reported as a link, in every mode; a listing through a link to the outside is refused in the
   contained modes.
+- `Scope_List_EntryOnOtherFileSystem_RefusedOrMarkedReduced` - with the primitives reporting one entry of the listed
+  folder as classified on another file system (injected through `FaultInjectingPrimitives.MapEntries`), `TryList`
+  (within) returns false with `NetworkRefused`, `List` (block) throws `PathAccessException` with it, a scope that
+  accepted reduced guarantees lists both entries marked reduced in the listing and the decision while it still
+  reports race safety, and the follow mode lists them unmarked. Before the fix (review of pull request 6) every mode
+  listed them unmarked.
 
 **FileScope-Policy-Scope-Metadata** - metadata is the facts of the opened entry:
 

@@ -118,8 +118,11 @@ Everything else is refused with `NetworkRefused`: network shares (NFS, SMB, AFS,
 exFAT, the WSL drives under `/mnt` (served over 9P), and any file system whose type cannot be read. A root on such a
 file system is refused when the scope is created, and a folder or file met during a walk (for example a share mounted
 inside a root) is refused when it is opened. A root written as a network path (`\\server\share`) is never local,
-whatever its server reports. In a container, place the roots on a bind-mounted volume or a tmpfs, which are classified
-by their real file system.
+whatever its server reports. A listing of a folder whose file system does not record the types of its entries (for
+example XFS created without `ftype`) learns each type from the entry's metadata without opening it; when an entry is the
+mount point of another file system, the listing is refused with `NetworkRefused`, or reported with `ReducedGuarantees`
+when reduced guarantees are accepted. In a container, place the roots on a bind-mounted volume or a tmpfs, which are
+classified by their real file system.
 
 The same `AcceptReducedGuarantees` option accepts such roots, folders, and files. The native operations are kept, so a
 link swapped in by a local process is still detected. `HasRaceSafety` is false when a root is not on a local file

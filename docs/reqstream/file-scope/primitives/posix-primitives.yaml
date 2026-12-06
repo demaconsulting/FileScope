@@ -51,12 +51,16 @@ sections:
               - id: FileScope-Primitives-PosixPrimitives-List
                 title: >-
                   On Linux and macOS the PosixPrimitives unit shall list an open folder through a separate descriptor
-                  of the same folder, reporting each entry's kind without following links, and report a failed
-                  directory read as an error instead of a partial listing.
+                  of the same folder, reporting each entry's kind without following links, classifying an entry whose
+                  d_type is DT_UNKNOWN from fstatat with AT_SYMLINK_NOFOLLOW without opening it and marking it as on
+                  another file system when its device differs from the folder's, and report a failed directory read as
+                  an error instead of a partial listing.
                 justification: |
                   Listing must not move the caller's handle or follow a link while classifying. readdir returns NULL
                   both at the end and on an error, and a silently short listing would hide entries from a glob or a
-                  case lookup, so the error number decides between the two.
+                  case lookup, so the error number decides between the two. Some file systems (for example XFS
+                  without ftype) do not fill d_type; opening such an entry would call the open handler of whatever is
+                  mounted there and fail for an entry the process may not open.
                 tests:
                   - "ubuntu@PosixPrimitives_ListNames_ReportsKinds"
                   - "macos@PosixPrimitives_ListNames_ReportsKinds"
@@ -64,6 +68,11 @@ sections:
                   - PosixPrimitives_ReadEntries_EndOfFolder_ReturnsEntries
                   - "ubuntu@PosixPrimitives_ListNames_ReadFails_ThrowsIOException"
                   - "macos@PosixPrimitives_ListNames_ReadFails_ThrowsIOException"
+                  - PosixPrimitives_ClassifyUnknown_DeviceDiffers_MarkedOtherFileSystem
+                  - "ubuntu@PosixPrimitives_ListNames_UnknownTypes_ClassifiedWithoutOpening"
+                  - "macos@PosixPrimitives_ListNames_UnknownTypes_ClassifiedWithoutOpening"
+                  - "ubuntu@PosixPrimitives_ListNames_UnknownTypeMountRoot_MarkedOtherFileSystem"
+                  - "macos@PosixPrimitives_ListNames_UnknownTypeMountRoot_MarkedOtherFileSystem"
 
               - id: FileScope-Primitives-PosixPrimitives-Synchronize
                 title: >-

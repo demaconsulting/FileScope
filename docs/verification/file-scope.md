@@ -140,7 +140,13 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   and write access.
 - **ContainedListing**: `FileScope_ContainedList_LinkToOutside_ReportedNotFollowed` - in the within and block modes a
   folder is listed with a link to the outside reported as `Link`, no outside name appears, and listing through the
-  link is refused.
+  link is refused. `FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked` (Ubuntu) and
+  `FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked` (macOS) list the local root folder `/` with
+  primitives that ignore the entry types, as a file system that reports `DT_UNKNOWN` does: classifying `/proc`
+  (procfs) or `/dev` (devfs) from its metadata reaches another file system, so a within scope refuses the listing with
+  `NetworkRefused`, and a scope that accepted reduced guarantees lists it marked reduced while it reports race safety
+  (also evidence for *LocalFileSystems*). Before the fix (review of pull request 6) the Ubuntu listing was allowed and
+  unmarked on WSL 2.
 - **EntryMetadata**: `FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal` - the kind, length, link count, and last
   write time of a file are reported, a file exists, a missing file does not, and an existence query through a link to
   the outside throws `OutsideRoots` rather than reporting absence. A hard-linked file is refused (see *HardLinks*).

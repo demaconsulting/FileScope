@@ -428,6 +428,10 @@ public sealed class Scope : IDisposable
     /// <remarks>
     ///     The folder is opened and decided on like a read, and its open handle is listed, so a folder swapped for a link
     ///     after the decision does not change what is listed. In the contained modes every listed name is under a root.
+    ///     A folder that does not record the types of its entries makes the primitives classify each from the metadata
+    ///     of its name without opening it; when that reaches another file system (a mount point), the listing is refused
+    ///     with <see cref="PathFault.NetworkRefused"/> in the contained modes, or, with
+    ///     <see cref="ScopeOptions.AcceptReducedGuarantees"/>, allowed and marked reduced.
     /// </remarks>
     /// <param name="folder">The folder path as written.</param>
     /// <param name="listing">The listing when allowed; otherwise <see langword="null"/>.</param>
@@ -456,6 +460,17 @@ public sealed class Scope : IDisposable
             names = _roots.Primitives.ListNames(handle);
         }
 
+        // An entry classified on another file system (a mount point the folder records without its type) was reached
+        // without a locality decision: decide on it as on a file system not known to be local
+        var listed = _evaluator.CheckListing(names.Any(entry => entry.OtherFileSystem), folder);
+        if (!listed.IsAllowed)
+        {
+            listing = null;
+            decision = listed;
+            return false;
+        }
+
+        decision = decision.WithReducedGuarantees(listed.ReducedGuarantees);
         var resolved = FsPath.Resolve(_roots.BaseDirectory, folder, _roots.Rules);
         var entries = names
             .OrderBy(entry => entry.Name, StringComparer.Ordinal)

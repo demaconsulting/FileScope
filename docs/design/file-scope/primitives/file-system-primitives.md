@@ -34,6 +34,9 @@ no operating-system calls of its own; the platform units implement the interface
   `ChangeStamp` (default zero): a value that advances on every metadata change of the entry, including every link added
   or removed through any of its names (the inode change time in nanoseconds on Linux and macOS; Windows reports zero).
 - **`DirectoryEntry(string Name, EntryKind Kind)`** - one listed entry; a link is reported as `Link`, never followed.
+  The init-only `OtherFileSystem` (default false) is true when the folder recorded no type for the entry and its
+  metadata, read without opening it, reports another device than the folder: a mount point, which the policy decides
+  on before reporting the listing.
 - **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
   `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing
   subsystem), `KernelResolve` (performance only), and the composites `RaceSafeRead` (`NoFollowOpen | HandleRealPath |

@@ -45,6 +45,14 @@ it. The hard-link refusal, the removed-name refusal, and the settled name confir
 serializing name changes under the folder lock and reporting identities and link counts itself, which no other client
 of a network file system and no userspace file system guarantees (threat model R15).
 
+**`CheckListing(bool crossesFileSystem, string input)`** - decides on a listing after the primitives classified its
+entries: when classifying an entry whose type the folder does not record reached another file system than the
+folder's (`DirectoryEntry.OtherFileSystem`, a mount point), the listing is decided as `CheckLocality` of
+`FileSystemLocality.Unknown`: refused with `NetworkRefused` in the contained modes, allowed and marked reduced with
+reduced guarantees accepted, and allowed in the follow mode. No POSIX call classifies a mount point without reaching
+the mounted root, so such an entry is never trusted as local, and the locality rule keeps its single decision point.
+Otherwise the listing is allowed.
+
 **`CheckLink(string input)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in block mode, allowed
 (to be walked) in within mode. The follow mode never reaches it, because it opens by path.
 

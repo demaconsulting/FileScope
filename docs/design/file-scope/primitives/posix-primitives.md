@@ -4,9 +4,9 @@
 
 The PosixPrimitives unit (`Primitives/PosixPrimitives.cs`) is the abstract base class of LinuxPrimitives and
 MacPrimitives. Linux and macOS run the same sequence of calls, which the TOCTOU spike proved on both: the `openat`
-family with `O_NOFOLLOW`, `readlinkat`, `fstat`, `fstatfs`, and `fdopendir` with `readdir`. They differ only in flag
-values, error numbers, structure layouts, the real-path query, and the kernel fast path, which the derived classes
-supply. Every operation resolves a single name relative to an open folder descriptor, so a rename or link change
+family with `O_NOFOLLOW`, `readlinkat`, `fstat`, `fstatat`, `fstatfs`, and `fdopendir` with `readdir`. They differ only
+in flag values, error numbers, structure layouts, the real-path query, and the kernel fast path, which the derived
+classes supply. Every operation resolves a single name relative to an open folder descriptor, so a rename or link change
 elsewhere cannot redirect it.
 
 #### Data Model
@@ -18,8 +18,10 @@ The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT`
 - the flag values `ONoFollow`, `ODirectory`, `OCloExec`, and `ONonBlock`, and the error number `ELoop`
 - the offsets of `d_type` and `d_name` in `struct dirent`
 - `Capabilities`, `HardLinkPathsAmbiguous`, and `TryKernelResolve`
-- `Stat` (mode, device, inode, link count, and change time from `fstat`), `ClassifyFileSystem` (the file-system locality
-  from `fstatfs`), and `GetRealPathOfDescriptor`
+- `Stat` (mode, device, inode, link count, and change time from `fstat`), `StatAt` (the same fields of a name relative
+  to a folder from `fstatat` with `AT_SYMLINK_NOFOLLOW`, without opening it; `null` for a missing name,
+  `UnauthorizedAccessException` for `EACCES`, through the shared `StatAtFailure`), `ClassifyFileSystem` (the
+  file-system locality from `fstatfs`), and `GetRealPathOfDescriptor`
 - optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`
 
 The C library entry points are declared once in a nested `Native` class with source-generated `LibraryImport` and
@@ -48,8 +50,17 @@ The C library entry points are declared once in a nested `Native` class with sou
   `GetRealPathOfDescriptor`, closing it afterwards.
 - **`ListNames(folder)`**: `fdopendir` takes ownership of its descriptor, so a fresh descriptor of the same folder is
   opened with `openat(dirfd, ".")` and the caller's handle is never moved or closed. Each `readdir` entry except `.`
-  and `..` is classified from `d_type`; for `DT_UNKNOWN`, which some file systems report, the name is opened without
-  following it to learn its kind. The directory stream, and with it the fresh descriptor, is closed afterwards.
+  and `..` is classified from `d_type`. For `DT_UNKNOWN`, which some file systems report (for example XFS without
+  `ftype`), the name is never opened: the derived `StatAt` reads its metadata with `fstatat(dirfd, name,
+  AT_SYMLINK_NOFOLLOW)` (on Linux also `AT_NO_AUTOMOUNT`), and the pure static `ClassifyUnknown(name, stat,
+  folderDevice)` takes the kind from the `st_mode` type bits and sets `DirectoryEntry.OtherFileSystem` when `st_dev`
+  differs from the folder's (read once per listing, and only when such an entry is met, with `Stat` of the folder).
+  Opening would call the open handler of a file system mounted there (for example `FUSE_OPENDIR`) and fail for an
+  entry the process may not open; `fstatat` needs only search permission on the folder. The metadata of a mount point
+  is that of the mounted root, so a differing device reveals the crossing, which the policy decides on (see
+  *AccessEvaluator*, `CheckListing`). A name that vanished, or that the folder denies looking up, is `Other`, as
+  before. The internal `IgnoreEntryTypes` test seam treats every `d_type` as `DT_UNKNOWN`, so tests drive this path on
+  file systems that fill `d_type`. The directory stream, and with it the fresh descriptor, is closed afterwards.
   The loop is the internal static helper `ReadEntries(readNext, toEntry)`: `readdir` returns NULL both at the end of
   the folder and on an error, and only `errno` tells them apart. The source-generated `SetLastError` stub clears
   `errno` before each call and stores it after, so the last P/Invoke error read right after a NULL belongs to that
