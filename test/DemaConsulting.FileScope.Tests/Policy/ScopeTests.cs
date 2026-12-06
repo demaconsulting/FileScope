@@ -614,6 +614,36 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that Check refuses an access kind other than read or write with ArgumentOutOfRangeException, in a
+    ///     read-only and in a writable scope, so an undefined value can never be decided as a read and bypass the
+    ///     read-only rule.
+    /// </summary>
+    [Fact]
+    public void Scope_Check_UndefinedAccess_ThrowsArgumentOutOfRange()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var readOnly = tree.OpenScope(LinkMode.Within, readOnly: true);
+        using var writable = tree.OpenScope(LinkMode.Within);
+
+        foreach (var access in new[] { (ScopeAccess)2, (ScopeAccess)(-1) })
+        {
+            // Act
+            var readOnlyError = Assert.Throws<ArgumentOutOfRangeException>(() => readOnly.Check("f.txt", access));
+            var writableError = Assert.Throws<ArgumentOutOfRangeException>(() => writable.Check("f.txt", access));
+
+            // Assert
+            Assert.Equal("access", readOnlyError.ParamName);
+            Assert.Equal(access, readOnlyError.ActualValue);
+            Assert.Equal("access", writableError.ParamName);
+        }
+
+        // Assert: the defined values still decide
+        Assert.Equal(PathFault.Denied, readOnly.Check("f.txt", ScopeAccess.Write).Fault);
+        Assert.True(readOnly.Check("f.txt", ScopeAccess.Read).IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates that disposing a scope closes its held root handles and that every operation afterwards throws
     ///     ObjectDisposedException.
     /// </summary>

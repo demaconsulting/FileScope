@@ -130,6 +130,13 @@ Each requirement is followed by the tests that verify it.
 - `Scope_ReadOnly_ChangesDeniedReadsAllowed` - every change is refused with `Denied` before any I/O in both forms, and
   reads are allowed.
 
+**FileScope-Policy-Scope-CheckAccess** - an undefined access kind is an argument error:
+
+- `Scope_Check_UndefinedAccess_ThrowsArgumentOutOfRange` - `Check` with `(ScopeAccess)2` and `(ScopeAccess)(-1)` throws
+  `ArgumentOutOfRangeException` naming `access` with the value, in a read-only and in a writable scope, while `Read` and
+  `Write` still decide (boundary: the defined values). Before the fix (review of pull request 6) the undefined value was
+  decided as a read and allowed in the read-only scope.
+
 **FileScope-Policy-Scope-TryForms** - every operation has a decision-returning form:
 
 - `Scope_TryForms_SameFaultAndMessageAsThrowingForms` - every `Try` form reports the fault and message of the exception

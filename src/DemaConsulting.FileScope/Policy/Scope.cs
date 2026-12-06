@@ -255,13 +255,22 @@ public sealed class Scope : IDisposable
     ///     <see cref="PathDecision.ReducedGuarantees"/>, because nothing is opened.
     /// </remarks>
     /// <param name="path">The path as written.</param>
-    /// <param name="access">The access to decide on.</param>
+    /// <param name="access">The access to decide on: <see cref="ScopeAccess.Read"/> or <see cref="ScopeAccess.Write"/>.</param>
     /// <returns>The decision.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     Thrown when <paramref name="access"/> is not a defined <see cref="ScopeAccess"/> value, so an invalid value is
+    ///     never decided as a read and cannot bypass the read-only rule.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
     public PathDecision Check(string path, ScopeAccess access)
     {
         ArgumentNullException.ThrowIfNull(path);
+        if (!Enum.IsDefined(access))
+        {
+            throw new ArgumentOutOfRangeException(nameof(access), access, "Use ScopeAccess.Read or ScopeAccess.Write.");
+        }
+
         ThrowIfDisposed();
         var (_, decision) = _walker.CheckPath(path);
         return decision.IsAllowed && access == ScopeAccess.Write ? _evaluator.CheckChange(path) : decision;

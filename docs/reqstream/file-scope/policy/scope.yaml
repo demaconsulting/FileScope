@@ -143,6 +143,16 @@ sections:
                 tests:
                   - Scope_ReadOnly_ChangesDeniedReadsAllowed
 
+              - id: FileScope-Policy-Scope-CheckAccess
+                title: >-
+                  The Scope unit shall refuse an access kind other than read or write with ArgumentOutOfRangeException.
+                justification: |
+                  Check decides a write only for the write access, so an undefined value would otherwise be decided as a
+                  read and allowed in a read-only scope (review of pull request 6). The value is a programming argument,
+                  not configuration, so it is refused as an argument error rather than with the InvalidOption fault.
+                tests:
+                  - Scope_Check_UndefinedAccess_ThrowsArgumentOutOfRange
+
               - id: FileScope-Policy-Scope-TryForms
                 title: >-
                   The Scope unit shall offer a decision-returning form of every operation that can be refused, reporting

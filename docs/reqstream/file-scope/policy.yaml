@@ -221,6 +221,7 @@ sections:
             children:
               - FileScope-Policy-AccessEvaluator-ReadOnly
               - FileScope-Policy-Scope-ReadOnly
+              - FileScope-Policy-Scope-CheckAccess
             tests:
               - PolicySubsystem_AccessRules_ReadOnlyRefusesChanges
 

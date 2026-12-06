@@ -38,8 +38,10 @@ requested and final paths and `ReducedGuarantees`), `ScopedEntry(FullPath, Name,
    (`NetworkRefused`, the root as given), closing every root first.
 5. Build the evaluator (hard links, read-only) and the walker.
 
-**Lexical operations** - `Resolve(path)` resolves against the base without I/O; `Check(path, access)` runs
-`PathWalker.CheckPath` and, for `Write`, `AccessEvaluator.CheckChange`, never marking a decision reduced.
+**Lexical operations** - `Resolve(path)` resolves against the base without I/O; `Check(path, access)` refuses an
+undefined `ScopeAccess` value with `ArgumentOutOfRangeException` (an argument error, not a decision, so it can never be
+decided as a read in a read-only scope), runs `PathWalker.CheckPath` and, for `Write`, `AccessEvaluator.CheckChange`,
+never marking a decision reduced.
 
 **Reads** - `TryOpenRead` runs `PathWalker.TryOpen(path, ReadFile)` and wraps the opened handle's stream in a
 `ScopedFile` (final path: the handle's real path, or the resolved path in the follow mode when none is reported).
@@ -108,7 +110,8 @@ refusal, and the settled-name confirmation) concern an opened entry, not an abse
 
 Refusals become decisions in the `Try` forms and `PathException`, `PathAccessException`, or `FileNotFoundException` in
 the throwing forms. Operating-system errors that are not decisions (`UnauthorizedAccessException` from the operating
-system, `IOException`) propagate from both forms. A null path or text throws `ArgumentNullException`; any operation
+system, `IOException`) propagate from both forms. A null path or text throws `ArgumentNullException`; an undefined
+`ScopeAccess` passed to `Check` throws `ArgumentOutOfRangeException`; any operation
 after `Dispose` throws `ObjectDisposedException`.
 
 #### Dependencies
