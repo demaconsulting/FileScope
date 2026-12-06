@@ -18,6 +18,7 @@ package FileScope {
         doc /* The FileScope system as a whole. */
 
         metadata info : SoftwareInfo {
+            sourceFiles = ("src/DemaConsulting.FileScope/NamespaceDoc.cs");
             testFiles = ("test/DemaConsulting.FileScope.Tests/FileScopeTests.cs");
             designFiles = ("docs/design/file-scope.md");
             verificationFiles = ("docs/verification/file-scope.md");

@@ -19,7 +19,7 @@ public class MacPrimitivesTests
         var disabled = new MacPrimitives(useKernelResolve: false);
 
         // Assert
-        Assert.True((enabled.Capabilities & PrimitiveCapabilities.KernelResolve) != 0);
+        Assert.True(enabled.Capabilities.HasFlag(PrimitiveCapabilities.KernelResolve));
         Assert.Equal(PrimitiveCapabilities.None, disabled.Capabilities & PrimitiveCapabilities.KernelResolve);
     }
 
@@ -67,7 +67,7 @@ public class MacPrimitivesTests
         using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
 
         // Act / Assert
-        Assert.True((primitives.Capabilities & PrimitiveCapabilities.HandleRealPath) != 0);
+        Assert.True(primitives.Capabilities.HasFlag(PrimitiveCapabilities.HandleRealPath));
         Assert.Equal(tree.R("f.txt"), primitives.GetRealPath(file));
     }
 
