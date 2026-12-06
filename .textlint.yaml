@@ -47,9 +47,12 @@ files:
 words:
   - afpfs
   - Allman
+  - atim
+  - atimespec
   - APFS
   - autofs
   - bcachefs
+  - birthtimespec
   - Btrfs
   - CDFS
   - chattr
@@ -117,8 +120,11 @@ words:
   - statfs
   - statx
   - subvolumes
+  - sysdeps
   - sysfs
+  - sysv
   - timespec
+  - timespecs
   - tmpfs
   - uapi
   - unlinkat

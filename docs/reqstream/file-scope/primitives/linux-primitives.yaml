@@ -62,3 +62,20 @@ sections:
                   - LinuxPrimitives_ClassifyFileSystemType_UntrustedOrUnknownType_Unknown
                   - "ubuntu@LinuxPrimitives_GetLocality_TempFolder_Local"
                   - "ubuntu@LinuxPrimitives_GetLocality_ProcFileSystem_NotLocal"
+
+              - id: FileScope-Primitives-LinuxPrimitives-StatLayout
+                title: >-
+                  On Linux the LinuxPrimitives unit shall read struct stat with the x86_64 layout on x64 and the
+                  generic layout on Arm64 (st_mode and st_nlink order and widths differ; st_size at 48, st_mtim at 88,
+                  and st_ctim at 104 on both).
+                justification: |
+                  The kernel headers define the layouts: arch/x86/include/uapi/asm/stat.h for x64 and
+                  include/uapi/asm-generic/stat.h for Arm64, which glibc (sysdeps/unix/sysv/linux/bits/struct_stat.h)
+                  and musl pass through. On Arm64 an unsigned long __pad1 follows st_rdev at 40, so st_size is at 48,
+                  not 40. A wrong offset would misreport the link count the hard-link refusal relies on, the identity,
+                  and the change stamp. CI has no Linux Arm64 runner, so the pure layout tests verify that layout on
+                  every runner.
+                tests:
+                  - "ubuntu@LinuxPrimitives_ParseStat_X64Layout_ReadsX64Offsets"
+                  - "ubuntu@LinuxPrimitives_ParseStat_Arm64Layout_ReadsGenericOffsets"
+                  - "ubuntu@PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata"

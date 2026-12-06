@@ -308,4 +308,33 @@ public class MacPrimitivesTests
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, primitives.GetPermissions(owner));
         Assert.Equal(expectedDefault, primitives.GetPermissions(plain));
     }
+
+    /// <summary>
+    ///     Validates that a macOS struct stat is read at the offsets of the 64-bit-inode layout (xnu bsd/sys/stat.h,
+    ///     __DARWIN_STRUCT_STAT64), used on Arm64 and, through the $INODE64 entry points, on x64: st_dev as a 32-bit value
+    ///     at 0, st_mode and st_nlink as 16-bit values at 4 and 6, st_ino at 8, st_mtimespec at 48, st_ctimespec at 64,
+    ///     and st_size at 96. Pure; runs on every operating system, with a distinct sentinel in every other slot
+    ///     (st_atimespec, st_birthtimespec, st_blocks, and the rest).
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_ParseStat_Inode64Layout_ReadsDarwinOffsets()
+    {
+        // Arrange: a 144-byte struct stat with the fields of the Darwin layout
+        var buffer = StatLayouts.Sentinels(144);
+        StatLayouts.Write32(buffer, 0, 0x0A0B0C0D);
+        StatLayouts.Write16(buffer, 4, unchecked((short)StatLayouts.Mode));
+        StatLayouts.Write16(buffer, 6, (short)StatLayouts.Links);
+        StatLayouts.Write64(buffer, 8, unchecked((long)StatLayouts.Inode));
+        StatLayouts.Write64(buffer, 48, StatLayouts.ModifySeconds);
+        StatLayouts.Write64(buffer, 56, StatLayouts.ModifyNanoseconds);
+        StatLayouts.Write64(buffer, 64, StatLayouts.ChangeSeconds);
+        StatLayouts.Write64(buffer, 72, StatLayouts.ChangeNanoseconds);
+        StatLayouts.Write64(buffer, 96, StatLayouts.Size);
+
+        // Act
+        var stat = MacPrimitives.ParseStat(buffer);
+
+        // Assert
+        Assert.Equal(StatLayouts.Expected with { Device = 0x0A0B0C0D }, stat);
+    }
 }

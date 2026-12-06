@@ -24,11 +24,11 @@ fails it in CI. On Linux and macOS symbolic links are always available.
 
 #### Acceptance Criteria
 
-The seven platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
-links are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is
-not found, link targets are read as written, a named pipe opens without blocking and is reported as another kind,
-hard-link counts and removed names are reported, listings report every kind without following links, and a failed
-directory read is an error instead of a short listing.
+The platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system: links
+are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is not
+found, link targets are read as written, a named pipe opens without blocking and is reported as another kind, hard-link
+counts, removed names, and the metadata .NET reports are reported, listings report every kind without following links,
+and a failed directory read is an error instead of a short listing.
 
 #### Test Scenarios
 
@@ -51,6 +51,11 @@ directory read is an error instead of a short listing.
     and a larger one after a second name is added once the kernel's coarse clock has ticked.
   - `MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances` (macOS) - a second name added and removed again
     leaves the link count unchanged and advances the change stamp, with no wait.
+  - `PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata` - a 70,000-byte file with mode 0640, a last write time
+    with sub-second ticks, and a second hard link reports the length, last write time, and permissions that .NET
+    reports for it, the kind `File`, a link count of 2, the identity of its second name, and an identity other than
+    a sibling's. It verifies the `struct stat` layout of the running platform end to end (x64 on Ubuntu and WSL, Arm64
+    on macOS); the other architectures are verified by the pure layout tests of *LinuxPrimitives* and *MacPrimitives*.
 - `FileScope-Primitives-PosixPrimitives-List` (Ubuntu and macOS):
   - `PosixPrimitives_ListNames_ReportsKinds` - a file, a folder, a symbolic link, and a named pipe are listed as
     `File`, `Folder`, `Link`, and `Other`.

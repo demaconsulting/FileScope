@@ -719,6 +719,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>
     ///     The fields of struct stat the primitives use.
     /// </summary>
+    /// <remarks>
+    ///     Internal rather than protected so the pure layout parsers of the derived classes can be verified directly.
+    /// </remarks>
     /// <param name="Mode">The st_mode value (type and permission bits).</param>
     /// <param name="Device">The st_dev value.</param>
     /// <param name="Inode">The st_ino value.</param>
@@ -726,7 +729,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <param name="ChangeStamp">The st_ctime value in nanoseconds since the epoch.</param>
     /// <param name="Size">The st_size value in bytes.</param>
     /// <param name="ModifyStamp">The st_mtime value in nanoseconds since the epoch.</param>
-    protected readonly record struct StatResult(int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp, long Size, long ModifyStamp);
+    internal readonly record struct StatResult(int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp, long Size, long ModifyStamp);
 
     /// <summary>
     ///     The C library entry points shared by Linux and macOS.

@@ -41,6 +41,8 @@ sections:
                   - "macos@MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances"
                   - "ubuntu@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
                   - "macos@PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount"
+                  - "ubuntu@PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata"
+                  - "macos@PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata"
                   - "ubuntu@LinuxPrimitives_GetLocality_TempFolder_Local"
                   - "macos@MacPrimitives_GetLocality_TempFolder_Local"
                   - "ubuntu@PosixPrimitives_GetInfo_NameRemoved_ReportsNameRemoved"

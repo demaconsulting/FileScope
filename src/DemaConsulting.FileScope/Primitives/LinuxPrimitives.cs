@@ -205,15 +205,48 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
             throw Error(Marshal.GetLastPInvokeError(), "fstat", fd.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        // Arm64 (generic): st_dev u64 @0, st_ino u64 @8, st_mode u32 @16, st_nlink u32 @20
-        // x64: st_dev u64 @0, st_ino u64 @8, st_nlink u64 @16, st_mode u32 @24
-        // Both: st_size i64 @48, st_mtim (tv_sec i64, tv_nsec i64) @88, st_ctim @104
-        var changeStamp = ReadTimespec(buffer, 104);
+        return ParseStat(buffer, _arm64);
+    }
+
+    /// <summary>
+    ///     Reads the fields the primitives use from a Linux struct stat buffer filled by fstat or fstatat.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A pure function of the buffer, so the layouts of both supported architectures are verified on every
+    ///         platform, including those CI has no runner for. The layouts are those of the kernel headers that glibc and
+    ///         musl pass through:
+    ///     </para>
+    ///     <para>
+    ///         Arm64 uses the generic layout (include/uapi/asm-generic/stat.h; glibc
+    ///         sysdeps/unix/sysv/linux/bits/struct_stat.h): st_dev u64 @0, st_ino u64 @8, st_mode u32 @16, st_nlink u32
+    ///         @20, st_uid @24, st_gid @28, st_rdev @32, __pad1 @40, st_size i64 @48, st_blksize @56, __pad2 @60,
+    ///         st_blocks @64, st_atim @72, st_mtim @88, st_ctim @104 (128 bytes). The __pad1 after st_rdev is what puts
+    ///         st_size at 48, not 40.
+    ///     </para>
+    ///     <para>
+    ///         x64 uses arch/x86/include/uapi/asm/stat.h: st_dev u64 @0, st_ino u64 @8, st_nlink u64 @16, st_mode u32
+    ///         @24, st_uid @28, st_gid @32, __pad0 @36, st_rdev @40, st_size i64 @48, st_blksize @56, st_blocks @64,
+    ///         st_atim @72, st_mtim @88, st_ctim @104 (144 bytes). Only st_mode and st_nlink differ between the two;
+    ///         every timespec is a tv_sec i64 followed by a tv_nsec i64.
+    ///     </para>
+    /// </remarks>
+    /// <param name="buffer">The struct stat buffer; at least 128 bytes (Arm64) or 144 bytes (x64).</param>
+    /// <param name="arm64">True for the Arm64 (generic) layout; false for the x64 layout.</param>
+    /// <returns>The fields of struct stat the primitives use.</returns>
+    internal static StatResult ParseStat(byte[] buffer, bool arm64)
+    {
+        // The fields at the same offsets on both architectures
+        var device = BitConverter.ToUInt64(buffer, 0);
+        var inode = BitConverter.ToUInt64(buffer, 8);
         var size = BitConverter.ToInt64(buffer, 48);
         var modifyStamp = ReadTimespec(buffer, 88);
-        return _arm64
-            ? new StatResult(BitConverter.ToInt32(buffer, 16), BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, 8), BitConverter.ToUInt32(buffer, 20), changeStamp, size, modifyStamp)
-            : new StatResult(BitConverter.ToInt32(buffer, 24), BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, 8), BitConverter.ToInt64(buffer, 16), changeStamp, size, modifyStamp);
+        var changeStamp = ReadTimespec(buffer, 104);
+
+        // st_mode and st_nlink: u32 mode then u32 nlink on Arm64, u64 nlink then u32 mode on x64
+        return arm64
+            ? new StatResult(BitConverter.ToInt32(buffer, 16), device, inode, BitConverter.ToUInt32(buffer, 20), changeStamp, size, modifyStamp)
+            : new StatResult(BitConverter.ToInt32(buffer, 24), device, inode, BitConverter.ToInt64(buffer, 16), changeStamp, size, modifyStamp);
     }
 
     /// <inheritdoc/>

@@ -389,6 +389,9 @@ modes never read or listed a secret or changed the outside folder.
 
 All rows except the last are proven in the block and within modes, including the race tests; nothing in scope was found
 not achievable. The last row was added after the spike, by the second independent security review of pull request 4.
+CI runs on x64 Windows, x64 Linux, and Arm64 macOS only: the `struct stat` layouts of Linux Arm64 and of macOS x64 are
+verified by pure layout tests on every runner and a real-file comparison on the running platform, not on a native
+runner of those architectures.
 
 Notes:
 

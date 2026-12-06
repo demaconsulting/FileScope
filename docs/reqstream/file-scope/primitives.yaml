@@ -57,6 +57,8 @@ sections:
               - FileScope-Primitives-PosixPrimitives-Permissions
               - FileScope-Primitives-WindowsPrimitives-Facts
               - FileScope-Primitives-ManagedPrimitives-Facts
+              - FileScope-Primitives-LinuxPrimitives-StatLayout
+              - FileScope-Primitives-MacPrimitives-StatLayout
             tests:
               - PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity
               - PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime

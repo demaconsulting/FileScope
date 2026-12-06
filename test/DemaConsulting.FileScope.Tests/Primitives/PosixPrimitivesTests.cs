@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace DemaConsulting.FileScope.Tests.Primitives;
 
@@ -94,6 +95,44 @@ public class PosixPrimitivesTests
         Assert.Equal(EntryKind.Other, primitives.GetInfo(pipe).Kind);
         Assert.Equal(2, primitives.GetInfo(hardLink).LinkCount);
         Assert.Equal(FileSystemLocality.Local, primitives.GetInfo(hardLink).Locality);
+    }
+
+    /// <summary>
+    ///     Validates the struct stat layout of the running platform end to end: the length (longer than 16 bits),
+    ///     last write time (with sub-second ticks), kind, permissions, link count, and identity that the native
+    ///     primitives read from a real file equal what .NET reports for it.
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a 70,000-byte file with mode 0640, a sub-second write time, and a second hard link, and a sibling
+        using var tree = new TestTree();
+        File.WriteAllBytes(tree.R("big.bin"), new byte[70_000]);
+        tree.HardLink("second.bin", tree.R("big.bin"));
+        tree.Write("sibling.txt");
+        File.SetUnixFileMode(tree.R("big.bin"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
+        File.SetLastWriteTimeUtc(tree.R("big.bin"), new DateTime(2021, 3, 4, 5, 6, 7, DateTimeKind.Utc).AddTicks(1_234_567));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "big.bin", OpenIntent.Facts).Handle!;
+        using var second = primitives.OpenChild(root, "second.bin", OpenIntent.Facts).Handle!;
+        using var sibling = primitives.OpenChild(root, "sibling.txt", OpenIntent.Facts).Handle!;
+
+        // Act
+        var facts = primitives.GetInfo(file);
+        var permissions = primitives.GetPermissions(file);
+
+        // Assert
+        Assert.Equal(new FileInfo(tree.R("big.bin")).Length, facts.Length);
+        Assert.Equal(File.GetLastWriteTimeUtc(tree.R("big.bin")), facts.LastWriteTimeUtc);
+        Assert.Equal(EntryKind.File, facts.Kind);
+        Assert.Equal(File.GetUnixFileMode(tree.R("big.bin")), permissions);
+        Assert.Equal(2, facts.LinkCount);
+        Assert.Equal(facts.Identity, primitives.GetInfo(second).Identity);
+        Assert.NotEqual(facts.Identity, primitives.GetInfo(sibling).Identity);
     }
 
     /// <summary>

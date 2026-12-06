@@ -187,11 +187,25 @@ internal sealed partial class MacPrimitives : PosixPrimitives
             throw Error(Marshal.GetLastPInvokeError(), "fstat", fd.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        // struct stat (64-bit inode): st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8,
-        // st_mtimespec (tv_sec i64, tv_nsec i64) @48, st_ctimespec @64, st_size i64 @96
-        return new StatResult(BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8),
-            BitConverter.ToUInt16(buffer, 6), ReadTimespec(buffer, 64), BitConverter.ToInt64(buffer, 96), ReadTimespec(buffer, 48));
+        return ParseStat(buffer);
     }
+
+    /// <summary>
+    ///     Reads the fields the primitives use from a macOS struct stat buffer (64-bit inode) filled by fstat or fstatat.
+    /// </summary>
+    /// <remarks>
+    ///     A pure function of the buffer, so the layout is verified on every platform. The 64-bit-inode layout
+    ///     (xnu bsd/sys/stat.h, __DARWIN_STRUCT_STAT64) is the only one used: on Arm64 it is the native layout, and on
+    ///     x64 the $INODE64 entry points return it. st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8,
+    ///     st_uid @16, st_gid @20, st_rdev @24, st_atimespec @32, st_mtimespec @48, st_ctimespec @64,
+    ///     st_birthtimespec @80, st_size i64 @96, st_blocks @104, st_blksize @112, st_flags @116, st_gen @120 (144
+    ///     bytes); every timespec is a tv_sec i64 followed by a tv_nsec i64.
+    /// </remarks>
+    /// <param name="buffer">The struct stat buffer; at least 144 bytes.</param>
+    /// <returns>The fields of struct stat the primitives use.</returns>
+    internal static StatResult ParseStat(byte[] buffer) =>
+        new(BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8),
+            BitConverter.ToUInt16(buffer, 6), ReadTimespec(buffer, 64), BitConverter.ToInt64(buffer, 96), ReadTimespec(buffer, 48));
 
     /// <inheritdoc/>
     /// <remarks>
