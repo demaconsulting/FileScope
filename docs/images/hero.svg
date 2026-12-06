@@ -1,0 +1,294 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="640" viewBox="0 0 1600 640">
+  <!-- The README hero banner. Relative paths, a link mode (follow, within, or block), the allowed roots, and the
+       files and links on disk flow into the FileScope Scope type, which gives back contained reads decided on the
+       opened handles, atomic outputs, a fault code for every refusal, and fails closed off known local file systems.
+       The definitions and the left panel follow the shared DEMA Consulting hero (CanvasNet and BuildMark).
+       This file is docs/images/hero.svg, beside its rendered docs/images/hero.png (matching base names, per the
+       diagram documentation standard); the files it embeds are in docs/images/hero/. -->
+  <defs>
+    <style>
+      .word { font: bold 92px sans-serif; fill: #ffffff; }
+      .eyebrow { font: bold 25px sans-serif; fill: #a5b4fc; }
+      .tag { font: bold 36px sans-serif; fill: #f8fafc; }
+      .body { font: 25px sans-serif; fill: #cbd5e1; }
+      .cmd { font: 25px monospace; fill: #e2e8f0; }
+      .prompt { fill: #5eead4; }
+      .file { fill: #f9a8d4; }
+      .brandText { fill: url(#brand); }
+      .note { font: italic 25px sans-serif; fill: #94a3b8; }
+      .label { font: bold 25px sans-serif; fill: #f1f5f9; text-anchor: middle; }
+      .engine { font: bold 32px monospace; fill: #ffffff; }
+      .api { font: bold 25px sans-serif; fill: #c4b5fd; }
+      .card { fill: url(#glass); stroke: url(#rim); stroke-width: 1.5; filter: url(#shadow); }
+      .panel { fill: #0a1022; stroke: #ffffff; stroke-opacity: 0.06; }
+      .flow { fill: none; stroke-width: 3; stroke-linecap: round; }
+      .page { fill: #ffffff; filter: url(#paper); }
+    </style>
+
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070b1f"/>
+      <stop offset="0.55" stop-color="#130f3b"/>
+      <stop offset="1" stop-color="#071a2e"/>
+    </linearGradient>
+    <radialGradient id="glowViolet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#06b6d4" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPink" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#db2777" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#db2777" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.2" fill="#a5b4fc" fill-opacity="0.16"/>
+    </pattern>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.5" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="engineFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e1b4b"/>
+      <stop offset="1" stop-color="#0b1022"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="paper" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    <filter id="blur" x="-30%" y="-150%" width="160%" height="400%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="heat" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+
+    <marker id="headPink" viewBox="0 0 10 10" refX="2.5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 L2.5,5 z" fill="#f472b6"/>
+    </marker>
+    <marker id="headAmber" viewBox="0 0 10 10" refX="2.5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 L2.5,5 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="headCyan" viewBox="0 0 10 10" refX="2.5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 L2.5,5 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="headViolet" viewBox="0 0 10 10" refX="2.5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 L2.5,5 z" fill="#a78bfa"/>
+    </marker>
+    <marker id="headBlue" viewBox="0 0 10 10" refX="2.5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 L2.5,5 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="headMint" viewBox="0 0 10 10" refX="2.5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 L2.5,5 z" fill="#5eead4"/>
+    </marker>
+
+    <!-- The text and shapes inside the mini illustrations -->
+    <style>
+      .mini { font: bold 22px sans-serif; }
+      .miniMono { font: bold 22px monospace; }
+      .bar { fill: #cbd5e1; }
+      .ink { fill: #1e293b; }
+      .tick { fill: none; stroke: #0a1022; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+      .tree { fill: none; stroke: #94a3b8; stroke-width: 2; }
+    </style>
+  </defs>
+
+  <!-- Background: deep gradient, soft glows, and a dot grid -->
+  <rect width="1600" height="640" fill="url(#bg)"/>
+  <ellipse cx="250" cy="170" rx="420" ry="300" fill="url(#glowViolet)"/>
+  <ellipse cx="1070" cy="294" rx="420" ry="220" fill="url(#glowCyan)"/>
+  <ellipse cx="1480" cy="620" rx="380" ry="260" fill="url(#glowPink)"/>
+  <rect width="1600" height="640" fill="url(#dots)"/>
+
+  <!-- Wordmark and tagline: "File" is 1723 units, so "Scope" starts at 52 + 0.092 * 1723 -->
+  <image href="hero/dc-logo-dark.svg" x="46" y="54" width="50" height="50"/>
+  <text class="eyebrow" x="100" y="90">DEMA Consulting</text>
+  <text class="word" x="52" y="176">File</text>
+  <text class="word brandText" x="210.5" y="176">Scope</text>
+  <rect x="58" y="200" width="132" height="6" rx="3" fill="url(#brand)"/>
+  <text class="tag" x="56" y="266">Safe, consistent file</text>
+  <text class="tag" x="56" y="314" style="fill: #a5b4fc">and path access for .NET.</text>
+  <text class="body" x="58" y="368">Resolves paths against a base folder,</text>
+  <text class="body" x="58" y="402">applies a link policy, and reads and</text>
+  <text class="body" x="58" y="436">writes through verified handles.</text>
+
+  <!-- The most typical call: a contained scope for an agent host -->
+  <rect x="56" y="468" width="480" height="90" rx="12" fill="#0a1022" fill-opacity="0.8" stroke="#a78bfa" stroke-opacity="0.45" stroke-width="1.5"/>
+  <text class="cmd" x="78" y="503">Scope.Contained(dir, roots,</text>
+  <text class="cmd file" x="108" y="539">LinkMode.Within</text>
+  <text class="cmd" x="333" y="539">);</text>
+  <text class="note" x="58" y="604">Windows, Linux, macOS &#183; No dependencies</text>
+
+  <!-- Input cards: what a scope is given -->
+  <g>
+    <!-- Input one: relative paths, one inside and one escaping -->
+    <rect class="card" x="580" y="40" width="236" height="160" rx="16"/>
+    <rect x="642" y="40" width="112" height="3" rx="1.5" fill="#fbbf24"/>
+    <rect class="panel" x="588" y="48" width="220" height="112" rx="10"/>
+    <g transform="translate(588 48)">
+      <text class="miniMono" x="20" y="42" fill="#fde68a">docs/a.md</text>
+      <circle cx="190" cy="35" r="12" fill="#4ade80"/>
+      <path class="tick" d="M184 35 L188.5 40 L196 30"/>
+      <line x1="20" y1="58" x2="206" y2="58" stroke="#ffffff" stroke-opacity="0.15"/>
+      <text class="miniMono" x="20" y="88" fill="#cbd5e1">../secret</text>
+      <circle cx="190" cy="81" r="12" fill="#f87171"/>
+      <path class="tick" d="M185 76 L195 86 M195 76 L185 86"/>
+    </g>
+    <text class="label" x="698" y="190">Relative paths</text>
+
+    <!-- Input two: the three link modes -->
+    <rect class="card" x="828" y="40" width="236" height="160" rx="16"/>
+    <rect x="890" y="40" width="112" height="3" rx="1.5" fill="#22d3ee"/>
+    <rect class="panel" x="836" y="48" width="220" height="112" rx="10"/>
+    <g transform="translate(836 48)">
+      <rect x="30" y="6" width="160" height="28" rx="14" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-width="1.5"/>
+      <text class="miniMono" x="110" y="27" fill="#a5f3fc" text-anchor="middle">follow</text>
+      <rect x="30" y="42" width="160" height="28" rx="14" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-width="1.5"/>
+      <text class="miniMono" x="110" y="63" fill="#a5f3fc" text-anchor="middle">within</text>
+      <rect x="30" y="78" width="160" height="28" rx="14" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-width="1.5"/>
+      <text class="miniMono" x="110" y="99" fill="#a5f3fc" text-anchor="middle">block</text>
+    </g>
+    <text class="label" x="946" y="190">Link mode</text>
+
+    <!-- Input three: the allowed roots -->
+    <rect class="card" x="1076" y="40" width="236" height="160" rx="16"/>
+    <rect x="1138" y="40" width="112" height="3" rx="1.5" fill="#f472b6"/>
+    <rect class="panel" x="1084" y="48" width="220" height="112" rx="10"/>
+    <g transform="translate(1084 48)">
+      <path d="M20 24 L50 24 L58 32 L96 32 L96 90 L20 90 Z" fill="#f472b6" fill-opacity="0.9"/>
+      <rect x="20" y="38" width="76" height="52" rx="4" fill="#f9a8d4"/>
+      <text class="miniMono" x="116" y="44" fill="#fbcfe8">ws/</text>
+      <text class="miniMono" x="116" y="86" fill="#fbcfe8">out/</text>
+      <circle cx="190" cy="37" r="8" fill="#4ade80"/>
+      <circle cx="190" cy="79" r="8" fill="#4ade80"/>
+    </g>
+    <text class="label" x="1194" y="190">Allowed roots</text>
+
+    <!-- Input four: files and the links between them -->
+    <rect class="card" x="1324" y="40" width="236" height="160" rx="16"/>
+    <rect x="1386" y="40" width="112" height="3" rx="1.5" fill="#60a5fa"/>
+    <rect class="panel" x="1332" y="48" width="220" height="112" rx="10"/>
+    <g transform="translate(1332 48)">
+      <path class="page" d="M20 14 L52 14 L64 26 L64 90 L20 90 Z"/>
+      <path d="M52 14 L52 26 L64 26 Z" fill="#cbd5e1"/>
+      <rect x="28" y="40" width="28" height="5" rx="2.5" fill="#60a5fa"/>
+      <rect class="bar" x="28" y="52" width="28" height="5" rx="2.5"/>
+      <rect class="bar" x="28" y="64" width="20" height="5" rx="2.5"/>
+      <path class="page" d="M156 14 L188 14 L200 26 L200 90 L156 90 Z"/>
+      <path d="M188 14 L188 26 L200 26 Z" fill="#cbd5e1"/>
+      <rect x="164" y="40" width="28" height="5" rx="2.5" fill="#60a5fa"/>
+      <rect class="bar" x="164" y="52" width="28" height="5" rx="2.5"/>
+      <rect class="bar" x="164" y="64" width="20" height="5" rx="2.5"/>
+      <path d="M72 46 C92 24 122 24 140 42" fill="none" stroke="#60a5fa" stroke-width="3" stroke-dasharray="6 5" marker-end="url(#headBlue)"/>
+      <text class="mini" x="110" y="86" fill="#bfdbfe" text-anchor="middle">link</text>
+    </g>
+    <text class="label" x="1442" y="190">Files and links</text>
+  </g>
+
+  <!-- Flows into the engine -->
+  <g class="flow">
+    <path d="M698,206 C698,236 950,226 950,253" stroke="#fbbf24" marker-end="url(#headAmber)"/>
+    <path d="M946,206 C946,236 1030,226 1030,253" stroke="#22d3ee" marker-end="url(#headCyan)"/>
+    <path d="M1194,206 C1194,236 1110,226 1110,253" stroke="#f472b6" marker-end="url(#headPink)"/>
+    <path d="M1442,206 C1442,236 1190,226 1190,253" stroke="#60a5fa" marker-end="url(#headBlue)"/>
+  </g>
+  <g stroke="#0a1022" stroke-width="2">
+    <circle cx="698" cy="206" r="5" fill="#fbbf24"/>
+    <circle cx="946" cy="206" r="5" fill="#22d3ee"/>
+    <circle cx="1194" cy="206" r="5" fill="#f472b6"/>
+    <circle cx="1442" cy="206" r="5" fill="#60a5fa"/>
+  </g>
+
+  <!-- The engine: the Scope type, with a shield glyph; the pill is narrowed around the short name, centered at 1070 -->
+  <rect x="880" y="262" width="380" height="64" rx="32" fill="url(#brand)" opacity="0.55" filter="url(#blur)"/>
+  <rect x="880" y="262" width="380" height="64" rx="32" fill="url(#engineFill)" stroke="url(#brand)" stroke-width="2.5"/>
+  <rect x="904" y="276" width="36" height="36" rx="9" fill="url(#brand)"/>
+  <path d="M922 282 L933 286 L933 295 C933 302 928 306 922 308 C916 306 911 302 911 295 L911 286 Z" fill="#ffffff"/>
+  <path d="M916.5 295 L920.5 299 L927.5 291" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="engine" x="956" y="305">Scope</text>
+  <line x1="1064" y1="278" x2="1064" y2="310" stroke="#ffffff" stroke-opacity="0.25" stroke-width="1.5"/>
+  <text class="api" x="1084" y="303">.NET library</text>
+
+  <!-- Flows out of the engine -->
+  <g class="flow" stroke="#5eead4">
+    <path d="M980,330 C980,356 728,356 728,381" marker-end="url(#headMint)"/>
+    <path d="M1040,330 C1040,356 999,356 999,381" marker-end="url(#headMint)"/>
+    <path d="M1100,330 C1100,356 1232,356 1232,381" marker-end="url(#headMint)"/>
+    <path d="M1160,330 C1160,356 1457,356 1457,381" marker-end="url(#headMint)"/>
+  </g>
+  <g fill="#5eead4" stroke="#0a1022" stroke-width="2">
+    <circle cx="980" cy="330" r="5"/>
+    <circle cx="1040" cy="330" r="5"/>
+    <circle cx="1100" cy="330" r="5"/>
+    <circle cx="1160" cy="330" r="5"/>
+  </g>
+
+  <!-- Output tiles: what a caller gets back -->
+  <g>
+    <!-- Output one: contained access, decided on the opened handles -->
+    <rect class="card" x="580" y="390" width="296" height="210" rx="16"/>
+    <rect class="panel" x="588" y="398" width="280" height="152" rx="10"/>
+    <path d="M606 414 L620 414 L625 419 L640 419 L640 440 L606 440 Z" fill="#60a5fa"/>
+    <text class="miniMono" x="652" y="436" fill="#f8fafc">ws/</text>
+    <path class="tree" d="M622 446 L622 518 M622 476 L640 476 M622 518 L640 518"/>
+    <text class="miniMono" x="648" y="484" fill="#a5f3fc">docs/a.md</text>
+    <rect x="782" y="461" width="76" height="30" rx="15" fill="#4ade80" fill-opacity="0.18" stroke="#4ade80" stroke-width="1.5"/>
+    <text class="mini" x="820" y="483" fill="#bbf7d0" text-anchor="middle">read</text>
+    <text class="miniMono" x="648" y="526" fill="#fbcfe8">ext-link</text>
+    <rect x="762" y="503" width="98" height="30" rx="15" fill="#f87171" fill-opacity="0.18" stroke="#f87171" stroke-width="1.5"/>
+    <text class="mini" x="811" y="525" fill="#fecaca" text-anchor="middle">refused</text>
+    <text class="label" x="728" y="585">Contained access</text>
+
+    <!-- Output two: an atomic output, a temporary file renamed over the destination -->
+    <rect class="card" x="889" y="390" width="220" height="210" rx="16"/>
+    <rect class="panel" x="897" y="398" width="204" height="152" rx="10"/>
+    <path d="M914 414 L948 414 L960 426 L960 486 L914 486 Z" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="5 4"/>
+    <rect class="bar" x="922" y="436" width="28" height="5" rx="2.5"/>
+    <rect class="bar" x="922" y="448" width="22" height="5" rx="2.5"/>
+    <rect class="bar" x="922" y="460" width="26" height="5" rx="2.5"/>
+    <path d="M968 450 L1018 450" fill="none" stroke="#5eead4" stroke-width="3" stroke-linecap="round" marker-end="url(#headMint)"/>
+    <path class="page" d="M1034 414 L1068 414 L1080 426 L1080 486 L1034 486 Z"/>
+    <path d="M1068 414 L1068 426 L1080 426 Z" fill="#cbd5e1"/>
+    <rect x="1042" y="436" width="28" height="5" rx="2.5" fill="#4f46e5"/>
+    <rect class="bar" x="1042" y="448" width="22" height="5" rx="2.5"/>
+    <rect class="bar" x="1042" y="460" width="26" height="5" rx="2.5"/>
+    <text class="miniMono" x="937" y="526" fill="#94a3b8" text-anchor="middle">tmp</text>
+    <text class="miniMono" x="1057" y="526" fill="#e2e8f0" text-anchor="middle">a.md</text>
+    <text class="label" x="999" y="585">Atomic outputs</text>
+
+    <!-- Output three: the fault code of each refusal -->
+    <rect class="card" x="1122" y="390" width="220" height="210" rx="16"/>
+    <rect class="panel" x="1130" y="398" width="204" height="152" rx="10"/>
+    <text class="miniMono" x="1146" y="436" fill="#f8fafc">PathFault</text>
+    <line x1="1146" y1="452" x2="1318" y2="452" stroke="#ffffff" stroke-opacity="0.15"/>
+    <circle cx="1152" cy="477" r="5" fill="#f472b6"/>
+    <text class="mini" x="1166" y="484" fill="#e2e8f0">LinkRefused</text>
+    <circle cx="1152" cy="505" r="5" fill="#fbbf24"/>
+    <text class="mini" x="1166" y="512" fill="#e2e8f0">OutsideRoots</text>
+    <circle cx="1152" cy="533" r="5" fill="#60a5fa"/>
+    <text class="mini" x="1166" y="540" fill="#e2e8f0">Denied</text>
+    <text class="label" x="1232" y="585">Fault codes</text>
+
+    <!-- Output four: fails closed off known local file systems -->
+    <rect class="card" x="1355" y="390" width="205" height="210" rx="16"/>
+    <rect class="panel" x="1363" y="398" width="189" height="152" rx="10"/>
+    <circle cx="1457" cy="448" r="24" fill="url(#brand)"/>
+    <path d="M1450 446 L1450 440 C1450 431 1464 431 1464 440 L1464 446" fill="none" stroke="#ffffff" stroke-width="3"/>
+    <rect x="1445" y="445" width="24" height="17" rx="3" fill="#ffffff"/>
+    <rect x="1385" y="494" width="144" height="38" rx="8" fill="#ffffff" fill-opacity="0.08" stroke="#5eead4" stroke-opacity="0.6" stroke-width="1.5"/>
+    <text class="mini" x="1457" y="520" fill="#e2e8f0" text-anchor="middle">local only</text>
+    <text class="label" x="1457" y="585">Fail closed</text>
+  </g>
+</svg>

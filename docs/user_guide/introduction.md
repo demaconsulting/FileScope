@@ -63,7 +63,7 @@ which ensures compliance evidence is generated automatically on every CI run.
 
 # Installation
 
-Install the library using the .NET CLI:
+FileScope requires .NET 10 or later: the package targets .NET 10 and .NET 11. Install the library using the .NET CLI:
 
 ```bash
 dotnet add package DemaConsulting.FileScope

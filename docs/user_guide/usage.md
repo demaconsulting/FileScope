@@ -19,6 +19,22 @@ var input = scope.Resolve(args[0]);     // relative to the scope's base folder, 
 var text = scope.ReadAllText(args[0]);
 ```
 
+## Joining and Resolving Paths
+
+The path model works on path text without a scope: joining that never drops the base, resolution against an explicit
+base folder, and a containment check for untrusted relative paths.
+
+```csharp
+// Join refuses a rooted later segment instead of silently dropping the base (unlike Path.Combine)
+var output = FsPath.Join(outputFolder, "reports", "summary.md");
+
+// Resolve against the caller's base, never the process working directory
+var input = FsPath.Resolve(configFolder, entry.Path);
+
+// Zip-slip check for an untrusted archive entry: throws PathException with PathFault.Escapes
+var target = FsPath.ResolveUnder(extractFolder, zipEntry.FullName);
+```
+
 ## Parsing the Shared Options (planned)
 
 The command-line helper parses the shared options, validates them before any input is read, and builds the scope:
