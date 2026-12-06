@@ -20,7 +20,7 @@
     <RepositoryUrl>https://github.com/demaconsulting/FileScope</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>Icon.png</PackageIcon>
-    <PackageTags>filesystem;path;glob;symlink;dotnet-library</PackageTags>
+    <PackageTags>filesystem;path;symlink;junction;security;dotnet-library</PackageTags>
     <Copyright>Copyright DEMA Consulting</Copyright>
     <Title>FileScope</Title>
     <Product>FileScope</Product>
