@@ -1,10 +1,10 @@
 # Usage
 
-The examples in this chapter use the available API - `FsPath`, `PathIdentity`, `PortableName`, the error types, and
-`Scope` with `ScopeOptions` - unless their heading is marked **(planned)**. Planned examples use `PatternList`, the
-command-line helper `FileAccessCommandLine`, `VariableExpander`, `ReplaceInPlace`, `DeleteTree`, or
-`ScratchDirectory`; their names and signatures may change before the first release, and the FileScope Software Design
-document holds the current API sketch.
+The examples in this chapter use the available API - `FsPath`, `PathIdentity`, `PortableName`, the error types,
+`Scope` with `ScopeOptions`, and the glob types `PatternList`, `GlobPattern`, `GlobOptions`, and `GlobResult` - unless
+their heading is marked **(planned)**. Planned examples use the command-line helper `FileAccessCommandLine`,
+`VariableExpander`, `ReplaceInPlace`, `DeleteTree`, or `ScratchDirectory`; their names and signatures may change before
+the first release, and the FileScope Software Design document holds the current API sketch.
 
 ## Resolving Command-Line Paths in a Tool
 
@@ -54,16 +54,16 @@ using var scope = access.CreateScope(
     configurationFolder: Path.GetDirectoryName(configFile));
 ```
 
-## Selecting Files With Glob Patterns (planned)
+## Selecting Files With Glob Patterns
 
 ```csharp
-var patterns = PatternList.Of("docs/**/*.md", "!docs/generated/**");
-patterns.Ignore(".git/**");
+// A pattern list is immutable: Ignore returns a new list with a fixed exclude the user cannot override
+var patterns = PatternList.Of("docs/**/*.md", "!docs/generated/**").Ignore(".git/**");
 
 var result = scope.Glob(patterns);
 foreach (var match in result.Matches)
 {
-    Console.WriteLine($"{match.RelativePath} (from {match.Pattern})");
+    Console.WriteLine($"{match.RelativePath} (from {match.Pattern})");   // relative to the pattern's literal base
 }
 
 foreach (var diagnostic in result.Diagnostics)
@@ -72,14 +72,90 @@ foreach (var diagnostic in result.Diagnostics)
 }
 ```
 
-`Matches` is sorted and free of duplicates. `Diagnostics` reports patterns that matched nothing, folders that could not
-be read, and links that were not entered.
+`Matches` is free of duplicates and sorted by the path relative to the scope's base folder, compared character by
+character, so the order is the same on every operating system. Each match has its `FullPath`, its `RelativePath` from
+the literal base of the pattern that selected it, and that `Pattern`. `MatchCounts` gives the number of files each
+pattern decided. `Diagnostics` reports patterns that matched nothing, missing literal paths, folders that could not be
+read, links that were not entered, folders skipped as already visited or beyond the depth limit, and entries the scope
+refused (with their `Fault`). A glob never throws for a refusal. A pattern that cannot be used throws `PathException`
+when the list is built: `InvalidPattern` for a malformed pattern, or the path fault of a refused form such as
+`DriveRelative` or `Escapes`. Brace expansion depends on the call's options, so with `Braces` set, a pattern that
+expands to more than 256 alternatives, or whose alternatives change its root, throws `InvalidPattern` when
+`Scope.Glob`, `IsMatch`, or `Filter` is called. A negative `MaxDepth` throws `ArgumentOutOfRangeException` when the
+options are created.
 
-## Matching Paths That Are Not on Disk (planned)
+Options are given per call:
+
+```csharp
+var result = scope.Glob(patterns, new GlobOptions
+{
+    FollowLinks = true,        // enter links to folders found while walking (loop-safe; the link mode still applies)
+    MaxDepth = 8,              // list at most 8 folder levels below each pattern's base; deeper folders are reported
+    CaseSensitive = false,     // the default: ignore case on every operating system
+    Braces = true,             // expand {a,b}
+});
+```
+
+## Requiring Inputs
+
+A wildcard-free pattern names one file, and a tool decides whether a missing one is an error:
+
+```csharp
+var result = scope.Glob(PatternList.Of("requirements.yaml", "docs/**/*.yaml"));
+foreach (var missing in result.MissingLiterals)
+{
+    Console.Error.WriteLine($"Error: The file '{missing}' does not exist.");
+}
+
+if (result.MatchCounts["docs/**/*.yaml"] == 0)
+{
+    Console.Error.WriteLine("Error: Pattern 'docs/**/*.yaml' is required and matched no files.");
+}
+```
+
+## Command-Line Patterns With Configuration Excludes
+
+Patterns given on the command line replace the configuration file's includes, its excludes still apply, and a file named
+literally on the command line is kept even when an exclude matches it. The order of one list does all three:
+
+```csharp
+var wildcards = commandLinePatterns.Where(p => GlobPattern.Parse(p).HasWildcard);
+var literals = commandLinePatterns.Where(p => !GlobPattern.Parse(p).HasWildcard);
+var patterns = PatternList.Of(wildcards.Concat(config.Excludes.Select(e => "!" + e)).Concat(literals));
+var result = scope.Glob(patterns);
+```
+
+A configuration file must use relative patterns: `FsPath.Classify(entry) != PathForm.Relative` tells a tool that an
+entry is rooted (the prefix of a pattern is classified like a path), so it can refuse it.
+
+## Globbing in a Contained Scope
+
+In a contained scope every folder the glob enters and every file it selects is decided on the opened entry, like a read:
+a hard-linked file is refused (with `HardLinkRefused` in its diagnostic) unless `AllowHardLinks` is set, and a link to a
+folder outside the roots is never entered. With reduced guarantees accepted, the result reports whether any decision
+relied on them:
+
+```csharp
+var result = workspace.Glob(PatternList.Of("**/*.cs"));
+if (result.ReducedGuarantees)
+{
+    log.Warning("Some files were matched on a file system that is not known to be local.");
+}
+
+foreach (var refused in result.Diagnostics.Where(d => d.Kind == PathDiagnosticKind.Refused))
+{
+    log.Warning($"{refused.Fault}: {refused.Message}");
+}
+```
+
+## Matching Paths That Are Not on Disk
 
 ```csharp
 var excluded = PatternList.Of("**/obj/**", "**/bin/**");
 var kept = zipEntryNames.Where(name => !excluded.IsMatch(name));
+
+// Or select directly, in input order, with the same matcher Scope.Glob uses
+var sources = PatternList.Of("src/**/*.cs", "!src/**/*.g.cs").Filter(zipEntryNames);
 ```
 
 ## Reading Paths From a Configuration File
@@ -175,7 +251,7 @@ the read. Each read, listing, metadata query, write, creation, and deletion has 
 `TryList`, `TryGetInfo`, `TryWriteFile`, `TryCreateNew`, `TryDelete`, and the others) that returns the decision
 instead of throwing it; `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
 throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
-Deny patterns that exclude subtrees such as `.git` from the roots are planned with the glob patterns.
+Deny patterns that exclude subtrees such as `.git` from the roots are planned for a later step.
 
 ## Accepting Reduced Guarantees
 
@@ -206,8 +282,8 @@ system mounted inside a local root - or the name-based fallback.
 No operation runs with reduced guarantees without a report:
 
 - When `HasRaceSafety` is false, the scope's report covers every operation, and every form proceeds.
-- When `HasRaceSafety` is true, the operation reports it: every `Try` form in its decision, and `OpenRead`, `List`, and
-  `GetInfo` in their result objects.
+- When `HasRaceSafety` is true, the operation reports it: every `Try` form in its decision, and `OpenRead`, `List`,
+  `GetInfo`, and `Glob` in their result objects.
 - The forms whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`,
   `WriteAllText`, `CreateNew`, and `Delete`) refuse such an operation in a scope that reports race safety with
   `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A write, creation, or deletion is

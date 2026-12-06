@@ -27,13 +27,17 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
+- 🌐 **Glob Patterns**: `*`, `**`, `?`, `[...]`, opt-in `{a,b}`, and ordered `!` excludes, ignoring case by default
+- 🌲 **Loop-Safe Traversal**: Links found while walking aren't entered unless asked; no folder is visited twice
+- 🧮 **Deterministic Results**: Matches are deduplicated and in ordinal order, with counts and diagnostics
+- 🧪 **In-Memory Matching**: Match zip entries or report paths with the same engine and no disk access
 - 📖 **API Reference Included**: Markdown API reference ships in the package's `api/` folder
 - 🧩 **No Dependencies**: Adds no runtime package dependencies to your application
 - 🖥️ **Cross-Platform**: Runs on Windows, Linux, and macOS
 - 🛡️ **Continuous Compliance**: CI generates evidence using [Continuous Compliance][link-continuous-compliance]
 
-Planned: glob patterns with recursive traversal, folder-tree deletion and in-place rewriting, scratch folders, the
-shared command-line options, and the `DemaConsulting.FileScope.Testing` package (see the [User Guide][link-guide]).
+Planned: deny patterns, folder-tree deletion and in-place rewriting, scratch folders, the shared command-line options,
+and the `DemaConsulting.FileScope.Testing` package (see the [User Guide][link-guide]).
 
 ## Installation
 
@@ -52,6 +56,13 @@ using DemaConsulting.FileScope;
 using var scope = Scope.Trusted(Environment.CurrentDirectory);
 var text = scope.ReadAllText("docs/input.md");
 scope.WriteAllText("reports/summary.md", text);   // atomic replace; missing folders are created
+
+// Globs: ordered '!' excludes, sorted results, and diagnostics instead of silently missing files
+var docs = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
+foreach (var match in docs.Matches)
+{
+    Console.WriteLine(match.RelativePath);
+}
 
 // An agent host: contain the workspace, following links only when they stay inside it
 using var workspace = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
@@ -79,7 +90,7 @@ without network access. For example, the `Scope` page lists every read, write, l
 
 The [User Guide][link-guide] covers everything else:
 
-- [Concepts: scopes, roots, link modes, and local file systems][link-guide-concepts]
+- [Concepts: scopes, roots, link modes, local file systems, and glob patterns][link-guide-concepts]
 - [Usage examples for tools and agent hosts][link-guide-usage]
 - [The command-line contract tools inherit][link-guide-cli]
 - [The planned testing package][link-guide-testing]

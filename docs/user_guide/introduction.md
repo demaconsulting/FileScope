@@ -16,8 +16,10 @@ layer; tests also use the FileScope.Testing package](architecture.svg)
 > (`FsPath`, `PathIdentity`, `PortableName`, and the error types `PathFault`, `PathException`, `PathAccessException`,
 > and `PathDecision`) and the scope API (`Scope`, `ScopeOptions`, `LinkMode`, and the results `ScopedFile`,
 > `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, writing, exclusive creation,
-> and deletion are available. The code samples that use glob patterns, in-place rewriting, recursive deletion, the
-> command-line helper, and the testing package are planned API and are marked as such.
+> and deletion are available, and so is the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob`
+> with `GlobResult`, `GlobMatch`, and `PathDiagnostic`). The code samples that use deny patterns, in-place rewriting,
+> recursive deletion, scratch folders, the command-line helper, and the testing package are planned API and are marked
+> as such.
 
 ## Purpose
 
