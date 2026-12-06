@@ -185,8 +185,8 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that only a contained decision on a single-link regular file read or rewritten, with hard links not
-    ///     allowed, relies on its link count of one.
+    ///     Validates that only a contained decision on a single-link regular file read, rewritten, or queried for its
+    ///     facts, with hard links not allowed, relies on its link count of one.
     /// </summary>
     [Fact]
     public void AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True()
@@ -197,13 +197,14 @@ public class AccessEvaluatorTests
         var allowing = new AccessEvaluator(within.Roots, allowHardLinks: true);
         var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
 
-        // Act / Assert: relied on for reading and rewriting a single-link file in a contained mode
+        // Act / Assert: relied on for reading, rewriting, and querying a single-link file in a contained mode
         Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
         Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.WriteFile));
+        Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.Facts));
 
         // Not relied on for other kinds, intents, link counts, modes, or when hard links are allowed
-        Assert.False(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.Facts));
         Assert.False(within.Evaluator.ReliesOnSingleLink(folder, OpenIntent.ReadFolder));
+        Assert.False(within.Evaluator.ReliesOnSingleLink(folder, OpenIntent.Facts));
         Assert.False(within.Evaluator.ReliesOnSingleLink(File1 with { LinkCount = 2 }, OpenIntent.ReadFile));
         Assert.False(follow.Evaluator.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
         Assert.False(allowing.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
@@ -224,6 +225,37 @@ public class AccessEvaluatorTests
         Assert.Equal(PathFault.HardLinkRefused, block.CheckOpened(linked, "/root/f", null, null, OpenIntent.ReadFile, "f").Fault);
         Assert.Equal(PathFault.HardLinkRefused, block.CheckOpened(linked, "/root/f", null, null, OpenIntent.WriteFile, "f").Fault);
         Assert.True(allowing.CheckOpened(linked, "/root/f", null, null, OpenIntent.ReadFile, "f").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a file with more than one hard link is refused for a query of its facts (metadata and
+    ///     existence) in the contained modes unless allowed, because its metadata is that of a file that may lie outside
+    ///     every root, and that the follow mode and a hard-linked folder entry are not affected.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_HardLinkFacts_RefusedUnlessAllowed()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var allowing = new AccessEvaluator(block.Roots, allowHardLinks: true);
+        var linked = File1 with { LinkCount = 2 };
+        var folder = new EntryFacts(EntryKind.Folder, 3, new FileIdentity(1, 1), FileSystemLocality.Local);
+
+        // Act
+        var withinDecision = within.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var blockDecision = block.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var allowedDecision = allowing.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var followDecision = follow.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var folderDecision = block.CheckOpened(folder, "/root/d", null, null, OpenIntent.Facts, "d");
+
+        // Assert
+        Assert.Equal(PathFault.HardLinkRefused, withinDecision.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, blockDecision.Fault);
+        Assert.True(allowedDecision.IsAllowed);
+        Assert.True(followDecision.IsAllowed);
+        Assert.True(folderDecision.IsAllowed);
     }
 
     /// <summary>

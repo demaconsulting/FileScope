@@ -275,6 +275,44 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that the metadata and existence of a hard-linked file are refused with HardLinkRefused in the within
+    ///     and block modes unless hard links are allowed, by the decision-returning and the throwing forms, and reported
+    ///     in the follow mode.
+    /// </summary>
+    [Fact]
+    public void Scope_GetInfoAndExists_HardLinkedFile_RefusedUnlessAllowed()
+    {
+        // Arrange: root/hl.txt is a second name of outside/secret.txt
+        using var tree = new TestTree();
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var follow = tree.OpenScope(LinkMode.Follow);
+        using var allowing = tree.OpenScope(LinkMode.Within, allowHardLinks: true);
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var queried = scope.TryGetInfo("hl.txt", out var info, out var decision);
+            var infoError = Assert.Throws<PathAccessException>(() => scope.GetInfo("hl.txt"));
+            var existsError = Assert.Throws<PathAccessException>(() => scope.Exists("hl.txt"));
+
+            // Assert
+            Assert.False(queried, mode.ToString());
+            Assert.Null(info);
+            Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+            Assert.Equal(PathFault.HardLinkRefused, infoError.Fault);
+            Assert.Equal(PathFault.HardLinkRefused, existsError.Fault);
+        }
+
+        // Assert: allowed when hard links are allowed, and in the follow mode
+        Assert.Equal(2, allowing.GetInfo("hl.txt").LinkCount);
+        Assert.True(allowing.Exists("hl.txt"));
+        Assert.Equal(2, follow.GetInfo("hl.txt").LinkCount);
+        Assert.True(follow.Exists("hl.txt"));
+    }
+
+    /// <summary>
     ///     Validates writing in every mode: text and bytes are written with missing folders created, an existing file is
     ///     replaced whole, a hard link to the outside at the destination is replaced without writing the outside file, and
     ///     the written text has no byte-order mark.

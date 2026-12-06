@@ -65,6 +65,9 @@ Each requirement is followed by the tests that verify it.
 
 - `AccessEvaluator_CheckOpened_HardLink_RefusedUnlessAllowed` - a file with two links is refused with
   `HardLinkRefused` for `ReadFile` and `WriteFile` in block mode, and allowed with `AllowHardLinks`.
+- `AccessEvaluator_CheckOpened_HardLinkFacts_RefusedUnlessAllowed` - the same file opened for `Facts` (metadata and
+  existence) is refused with `HardLinkRefused` in within and block mode, and allowed with `AllowHardLinks` and in the
+  follow mode; a folder with several links is allowed. Before the fix (review of pull request 6) `Facts` was allowed.
 
 **FileScope-Policy-AccessEvaluator-RegularFile** - the kind must match the intent:
 
@@ -94,8 +97,9 @@ Each requirement is followed by the tests that verify it.
 
 **FileScope-Policy-AccessEvaluator-SingleLink** - only a decision that relies on one link settles the folder:
 
-- `AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True` - true for a single-link file read or
-  rewritten in within mode; false for the facts intent, a folder, two links, the follow mode, and hard links allowed.
+- `AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True` - true for a single-link file read,
+  rewritten, or queried for its facts in within mode; false for a folder, two links, the follow mode, and hard links
+  allowed.
 
 **FileScope-Policy-AccessEvaluator-Links** - the link mode decides a met link:
 

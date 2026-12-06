@@ -137,7 +137,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
   refused for paths in contained modes.
 - **C12 - Shared link-policy option**: `--file-access follow|within|block` with repeatable `--allow-root`; see below.
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
-- **D2 - Hard links in contained modes**: Reading or rewriting in place a file with more than one hard link is refused.
+- **D2 - Hard links in contained modes**: Reading, rewriting in place, or reporting the metadata or existence of a file
+  with more than one hard link is refused.
 - **D3 - Target frameworks**: `net10.0;net11.0` only; see below.
 - **D4 to D7**: CodeQL `cs/path-combine`, fail closed, internal primitives, and requirements with their
   implementation; see below.
@@ -160,8 +161,11 @@ qualified.
 
 ### D2 - Hard Links in the Contained Modes
 
-In the within and block modes a file with more than one hard link is refused for reading and for in-place rewriting; a
-scope option (`AllowHardLinks`) lets a host that knowingly uses hard-linked trees allow it. The TOCTOU spike confirmed
+In the within and block modes a file with more than one hard link is refused for reading, for in-place rewriting, and
+for reporting its metadata or existence (`GetInfo` and `Exists`), because its size, times, and link count are those of a
+file that may lie outside every root; a scope option (`AllowHardLinks`) lets a host that knowingly uses hard-linked
+trees allow it. A listing reports only the names and kinds the folder records, so a hard link is listed as a file and
+no metadata of the linked file is read. The TOCTOU spike confirmed
 that a hard link inside a root reads outside data on all three operating systems and that only the link count reveals
 it; refusal by link count held in every race. Generated outputs are unaffected: atomic replacement replaces the name and
 never writes through a hard link.

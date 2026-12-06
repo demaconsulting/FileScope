@@ -110,7 +110,8 @@ Each requirement is followed by the tests that verify it.
 **FileScope-Policy-PathWalker-PostCheck** - the opened handle is decided on and closed when refused:
 
 - `PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed` - a hard link to an outside file is refused with
-  `HardLinkRefused` in both contained modes and read when hard links are allowed.
+  `HardLinkRefused` in both contained modes, for reading and for its facts, and read and queried when hard links are
+  allowed.
 - `PathWalkerRace_FinalNameSwappedToLink_Refused` - a final file replaced by a link to the outside just before it is
   opened is refused, and the outside folder is unchanged.
 - `PathWalkerRace_FinalNameSwappedToHardLink_Refused` - a final file replaced by a hard link to an outside file just

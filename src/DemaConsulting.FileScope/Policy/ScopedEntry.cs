@@ -15,7 +15,9 @@ public sealed record ScopedEntry(string FullPath, string Name, EntryKind Kind);
 /// </summary>
 /// <remarks>
 ///     The listing is not recursive. It was read from the opened folder handle the scope decided on, so a folder swapped
-///     for a link after the decision does not change what is listed. Immutable and thread-safe.
+///     for a link after the decision does not change what is listed. Names and kinds come from the folder's own entries:
+///     a hard link is listed as <see cref="EntryKind.File"/>, and no metadata of the linked file is read. Immutable and
+///     thread-safe.
 /// </remarks>
 public sealed class ScopedListing : IReadOnlyList<ScopedEntry>
 {
@@ -87,7 +89,10 @@ public sealed class ScopedListing : IReadOnlyList<ScopedEntry>
 /// <param name="Kind">The kind of the entry.</param>
 /// <param name="Length">The length in bytes (zero for a folder when the platform reports none).</param>
 /// <param name="LastWriteTimeUtc">The time the content was last written, in UTC.</param>
-/// <param name="LinkCount">The number of hard links to the entry.</param>
+/// <param name="LinkCount">
+///     The number of hard links to the entry; for a file in the within and block modes always 1 unless
+///     <see cref="ScopeOptions.AllowHardLinks"/> is set, because a file with more links is refused.
+/// </param>
 public sealed record ScopedEntryInfo(
     string RequestedPath,
     string FinalPath,

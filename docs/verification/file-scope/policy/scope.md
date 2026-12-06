@@ -97,6 +97,10 @@ Each requirement is followed by the tests that verify it.
 - `Scope_GetInfoAndExists_FilesFoldersLinks_ReportedPerMode` - a file's kind, length, last write time, and link count,
   a folder's kind, and the existence of present and missing entries are reported; a refused link makes `Exists` throw in
   the block mode.
+- `Scope_GetInfoAndExists_HardLinkedFile_RefusedUnlessAllowed` - in the within and block modes `TryGetInfo` of a file
+  hard-linked to an outside file returns false with `HardLinkRefused`, and `GetInfo` and `Exists` throw
+  `PathAccessException` with it; with hard links allowed, and in the follow mode, the file is reported with a link
+  count of 2 and exists. Before the fix (review of pull request 6) every mode reported it.
 
 **FileScope-Policy-Scope-Write** - changes are made in the verified folder:
 

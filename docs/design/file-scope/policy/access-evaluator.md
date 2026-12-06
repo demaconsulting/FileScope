@@ -56,9 +56,9 @@ on; the change stamp (inode change time) advances on every link and unlink, so i
 re-created between the two readings (see the threat model, *Between the Open and the Decision*).
 
 **`ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)`** - true exactly when a decision on these facts relies on a
-link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile` or
-`WriteFile`. `PathWalker` settles the folder of the opened name only for such a decision, because only it would be
-changed by a second link hidden by a removal in progress.
+link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile`,
+`WriteFile`, or `Facts`. `PathWalker` settles the folder of the opened name only for such a decision, because only it
+would be changed by a second link hidden by a removal in progress.
 
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
 intent, string input)`** - decides on the facts of an open handle, in this order:
@@ -76,8 +76,9 @@ intent, string input)`** - decides on the facts of an open handle, in this order
 5. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
    as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one the check
    is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
-6. A regular file with more than one hard link opened as `ReadFile` or `WriteFile` is refused with `HardLinkRefused`
-   unless `AllowHardLinks` is set.
+6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, or `Facts` is refused with
+   `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are those of
+   a file that may lie outside every root.
 7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
    requested segments ignoring case and Unicode normalization; otherwise `ShortName` (an alias reached the entry).
 

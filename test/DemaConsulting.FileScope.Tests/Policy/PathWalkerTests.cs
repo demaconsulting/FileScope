@@ -151,6 +151,13 @@ public class PathWalkerTests
             Assert.True(within.Outcome("hard.txt") == "refused:HardLinkRefused", name);
             Assert.True(block.Outcome("hard.txt") == "refused:HardLinkRefused", name);
             Assert.True(allowing.Outcome("hard.txt") == "read:SECRET", name);
+
+            // A query of its facts (metadata and existence) is refused the same way
+            Assert.True(within.Walker.TryOpen("hard.txt", OpenIntent.Facts).Decision.Fault == PathFault.HardLinkRefused, name);
+            Assert.True(block.Walker.TryOpen("hard.txt", OpenIntent.Facts).Decision.Fault == PathFault.HardLinkRefused, name);
+            var allowed = allowing.Walker.TryOpen("hard.txt", OpenIntent.Facts);
+            allowed.Handle?.Dispose();
+            Assert.True(allowed.Decision.IsAllowed, name);
         }
     }
 

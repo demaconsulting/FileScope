@@ -59,8 +59,8 @@ the `ScopeOptions` unit:
 - `Block` - every link is refused, and every path must be under an allowed root.
 
 Hard links are not links in this sense; the contained modes (`Within` and `Block`) refuse files with more than one hard
-link separately (decision D2), and refuse as changed a file whose opened name was removed before the decision, which
-would otherwise hide a second link.
+link separately (decision D2), for reading, rewriting, and metadata and existence queries, and refuse as changed a
+file whose opened name was removed before the decision, which would otherwise hide a second link.
 
 `ScopeOptions` is a record holding `BaseDirectory` (required, fully qualified), `LinkMode` (default `Follow`), `Roots`,
 `ReadOnly`, `AllowHardLinks`, and `AcceptReducedGuarantees`; `DenyPatterns` arrives with the Glob subsystem.

@@ -515,6 +515,27 @@ public class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that the metadata and existence of a contained file with two hard links throw HardLinkRefused, so the
+    ///     size, times, and link count of a file outside every root are not disclosed through a hard link inside a root.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.HardLink("hard.txt", tree.O("secret.txt"));
+        using var within = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var infoError = Assert.Throws<PathAccessException>(() => within.GetInfo("hard.txt"));
+        var existsError = Assert.Throws<PathAccessException>(() => within.Exists("hard.txt"));
+
+        // Assert
+        Assert.Equal(PathFault.HardLinkRefused, infoError.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, existsError.Fault);
+    }
+
+    /// <summary>
     ///     Validates that opening a file with two hard links to rewrite it in place throws HardLinkRefused. In-place
     ///     rewriting has no public operation yet, so the test drives the walk that the scope uses.
     /// </summary>

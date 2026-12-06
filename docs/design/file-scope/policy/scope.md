@@ -47,11 +47,16 @@ requested and final paths and `ReducedGuarantees`), `ScopedEntry(FullPath, Name,
 another encoding, as `File.ReadAllText` does.
 
 **Listing** - `TryList` runs `TryOpen(folder, ReadFolder)`, lists the opened handle with `ListNames`, closes it, and
-sorts the entries by ordinal name; each `FullPath` continues the resolved folder path.
+sorts the entries by ordinal name; each `FullPath` continues the resolved folder path. Names and kinds come from the
+folder's own entries: a hard link is listed as `File`, and no metadata of the linked file is read.
 
 **Metadata** - `TryGetInfo` runs `TryOpen(path, Facts)` and reports the facts of the opened handle; `Exists` is true
 when allowed, false only for `NotFound`, and throws for every other refusal (and for an unreported reduction, see
-*Reduced Guarantees*).
+*Reduced Guarantees*). In the contained modes a regular file with more than one hard link is refused with
+`HardLinkRefused` unless `AllowHardLinks` is set (decision D2), so `GetInfo` throws `PathAccessException` and `Exists`
+throws it too; the link count of a reported file is then always 1. Like a read, the query of a single-link file settles
+the folder of its name and confirms the name (see *PathWalker*), so a folder the process cannot read fails the query
+as it fails a read.
 
 **Changes** - the private cores `TryWrite`, `TryCreate`, and `TryRemove` refuse a read-only scope with `Denied` (after
 the lexical decision) before any I/O and delegate to `OutputWriter` with a `refuseReduced` flag. `TryWriteFile`,

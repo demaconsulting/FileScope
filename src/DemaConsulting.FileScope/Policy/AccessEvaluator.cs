@@ -197,10 +197,10 @@ internal sealed class AccessEvaluator
     ///     roots, so the observation of that count must be settled against removals in progress before it is trusted.
     /// </summary>
     /// <remarks>
-    ///     A regular file read or rewritten in a contained mode is refused when it has more than one link, unless hard
-    ///     links are allowed; when it reports exactly one, the decision assumes that one link is the name the walk
-    ///     opened. A removal of that name that is still in progress breaks the assumption (see
-    ///     <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
+    ///     A regular file read, rewritten, or queried for its facts (metadata and existence) in a contained mode is
+    ///     refused when it has more than one link, unless hard links are allowed; when it reports exactly one, the
+    ///     decision assumes that one link is the name the walk opened. A removal of that name that is still in progress
+    ///     breaks the assumption (see <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
@@ -210,7 +210,7 @@ internal sealed class AccessEvaluator
     {
         ArgumentNullException.ThrowIfNull(facts);
         return Roots.IsContained && !AllowHardLinks && facts.Kind == EntryKind.File && facts.LinkCount == 1 &&
-               intent is OpenIntent.ReadFile or OpenIntent.WriteFile;
+               RefusesHardLinksFor(intent);
     }
 
     /// <summary>
@@ -221,8 +221,9 @@ internal sealed class AccessEvaluator
     ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
     ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
     ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
-    ///     under a root; a file with more than one hard link is refused for reading
-    ///     and rewriting unless allowed; and in block mode the real path must spell the requested segments, which
+    ///     under a root; a file with more than one hard link is refused for reading, for rewriting, and for a query of its
+    ///     facts (metadata and existence) unless allowed; and in block mode the real path must spell the requested
+    ///     segments, which
     ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
     ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. Every fact
     ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
@@ -285,9 +286,9 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.OutsideRoots, input);
         }
 
-        // A hard link inside a root can name a file outside every root; only the link count reveals it
-        if (hardLinked && facts.Kind == EntryKind.File && intent is OpenIntent.ReadFile or OpenIntent.WriteFile &&
-            !AllowHardLinks)
+        // A hard link inside a root can name a file outside every root; only the link count reveals it. Its content
+        // and its metadata (size, times, link count) are the outside file's, so both are refused
+        if (hardLinked && facts.Kind == EntryKind.File && RefusesHardLinksFor(intent) && !AllowHardLinks)
         {
             return PathDecision.Refuse(PathFault.HardLinkRefused, input);
         }
@@ -302,6 +303,19 @@ internal sealed class AccessEvaluator
         // An entry allowed only because reduced guarantees were accepted keeps the marker of its locality decision
         return PathDecision.Allow(input).WithReducedGuarantees(locality.ReducedGuarantees);
     }
+
+    /// <summary>
+    ///     Decides whether an intent discloses something of a regular file that a hard link to a file outside every root
+    ///     would leak, so a file with more than one link is refused for it.
+    /// </summary>
+    /// <remarks>
+    ///     Reading discloses the content, rewriting in place changes it, and a query of the facts discloses the size,
+    ///     times, and link count of the linked file. A file opened as a folder is refused for its kind before this applies.
+    /// </remarks>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>True for reading, rewriting, and querying the facts.</returns>
+    private static bool RefusesHardLinksFor(OpenIntent intent) =>
+        intent is OpenIntent.ReadFile or OpenIntent.WriteFile or OpenIntent.Facts;
 
     /// <summary>
     ///     Decides whether the kind of an opened entry matches what the caller will do with it.

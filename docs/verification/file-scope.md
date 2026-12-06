@@ -97,6 +97,10 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   within-mode read at the facts hook returned `SECRET` on Linux. All three run on the native primitives of each
   operating system; the reduced-guarantee fallback has no link count, which the requirement excludes and the
   ManagedPrimitives facts scenario pins.
+  `FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused` - in the within mode `GetInfo` and `Exists` of a
+  file hard-linked to an outside file throw `PathAccessException` with `HardLinkRefused`, so the size, times, and link
+  count of the outside file are not disclosed. Before the fix (this pull request, review of pull request 6) both
+  returned the outside file's facts, a link count of 2, and true.
 - **NameHazards**: `FileScope_ContainedRead_AlternateStream_ThrowsAlternateStream` (Windows),
   `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
   scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and
@@ -139,7 +143,7 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   link is refused.
 - **EntryMetadata**: `FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal` - the kind, length, link count, and last
   write time of a file are reported, a file exists, a missing file does not, and an existence query through a link to
-  the outside throws `OutsideRoots` rather than reporting absence.
+  the outside throws `OutsideRoots` rather than reporting absence. A hard-linked file is refused (see *HardLinks*).
 - **TryForms**: `FileScope_TryForms_RefusedOperations_ReturnDecision` - a refused write, creation, deletion, and read
   return false with `OutsideRoots` and a message naming the path, without throwing.
 

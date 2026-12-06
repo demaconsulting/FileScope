@@ -67,8 +67,10 @@ In the contained modes FileScope makes every decision on the file or folder it a
   walk is detected instead of followed.
 - Listing and metadata queries open the folder or entry first and report what was opened; a link in a listing is
   reported as a link and not followed.
-- A file that has more than one hard link is refused for reading and for in-place rewriting, because a hard link can
-  make a file outside the roots appear inside them (except with reduced guarantees; see below).
+- A file that has more than one hard link is refused for reading, for in-place rewriting, and for metadata queries
+  (`GetInfo` and `Exists`), because a hard link can make a file outside the roots, and its size and times, appear
+  inside them (except with reduced guarantees; see below). A listing still names it, as a file, from the folder's own
+  entries. Set `AllowHardLinks` to allow such files.
 - A root, folder, or file on a network share or a file system FileScope cannot identify as local is refused with
   `NetworkRefused` (see *Local File Systems*).
 - A file whose name was removed, or whose location could not be confirmed, after it was opened is refused with

@@ -66,6 +66,9 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadAndRewriteRefused`: a file hard-linked to an outside
   file is refused with `HardLinkRefused` for reading and for rewriting in place. The refusal of a file whose opened
   name was removed after the open is verified by the unit tests of *AccessEvaluator* and *PathWalker*.
+  `PolicySubsystem_HardLinks_MetadataRefused`: the metadata of the same file is refused with `HardLinkRefused` by
+  `TryGetInfo` (within) and `Exists` (block, throwing `PathAccessException`), and reported with a link count of 2 when
+  hard links are allowed. Before the fix both modes reported it.
 - **FileScope-Policy-NameHazards** - `PolicySubsystem_NameHazards_StreamAndShortNameRefused`: under Windows rules an
   alternate data stream name and a short-name alias are refused in block mode, while the long name is allowed.
 - **FileScope-Policy-RegularFiles** - `PolicySubsystem_RegularFiles_FolderAsFileRefused`: a folder opened for reading
@@ -85,8 +88,8 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-Listing** - `PolicySubsystem_Listing_OpenedFolderListedWithoutFollowing`: a block scope lists a
   folder sorted by name with its folder link reported as `Link`, and refuses to list through that link with
   `LinkRefused`.
-- **FileScope-Policy-Metadata** - `PolicySubsystem_Metadata_DecidedOnOpenedHandle`: the length and kind of a file and
-  the link count of a hard-linked file are reported from the opened entry, and a missing entry does not exist.
+- **FileScope-Policy-Metadata** - `PolicySubsystem_Metadata_DecidedOnOpenedHandle`: the length, kind, and link count of
+  a file are reported from the opened entry, and a missing entry does not exist.
 - **FileScope-Policy-ReducedGuarantees** - `PolicySubsystem_ReducedGuarantees_ReportedPerOperation`: with reduced
   guarantees accepted and a folder inside the root classified as not local, a read and a write in that folder report
   reduced guarantees, and a read of a local file does not.

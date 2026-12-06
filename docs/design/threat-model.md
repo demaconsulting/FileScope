@@ -201,7 +201,10 @@ Per platform:
 ### Hard Links
 
 A hard link cannot be told apart from the original name, and it may name a file outside the roots. In the contained
-modes FileScope refuses to read or rewrite in place a file whose link count is greater than one. Outputs are never
+modes FileScope refuses to read or rewrite in place a file whose link count is greater than one, and to report its
+metadata or existence, because the size, times, and link count of the linked file would leak through the inside name.
+A listing reports only the names and kinds the folder records, so a hard link is listed as a file and nothing of the
+linked file is read. Outputs are never
 written through: an output is written to a new file and renamed over the destination name, which replaces the name and
 leaves every other name of the old file untouched. Creating a hard link to a file needs write access to that file on
 Windows and, with `protected_hardlinks` enabled (the default on major distributions), ownership or read and write
@@ -241,8 +244,9 @@ variants cannot avoid them.
   parent's: a classification cached per device could be inherited by a file system mounted later with a recycled
   anonymous device number. On Windows a volume mounted inside a root is a mount-point reparse point, which block refuses
   and within cannot map onto a root, so another volume can be reached only as a root the caller chose.
-- **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read
-  checks the link count of the handle it opened, so a later read is refused too; a read of a single-link file is safe.
+- **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read or
+  metadata query checks the link count of the handle it opened, so a later one is refused too; a read of a single-link
+  file is safe.
 - **R5 - Replaced outputs lose their own permissions.** Replacing an output creates a new file, so the destination's
   access-control list is inherited from its folder rather than kept. Outputs are generated files; `ReplaceInPlace`
   keeps the permissions of a file that is fixed in place.

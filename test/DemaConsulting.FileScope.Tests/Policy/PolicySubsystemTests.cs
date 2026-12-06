@@ -372,8 +372,8 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
-    ///     Validates metadata through the policy: the facts of the opened entry are reported for a file and a hard-linked
-    ///     file (whose content could not be read), and a missing entry does not exist.
+    ///     Validates metadata through the policy: the facts of the opened entry are reported for a file, and a missing
+    ///     entry does not exist.
     /// </summary>
     [Fact]
     public void PolicySubsystem_Metadata_DecidedOnOpenedHandle()
@@ -381,18 +381,42 @@ public class PolicySubsystemTests
         // Arrange
         using var tree = new TestTree();
         tree.Write("f.txt", "123");
-        tree.HardLink("hl.txt", tree.O("secret.txt"));
         using var block = tree.OpenScope(LinkMode.Block);
 
         // Act
         var file = block.GetInfo("f.txt");
-        var hardLinked = block.GetInfo("hl.txt");
 
         // Assert
         Assert.Equal(3, file.Length);
         Assert.Equal(EntryKind.File, file.Kind);
-        Assert.Equal(2, hardLinked.LinkCount);
+        Assert.Equal(1, file.LinkCount);
         Assert.False(block.Exists("missing.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that the metadata and existence of a file with two hard links are refused in the contained modes
+    ///     unless hard links are allowed, because they are the metadata of a file that may lie outside every root.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_HardLinks_MetadataRefused()
+    {
+        // Arrange: root/hl.txt is a second name of outside/secret.txt
+        using var tree = new TestTree();
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
+        using var allowing = tree.OpenScope(LinkMode.Block, allowHardLinks: true);
+
+        // Act
+        within.TryGetInfo("hl.txt", out var withinInfo, out var withinDecision);
+        var blockError = Assert.Throws<PathAccessException>(() => block.Exists("hl.txt"));
+        var allowed = allowing.GetInfo("hl.txt");
+
+        // Assert
+        Assert.Null(withinInfo);
+        Assert.Equal(PathFault.HardLinkRefused, withinDecision.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, blockError.Fault);
+        Assert.Equal(2, allowed.LinkCount);
     }
 
     /// <summary>

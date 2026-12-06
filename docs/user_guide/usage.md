@@ -109,7 +109,9 @@ if (scope.Exists("reports/summary.md"))
 ```
 
 The listing is sorted by name and is not recursive. `Exists` returns false only when the entry is missing; a path the
-scope refuses (for example through a link to outside the roots) throws, so a refusal is never mistaken for absence.
+scope refuses (for example through a link to outside the roots) throws, so a refusal is never mistaken for absence. In
+a contained scope a file with more than one hard link is refused: `GetInfo` and `Exists` throw `PathAccessException`
+with `HardLinkRefused` unless `AllowHardLinks` is set.
 
 ## Writing a Report
 

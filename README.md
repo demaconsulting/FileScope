@@ -23,7 +23,7 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 🔒 **Race-Safe Containment**: Contained scopes check the handle they opened, not the path text
 - 💾 **Atomic Outputs**: Writes replace the destination in one step, never through a link or hard link
 - ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap
-- 🪢 **Hard-Link Refusal**: Contained scopes won't read a file with more than one hard link unless allowed
+- 🪢 **Hard-Link Refusal**: Contained scopes won't read, rewrite, or report on a hard-linked file unless allowed
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault

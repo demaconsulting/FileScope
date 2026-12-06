@@ -476,15 +476,18 @@ public sealed class Scope : IDisposable
     ///     reduced guarantees is refused with <see cref="PathFault.NetworkRefused"/>; <see cref="TryGetInfo"/> answers the
     ///     same question and reports the reduction. A missing entry is reported as false without the flag: the guarantees
     ///     lost on such file systems (the hard-link and removed-name refusals and the settled-name confirmation) concern an
-    ///     opened entry, not an absent one.
+    ///     opened entry, not an absent one. In the within and block modes a regular file with more than one hard link is
+    ///     refused with <see cref="PathFault.HardLinkRefused"/> unless <see cref="ScopeOptions.AllowHardLinks"/> is set,
+    ///     because its existence and metadata are those of a file that may lie outside every root.
     /// </remarks>
     /// <param name="path">The path as written.</param>
     /// <returns>True when the entry exists and the scope allows it; false when it does not exist.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="PathException">Thrown for an input fault.</exception>
     /// <exception cref="PathAccessException">
-    ///     Thrown for an access refusal other than a missing entry, including <see cref="PathFault.NetworkRefused"/> for an
-    ///     entry reached with reduced guarantees in a scope that reports race safety.
+    ///     Thrown for an access refusal other than a missing entry, including <see cref="PathFault.HardLinkRefused"/> for a
+    ///     hard-linked file in the contained modes and <see cref="PathFault.NetworkRefused"/> for an entry reached with
+    ///     reduced guarantees in a scope that reports race safety.
     /// </exception>
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
     /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
@@ -530,10 +533,13 @@ public sealed class Scope : IDisposable
     /// </summary>
     /// <remarks>
     ///     The entry is opened like a read but for its facts only, so any kind of entry is reported (a folder, a pipe, a
-    ///     hard-linked file); a final link is followed in the within mode only by walking its target, refused in the block
-    ///     mode, and followed by the operating system in the follow mode. A query that ran with reduced guarantees is
-    ///     performed and marked here; <see cref="Exists"/>, which cannot report it, refuses it in a scope that reports race
-    ///     safety.
+    ///     file); a final link is followed in the within mode only by walking its target, refused in the block mode, and
+    ///     followed by the operating system in the follow mode. In the within and block modes a regular file with more
+    ///     than one hard link is refused with <see cref="PathFault.HardLinkRefused"/> unless
+    ///     <see cref="ScopeOptions.AllowHardLinks"/> is set, because its size, times, and link count are those of a file
+    ///     that may lie outside every root; the link count reported for a file there is then always 1. A query that ran
+    ///     with reduced guarantees is performed and marked here; <see cref="Exists"/>, which cannot report it, refuses it
+    ///     in a scope that reports race safety.
     /// </remarks>
     /// <param name="path">The path as written.</param>
     /// <param name="info">The metadata when allowed; otherwise <see langword="null"/>.</param>

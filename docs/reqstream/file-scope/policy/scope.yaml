@@ -107,12 +107,15 @@ sections:
               - id: FileScope-Policy-Scope-Metadata
                 title: >-
                   The Scope unit shall report the kind, length, last write time, and link count of an entry opened for
-                  its facts through the policy walk, and report that an entry does not exist only for the NotFound
-                  fault.
+                  its facts through the policy walk, refusing with HardLinkRefused, in the within and block modes unless
+                  hard links are allowed, a regular file with more than one hard link, which Exists reports by throwing,
+                  and report that an entry does not exist only for the NotFound fault.
                 justification: |
-                  Hosts need metadata without reading content; any other refusal is not an absent entry.
+                  Hosts need metadata without reading content; any other refusal is not an absent entry. The metadata of
+                  a hard-linked file may be that of a file outside every root.
                 tests:
                   - Scope_GetInfoAndExists_FilesFoldersLinks_ReportedPerMode
+                  - Scope_GetInfoAndExists_HardLinkedFile_RefusedUnlessAllowed
 
               - id: FileScope-Policy-Scope-Write
                 title: >-

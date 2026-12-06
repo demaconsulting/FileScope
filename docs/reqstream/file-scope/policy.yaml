@@ -128,11 +128,13 @@ sections:
           - id: FileScope-Policy-HardLinks
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
-              existing file with more than one hard link when it is opened for reading or for rewriting in place, and
-              with the Changed fault a file whose opened name was removed after it was opened.
+              existing file with more than one hard link when it is opened for reading, for rewriting in place, or for
+              its facts (metadata and existence), and with the Changed fault a file whose opened name was removed after
+              it was opened.
             justification: |
               Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
-              after the open drops its link count to one, so a removed name is refused as well.
+              after the open drops its link count to one, so a removed name is refused as well. The facts of a
+              hard-linked file are those of the file it names, so they are refused like its content.
             children:
               - FileScope-Policy-AccessEvaluator-HardLinks
               - FileScope-Policy-AccessEvaluator-Unverified
@@ -142,6 +144,7 @@ sections:
               - FileScope-Policy-PathWalker-ConfirmName
             tests:
               - PolicySubsystem_HardLinks_ReadAndRewriteRefused
+              - PolicySubsystem_HardLinks_MetadataRefused
 
           - id: FileScope-Policy-NameHazards
             title: >-

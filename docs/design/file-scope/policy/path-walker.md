@@ -76,7 +76,8 @@ contained scope, which never opens by path.
    settling, so a network entry is never reported as `Changed`), then `Confirm` settles the folder and reads both
    again:
    - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
-     `ReliesOnSingleLink` says the decision relies on a link count of one, `SettleAndConfirmName` opens the folder that
+     `ReliesOnSingleLink` says the decision relies on a link count of one (a single-link file read, rewritten, or
+     queried for its facts), `SettleAndConfirmName` opens the folder that
      the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and `ReadFolder`
      (no link followed), classifies every folder of that chain again with `GetLocality` and `CheckLocality` (a file
      system mounted over a folder after the walk passed it is refused with `NetworkRefused`, because the folder lock

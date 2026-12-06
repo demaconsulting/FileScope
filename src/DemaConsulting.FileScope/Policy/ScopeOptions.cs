@@ -54,8 +54,9 @@ public sealed record ScopeOptions
     public bool ReadOnly { get; init; }
 
     /// <summary>
-    ///     Gets a value indicating whether files with more than one hard link may be read in the contained modes
-    ///     (decision D2 refuses them by default, because a hard link inside a root can name a file outside every root).
+    ///     Gets a value indicating whether files with more than one hard link may be read, rewritten, or queried (metadata
+    ///     and existence) in the contained modes (decision D2 refuses them by default, because a hard link inside a root
+    ///     can name a file outside every root).
     /// </summary>
     public bool AllowHardLinks { get; init; }
 

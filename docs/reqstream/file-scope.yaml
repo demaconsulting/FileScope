@@ -226,8 +226,8 @@ sections:
       - id: FileScope-System-HardLinks
         title: >-
           In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
-          refuse to read or rewrite in place an existing file that has more than one hard link, or whose name inside
-          the roots was removed after it was opened.
+          refuse to read, rewrite in place, or report the metadata or existence of an existing file that has more
+          than one hard link, or whose name inside the roots was removed after it was opened.
         tags: [system, security]
         justification: |
           A hard link inside a root can name a file outside every root, and no path check can see it;
@@ -236,7 +236,9 @@ sections:
           reduced-guarantee fallback has no link count to check, because System.IO exposes none (threat model
           residual risk R11), so the refusal is required only on the native, race-safe primitives. The refusal
           relies on the local kernel's folder lock and link counts, so it holds only on the local file systems that
-          FileScope-System-LocalFileSystems admits (threat model residual risk R15).
+          FileScope-System-LocalFileSystems admits (threat model residual risk R15). The metadata of such a file
+          (size, times, link count) and its existence are those of the outside file too, so they leak through the
+          inside link as well and are refused like its content (owner decision on the review of pull request 6).
         children:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts
@@ -245,6 +247,7 @@ sections:
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside
+          - FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused
 
       - id: FileScope-System-LocalFileSystems
         title: >-
@@ -388,7 +391,8 @@ sections:
         justification: |
           Tools test for existence and read sizes and times before they act; a query decided on the name
           would reveal facts about an entry outside the grant through a link, and a refusal reported as
-          absence would hide the reason.
+          absence would hide the reason. A file with more than one hard link is refused in the contained modes
+          (FileScope-System-HardLinks), because its metadata may be that of a file outside every root.
         children:
           - FileScope-Policy-Metadata
           - FileScope-Primitives-FileFacts

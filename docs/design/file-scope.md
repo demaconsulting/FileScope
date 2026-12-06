@@ -94,7 +94,7 @@ public sealed class Scope : IDisposable
     public string ReadAllText(string path);
     public ScopedListing List(string folder);                // not recursive; sorted by ordinal name
     public bool Exists(string path);                         // false only for NotFound; other refusals throw
-    public ScopedEntryInfo GetInfo(string path);
+    public ScopedEntryInfo GetInfo(string path);             // contained: a hard-linked file throws HardLinkRefused
 
     public GlobResult Glob(PatternList patterns, GlobOptions? options = null);   // planned
 
