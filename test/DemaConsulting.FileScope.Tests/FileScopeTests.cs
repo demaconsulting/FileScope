@@ -620,7 +620,7 @@ public class FileScopeTests
         var primitives = new ScriptedPrimitives { Capabilities = PrimitiveCapabilities.None };
 
         // Act
-        var error = Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Root, [tree.Root], LinkMode.Block, false));
+        var error = Assert.Throws<PathException>(() => tree.OpenScope(LinkMode.Block, primitives));
 
         // Assert
         Assert.Equal(PathFault.Unsupported, error.Fault);
@@ -638,12 +638,14 @@ public class FileScopeTests
         var primitives = new ScriptedPrimitives { Capabilities = PrimitiveCapabilities.None };
 
         // Act
-        using var roots = RootSet.Open(primitives, tree.Root, [tree.Root], LinkMode.Within, acceptReducedGuarantees: true);
-        var outcome = new TestScope(roots, new PathWalker(roots, new AccessEvaluator(roots))).Outcome("f.txt");
+        using var scope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+        var read = scope.TryReadAllText("f.txt", out var text, out var decision);
 
-        // Assert
-        Assert.False(roots.HasRaceSafety);
-        Assert.Equal("read:INSIDE", outcome);
+        // Assert: the name-based fallback reads, and reports the read as reduced
+        Assert.False(scope.HasRaceSafety);
+        Assert.True(read);
+        Assert.Equal(TestTree.Inside, text);
+        Assert.True(decision.ReducedGuarantees);
     }
 
     /// <summary>
@@ -663,18 +665,18 @@ public class FileScopeTests
         var network = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Network };
 
         // Act
-        var unknownError = Assert.Throws<PathAccessException>(() => tree.Open(LinkMode.Within, unknown));
-        var networkError = Assert.Throws<PathAccessException>(() => tree.Open(LinkMode.Block, network));
-        using var accepted = tree.Open(LinkMode.Within, unknown, acceptReducedGuarantees: true);
+        var unknownError = Assert.Throws<PathAccessException>(() => tree.OpenScope(LinkMode.Within, unknown));
+        var networkError = Assert.Throws<PathAccessException>(() => tree.OpenScope(LinkMode.Block, network));
+        using var accepted = tree.OpenScope(LinkMode.Within, unknown, acceptReducedGuarantees: true);
         var outcome = accepted.Outcome("f.txt");
 
         // Assert
         Assert.Equal(PathFault.NetworkRefused, unknownError.Fault);
         Assert.Equal(PathFault.NetworkRefused, networkError.Fault);
         Assert.IsAssignableFrom<UnauthorizedAccessException>(unknownError);
-        Assert.Empty(unknown.Leaked(accepted.Roots.Roots[0].Handle));
+        Assert.Empty(unknown.Leaked(accepted.RootSet.Roots[0].Handle));
         Assert.Empty(network.Leaked());
-        Assert.False(accepted.Roots.HasRaceSafety);
+        Assert.False(accepted.HasRaceSafety);
         Assert.Equal("read:INSIDE", outcome);
     }
 

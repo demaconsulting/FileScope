@@ -9,8 +9,8 @@ namespace DemaConsulting.FileScope;
 ///     once on the written path before any I/O, and again on the facts of the open handle, which is what makes reads
 ///     safe against links created or swapped after the first check. Every fact of the second decision is observed on
 ///     the open handle and the facts are read again after the real path, so nothing that can change between the open
-///     and the decision is trusted unconfirmed; whatever cannot be confirmed is refused. Deny patterns and read-only
-///     scopes are planned with the <c>Scope</c> facade. Immutable and thread-safe.
+///     and the decision is trusted unconfirmed; whatever cannot be confirmed is refused. The read-only rule refuses
+///     every change of a read-only scope; deny patterns are planned with the Glob subsystem. Immutable and thread-safe.
 /// </remarks>
 internal sealed class AccessEvaluator
 {
@@ -19,12 +19,14 @@ internal sealed class AccessEvaluator
     /// </summary>
     /// <param name="roots">The scope's roots and link mode.</param>
     /// <param name="allowHardLinks">True to allow files with more than one hard link in the contained modes.</param>
+    /// <param name="readOnly">True when the scope allows only reading, so every change is refused.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="roots"/> is null.</exception>
-    public AccessEvaluator(RootSet roots, bool allowHardLinks = false)
+    public AccessEvaluator(RootSet roots, bool allowHardLinks = false, bool readOnly = false)
     {
         ArgumentNullException.ThrowIfNull(roots);
         Roots = roots;
         AllowHardLinks = allowHardLinks;
+        ReadOnly = readOnly;
     }
 
     /// <summary>
@@ -36,6 +38,27 @@ internal sealed class AccessEvaluator
     ///     Gets a value indicating whether files with more than one hard link are allowed in the contained modes.
     /// </summary>
     public bool AllowHardLinks { get; }
+
+    /// <summary>
+    ///     Gets a value indicating whether the scope allows only reading.
+    /// </summary>
+    public bool ReadOnly { get; }
+
+    /// <summary>
+    ///     Decides whether the scope's access rules allow a change (a write, a creation, or a deletion).
+    /// </summary>
+    /// <remarks>
+    ///     Agent hosts grant some folders for reading only; a read-only scope refuses every change before any I/O, in
+    ///     every link mode, with <see cref="PathFault.Denied"/>, an access refusal.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>Refused with <see cref="PathFault.Denied"/> for a read-only scope; allowed otherwise.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckChange(string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return ReadOnly ? PathDecision.Refuse(PathFault.Denied, input, "use a scope that allows writing") : PathDecision.Allow(input);
+    }
 
     /// <summary>
     ///     Decides on a written path before any I/O.

@@ -5,8 +5,8 @@
 `AccessEvaluator` (internal, `src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs`) is the single place where
 FileScope decides whether a written path, a link met during a walk, or an opened entry is allowed. In the contained
 modes it decides twice: once on the written path before any I/O, and again on the facts of the open handle, which makes
-reads safe against links created or swapped after the first check. Deny patterns and read-only scopes arrive with the
-planned `Scope` facade.
+reads safe against links created or swapped after the first check. It also makes the read-only decision of a scope;
+deny patterns are planned with the Glob subsystem.
 
 #### Data Model
 
@@ -14,6 +14,7 @@ planned `Scope` facade.
 | --- | --- | --- |
 | `Roots` | `RootSet` | The scope's roots, link mode, base folder, and primitives. |
 | `AllowHardLinks` | `bool` | True to allow files with more than one hard link in the contained modes (decision D2). |
+| `ReadOnly` | `bool` | True when the scope allows only reading. |
 
 The evaluator is immutable and thread-safe. Every method returns a `PathDecision` (allowed, or refused with a
 `PathFault` and the path as the caller wrote it); none throws for a refusal.
@@ -30,6 +31,10 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
    which exists only when the scope accepted reduced guarantees.
 5. Refuse a path that resolves under no root (by either spelling, see `RootSet.RootFor`) with `OutsideRoots`; a
    `null` resolved path is under no root.
+
+**`CheckChange(string input)`** - the access rule for a write, a creation, or a deletion: refused with `Denied` (and the
+hint to use a scope that allows writing) when `ReadOnly` is set, in every link mode; allowed otherwise. `Scope` asks it
+before any I/O of a change and for `Check(path, ScopeAccess.Write)`.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
@@ -92,5 +97,5 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 
 #### Callers
 
-`PathWalker` calls all five methods. Later steps add `GlobEnumerator`, `TreeWalker`, the Writing units, and the `Scope`
-facade, which reach entries through `PathWalker` and so through the same decisions.
+`PathWalker` calls the walk decisions; `Scope` calls `CheckChange`. `ParentWalker` and `OutputWriter` reach entries
+through `PathWalker` and so through the same decisions; later steps add `GlobEnumerator` and `TreeWalker` the same way.

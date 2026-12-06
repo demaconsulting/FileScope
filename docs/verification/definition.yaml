@@ -17,6 +17,8 @@ input-files:
   - docs/verification/file-scope/policy/root-set.md
   - docs/verification/file-scope/policy/access-evaluator.md
   - docs/verification/file-scope/policy/path-walker.md
+  - docs/verification/file-scope/policy/scope-options.md
+  - docs/verification/file-scope/policy/scope.md
   - docs/verification/file-scope/primitives.md
   - docs/verification/file-scope/primitives/file-system-primitives.md
   - docs/verification/file-scope/primitives/posix-primitives.md

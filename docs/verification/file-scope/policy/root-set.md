@@ -7,8 +7,8 @@ dependency are used:
 
 - **Scripted primitives** (`Support/ScriptedPrimitives.cs`) - a pure fake of the primitive layer that returns scripted
   capabilities, facts, and real paths without touching the file system. It drives the argument rules, the root lookups
-  under fixed POSIX path rules, and the fail-closed gate (by reporting no capabilities), which a real platform cannot
-  be made to do.
+  under fixed POSIX path rules, and the locality and race-safety classification (by reporting no capabilities or file
+  systems that are not local), which a real platform cannot be made to do.
 - **Real primitives over a temporary tree** (`Support/TestTree.cs`) - the platform primitives on a real temporary
   folder, for real-path capture through a folder link, missing and file roots, and held handles, because those depend
   on what the operating system reports for an open handle.
@@ -24,8 +24,8 @@ and symbolic links elsewhere. No other setup is needed.
 #### Acceptance Criteria
 
 The unit passes when every test below passes on each operating system: each refusal carries the expected `PathFault`,
-captured real paths and lookups match exactly, held handles are open until `Dispose` and closed after it, and no
-contained root set is created on primitives without race-safe reads unless reduced guarantees are accepted.
+captured real paths and lookups match exactly, held handles are open until `Dispose` and closed after it, and race
+safety is reported only for race-safe primitives over local roots.
 
 #### Test Scenarios
 
@@ -59,25 +59,15 @@ Each requirement is followed by the tests that verify it.
 - `RootSet_RootForRealPath_OutsideAndInside_Resolved` - a real path under the root selects it, and a real path that
   only shares a name prefix with the root (`/r-other` against `/r`) returns `null`.
 
-**FileScope-Policy-RootSet-FailClosed** - a contained root set fails closed:
+**FileScope-Policy-RootSet-Locality** - the roots are classified, and the fail-closed decision is left to the scope:
 
-- `RootSet_Open_NoRaceSafety_ThrowsUnsupported` - primitives reporting no race-safe reads refuse a within or block root
-  set with `Unsupported`, while a follow-mode root set is created and reports race safety.
-- `RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced` - primitives that provide every race-safe read operation
-  except the real path of a handle refuse a within root set with `Unsupported`; with the opt-in the root set is created
-  over the managed primitives and reports no race safety.
-- `RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety` - with the opt-in, a block root set over a real
-  temporary tree uses the managed primitives, stays contained, and reports `HasRaceSafety` as false.
+- `RootSet_Open_PrimitivesWithoutRaceSafety_KeptWithoutRaceSafety` - primitives without any race-safe operation, and
+  primitives with race-safe reads only, open a block and a within root set that keep the given primitives and report
+  no race safety, while a follow-mode root set reports race safety.
+- `RootSet_Open_RootsNotLocal_ClassifiedWithoutRaceSafety` - roots on a local, an unknown, and a network file system
+  are opened and classified as local, not local, and not local, which makes the set report no race safety with the
+  given primitives kept; a set of local roots reports race safety; and under Windows rules a root written as a UNC
+  path whose server reports a local file system is classified as not local.
 
-**FileScope-Policy-RootSet-LocalRoots** - a contained root must be on a known local file system:
-
-- `RootSet_Open_RootOnUnknownFileSystem_ThrowsNetworkRefusedUnlessAccepted` - a root on an unknown file system is
-  refused in within and block mode with `PathAccessException`, `NetworkRefused`, and the root as given; with the opt-in
-  it is held as not local and the set reports that reduced guarantees were accepted. Before the fix (commit `9fac1ec`,
-  where an unknown file system read as local) the root set was created.
-- `RootSet_Open_NetworkRoot_ThrowsNetworkRefusedUnlessAccepted` - a root on a network file system, and a root written
-  as a UNC path whose server reports a local file system, are refused; with the opt-in the local root is local and the
-  UNC root is not. Before the fix network roots were accepted without an opt-in.
-- `RootSet_Open_NonLocalRootAccepted_KeepsNativePrimitivesWithoutRaceSafety` - with the opt-in, a set with a root on an
-  unknown file system keeps the given race-safe primitives and reports no race safety, while a set of local roots
-  reports race safety. Before the fix it reported race safety.
+The refusals that `RootSet.Open` made before this step (`Unsupported` without race safety, `NetworkRefused` for a root
+that is not local) are verified at scope creation (see *Scope Unit Verification Design*).

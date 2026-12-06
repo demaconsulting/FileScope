@@ -313,6 +313,31 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a read-only scope refuses every change with Denied in every link mode, and that a writable scope
+    ///     allows it.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckChange_ReadOnly_Denied()
+    {
+        // Arrange
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var follow = RootSet.Open(primitives, "/root", [], LinkMode.Follow, false);
+        using var block = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Block, false);
+
+        // Act
+        var readOnlyFollow = new AccessEvaluator(follow, readOnly: true).CheckChange("f.txt");
+        var readOnlyBlock = new AccessEvaluator(block, readOnly: true).CheckChange("f.txt");
+        var writable = new AccessEvaluator(block).CheckChange("f.txt");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, readOnlyFollow.Fault);
+        Assert.Equal(PathFault.Denied, readOnlyBlock.Fault);
+        Assert.Contains("'f.txt'", readOnlyBlock.Message, StringComparison.Ordinal);
+        Assert.True(writable.IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates that in block mode an entry reached under another spelling than requested is refused.
     /// </summary>
     [Fact]

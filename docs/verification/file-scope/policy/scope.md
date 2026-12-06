@@ -1,0 +1,147 @@
+### Scope Unit Verification Design
+
+#### Verification Approach
+
+`Scope` is verified by the unit tests in `test/DemaConsulting.FileScope.Tests/Policy/ScopeTests.cs` (prefix `Scope`)
+and the race tests in `test/DemaConsulting.FileScope.Tests/Policy/ScopeRaceTests.cs` (prefix `ScopeRace`). The
+facade is exercised over its real collaborators, because its contract is the combined decision of the walk and the
+writer; three kinds of primitives are used:
+
+- **Platform primitives over a temporary tree** (`Support/TestTree.cs`, `TestTree.OpenScope`) - every operation in
+  every link mode on real files, folder links, and hard links.
+- **Scripted primitives** (`Support/ScriptedPrimitives.cs`) - reporting no or only some race-safe operations and file
+  systems that are not local, for the fail-closed decisions at creation, which a real platform cannot be made to do.
+- **Fault-injecting primitives** (`Support/FaultInjectingPrimitives.cs`) - classifying part of the tree as not local
+  for the reduced-guarantee reporting, and swapping folders and names for links at exact steps of a write, an exclusive
+  creation, and a deletion (deterministic race injection). The real races use `Support/RaceHarness.cs`, as the
+  *PathWalker* race tests do.
+
+#### Test Environment
+
+The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS. `TestTree` creates a
+unique temporary base folder with a `root` folder (the allowed tree) and an `outside` folder whose files hold the text
+`SECRET`, and removes it afterwards without following links. Folder links are junctions on Windows and symbolic links
+elsewhere; tests that need file symbolic links on Windows are gated by `Capability.cs`. The real-race tests run for a
+bounded number of attempts on a small tree, so they finish in seconds.
+
+#### Acceptance Criteria
+
+The unit passes when every test below passes on each operating system: each operation produces the expected content,
+listing, facts, or `PathFault`; no contained scope reads `SECRET`, writes, creates, or deletes outside its roots in any
+deterministic or real race; every `Try` form reports the decision its throwing form throws, except for a reduced
+operation that a form whose result cannot report it refuses; every operation that relied on a reduced guarantee
+reports it while no other operation does; and no such operation is performed unreported.
+
+#### Test Scenarios
+
+Each requirement is followed by the tests that verify it.
+
+**FileScope-Policy-Scope-Create** - a scope is created from validated options:
+
+- `Scope_Create_TrustedAndContainedFactories_DefaultsApplied` - a trusted scope follows links, has no roots, is
+  writable, and reports race safety; a contained scope defaults to the block mode and captures its roots as real paths.
+- `Scope_Create_InvalidOptions_Refused` - a relative base, roots in the follow mode, no roots in a contained mode, an
+  undefined link mode, a missing root, and null arguments are refused before any root is held.
+
+**FileScope-Policy-Scope-TrustedDefault** - options with only a base folder create the trusted scope:
+
+- `Scope_Create_TrustedAndContainedFactories_DefaultsApplied` - as above.
+
+**FileScope-Policy-Scope-FailClosed** - a contained scope requires race-safe primitives:
+
+- `Scope_Create_PrimitivesWithoutRaceSafety_FailsClosedUnlessAccepted` - primitives lacking any race-safe operation,
+  including only the write operations, refuse a contained scope with `Unsupported`; with the opt-in the scope uses the
+  managed primitives and reports no race safety; the follow mode needs no race safety.
+
+**FileScope-Policy-Scope-LocalRoots** - a contained root must be on a known local file system:
+
+- `Scope_Create_RootNotLocal_NetworkRefusedUnlessAccepted` - a root that is not local is refused with
+  `NetworkRefused`, naming the root as given and closing every root already opened; with the opt-in the scope reports
+  no race safety and marks every operation as reduced.
+
+**FileScope-Policy-Scope-ReducedGuarantees** - every operation reports whether it relied on a reduced guarantee:
+
+- `Scope_ReducedGuarantees_EveryOperationReportsCrossing` - with the opt-in, every operation that meets a folder or
+  entry not on a known local file system reports it in its decision and its result, the same operations on the local
+  file system do not, and without the opt-in each is refused with `NetworkRefused`.
+
+**FileScope-Policy-Scope-UnreportedReductions** - no operation runs reduced without a report:
+
+- `Scope_PlainResultForms_ReducedInRaceSafeScope_RefusedNothingChanged` - in a scope that accepted reduced guarantees,
+  reports race safety, and has `root/mnt` classified as not local, `ReadAllBytes`, `ReadAllText`, `Exists`,
+  `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete` below `root/mnt` each throw `PathAccessException` with
+  `NetworkRefused` and a hint naming the `Try` form; the names and contents below `root/mnt` are unchanged (no
+  temporary file, folder, or new file); and the matching `Try` forms then perform each operation and mark it reduced.
+- `Scope_ResultObjectForms_ReducedInRaceSafeScope_ProceedMarked` - in the same kind of scope `OpenRead`, `List`, and
+  `GetInfo` succeed and their result objects are marked reduced.
+- `Scope_PlainResultForms_ScopeWithoutRaceSafety_Proceed` - with the root classified as not local and the opt-in, the
+  scope reports no race safety and all seven plain forms read, test, write, create, and delete.
+
+**FileScope-Policy-Scope-Read** - reads are decided on the opened handle:
+
+- `Scope_Read_PlainFile_EveryForm_EveryMode` - a file is read as text, as bytes, and as a stream in every mode, with its
+  requested and final paths and length, and is not marked reduced.
+- `Scope_Read_FolderLinkToOutside_AppliedPerMode` - a folder link to the outside is followed in the follow mode and
+  refused with `OutsideRoots` (within) and `LinkRefused` (block), and the exception's message equals the decision's.
+- `Scope_Read_HardLinkAndMissing_RefusedUnlessAllowed` - a hard-linked file is refused in the contained modes unless
+  hard links are allowed and read in the follow mode; a missing file throws `FileNotFoundException`.
+
+**FileScope-Policy-Scope-List** - a listing enumerates the opened folder without following its entries:
+
+- `Scope_List_FolderWithLinkAndFiles_SortedKindsPerMode` - entries are sorted by ordinal name with their kinds and full
+  paths, and a link is reported as a link, in every mode; a listing through a link to the outside is refused in the
+  contained modes.
+
+**FileScope-Policy-Scope-Metadata** - metadata is the facts of the opened entry:
+
+- `Scope_GetInfoAndExists_FilesFoldersLinks_ReportedPerMode` - a file's kind, length, last write time, and link count,
+  a folder's kind, and the existence of present and missing entries are reported; a refused link makes `Exists` throw in
+  the block mode.
+
+**FileScope-Policy-Scope-Write** - changes are made in the verified folder:
+
+- `Scope_Write_NewExistingAndHardLinked_ReplacedPerMode` - text and bytes are written with missing folders created, an
+  existing file is replaced whole, a hard link to the outside at the destination is replaced without writing the
+  outside file, and text has no byte-order mark, in every mode.
+- `Scope_Write_FolderLinkToOutside_AppliedPerMode` - a write through a folder link to the outside is refused with
+  `OutsideRoots` (within) and `LinkRefused` (block) with nothing written outside; the follow mode writes where the link
+  leads.
+- `Scope_Write_NameBasedFallback_WrittenAndReported` - the trusted scope on the name-based fallback (what
+  `Scope.Trusted` builds without native primitives) and a contained scope that opted in write text and bytes with
+  missing folders created; the plain forms do not throw, `TryWriteAllText` is allowed and reduced only in the contained
+  scope, which reports no race safety, and no `.fs-*.tmp` file remains.
+- `Scope_CreateNew_NewExistingAndLink_CreatedOrExists` - a new file is created through the returned stream (with
+  missing folders), and an existing file or a link at the name is refused with `Exists`, in every mode.
+- `Scope_Delete_FileLinkFolderMissing_PerMode` - a file and a link to the outside are deleted (the target kept), a
+  folder is refused with `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
+
+**FileScope-Policy-Scope-ReadOnly** - a read-only scope refuses changes:
+
+- `Scope_ReadOnly_ChangesDeniedReadsAllowed` - every change is refused with `Denied` before any I/O in both forms, and
+  reads are allowed.
+
+**FileScope-Policy-Scope-TryForms** - every operation has a decision-returning form:
+
+- `Scope_TryForms_SameFaultAndMessageAsThrowingForms` - every `Try` form reports the fault and message of the exception
+  of its throwing form.
+- `Scope_CheckAndResolve_LexicalOnly` - `Check` decides on the form and the roots without I/O and is never marked
+  reduced, and `Resolve` resolves against the base folder.
+
+**FileScope-Policy-Scope-Dispose** - disposal releases the roots:
+
+- `Scope_Dispose_ClosesRootsAndRefusesOperations` - the held root handles are closed and every later operation throws
+  `ObjectDisposedException`.
+
+**FileScope-Policy-Scope-Races** - changes are safe against concurrent link swaps:
+
+- `ScopeRace_WriteFile_ParentSwappedAtEachStep_NeverWritesOutside` - the destination folder replaced by a link to the
+  outside before it is opened, before the temporary file is created, and before the replacement is refused or written
+  in the verified folder, never outside.
+- `ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed` - a link planted at the final name just before the
+  creation is reported as `Exists` and never followed.
+- `ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - a final name swapped for a link is removed as
+  the link, and a parent folder swapped for a link never makes the deletion reach outside.
+- `ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside` - a real attacker swapping a folder with a link to the
+  outside never makes a write land outside, in both contained modes, with and without the kernel fast path.
+- `ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside` - a real attacker never makes an exclusive
+  creation or a deletion change the outside, although the folder and the outside hold a file of the same name.

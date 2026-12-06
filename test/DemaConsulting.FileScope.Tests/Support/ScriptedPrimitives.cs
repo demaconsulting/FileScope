@@ -13,7 +13,7 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     /// <summary>
     ///     Gets or sets the capabilities reported.
     /// </summary>
-    public PrimitiveCapabilities Capabilities { get; set; } = PrimitiveCapabilities.RaceSafeRead | PrimitiveCapabilities.HandleRealPath;
+    public PrimitiveCapabilities Capabilities { get; set; } = PrimitiveCapabilities.RaceSafe;
 
     /// <summary>
     ///     Gets or sets a value indicating whether hard-link real paths are ambiguous.

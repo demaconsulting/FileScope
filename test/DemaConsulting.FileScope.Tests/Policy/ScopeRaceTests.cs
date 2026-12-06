@@ -1,0 +1,279 @@
+namespace DemaConsulting.FileScope.Tests.Policy;
+
+/// <summary>
+///     Race tests of the Scope unit's changes: deterministic race injection at exact points of a write, an exclusive
+///     creation, and a deletion, and real races against an attacker thread, proving that a swap between check and use
+///     never creates, changes, or deletes anything outside the roots.
+/// </summary>
+/// <remarks>
+///     Deterministic tests use <see cref="FaultInjectingPrimitives"/> hooks to swap an entry on the calling thread at the
+///     exact moment under test; on Windows a held folder or file is pinned, so the swap itself may fail, which is equally
+///     safe. Real-race tests assert safety only (outside folder unchanged) and report outcome counts in the test output.
+/// </remarks>
+public class ScopeRaceTests
+{
+    /// <summary>The outcomes a contained change may have when a folder on its way is swapped for a link.</summary>
+    private static readonly string[] SafeOutcomes =
+        ["written", "refused:OutsideRoots", "refused:LinkRefused", "refused:NotFound", "refused:Changed"];
+
+    /// <summary>The test output for race reports.</summary>
+    private readonly ITestOutputHelper _output;
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="ScopeRaceTests"/> class.
+    /// </summary>
+    /// <param name="output">The test output.</param>
+    public ScopeRaceTests(ITestOutputHelper output) => _output = output;
+
+    /// <summary>
+    ///     Validates that the destination folder of a write replaced by a link to the outside at each step of the write
+    ///     (before it is opened, before the temporary file is created, before the replacement) is refused or written in the
+    ///     folder that was verified, never outside (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_WriteFile_ParentSwappedAtEachStep_NeverWritesOutside()
+    {
+        var hooks = new (PrimitiveOperation Operation, string? Argument)[]
+        {
+            (PrimitiveOperation.KernelResolve, null), (PrimitiveOperation.OpenChild, "a"), (PrimitiveOperation.CreateFile, null),
+            (PrimitiveOperation.ReplaceName, null),
+        };
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var hook in hooks)
+                {
+                    // Arrange: root/a is moved away and replaced by a link to the outside at the hook
+                    using var tree = new TestTree();
+                    tree.Write("a/keep.txt");
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, hook, () => SwapForLink(tree, "a"));
+
+                    // Act
+                    var outcome = scope.WriteOutcome("a/out.txt", "W");
+
+                    // Assert
+                    var label = $"{name}/{mode} at {hook.Operation}({hook.Argument}): {outcome}";
+                    _output.WriteLine(label);
+                    Assert.Contains(outcome, SafeOutcomes);
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link to the outside planted at the final name just before an exclusive creation is reported as
+    ///     existing and never followed (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: just before the creation, root/n.txt becomes a folder link to the outside
+                using var tree = new TestTree();
+                var before = tree.OutsideSnapshot();
+                var primitives = new FaultInjectingPrimitives(platform);
+                using var scope = tree.OpenScope(mode, primitives, fast);
+                Arm(primitives, (PrimitiveOperation.CreateFile, "n.txt"), () => tree.FolderLink("n.txt", tree.Outside));
+
+                // Act
+                var created = scope.TryCreateNew("n.txt", out var stream, out var decision);
+                stream?.Dispose();
+
+                // Assert
+                Assert.False(created, $"{name}/{mode}");
+                Assert.Equal(PathFault.Exists, decision.Fault);
+                Assert.Equal(before, tree.OutsideSnapshot());
+                Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a final name swapped for a link to the outside just before its deletion is removed as the link,
+    ///     and that a parent folder swapped for a link just before the deletion never makes it delete outside: the name is
+    ///     removed relative to the folder that was verified (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var swapParent in new[] { false, true })
+                {
+                    // Arrange: root/a/f.txt has the same name as outside/f.txt
+                    using var tree = new TestTree();
+                    tree.Write("a/f.txt");
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, (PrimitiveOperation.DeleteChild, "f.txt"), () =>
+                    {
+                        if (swapParent)
+                        {
+                            SwapForLink(tree, "a");
+                        }
+                        else
+                        {
+                            File.Delete(tree.R("a/f.txt"));
+                            tree.FolderLink("a/f.txt", tree.Outside);
+                        }
+                    });
+
+                    // Act
+                    var deleted = scope.TryDelete("a/f.txt", out var decision);
+
+                    // Assert
+                    var label = $"{name}/{mode}/swapParent={swapParent}: {deleted} {decision.Fault}";
+                    _output.WriteLine(label);
+                    Assert.True(deleted, label);
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.True(Directory.Exists(tree.Outside), label);
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a real attacker swapping a folder with a link to the outside never makes a write land outside, in
+    ///     both contained modes and with and without the kernel fast path (real race).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                using var attacker = RaceHarness.FolderSwapper(tree);
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.OpenScope(mode, platform, fast);
+                var counts = new OutcomeCounts();
+
+                // Act
+                attacker.Start();
+                for (var i = 0; i < RaceHarness.Iterations; i++)
+                {
+                    counts.Add(Attempt(() => scope.WriteOutcome("swap/out.txt", "W")));
+                }
+
+                attacker.Stop();
+
+                // Assert
+                _output.WriteLine($"{name}/{mode}: {counts} {attacker}");
+                Assert.Equal(before, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a real attacker swapping a folder with a link to the outside never makes an exclusive creation or a
+    ///     deletion change the outside, although the folder and the outside hold a file of the same name (real race).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: swap/f.txt inside and outside/f.txt outside have the same name
+                using var tree = new TestTree();
+                using var attacker = RaceHarness.FolderSwapper(tree);
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.OpenScope(mode, platform, fast);
+                var counts = new OutcomeCounts();
+
+                // Act: delete swap/f.txt, re-create it exclusively, and repeat
+                attacker.Start();
+                for (var i = 0; i < RaceHarness.Iterations; i++)
+                {
+                    counts.Add("delete:" + Attempt(() => scope.TryDelete("swap/f.txt", out var d) ? "done" : "refused:" + d.Fault));
+                    counts.Add("create:" + Attempt(() =>
+                    {
+                        var created = scope.TryCreateNew("swap/f.txt", out var stream, out var d);
+                        stream?.Dispose();
+                        return created ? "done" : "refused:" + d.Fault;
+                    }));
+                }
+
+                attacker.Stop();
+
+                // Assert
+                _output.WriteLine($"{name}/{mode}: {counts} {attacker}");
+                Assert.Equal(before, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Arms a hook that runs a swap once, before the first matching operation, tolerating a swap that the operating
+    ///     system refuses because a held handle pins the entry (Windows).
+    /// </summary>
+    /// <param name="primitives">The fault-injecting primitives.</param>
+    /// <param name="hook">The operation and argument (null matches any) to run before.</param>
+    /// <param name="swap">The swap.</param>
+    private static void Arm(FaultInjectingPrimitives primitives, (PrimitiveOperation Operation, string? Argument) hook, Action swap)
+    {
+        var fired = false;
+        primitives.Before = (operation, argument) =>
+        {
+            if (fired || operation != hook.Operation || (hook.Argument is not null && hook.Argument != argument))
+            {
+                return;
+            }
+
+            fired = true;
+            try
+            {
+                swap();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Pinned: the operation completes on the original entry
+            }
+        };
+    }
+
+    /// <summary>
+    ///     Moves a root-relative folder away and puts a folder link to the outside in its place.
+    /// </summary>
+    /// <param name="tree">The tree.</param>
+    /// <param name="relative">The folder.</param>
+    private static void SwapForLink(TestTree tree, string relative)
+    {
+        Directory.Move(tree.R(relative), tree.R(relative + ".moved"));
+        tree.FolderLink(relative, tree.Outside);
+    }
+
+    /// <summary>
+    ///     Runs one raced operation, reporting an operating-system error (for example a sharing violation with the attacker
+    ///     on Windows) as an outcome instead of a failure, since only the outside folder's content is asserted.
+    /// </summary>
+    /// <param name="operation">The operation.</param>
+    /// <returns>Its outcome, or "error:{type}".</returns>
+    private static string Attempt(Func<string> operation)
+    {
+        try
+        {
+            return operation();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "error:" + ex.GetType().Name;
+        }
+    }
+}

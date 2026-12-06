@@ -127,3 +127,12 @@ sections:
                   The link mode decides what a met link means.
                 tests:
                   - AccessEvaluator_CheckLink_BlockRefusesWithinAllows
+
+              - id: FileScope-Policy-AccessEvaluator-ReadOnly
+                title: >-
+                  The AccessEvaluator unit shall refuse every change of a read-only scope with the Denied fault in every
+                  link mode, and allow changes otherwise.
+                justification: |
+                  The read-only rule is a decision like every other, so it is made in the single decision unit.
+                tests:
+                  - AccessEvaluator_CheckChange_ReadOnly_Denied

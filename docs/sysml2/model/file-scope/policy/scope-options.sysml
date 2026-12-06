@@ -2,13 +2,14 @@ package FileScope_ScopeOptions {
     private import SoftwareItemMetadata::*;
 
     part def ScopeOptions {
-        doc /* The caller's description of a scope: base folder, roots, link mode, write access, deny patterns, and reduced-guarantee opt-in. Its LinkMode enumeration is implemented; the ScopeOptions record is planned and documented in the Policy subsystem design. */
+        doc /* The caller's description of a scope: base folder, link mode, roots, read-only access, hard-link allowance, and reduced-guarantee opt-in, with the LinkMode and ScopeAccess enumerations. Deny patterns arrive with the Glob subsystem. */
 
         metadata info : SoftwareInfo {
-            sourceFiles = ("src/DemaConsulting.FileScope/Policy/LinkMode.cs");
-            designFiles = ("docs/design/file-scope/policy.md");
-            verificationFiles = ("docs/verification/file-scope/policy.md");
-            requirementFiles = ("docs/reqstream/file-scope/policy.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Policy/ScopeOptions.cs", "src/DemaConsulting.FileScope/Policy/LinkMode.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Policy/ScopeOptionsTests.cs");
+            designFiles = ("docs/design/file-scope/policy/scope-options.md");
+            verificationFiles = ("docs/verification/file-scope/policy/scope-options.md");
+            requirementFiles = ("docs/reqstream/file-scope/policy/scope-options.yaml");
         }
     }
 }

@@ -2,8 +2,7 @@
 # Subsystem Requirements for Policy
 #
 # The Policy subsystem owns scopes: base folder, roots, link mode, and the race-safe access decision.
-# The trusted default, access rules, command-line options, and decision-returning scope methods are
-# added with the public Scope type.
+# The command-line options and deny patterns are added with the pull requests that implement them.
 
 sections:
   - title: FileScope Requirements
@@ -21,6 +20,9 @@ sections:
               - FileScope-Policy-PathWalker-Block
               - FileScope-Policy-PathWalker-Within
               - FileScope-Policy-AccessEvaluator-Links
+              - FileScope-Policy-Scope-Read
+              - FileScope-Policy-Scope-Write
+              - FileScope-Policy-ScopeOptions-LinkMode
             tests:
               - PolicySubsystem_LinkModes_LinkToOutside_AppliedToEveryIntent
 
@@ -44,6 +46,7 @@ sections:
               Decomposes FileScope-System-Roots.
             children:
               - FileScope-Policy-RootSet-RealPath
+              - FileScope-Policy-Scope-Create
               - FileScope-Policy-RootSet-Missing
               - FileScope-Policy-RootSet-Arguments
               - FileScope-Policy-RootSet-Held
@@ -77,7 +80,8 @@ sections:
               Unsupported, which concerns the platform. A file system mounted inside a local root after the scope was
               created is invisible to the scope's race-safety report, so the operation reports it itself.
             children:
-              - FileScope-Policy-RootSet-LocalRoots
+              - FileScope-Policy-RootSet-Locality
+              - FileScope-Policy-Scope-LocalRoots
               - FileScope-Policy-AccessEvaluator-Locality
               - FileScope-Policy-PathWalker-MountCrossing
               - FileScope-Policy-PathWalker-ReducedGuarantees
@@ -117,6 +121,7 @@ sections:
             children:
               - FileScope-Policy-PathWalker-Within
               - FileScope-Policy-PathWalker-LinkLimit
+              - FileScope-Policy-Scope-Races
             tests:
               - PolicySubsystem_LinkResolution_MappedRefusedAndLoop
 
@@ -164,12 +169,14 @@ sections:
           - id: FileScope-Policy-FailClosed
             title: >-
               The Policy subsystem shall refuse to create a within or block scope when the platform reports that a
-              race-safe operation is unavailable, unless the caller sets an explicit option accepting reduced
-              guarantees.
+              race-safe operation (reading, creating, replacing, or deleting) is unavailable, unless the caller sets an
+              explicit option accepting reduced guarantees.
             justification: |
-              Decomposes FileScope-System-FailClosed.
+              Decomposes FileScope-System-FailClosed. The decision is made when the scope is created, as the approved
+              design places it.
             children:
-              - FileScope-Policy-RootSet-FailClosed
+              - FileScope-Policy-Scope-FailClosed
+              - FileScope-Policy-RootSet-Locality
             tests:
               - PolicySubsystem_FailClosed_NoRaceSafetyRefusedUnlessAccepted
 
@@ -182,5 +189,92 @@ sections:
             children:
               - FileScope-Policy-PathWalker-Errors
               - FileScope-Paths-PathErrors-Message
+              - FileScope-Policy-Scope-Dispose
             tests:
               - PolicySubsystem_Denials_ReportFaultInputMessageAndHint
+
+          - id: FileScope-Policy-TrustedDefault
+            title: >-
+              The Policy subsystem shall create a scope in the follow mode with no enforced roots when the caller
+              selects no mode.
+            justification: |
+              Decomposes FileScope-System-TrustedDefault.
+            children:
+              - FileScope-Policy-Scope-TrustedDefault
+              - FileScope-Policy-ScopeOptions-Defaults
+            tests:
+              - PolicySubsystem_TrustedDefault_FollowsLinksWithoutRoots
+
+          - id: FileScope-Policy-AccessRules
+            title: >-
+              The Policy subsystem shall refuse a write, a creation, or a deletion with the Denied fault when the scope
+              allows only reading.
+            justification: |
+              Decomposes FileScope-System-AccessRules. The approved design's deny patterns need the Glob subsystem's
+              pattern lists and are added with it.
+            children:
+              - FileScope-Policy-AccessEvaluator-ReadOnly
+              - FileScope-Policy-Scope-ReadOnly
+            tests:
+              - PolicySubsystem_AccessRules_ReadOnlyRefusesChanges
+
+          - id: FileScope-Policy-TryForms
+            title: >-
+              The Policy subsystem shall offer a decision-returning form of every check and open operation that
+              reports the same fault and message as the throwing form, except for a reduced operation that a throwing
+              form whose result cannot report it refuses.
+            justification: |
+              Decomposes FileScope-System-TryForms.
+            children:
+              - FileScope-Policy-Scope-TryForms
+            tests:
+              - PolicySubsystem_TryForms_SameDecisionAsException
+
+          - id: FileScope-Policy-Listing
+            title: >-
+              The Policy subsystem shall list a folder from its handle opened and decided on under the link mode,
+              reporting links as links without resolving them, sorted by ordinal name.
+            justification: |
+              Decomposes FileScope-System-ContainedListing.
+            children:
+              - FileScope-Policy-Scope-List
+            tests:
+              - PolicySubsystem_Listing_OpenedFolderListedWithoutFollowing
+
+          - id: FileScope-Policy-Metadata
+            title: >-
+              The Policy subsystem shall report whether an entry exists and its kind, length, last write time, and link
+              count from the handle of the entry opened for its facts under the link mode.
+            justification: |
+              Decomposes FileScope-System-EntryMetadata.
+            children:
+              - FileScope-Policy-Scope-Metadata
+            tests:
+              - PolicySubsystem_Metadata_DecidedOnOpenedHandle
+
+          - id: FileScope-Policy-ReducedGuarantees
+            title: >-
+              With reduced guarantees accepted, the Policy subsystem shall mark every allowed operation that used a
+              root, folder, or entry not on a known local file system, or the name-based fallback, as reduced, and carry
+              the mark in every decision and result object of the scope.
+            justification: |
+              Decomposes FileScope-System-ReducedGuarantees.
+            children:
+              - FileScope-Policy-PathWalker-ReducedGuarantees
+              - FileScope-Policy-Scope-ReducedGuarantees
+              - FileScope-Policy-AccessEvaluator-Locality
+            tests:
+              - PolicySubsystem_ReducedGuarantees_ReportedPerOperation
+
+          - id: FileScope-Policy-UnreportedReductions
+            title: >-
+              In a scope that reports race safety, the Policy subsystem shall refuse with the NetworkRefused fault,
+              before any change, an operation that ran with reduced guarantees through a form whose result cannot carry
+              the reduced mark, and shall perform and mark it through the Try forms and the result objects.
+            justification: |
+              Decomposes FileScope-System-UnreportedReductions: no operation runs with reduced guarantees without a
+              report, in the scope's race-safety report, the decision, or the result object.
+            children:
+              - FileScope-Policy-Scope-UnreportedReductions
+            tests:
+              - PolicySubsystem_UnreportedReductions_PlainFormsRefusedTryFormsMarked

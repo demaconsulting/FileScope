@@ -116,7 +116,9 @@ public class PolicySubsystemTests
         var fuseFile = shareFile with { Locality = FileSystemLocality.Unknown };
 
         // Act
-        var refusedRoot = Assert.Throws<PathAccessException>(() => RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false));
+        var refusedRoot = Assert.Throws<PathAccessException>(() => Scope.Create(
+            new ScopeOptions { BaseDirectory = @"C:\root", LinkMode = LinkMode.Within, Roots = [@"C:\root", @"\\server\share"] },
+            primitives));
         var written = PathSyntax.Parse(@"\\server\share\f.txt", PathRules.Windows);
         var resolved = FsPath.Resolve(@"C:\root", @"\\server\share\f.txt", PathRules.Windows);
 
@@ -245,10 +247,13 @@ public class PolicySubsystemTests
         using var tree = new TestTree();
         var primitives = new ScriptedPrimitives { Capabilities = PrimitiveCapabilities.None };
 
+        var options = new ScopeOptions { BaseDirectory = tree.Base, LinkMode = LinkMode.Within, Roots = ["root"] };
+
         // Act / Assert
-        Assert.Equal(PathFault.Unsupported, Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Base, ["root"], LinkMode.Within, false)).Fault);
-        using var accepted = RootSet.Open(primitives, tree.Base, ["root"], LinkMode.Within, acceptReducedGuarantees: true);
+        Assert.Equal(PathFault.Unsupported, Assert.Throws<PathException>(() => Scope.Create(options, primitives)).Fault);
+        using var accepted = Scope.Create(options with { AcceptReducedGuarantees = true }, primitives);
         Assert.False(accepted.HasRaceSafety);
+        Assert.Same(ManagedPrimitives.Instance, accepted.RootSet.Primitives);
     }
 
     /// <summary>
@@ -272,6 +277,196 @@ public class PolicySubsystemTests
         Assert.DoesNotContain('\n', error.Message);
         Assert.False(string.IsNullOrEmpty(error.Hint));
         Assert.Contains(error.Hint, error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Validates the trusted default: a scope created with only a base folder follows links (here to the outside) and
+    ///     enforces no roots.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_TrustedDefault_FollowsLinksWithoutRoots()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("out", tree.Outside);
+
+        // Act
+        using var scope = Scope.Create(new ScopeOptions { BaseDirectory = tree.Root });
+
+        // Assert
+        Assert.Equal(LinkMode.Follow, scope.LinkMode);
+        Assert.Empty(scope.Roots);
+        Assert.Equal(TestTree.Secret, scope.ReadAllText("out/f.txt"));
+    }
+
+    /// <summary>
+    ///     Validates the access rules: a read-only scope refuses writes, creations, and deletions with Denied and allows
+    ///     reads; a writable scope allows them.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_AccessRules_ReadOnlyRefusesChanges()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var readOnly = tree.OpenScope(LinkMode.Block, readOnly: true);
+        using var writable = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var write = readOnly.WriteOutcome("f.txt", "X");
+        readOnly.TryDelete("f.txt", out var delete);
+        var read = readOnly.Outcome("f.txt");
+        var allowed = writable.WriteOutcome("g.txt", "X");
+
+        // Assert
+        Assert.Equal("refused:Denied", write);
+        Assert.Equal(PathFault.Denied, delete.Fault);
+        Assert.Equal("read:" + TestTree.Inside, read);
+        Assert.Equal("written", allowed);
+    }
+
+    /// <summary>
+    ///     Validates that the decision-returning forms of the scope report the same fault and message as the throwing forms.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_TryForms_SameDecisionAsException()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        scope.TryReadAllText("../outside/f.txt", out _, out var decision);
+        var error = Assert.Throws<PathAccessException>(() => scope.ReadAllText("../outside/f.txt"));
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, decision.Fault);
+        Assert.Equal(decision.Fault, error.Fault);
+        Assert.Equal(decision.Message, error.Message);
+        Assert.Equal(decision.Hint, error.Hint);
+    }
+
+    /// <summary>
+    ///     Validates listing through the policy: the opened folder is listed without following its links, sorted, and a
+    ///     folder reached through a refused link is not listed.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_Listing_OpenedFolderListedWithoutFollowing()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("b.txt");
+        tree.Write("a.txt");
+        tree.FolderLink("link", tree.Outside);
+        using var block = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var listing = block.List(".");
+        var refused = block.TryList("link", out _, out var decision);
+
+        // Assert
+        Assert.Equal(["a.txt", "b.txt", "link"], listing.Select(entry => entry.Name));
+        Assert.Equal(EntryKind.Link, listing[2].Kind);
+        Assert.False(refused);
+        Assert.Equal(PathFault.LinkRefused, decision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates metadata through the policy: the facts of the opened entry are reported for a file and a hard-linked
+    ///     file (whose content could not be read), and a missing entry does not exist.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_Metadata_DecidedOnOpenedHandle()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "123");
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var block = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var file = block.GetInfo("f.txt");
+        var hardLinked = block.GetInfo("hl.txt");
+
+        // Assert
+        Assert.Equal(3, file.Length);
+        Assert.Equal(EntryKind.File, file.Kind);
+        Assert.Equal(2, hardLinked.LinkCount);
+        Assert.False(block.Exists("missing.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that with reduced guarantees accepted the scope reports every operation that crossed a file system
+    ///     that is not local as reduced, and every operation that stayed local as not reduced.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_ReducedGuarantees_ReportedPerOperation()
+    {
+        // Arrange: root/mnt is on an unknown file system
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        tree.Write("f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) => real is not null && real.StartsWith(mnt, StringComparison.OrdinalIgnoreCase)
+                ? FileSystemLocality.Unknown
+                : locality,
+        };
+        using var scope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        scope.TryReadAllText("mnt/f.txt", out _, out var crossedRead);
+        scope.TryWriteAllText("mnt/w.txt", "W", out var crossedWrite);
+        scope.TryReadAllText("f.txt", out _, out var localRead);
+
+        // Assert
+        Assert.True(crossedRead.ReducedGuarantees);
+        Assert.True(crossedWrite.ReducedGuarantees);
+        Assert.True(localRead.IsAllowed);
+        Assert.False(localRead.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates that in a scope that reports race safety the forms that cannot report a reduced guarantee refuse an
+    ///     operation that crosses a file system not known to be local with NetworkRefused and change nothing, while the Try
+    ///     forms perform it and mark it reduced.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_UnreportedReductions_PlainFormsRefusedTryFormsMarked()
+    {
+        // Arrange: root/mnt is on an unknown file system, with the opt-in
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) => real is not null && real.StartsWith(mnt, StringComparison.OrdinalIgnoreCase)
+                ? FileSystemLocality.Unknown
+                : locality,
+        };
+        using var scope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        var readError = Assert.Throws<PathAccessException>(() => scope.ReadAllText("mnt/f.txt"));
+        var writeError = Assert.Throws<PathAccessException>(() => scope.WriteAllText("mnt/f.txt", "NEW"));
+        var unchanged = File.ReadAllText(tree.R("mnt/f.txt"));
+        scope.TryReadAllText("mnt/f.txt", out var text, out var read);
+        scope.TryWriteAllText("mnt/f.txt", "NEW", out var write);
+
+        // Assert
+        Assert.True(scope.HasRaceSafety);
+        Assert.Equal(PathFault.NetworkRefused, readError.Fault);
+        Assert.Equal(PathFault.NetworkRefused, writeError.Fault);
+        Assert.Equal("OLD", unchanged);
+        Assert.Equal("OLD", text);
+        Assert.True(read.ReducedGuarantees);
+        Assert.True(write.ReducedGuarantees);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/f.txt")));
     }
 
     /// <summary>

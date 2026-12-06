@@ -101,3 +101,8 @@ Each requirement is followed by the tests that verify it.
 
 - `AccessEvaluator_CheckLink_BlockRefusesWithinAllows` - block mode refuses a link with `LinkRefused`; within mode
   allows it to be walked.
+
+**FileScope-Policy-AccessEvaluator-ReadOnly** - a read-only scope refuses changes:
+
+- `AccessEvaluator_CheckChange_ReadOnly_Denied` - a read-only evaluator refuses a change with `Denied` and a message
+  quoting the path as written, in the follow and the block mode, and a writable evaluator allows it.

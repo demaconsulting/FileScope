@@ -21,6 +21,8 @@ input-files:
   - docs/design/file-scope/policy/root-set.md
   - docs/design/file-scope/policy/access-evaluator.md
   - docs/design/file-scope/policy/path-walker.md
+  - docs/design/file-scope/policy/scope-options.md
+  - docs/design/file-scope/policy/scope.md
   - docs/design/file-scope/primitives.md
   - docs/design/file-scope/primitives/file-system-primitives.md
   - docs/design/file-scope/primitives/posix-primitives.md

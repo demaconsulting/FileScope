@@ -155,6 +155,16 @@ sections:
         tests:
           - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
 
+      - id: FileScope-System-TrustedDefault
+        title: >-
+          The library shall default to a trusted scope that follows links and does not enforce roots.
+        tags: [system]
+        justification: |
+          Command-line tools act with the permissions of the person who runs them; adopting the library
+          must not change what a tool can read or write unless its user asks for containment.
+        children:
+          - FileScope-Policy-TrustedDefault
+
       - id: FileScope-System-Roots
         title: >-
           In the contained link modes the library shall refuse any path, as written or as actually opened, that is not
@@ -251,6 +261,7 @@ sections:
           the guarantees lost are listed in the threat model (residual risk R15).
         children:
           - FileScope-Policy-LocalFileSystems
+          - FileScope-Policy-ReducedGuarantees
           - FileScope-Primitives-FileSystemLocality
         tests:
           - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
@@ -270,7 +281,7 @@ sections:
           the roots at creation and cannot change when a mount is met, so each operation reports its own reduced
           guarantee; without the opt-in such an operation stays refused (FileScope-System-LocalFileSystems).
         children:
-          - FileScope-Policy-LocalFileSystems
+          - FileScope-Policy-ReducedGuarantees
         tests:
           - FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees
 
@@ -287,6 +298,7 @@ sections:
           reports it. In a scope that reports no race safety the scope's report covers every operation, so they
           proceed.
         children:
+          - FileScope-Policy-UnreportedReductions
           - FileScope-Writing-RefuseReduced
 
       - id: FileScope-System-NameHazards
@@ -323,6 +335,43 @@ sections:
           - FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported
           - FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety
 
+      - id: FileScope-System-AccessRules
+        title: >-
+          The library shall distinguish read access from write access and shall refuse every write, creation, and
+          deletion in a scope that allows only reading.
+        tags: [system]
+        justification: |
+          Agent hosts grant read-only folders (AgentKit PathRule). The deny patterns that exclude subtrees
+          such as '.git' and secret stores from otherwise allowed roots need the Glob subsystem's pattern
+          lists and arrive with it.
+        children:
+          - FileScope-Policy-AccessRules
+
+      - id: FileScope-System-ContainedListing
+        title: >-
+          In the contained link modes the library shall list a folder only after deciding on the folder actually
+          opened, and shall report the links it contains as links without following them.
+        tags: [system, security]
+        justification: |
+          A listing that follows a junction reveals file names outside the grant (AgentKit B1, probe P4).
+          Matching and recursive listing arrive with the Glob and Traversal subsystems.
+        children:
+          - FileScope-Policy-Listing
+          - FileScope-Primitives-Enumerate
+
+      - id: FileScope-System-EntryMetadata
+        title: >-
+          The library shall report whether a path exists and the kind, length, link count, and last write time of the
+          entry it names, deciding in the contained modes on the opened handle.
+        tags: [system]
+        justification: |
+          Tools test for existence and read sizes and times before they act; a query decided on the name
+          would reveal facts about an entry outside the grant through a link, and a refusal reported as
+          absence would hide the reason.
+        children:
+          - FileScope-Policy-Metadata
+          - FileScope-Primitives-FileFacts
+
       - id: FileScope-System-AtomicOutputs
         title: >-
           The library shall write an output file by creating missing parent folders, writing a new temporary file
@@ -357,6 +406,17 @@ sections:
           granted. Deleting a folder tree needs the Traversal subsystem and arrives with it.
         children:
           - FileScope-Writing-DeleteEntry
+
+      - id: FileScope-System-TryForms
+        title: >-
+          The library shall offer a non-throwing form of every operation that can be refused, returning the
+          decision with its fault code and message.
+        tags: [system]
+        justification: |
+          Agent hosts turn refusals into tool results rather than exceptions (AgentKit PathPolicy), and the
+          decision carries the reduced-guarantee report that a plain return value cannot.
+        children:
+          - FileScope-Policy-TryForms
 
       - id: FileScope-System-ErrorTypes
         title: >-

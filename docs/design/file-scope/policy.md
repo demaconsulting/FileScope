@@ -9,15 +9,16 @@ whether an access is allowed. It is the only place where such decisions are made
 the library: it resolves paths, decides, and delegates walks to the Traversal subsystem and changes to the Writing
 subsystem. It also provides the shared command-line options that build a tool run's scope.
 
-It contains these units; the contained-read core is implemented, and the rest is planned for the *Scope and writing*
-step of the implementation plan:
+It contains these units; all but the command-line options are implemented:
 
-- **ScopeOptions** (planned) - the caller's description of a scope; its `LinkMode` enumeration is implemented
+- **ScopeOptions** (implemented) - the caller's description of a scope, with the `LinkMode` and `ScopeAccess`
+  enumerations
 - **RootSet** (implemented) - the roots captured as real paths, with their held handles in the contained modes
-- **AccessEvaluator** (implemented) - the decision logic for written paths, met links, and opened entries
+- **AccessEvaluator** (implemented) - the decision logic for written paths, met links, opened entries, and the
+  read-only rule
 - **PathWalker** (implemented) - the shared, handle-based resolution walk that applies the link mode on every operating
   system
-- **Scope** (planned) - the public facade
+- **Scope** (implemented) - the public facade, and the place where a contained scope fails closed
 - **FileAccessCommandLine** (planned) - the shared `--file-access` and `--allow-root` options
 
 The focused view below shows the decision unit and the units that rely on it; `PathErrors`, which most units use, is
@@ -27,27 +28,29 @@ omitted.
 
 ### Interfaces
 
-- **Exposes** `LinkMode` today; `Scope`, `ScopeOptions`, `ScopeAccess`, `ScopedFile`, `ScopedEntry`, and
-  `FileAccessCommandLine` are planned (see *External Interfaces* in the system design).
-- **Exposes internally** `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
+- **Exposes** `Scope`, `ScopeOptions`, `ScopeAccess`, `LinkMode`, `ScopedFile`, `ScopedListing`, `ScopedEntry`, and
+  `ScopedEntryInfo`; `FileAccessCommandLine` is planned (see *External Interfaces* in the system design).
+- **Exposes internally** `Scope.Create(options, primitives, useKernelFastPath)` (the substitution point for tests),
+  `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
   an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
   `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
-  `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`,
+  `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)`,
   `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
-  `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, and
-  `PathWalker.Resolve(root, relative, intent, input)`, which Traversal and Writing will use to reach entries.
-- **Consumes** Paths (parsing, normalization, identity, faults) and the primitives today; Glob (`PatternList` for deny
-  patterns), Traversal (`GlobEnumerator`, `TreeWalker`), and Writing (`OutputWriter`, `InPlaceRewriter`, `TreeDeleter`)
-  once the facade lands.
+  `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, `PathWalker.CheckPath(path)`,
+  `PathWalker.OpenFollowing(resolved, intent, input)`, and `PathWalker.Resolve(root, relative, intent, input)`, which
+  Writing uses (and Traversal will use) to reach entries.
+- **Consumes** Paths (parsing, normalization, identity, faults), the primitives, and Writing (`ParentWalker`,
+  `OutputWriter`); Glob (`PatternList` for deny patterns), Traversal (`GlobEnumerator`, `TreeWalker`), and the planned
+  Writing units (`InPlaceRewriter`, `TreeDeleter`) once they land.
 
 ### Design
 
 #### ScopeOptions and LinkMode
 
 `LinkMode` (`src/DemaConsulting.FileScope/Policy/LinkMode.cs`) is the public enumeration of decision C12 and belongs to
-the planned `ScopeOptions` unit:
+the `ScopeOptions` unit:
 
 - `Follow` - links are followed wherever they lead and roots are not enforced; the trusted default of command-line
   tools.
@@ -59,25 +62,26 @@ Hard links are not links in this sense; the contained modes (`Within` and `Block
 link separately (decision D2), and refuse as changed a file whose opened name was removed before the decision, which
 would otherwise hide a second link.
 
-`ScopeOptions` (planned) is a record holding `BaseDirectory` (required, fully qualified), `LinkMode` (default
-`Follow`), `Roots`, `ReadOnly`, `DenyPatterns`, `AllowHardLinks`, and `AcceptReducedGuarantees`. `Scope.Create` will
-validate it through `RootSet.Open`, which already enforces the base, root, and fail-closed rules. `Scope.Trusted(base)`
-is `Create` with only the base; `Scope.Contained(base, roots, mode)` is `Create` with the roots and mode.
+`ScopeOptions` is a record holding `BaseDirectory` (required, fully qualified), `LinkMode` (default `Follow`), `Roots`,
+`ReadOnly`, `AllowHardLinks`, and `AcceptReducedGuarantees`; `DenyPatterns` arrives with the Glob subsystem.
+`Scope.Create` validates it: `RootSet.Open` enforces the base and root rules, and `Scope.Create` itself makes the
+fail-closed decisions. `Scope.Trusted(base)` is `Create` with only the base; `Scope.Contained(base, roots, mode)` is
+`Create` with the roots and mode. See *ScopeOptions* below.
 
 #### RootSet
 
-`RootSet` opens each root through the primitives, captures its real path, and holds its handle in the contained modes,
-and it refuses a contained scope on primitives without race-safe reads (including the real path of a handle), and a
-root that is not on a known local file system (`NetworkRefused`), unless reduced guarantees are accepted. See
-*RootSet* below.
+`RootSet` opens each root through the primitives, captures its real path, holds its handle in the contained modes, and
+classifies whether every root is on a known local file system; the fail-closed decisions on these facts belong to
+`Scope.Create`. See *RootSet* below.
 
 #### AccessEvaluator
 
 `AccessEvaluator` decides on written paths before any I/O, on links met by the walk, and on the facts of opened handles,
 refusing as changed what it cannot confirm (a removed name, an unknown real path, or facts that changed between two
 readings of the same handle), and refusing with `NetworkRefused` every folder and entry not on a known local file system
-unless reduced guarantees were accepted. See *AccessEvaluator* below. The deny-pattern and read-only rules (`Denied`)
-arrive with the planned `Scope` facade.
+unless reduced guarantees were accepted, in which case the decision is allowed and marked
+`PathDecision.ReducedGuarantees`. It also refuses every change of a read-only scope with `Denied`; the deny-pattern rule
+arrives with the Glob subsystem. See *AccessEvaluator* below.
 
 #### PathWalker
 
@@ -86,27 +90,40 @@ component walk from a held root handle that follows links only by walking their 
 handle before returning it, from the handle's facts, its real path, and (in the contained modes) its facts read again.
 In the contained modes it classifies the file system of every folder it opens, of the opened entry, and of every folder
 of the settled chain, so a file system mounted inside a root is used only when it is local or reduced guarantees were
-accepted.
+accepted. It marks the decision `PathDecision.ReducedGuarantees` when the walk started from a root that is not local,
+ran on primitives without race-safe reads, or crossed a folder or entry that is not local.
 See *PathWalker* below.
 
-#### Scope (Planned)
+#### Scope
 
-Each operation resolves the path against `BaseDirectory`, runs `CheckWritten`, and then:
+Each operation resolves the path against `BaseDirectory` and runs the written-path decision, and then:
 
-- `OpenRead` opens the entry with `PathWalker`, which runs `CheckOpened`, and returns a `ScopedFile` owning the handle,
-  or refuses.
-- `List` opens the folder the same way and enumerates it through the primitives, returning `ScopedEntry` values; links
-  are reported as `Link` and not resolved.
-- `Glob` delegates to `GlobEnumerator` with the scope's evaluator and primitives.
-- `WriteFile`, `CreateNew`, `ReplaceInPlace`, and `DeleteTree` delegate to the Writing subsystem.
+- `OpenRead`, `ReadAllBytes`, and `ReadAllText` open the entry with `PathWalker`, which decides on the opened handle,
+  and return a `ScopedFile` owning the handle (or its contents), or refuse.
+- `List` opens the folder the same way and enumerates the opened handle, returning a `ScopedListing` of `ScopedEntry`
+  values; links are reported as `Link` and not resolved.
+- `Exists` and `GetInfo` open the entry for its facts the same way and report them as a `ScopedEntryInfo`.
+- `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete` refuse a read-only scope with `Denied` and otherwise delegate
+  to the Writing subsystem's `OutputWriter`, which reaches the parent folder through `ParentWalker`.
+- `Check` makes the lexical decision of an operation without I/O.
 
-On creation the scope opens its `RootSet`, which fails closed: a contained scope on primitives without race-safe reads
+Each operation has a `Try` form that returns a `PathDecision` (with `ReducedGuarantees`) instead of throwing.
+
+On creation the scope fails closed (decision D5): a contained scope on primitives without every race-safe operation
 throws `PathException` with `Unsupported` unless `AcceptReducedGuarantees` is set, in which case it uses the managed
 primitives and reports `IsContained` as true with `HasRaceSafety` false. With the opt-in every check is name based, and
 hard links, named pipes, sockets, and devices are not detected (threat model residual risk R11). A root that is not on a
 known local file system throws `PathAccessException` with `NetworkRefused`, with the same opt-in; with it the native
 primitives are kept, `HasRaceSafety` is false, and folders and entries that are not local are allowed with the
-guarantees listed in threat model residual risk R15 lost. `Scope.Dispose` closes the held root handles.
+guarantees listed in threat model residual risk R15 lost. With the opt-in every operation whose walk relied on a reduced
+guarantee reports it (`PathDecision.ReducedGuarantees` and the result objects), including a read from a local root that
+crossed a file system mounted inside it that is not local. `Scope.Dispose` closes the held root handles. See *Scope*
+below.
+
+#### ScopeOptions
+
+`ScopeOptions` is the immutable record above; `ScopeAccess` (`Read`, `Write`) names the access `Scope.Check` decides on.
+See *ScopeOptions* below.
 
 #### FileAccessCommandLine (Planned)
 
@@ -124,7 +141,7 @@ A small state machine over the shared options:
 
 #### Deviations from the Approved Design
 
-The implementation of the contained-read core differs from the approved design proposal in these points:
+The implementation of the Policy subsystem differs from the approved design proposal in these points:
 
 - **No `LinkContext` parameter**: `CheckOpened` does not take a `LinkContext`. A link met by the walk is decided by
   `AccessEvaluator.CheckLink`, and `CheckOpened` receives the root the walk ended under and the requested segments
@@ -134,7 +151,22 @@ The implementation of the contained-read core differs from the approved design p
 - **Trailing dots and spaces**: a written trailing dot or space is refused only in the contained modes, with
   `InvalidName`, by `CheckWritten`; the follow mode accepts it, as the operating system does.
 - **Intents**: the walk takes the `OpenIntent` values `ReadFile` (read a regular file), `ReadFolder` (list a folder or
-  reach it to create in it), and `WriteFile` (rewrite an existing regular file in place), plus `Facts`. In this release
-  `WriteFile` opens the entry read-only to obtain its facts; writing arrives with the Writing subsystem.
-- **System-level tests**: until `Scope` lands, the contained-mode subsystem tests drive `RootSet`, `AccessEvaluator`,
-  and `PathWalker` together instead of the facade.
+  reach it to create in it), and `WriteFile` (rewrite an existing regular file in place), plus `Facts`. `WriteFile`
+  opens the entry read-only to obtain its facts; writes go through the Writing subsystem's own handles.
+- **Fail-closed in `Scope.Create`**: `RootSet.Open` captures and classifies the roots, and `Scope.Create` makes the
+  `Unsupported` and `NetworkRefused` decisions, as the approved design places them. A contained scope requires every
+  race-safe operation (reads, creation, replacement, deletion), not only race-safe reads.
+- **Reduced guarantees reported**: `PathDecision`, `ScopedFile`, `ScopedListing`, and `ScopedEntryInfo` carry
+  `ReducedGuarantees`, which the approved design did not have; without it a host that accepted reduced guarantees could
+  not tell which operations relied on them (threat model R15).
+- **Results**: `List` returns a `ScopedListing` (a read-only list that also carries the paths and the reduced flag)
+  instead of a bare list; `Exists`, `GetInfo`, and `ScopedEntryInfo` are added for metadata queries decided on handles.
+- **Single-entry delete**: `Delete` removes one file, link, or empty folder; `DeleteTree` arrives with the Traversal
+  subsystem, which it needs.
+- **Not yet available**: `DenyPatterns` and `Glob` (Glob subsystem), `ReplaceInPlace` (planned `InPlaceRewriter`), and
+  `FileAccessCommandLine` arrive in later steps.
+- **Throwing forms**: the forms that return plain data cannot carry the reduced flag; hosts that accept reduced
+  guarantees use the `Try` forms. `Exists` returns false only for `NotFound` and throws for every other refusal, so a
+  refusal is never mistaken for absence.
+- **Links in the follow mode**: the trusted scope writes and deletes through links by design (decision C12); deleting a
+  link removes the link, not its target, in every mode.

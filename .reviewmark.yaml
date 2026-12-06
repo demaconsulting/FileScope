@@ -416,14 +416,37 @@ reviews:
       - "docs/verification/file-scope/writing/output-writer.md"  # unit verification
       - "src/DemaConsulting.FileScope/Writing/OutputWriter.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Writing/OutputWriterTests.cs"  # unit tests
-  # FileScope-Policy-ScopeOptions Review (one per unit; only LinkMode is implemented so far)
+
+  # FileScope-Policy-ScopeOptions Review (one per unit)
   - id: FileScope-Policy-ScopeOptions
     title: Review that FileScope ScopeOptions Implementation is Correct
     context:
       - "docs/design/file-scope/policy.md"
       - "docs/reqstream/file-scope/policy.yaml"
     paths:
+      - "docs/reqstream/file-scope/policy/scope-options.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/scope-options.md"  # unit design
+      - "docs/verification/file-scope/policy/scope-options.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/ScopeOptions.cs"  # unit source
       - "src/DemaConsulting.FileScope/Policy/LinkMode.cs"  # unit source (LinkMode)
+      - "test/DemaConsulting.FileScope.Tests/Policy/ScopeOptionsTests.cs"  # unit tests
+
+  # FileScope-Policy-Scope Review (one per unit)
+  - id: FileScope-Policy-Scope
+    title: Review that FileScope Scope Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+      - "docs/design/threat-model.md"
+    paths:
+      - "docs/reqstream/file-scope/policy/scope.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/scope.md"  # unit design
+      - "docs/verification/file-scope/policy/scope.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/Scope.cs"  # unit source
+      - "src/DemaConsulting.FileScope/Policy/ScopedFile.cs"  # unit source (result)
+      - "src/DemaConsulting.FileScope/Policy/ScopedEntry.cs"  # unit source (results)
+      - "test/DemaConsulting.FileScope.Tests/Policy/ScopeTests.cs"  # unit tests
+      - "test/DemaConsulting.FileScope.Tests/Policy/ScopeRaceTests.cs"  # unit race tests
 
   # FileScope-TestSupport Review (local test support until the FileScope.Testing package exists)
   - id: FileScope-TestSupport

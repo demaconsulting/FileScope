@@ -129,5 +129,5 @@ Null arguments throw `ArgumentNullException`.
 
 #### Callers
 
-In this release the Policy subsystem tests drive the walker directly. Later steps call it from the planned `Scope`
-facade, the Traversal subsystem, and the Writing subsystem.
+The `Scope` facade (reads, listings, metadata, and `Check`) and the Writing subsystem's `ParentWalker` (the folders of
+every change) call it; the planned Traversal subsystem will too.
