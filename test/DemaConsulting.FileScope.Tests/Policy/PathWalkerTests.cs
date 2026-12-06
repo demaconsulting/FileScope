@@ -550,6 +550,159 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a folder and a file opened relative to a held folder are decided on their handles in every mode,
+    ///     and a missing name is refused with NotFound.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_FolderAndFile_DecidedOnHandle()
+    {
+        foreach (var mode in new[] { LinkMode.Follow, LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("sub/a.txt");
+            using var scope = tree.Open(mode);
+            var root = scope.Roots.IsContained ? scope.Roots.Roots[0] : null;
+            using var folder = scope.Walker.Open(".", OpenIntent.ReadFolder);
+
+            // Act
+            var (folderStatus, sub) = scope.Walker.OpenChild(folder, root, ["sub"], "sub", OpenIntent.ReadFolder, "sub");
+            using var subHandle = sub.Handle;
+            var (fileStatus, file) = scope.Walker.OpenChild(subHandle!, root, ["sub", "a.txt"], "a.txt", OpenIntent.Facts, "sub/a.txt");
+            file.Handle?.Dispose();
+            var (missingStatus, missing) = scope.Walker.OpenChild(folder, root, ["none"], "none", OpenIntent.Facts, "none");
+
+            // Assert
+            Assert.Equal(ChildStatus.Opened, folderStatus);
+            Assert.True(sub.Decision.IsAllowed, mode.ToString());
+            Assert.Equal(EntryKind.Folder, sub.Facts!.Kind);
+            Assert.Equal(ChildStatus.Opened, fileStatus);
+            Assert.True(file.Decision.IsAllowed, mode.ToString());
+            Assert.Equal(EntryKind.File, file.Facts!.Kind);
+            Assert.Equal(ChildStatus.NotFound, missingStatus);
+            Assert.Equal(PathFault.NotFound, missing.Decision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link opened relative to a held folder is reported as a link and never opened.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_Link_ReportedNotOpened()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("link", tree.Outside);
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives);
+        using var folder = scope.Walker.Open(".", OpenIntent.ReadFolder);
+
+        // Act
+        var (status, result) = scope.Walker.OpenChild(folder, scope.Roots.Roots[0], ["link"], "link", OpenIntent.ReadFolder, "link");
+
+        // Assert
+        Assert.Equal(ChildStatus.Link, status);
+        Assert.Null(result.Handle);
+        Assert.Equal(PathFault.LinkRefused, result.Decision.Fault);
+        Assert.DoesNotContain(primitives.OpenedRealPaths, path => path == tree.Outside);
+    }
+
+    /// <summary>
+    ///     Validates that a file with two hard links opened for its facts relative to a held folder is refused in the
+    ///     contained modes and allowed in the follow mode.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_HardLinkedFileFacts_RefusedInContainedModes()
+    {
+        foreach (var mode in new[] { LinkMode.Follow, LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.HardLink("hl.txt", tree.O("secret.txt"));
+            using var scope = tree.Open(mode);
+            var root = scope.Roots.IsContained ? scope.Roots.Roots[0] : null;
+            using var folder = scope.Walker.Open(".", OpenIntent.ReadFolder);
+
+            // Act
+            var (_, result) = scope.Walker.OpenChild(folder, root, ["hl.txt"], "hl.txt", OpenIntent.Facts, "hl.txt");
+            result.Handle?.Dispose();
+
+            // Assert
+            Assert.Equal(mode == LinkMode.Follow ? PathFault.None : PathFault.HardLinkRefused, result.Decision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a folder reported as renamed after it was opened (its real path no longer spells its listed name)
+    ///     is refused with Changed, not ShortName, in the block mode, and allowed in the within mode, which has no spelling
+    ///     check, with no handle leaked.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged()
+    {
+        // Arrange: report 'sub' at the real path of 'moved', as a rename after the open would; the root keeps its path
+        using var tree = new TestTree();
+        tree.Write("sub/a.txt");
+        var sub = tree.R("sub");
+        var moved = tree.R("moved");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapRealPath = real => real is not null && PathIdentity.Comparer.Equals(real, sub) ? moved : real,
+        };
+        using var block = tree.Open(LinkMode.Block, primitives);
+        using var within = tree.Open(LinkMode.Within, primitives);
+
+        // Act
+        WalkResult blocked;
+        WalkResult allowed;
+        ChildStatus blockStatus;
+        using (var blockFolder = block.Walker.Open(".", OpenIntent.ReadFolder))
+        using (var withinFolder = within.Walker.Open(".", OpenIntent.ReadFolder))
+        {
+            (blockStatus, blocked) = block.Walker.OpenChild(blockFolder, block.Roots.Roots[0], ["sub"], "sub", OpenIntent.ReadFolder, "sub");
+            (_, allowed) = within.Walker.OpenChild(withinFolder, within.Roots.Roots[0], ["sub"], "sub", OpenIntent.ReadFolder, "sub");
+            allowed.Handle?.Dispose();
+        }
+
+        // Assert
+        Assert.Equal(ChildStatus.Opened, blockStatus);
+        Assert.Equal(PathFault.Changed, blocked.Decision.Fault);
+        Assert.Null(blocked.Handle);
+        Assert.True(allowed.Decision.IsAllowed);
+        Assert.Empty(primitives.Leaked(block.Roots.Roots[0].Handle, within.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that a folder not on a known local file system opened relative to a held folder is refused without
+    ///     the opt-in and allowed and marked reduced with it.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_FolderNotLocal_RefusedOrReduced()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapLocality = Below(tree.R("mnt"), includeFolder: true),
+        };
+        using var refusing = tree.Open(LinkMode.Within, primitives);
+        using var accepting = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+        using var refusingFolder = refusing.Walker.Open(".", OpenIntent.ReadFolder);
+        using var acceptingFolder = accepting.Walker.Open(".", OpenIntent.ReadFolder);
+
+        // Act
+        var (_, refused) = refusing.Walker.OpenChild(refusingFolder, refusing.Roots.Roots[0], ["mnt"], "mnt", OpenIntent.ReadFolder, "mnt");
+        var (_, reduced) = accepting.Walker.OpenChild(acceptingFolder, accepting.Roots.Roots[0], ["mnt"], "mnt", OpenIntent.ReadFolder, "mnt");
+        reduced.Handle?.Dispose();
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, refused.Decision.Fault);
+        Assert.True(reduced.Decision.IsAllowed);
+        Assert.True(reduced.Decision.ReducedGuarantees);
+    }
+
+    /// <summary>
     ///     Returns a locality map that marks everything below a folder (and optionally the folder itself) as unknown.
     /// </summary>
     /// <param name="folder">The folder.</param>

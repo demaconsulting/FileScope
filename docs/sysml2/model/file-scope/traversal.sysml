@@ -9,6 +9,7 @@ package FileScope_TraversalSubsystem {
         doc /* Walks folders for patterns and listings with link handling, cycle safety, pruning, ordering, and reporting. */
 
         metadata info : SoftwareInfo {
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Traversal/TraversalSubsystemTests.cs");
             designFiles = ("docs/design/file-scope/traversal.md");
             verificationFiles = ("docs/verification/file-scope/traversal.md");
             requirementFiles = ("docs/reqstream/file-scope/traversal.yaml");

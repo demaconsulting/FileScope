@@ -39,11 +39,12 @@ omitted.
   `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, `PathWalker.CheckPath(path)`,
-  `PathWalker.OpenFollowing(resolved, intent, input)`, and `PathWalker.Resolve(root, relative, intent, input)`, which
-  Writing uses (and Traversal will use) to reach entries.
+  `PathWalker.OpenFollowing(resolved, intent, input)`, `PathWalker.Resolve(root, relative, intent, input)`, and
+  `PathWalker.OpenChild(folder, root, requested, name, intent, input)`, which Writing and Traversal use to reach
+  entries.
 - **Consumes** Paths (parsing, normalization, identity, faults), the primitives, and Writing (`ParentWalker`,
-  `OutputWriter`); Glob (`PatternList` for deny patterns), Traversal (`GlobEnumerator`, `TreeWalker`), and the planned
-  Writing units (`InPlaceRewriter`, `TreeDeleter`) once they land.
+  `OutputWriter`), Glob (`PatternList`, `GlobOptions`), and Traversal (`GlobEnumerator` for `Scope.Glob`); deny patterns
+  and the planned Writing units (`InPlaceRewriter`, `TreeDeleter`) once they land.
 
 ### Design
 
@@ -63,7 +64,7 @@ link separately (decision D2), for reading, rewriting, and metadata and existenc
 file whose opened name was removed before the decision, which would otherwise hide a second link.
 
 `ScopeOptions` is a record holding `BaseDirectory` (required, fully qualified), `LinkMode` (default `Follow`), `Roots`,
-`ReadOnly`, `AllowHardLinks`, and `AcceptReducedGuarantees`; `DenyPatterns` arrives with the Glob subsystem.
+`ReadOnly`, `AllowHardLinks`, and `AcceptReducedGuarantees`; `DenyPatterns` arrives in a later step.
 `Scope.Create` validates it: `RootSet.Open` enforces the base and root rules, and `Scope.Create` itself makes the
 fail-closed decisions. `Scope.Trusted(base)` is `Create` with only the base; `Scope.Contained(base, roots, mode)` is
 `Create` with the roots and mode. See *ScopeOptions* below.
@@ -81,7 +82,7 @@ refusing as changed what it cannot confirm (a removed name, an unknown real path
 readings of the same handle), and refusing with `NetworkRefused` every folder and entry not on a known local file system
 unless reduced guarantees were accepted, in which case the decision is allowed and marked
 `PathDecision.ReducedGuarantees`. It also refuses every change of a read-only scope with `Denied`; the deny-pattern rule
-arrives with the Glob subsystem. See *AccessEvaluator* below.
+arrives in a later step. See *AccessEvaluator* below.
 
 #### PathWalker
 
@@ -161,10 +162,11 @@ The implementation of the Policy subsystem differs from the approved design prop
   not tell which operations relied on them (threat model R15).
 - **Results**: `List` returns a `ScopedListing` (a read-only list that also carries the paths and the reduced flag)
   instead of a bare list; `Exists`, `GetInfo`, and `ScopedEntryInfo` are added for metadata queries decided on handles.
-- **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteTree` arrives with the
-  Traversal subsystem, which it needs.
-- **Not yet available**: `DenyPatterns` and `Glob` (Glob subsystem), `ReplaceInPlace` (planned `InPlaceRewriter`), and
-  `FileAccessCommandLine` arrive in later steps.
+- **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteTree` arrives in a later step.
+- **Glob**: `Scope.Glob` reports every refusal as a `PathDiagnostic` with its fault and never throws for one, so no
+  `TryGlob` form is needed; its result carries `ReducedGuarantees` like the other result objects.
+- **Not yet available**: `DenyPatterns`, `ReplaceInPlace` (planned `InPlaceRewriter`), and `FileAccessCommandLine`
+  arrive in later steps.
 - **Throwing forms**: no operation runs with reduced guarantees without a report. The forms whose result cannot carry
   the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete`)
   refuse such an operation with `NetworkRefused`, before any change, in a scope that reports race safety, and point

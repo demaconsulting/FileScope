@@ -4,58 +4,71 @@
 
 ### Overview
 
-The Traversal subsystem walks folder trees for glob patterns and listings. It decides which folders to enter
-(pruning, link mode, cycle safety), asks the Policy subsystem about every entry it opens, and turns the walk into
-deterministic results with per-pattern counts and diagnostics.
+The Traversal subsystem walks folder trees for glob patterns. It decides which folders to enter (pruning, depth limit,
+link mode, cycle safety), asks the Policy subsystem about every folder, link, and matched file it opens, and turns the
+walk into deterministic results with per-pattern counts and diagnostics. It is reached only through `Scope.Glob`, so
+it cannot bypass the scope's policy.
 
-It contains these planned units:
+It contains these units:
 
-- **VisitedSet** - the identities of the folders entered during one walk
-- **TreeWalker** - the handle-based walk
-- **GlobEnumerator** - pattern-list evaluation over the file system
+- **VisitedSet** (`Traversal/VisitedSet.cs`) - the identities of the folders entered during one glob
+- **TreeWalker** (`Traversal/TreeWalker.cs`) - the handle-based, loop-safe walk of one tree, and the `WalkReport`
+  that collects what the walks of one glob found
+- **GlobEnumerator** (`Traversal/GlobEnumerator.cs`) - pattern-list evaluation over the file system, and the public
+  result types in `Traversal/GlobResult.cs` (`GlobResult`, `GlobMatch`, `PathDiagnostic`, `PathDiagnosticKind`)
 
 ### Interfaces
 
 - **Exposes** `GlobResult`, `GlobMatch`, `PathDiagnostic`, and `PathDiagnosticKind` through `Scope.Glob` (see
   *External Interfaces* in the system design).
-- **Exposes internally** `GlobEnumerator.Run(PatternList, GlobOptions, AccessEvaluator, IFileSystemPrimitives)`.
-- **Consumes** Glob (`PatternList`, `PatternSplitter`), Policy (`AccessEvaluator`, `RootSet`), Paths (identity,
-  normalization, faults), and the primitives.
+- **Exposes internally** `GlobEnumerator.Run(PatternList, GlobOptions, PathWalker)`, which `Scope.Glob` calls.
+- **Consumes** Glob (`PatternList.Compile` and the anchored `ListMatcher`: `Decide`, `Below`, `NamesLiteralSegment`;
+  `PathKey`), Policy (`PathWalker`: `TryOpen`, `OpenChild`, `Resolve`, `OpenFollowing`; its `RootSet` and
+  `AccessEvaluator`: `RootFor`, `CheckListing`, `CheckLink`), Paths (`FsPath`, `PathIdentity`, `ResolvedPath`,
+  `PathMessages`), and the primitives (`ListNames`).
 
 ### Design
 
-#### VisitedSet
+`GlobEnumerator.Run` anchors the list at the scope's base folder, opens the wildcard-free includes directly, and walks
+each distinct literal base of the wildcard includes with one `TreeWalker` that shares one `VisitedSet` and one
+`WalkReport` for the call; then it builds the `GlobResult`. The walk never opens a path below a base as text: each
+folder is listed through the handle that was decided, each listed name is opened relative to that handle without
+following (`PathWalker.OpenChild`), and the opened handle is decided as a path walk decides its end. A name swapped for
+a link between the listing and the open is therefore seen as a link, and a link is only ever followed through the
+scope's link mode:
 
-A hash set of `FileIdentity` values (volume and file id) for one walk. A folder is entered only if its identity can be
-added. The set catches cycles (a link to an ancestor) and aliases (two links to one folder, which an ancestor-only
-guard misses). With the managed primitives the identity is the real path.
+- **Literal base, explicit root, or literal tail segment that is a link** - follow: entered (the operating system
+  follows); within: entered when the target is under a root, else `Refused` with `OutsideRoots`; block: `Refused` with
+  `LinkRefused`.
+- **Folder link found while walking** - follow and within: `LinkNotEntered`, entered with `FollowLinks` (within: only
+  when the target is under a root); block: `LinkNotEntered`, and with `FollowLinks` `Refused` with `LinkRefused`.
+- **File link whose path is selected** - follow: matched; within: matched when the target is under a root and allowed;
+  block: `Refused` with `LinkRefused`.
+- **Folder swapped for a link after the listing** - seen as a link (as above) in every mode, never entered as a folder.
+- **Entry renamed or exchanged after it was listed or opened** - block: `Refused` with `Changed` (the spelling of a
+  listed name no longer matches); follow and within: decided on the handle as usual.
+- **File with more than one hard link** - follow: matched (no boundary); within and block: `Refused` with
+  `HardLinkRefused` unless `AllowHardLinks` is set.
+- **Folder, file, or listing not on a local file system** - follow: used; within and block: `Refused` with
+  `NetworkRefused`, or with the opt-in used and `ReducedGuarantees` set.
+- **Same folder reached twice (cycle or alias)** - `CycleSkipped` (in the block mode links are never entered).
 
-#### TreeWalker
+Each unit is described in its own design below.
 
-Walks depth-first with an explicit stack of open folder handles, so deep trees cannot overflow the call stack and a
-long path never needs to be expanded as text:
+#### Deviations from the Approved Design
 
-1. Open the start folder (the literal base) through the primitives; it is entered even when it is a link, subject to
-   the link mode's decision on the opened handle.
-2. List the open folder. For each entry, compute its relative path and ask the pattern list whether anything below can
-   match (`CouldMatchBelow`); skip it otherwise.
-3. Open each candidate folder beneath its parent without following. A link is entered only when link following is
-   enabled or the segment is a literal segment of the pattern, and only through `PathWalker`, which applies the
-   scope's link mode; otherwise a `LinkNotEntered` diagnostic is recorded.
-4. Add the folder's identity to the `VisitedSet`; if it is already present, record `CycleSkipped` and do not enter.
-5. Report files to the caller with their relative path; in the contained modes each file's facts come from its handle.
-6. An entry that cannot be opened or listed produces an `Unreadable` diagnostic with the path and the reason, and the
-   walk continues; `PathTooLongException` and enumeration errors never empty the result silently.
-
-#### GlobEnumerator
-
-1. Split each include pattern of the list with `PatternSplitter`; group patterns that share a literal base so each
-   base is walked once.
-2. For a pattern without wildcards, check the literal path directly: report it as a match or add it to
-   `MissingLiterals`.
-3. Walk each base with `TreeWalker`, matching every file's relative path against the whole list and the ignore set,
-   and attributing each match to the last include pattern that selected it.
-4. Deduplicate matches by full path with `PathIdentity`.
-5. Sort by the forward-slash path relative to the scope's base folder (the full path when outside it), with ordinal
-   comparison, so the order is the same on every operating system.
-6. Count matches per pattern and add a `NoMatch` diagnostic for each wildcard pattern with zero matches.
+- **Depth limit** - `GlobOptions.MaxDepth` and the `DepthLimited` diagnostic are added: the request asked for depth
+  limits, they bound residual risk R6, and the diagnostic keeps a limited result from being silently short.
+- **Refused diagnostics** - `PathDiagnosticKind.Refused` and `PathDiagnostic.Fault` are added, because in a contained
+  scope a base, link, or matched file can be refused for reasons the approved kinds cannot express.
+- **Reduced guarantees** - `GlobResult.ReducedGuarantees` is added, because every operation must report a reduced
+  guarantee in its result (FileScope-System-ReducedGuarantees).
+- **Decisions on matched files** - in the contained modes every selected file is opened for its facts and decided
+  like a metadata query, so a hard-linked file is refused rather than matched (the approved design's "each file's
+  facts come from its handle"); the follow mode selects listed files without opening them.
+- **Link-mode resolution through PathWalker** - a link found while walking is resolved with `PathWalker.Resolve` from
+  the held root in the within mode (re-walking the requested segments) and with `PathWalker.OpenFollowing` in the
+  follow mode; the walk itself only ever opens names relative to held folders.
+- **Policy in the walker** - the walker calls `PathWalker`, which carries `RootSet` and `AccessEvaluator`, instead of
+  receiving the evaluator and the primitives separately, so traversal decisions are the same code path as every other
+  operation.

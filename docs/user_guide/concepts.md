@@ -198,9 +198,9 @@ A glob pattern selects files by name. Patterns always use `/` as the separator; 
 | --- | --- |
 | `*` | Any run of characters within one path segment |
 | `**` | Zero or more whole segments; only valid as a whole segment |
-| `?` | Exactly one character other than a separator |
+| `?` | One character other than a separator (one UTF-16 code unit, so most emoji need `??` or `*`) |
 | `[abc]`, `[a-z]` | One character from the set or range |
-| `[!abc]` | One character not in the set |
+| `[!abc]`, `[^abc]` | One character not in the set (a `]` first in a set is literal) |
 | `{a,b}` | Either alternative; available when a caller enables braces |
 | `!pattern` | Excludes what the pattern matches (in a pattern list) |
 
@@ -210,17 +210,31 @@ patterns always exclude, whatever their order.
 
 The following rules apply to every glob:
 
+- **Case** - patterns ignore case by default (`GlobOptions.CaseSensitive` asks for exact matching), with names compared
+  in one Unicode normalization form. The literal base of a pattern (the folders before its first wildcard) is opened as
+  a path, so its spelling follows the operating system's rule: `Docs/**` finds `docs` on Windows and macOS, not on
+  Linux. With `CaseSensitive`, only the part from the first wildcard on is matched exactly; adding a pattern never
+  changes what another selects. In-memory matching opens nothing, so it applies the case option to the whole pattern.
 - **Hidden files** - `*` and `**` match names that start with a dot, and the Windows hidden attribute is ignored, so the
-  result is the same on every operating system. FileScope has no built-in excludes; a tool documents its
-  own (for example `.git`).
+  result is the same on every operating system. `GlobOptions.DotEntriesLiteralOnly` keeps the rule of cspell-based
+  tools, under which a dot entry matches only a pattern segment that starts with a dot. FileScope has no built-in
+  excludes; a tool documents its own (for example `.git`).
 - **Links during recursion** - `**` does not enter a link to a folder that it finds while walking, but a root named
-  explicitly, or a link named literally in the pattern, is entered. A tool may offer an option to follow
-  links; following stays loop-safe.
+  explicitly, or a link named literally in the pattern, is entered, as the link mode allows. `GlobOptions.FollowLinks`
+  enters found links too; following stays loop-safe and subject to the link mode (`within` enters only targets under a
+  root, `block` refuses every link). A link to a file whose path the patterns select is returned in the `follow` mode,
+  and in the `within` mode when its target is under a root, without `FollowLinks`; the `block` mode refuses it.
 - **Loops** - every walk remembers the folders it has entered by their file-system identity, so a link cycle, or two
   links to the same folder, never repeats or never ends.
 - **Excluded folders** - a folder excluded by the pattern list is not entered at all.
-- **Order** - results are free of duplicates and sorted by their relative path with `/` separators, compared character
-  by character, so the order is the same on every operating system.
+- **Depth** - `GlobOptions.MaxDepth` limits how many folder levels below a pattern's base are listed (0 lists only the
+  base folder; a negative value is refused); each folder not entered because of it is reported.
+- **Contained scopes** - in the `within` and `block` modes each folder is listed through the handle that was checked,
+  each name in it is opened without following a link, and every selected file is checked like a read: a file with more
+  than one hard link is refused unless `AllowHardLinks` is set, and a file system that is not local is refused unless
+  reduced guarantees are accepted, in which case the result's `ReducedGuarantees` is set.
+- **Order** - results are free of duplicates and sorted by their path relative to the scope's base folder with `/`
+  separators, compared character by character, so the order is the same on every operating system.
 - **Results** - each match carries its full path, its relative path from the pattern's base, and the pattern that
   matched it.
 - **Absolute patterns** - a pattern such as `C:/data/**/*.md` is split at the first segment that contains a wildcard;
@@ -228,6 +242,9 @@ The following rules apply to every glob:
 - **Leading `..`** - a pattern may start with `..` segments, which move its base (for example `../src/**/*.cs`); a `..`
   after a wildcard is refused.
 - **Counts** - every pattern reports how many files it matched, and a literal path that does not exist is reported.
+- **Diagnostics** - a glob never fails for one entry and never returns silently fewer files: patterns without matches,
+  missing literal paths, unreadable folders, links not entered, folders already visited or beyond the depth limit, and
+  entries the scope refused are reported, each with one ready-to-print message.
 
 The same matcher also works on a list of relative paths in memory, for example the entries of a zip file or the paths
 in a static-analysis report.
@@ -254,6 +271,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `Exists` | A file that must be new already exists (including as a link) |
 | `Changed` | A file that changed while in use (after it was read, or after it was opened in a contained mode) |
 | `UndefinedVariable`, `InvalidOption` | An undefined `${NAME}`, or a wrong command-line option value |
+| `InvalidPattern` | A glob pattern that cannot be parsed (for example `**` inside a segment or an unclosed `[`) |
 | `Unsupported` | A contained scope on a platform without the race-safe operations |
 
 A refused input throws `PathException`, which derives from `ArgumentException`; a refused access throws

@@ -63,7 +63,7 @@ Error: The folder 'build/out' of --allow-root does not exist.
 - A wildcard pattern that matches nothing prints a warning on the error stream. A tool may mark an input
   as *required*, which makes zero matches an error, and documents which inputs are required.
 - A folder that cannot be read during a walk is reported as a warning that names the folder; it never silently empties
-  the result.
+  the result. So is a link to a folder that a walk finds but does not enter (see *Glob Patterns*).
 
 ## Configuration Discovery
 
@@ -100,13 +100,14 @@ FileScope never ends the process. A tool prints each refusal as its normal error
 reason, and gives one fix where a fix exists:
 
 ```text
-Error: Pattern 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a relative path.
+Error: Path 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a relative path.
 Error: The path '../secret.txt' is outside the allowed folders; add --allow-root or use a path inside them.
 Error: The path 'docs/shared' is a link, which --file-access block refuses; use --file-access within or name the target.
 Error: The file 'docs/missing.md' does not exist.
 Error: The file 'notes.md' has more than one hard link, which --file-access within refuses.
-Warning: Pattern 'docs/**/*.md' matched no files.
-Warning: The folder 'docs/private' could not be read: Access to the path is denied.
+Warning: Pattern 'docs/**/*.md' matched nothing.
+Warning: Path 'docs/private' could not be read: Access to the path is denied.
+Warning: The link 'docs/shared' was not entered; links found during a walk are followed only with FollowLinks.
 ```
 
 When the tool reports a reference found inside a file, the message starts with the location of the reference, for

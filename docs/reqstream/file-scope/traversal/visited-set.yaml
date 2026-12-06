@@ -1,0 +1,21 @@
+---
+# Software Unit Requirements for VisitedSet
+#
+# These requirements describe the design-level behavior of the VisitedSet unit of the Traversal
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Traversal Requirements
+        sections:
+          - title: VisitedSet Requirements
+            requirements:
+              - id: FileScope-Traversal-VisitedSet-Identity
+                title: >-
+                  The VisitedSet unit shall accept a file-system identity (volume and file identifier) the first time it
+                  is entered and refuse it every later time during one walk.
+                justification: |
+                  Identities catch link cycles and sibling aliases alike, which an ancestor-only guard misses.
+                tests:
+                  - VisitedSet_TryEnter_SameIdentityTwice_SecondFalse

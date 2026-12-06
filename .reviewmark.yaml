@@ -69,6 +69,7 @@ reviews:
       - "docs/verification/file-scope.md"                        # system verification
       - "src/DemaConsulting.FileScope/NamespaceDoc.cs"          # namespace documentation and usage example
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.cs"  # integration tests
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Glob.cs"  # integration tests (glob patterns)
 
   # FileScope-Design Review (one per system)
   - id: FileScope-Design
@@ -154,10 +155,12 @@ reviews:
       - "docs/design/threat-model.md"
       - "docs/reqstream/file-scope.yaml"
     paths:
+      - "docs/reqstream/file-scope/glob.yaml"                      # subsystem requirements
       - "docs/design/file-scope/glob.md"                           # subsystem design
       - "docs/verification/file-scope/glob.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/glob.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/glob/*.sysml"                # unit models
+      - "test/DemaConsulting.FileScope.Tests/Glob/GlobSubsystemTests.cs"  # subsystem tests
   # FileScope-Traversal Review (one per subsystem)
   - id: FileScope-Traversal
     title: Review that the FileScope Traversal Subsystem Design Satisfies its Requirements
@@ -166,10 +169,12 @@ reviews:
       - "docs/design/threat-model.md"
       - "docs/reqstream/file-scope.yaml"
     paths:
+      - "docs/reqstream/file-scope/traversal.yaml"                      # subsystem requirements
       - "docs/design/file-scope/traversal.md"                           # subsystem design
       - "docs/verification/file-scope/traversal.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/traversal.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/traversal/*.sysml"                # unit models
+      - "test/DemaConsulting.FileScope.Tests/Traversal/TraversalSubsystemTests.cs"  # subsystem tests
   # FileScope-Writing Review (one per subsystem)
   - id: FileScope-Writing
     title: Review that the FileScope Writing Subsystem Design Satisfies its Requirements
@@ -391,6 +396,85 @@ reviews:
       - "src/DemaConsulting.FileScope/Policy/PathWalker.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Policy/PathWalkerTests.cs"  # unit tests
       - "test/DemaConsulting.FileScope.Tests/Policy/PathWalkerRaceTests.cs"  # unit tests
+  # FileScope-Glob-GlobPattern Review (one per unit)
+  - id: FileScope-Glob-GlobPattern
+    title: Review that FileScope GlobPattern Implementation is Correct
+    context:
+      - "docs/design/file-scope/glob.md"
+      - "docs/reqstream/file-scope/glob.yaml"
+    paths:
+      - "docs/reqstream/file-scope/glob/glob-pattern.yaml"  # unit requirements
+      - "docs/design/file-scope/glob/glob-pattern.md"  # unit design
+      - "docs/verification/file-scope/glob/glob-pattern.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Glob/GlobPattern.cs"  # unit source
+      - "src/DemaConsulting.FileScope/Glob/GlobOptions.cs"  # unit source (options record)
+      - "test/DemaConsulting.FileScope.Tests/Glob/GlobPatternTests.cs"  # unit tests
+
+  # FileScope-Glob-PatternList Review (one per unit)
+  - id: FileScope-Glob-PatternList
+    title: Review that FileScope PatternList Implementation is Correct
+    context:
+      - "docs/design/file-scope/glob.md"
+      - "docs/reqstream/file-scope/glob.yaml"
+    paths:
+      - "docs/reqstream/file-scope/glob/pattern-list.yaml"  # unit requirements
+      - "docs/design/file-scope/glob/pattern-list.md"  # unit design
+      - "docs/verification/file-scope/glob/pattern-list.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Glob/PatternList.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Glob/PatternListTests.cs"  # unit tests
+
+  # FileScope-Glob-PatternSplitter Review (one per unit)
+  - id: FileScope-Glob-PatternSplitter
+    title: Review that FileScope PatternSplitter Implementation is Correct
+    context:
+      - "docs/design/file-scope/glob.md"
+      - "docs/reqstream/file-scope/glob.yaml"
+    paths:
+      - "docs/reqstream/file-scope/glob/pattern-splitter.yaml"  # unit requirements
+      - "docs/design/file-scope/glob/pattern-splitter.md"  # unit design
+      - "docs/verification/file-scope/glob/pattern-splitter.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Glob/PatternSplitter.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Glob/PatternSplitterTests.cs"  # unit tests
+  # FileScope-Traversal-VisitedSet Review (one per unit)
+  - id: FileScope-Traversal-VisitedSet
+    title: Review that FileScope VisitedSet Implementation is Correct
+    context:
+      - "docs/design/file-scope/traversal.md"
+      - "docs/reqstream/file-scope/traversal.yaml"
+    paths:
+      - "docs/reqstream/file-scope/traversal/visited-set.yaml"  # unit requirements
+      - "docs/design/file-scope/traversal/visited-set.md"  # unit design
+      - "docs/verification/file-scope/traversal/visited-set.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Traversal/VisitedSet.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Traversal/VisitedSetTests.cs"  # unit tests
+
+  # FileScope-Traversal-TreeWalker Review (one per unit)
+  - id: FileScope-Traversal-TreeWalker
+    title: Review that FileScope TreeWalker Implementation is Correct
+    context:
+      - "docs/design/file-scope/traversal.md"
+      - "docs/reqstream/file-scope/traversal.yaml"
+    paths:
+      - "docs/reqstream/file-scope/traversal/tree-walker.yaml"  # unit requirements
+      - "docs/design/file-scope/traversal/tree-walker.md"  # unit design
+      - "docs/verification/file-scope/traversal/tree-walker.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Traversal/TreeWalker.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Traversal/TreeWalkerTests.cs"  # unit tests
+      - "test/DemaConsulting.FileScope.Tests/Traversal/TreeWalkerRaceTests.cs"  # unit race tests
+
+  # FileScope-Traversal-GlobEnumerator Review (one per unit)
+  - id: FileScope-Traversal-GlobEnumerator
+    title: Review that FileScope GlobEnumerator Implementation is Correct
+    context:
+      - "docs/design/file-scope/traversal.md"
+      - "docs/reqstream/file-scope/traversal.yaml"
+    paths:
+      - "docs/reqstream/file-scope/traversal/glob-enumerator.yaml"  # unit requirements
+      - "docs/design/file-scope/traversal/glob-enumerator.md"  # unit design
+      - "docs/verification/file-scope/traversal/glob-enumerator.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Traversal/GlobEnumerator.cs"  # unit source
+      - "src/DemaConsulting.FileScope/Traversal/GlobResult.cs"  # unit source (public result types)
+      - "test/DemaConsulting.FileScope.Tests/Traversal/GlobEnumeratorTests.cs"  # unit tests
 
   # FileScope-Writing-ParentWalker Review (one per unit)
   - id: FileScope-Writing-ParentWalker

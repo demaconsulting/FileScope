@@ -1,0 +1,152 @@
+---
+# Subsystem Requirements for Glob
+#
+# The Glob subsystem owns the pattern language: parsing, matching a relative path, ordered
+# pattern lists, ignore sets, and splitting absolute patterns. It does not access the file system.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Glob Requirements
+        requirements:
+          - id: FileScope-Glob-Syntax
+            title: >-
+              The Glob subsystem shall match '*' within one segment, '**' as zero or more whole segments, '?' as one
+              non-separator character, and '[...]' character sets, ranges, and negations, and refuse '**' that is
+              not a whole segment and any other malformed pattern with the InvalidPattern fault.
+            justification: |
+              Decomposes FileScope-System-GlobSyntax; the ReviewMark conformance suite seeds the expected
+              results. A malformed pattern in a configuration file must be reported where it is read, with a
+              fault of its own, rather than silently match nothing.
+            children:
+              - FileScope-Glob-GlobPattern-Parse
+              - FileScope-Glob-GlobPattern-Wildcards
+              - FileScope-Glob-GlobPattern-Bounded
+              - FileScope-Glob-PatternSplitter-Split
+            tests:
+              - GlobSubsystem_Syntax_TableOfPatterns_MatchesExpected
+              - GlobSubsystem_Syntax_DoubleStarInsideSegment_Rejected
+              - GlobSubsystem_AdversarialPattern_CorrectResult
+              - GlobSubsystem_Conformance_EveryCase_MatchesExpectedOrDocumentedDelta
+
+          - id: FileScope-Glob-Braces
+            title: >-
+              The Glob subsystem shall expand '{a,b}' alternatives only when the caller enables braces, and treat
+              braces as literals otherwise.
+            justification: |
+              Decomposes FileScope-System-GlobSyntax; braces are used by TextLint and are opt-in elsewhere.
+            children:
+              - FileScope-Glob-GlobPattern-Braces
+            tests:
+              - GlobSubsystem_Braces_EnabledAndDisabled_MatchExpected
+
+          - id: FileScope-Glob-OrderedList
+            title: >-
+              The Glob subsystem shall evaluate a pattern list in order, with a '!' pattern excluding and a later
+              include re-including, the last matching pattern deciding.
+            justification: |
+              Decomposes FileScope-System-GlobLists.
+            children:
+              - FileScope-Glob-PatternList-Ordered
+              - FileScope-Glob-PatternList-Immutable
+            tests:
+              - GlobSubsystem_OrderedList_ExcludeThenInclude_LastMatchWins
+
+          - id: FileScope-Glob-IgnoreSet
+            title: >-
+              The Glob subsystem shall exclude every path matched by the ignore set regardless of the pattern list.
+            justification: |
+              Decomposes FileScope-System-GlobLists.
+            children:
+              - FileScope-Glob-PatternList-Ignore
+            tests:
+              - GlobSubsystem_IgnoreSet_LaterInclude_StillExcluded
+
+          - id: FileScope-Glob-DotEntries
+            title: >-
+              The Glob subsystem shall let '*' and '**' match names that start with a dot, and offer an option
+              under which such names match only when written literally.
+            justification: |
+              Decomposes FileScope-System-GlobMatchingRules (decision C3); the option keeps TextLint's
+              cspell-compatible rule.
+            children:
+              - FileScope-Glob-GlobPattern-DotEntries
+            tests:
+              - GlobSubsystem_DotEntries_DefaultAndLiteralOnly_MatchExpected
+
+          - id: FileScope-Glob-Case
+            title: >-
+              The Glob subsystem shall match ignoring case by default on every operating system and match exactly
+              when the caller asks for case-sensitive matching.
+            justification: |
+              Decomposes FileScope-System-GlobMatchingRules (decision C1).
+            children:
+              - FileScope-Glob-GlobPattern-Case
+            tests:
+              - GlobSubsystem_Case_DefaultIgnoresCaseOptionExact
+
+          - id: FileScope-Glob-SplitAbsolute
+            title: >-
+              The Glob subsystem shall split a pattern into a literal base and a wildcard tail at the first segment
+              that contains a wildcard, treating drive, network, '\\?\', and '//?/' prefixes as literal and refusing
+              drive-relative patterns.
+            justification: |
+              Decomposes FileScope-System-GlobPatternForms (bug 7).
+            children:
+              - FileScope-Glob-PatternSplitter-Split
+              - FileScope-Glob-PatternSplitter-Prefixes
+              - FileScope-Glob-PatternSplitter-RefusedForms
+            tests:
+              - GlobSubsystem_SplitAbsolute_PrefixForms_LiteralBaseExpected
+
+          - id: FileScope-Glob-ParentSegments
+            title: >-
+              The Glob subsystem shall fold leading '..' segments into the literal base and refuse a '..' segment
+              after a wildcard segment.
+            justification: |
+              Decomposes FileScope-System-GlobPatternForms (decision C5).
+            children:
+              - FileScope-Glob-PatternSplitter-ParentSegments
+            tests:
+              - GlobSubsystem_ParentSegments_LeadingAndAfterWildcard_MatchExpected
+
+          - id: FileScope-Glob-InMemory
+            title: >-
+              The Glob subsystem shall decide whether a relative path matches a pattern or pattern list from the
+              path text alone.
+            justification: |
+              Decomposes FileScope-System-InMemoryMatching.
+            children:
+              - FileScope-Glob-GlobPattern-Wildcards
+              - FileScope-Glob-PatternList-Filter
+            tests:
+              - GlobSubsystem_InMemory_PathList_FilteredWithoutFileSystem
+              - GlobSubsystem_Conformance_EveryCase_MatchesExpectedOrDocumentedDelta
+
+          - id: FileScope-Glob-Prune
+            title: >-
+              The Glob subsystem shall tell a walk whether anything below a folder can still be selected, following the
+              order of includes and exclusions, the ignore set, and a depth limit counted from each include's literal
+              base.
+            justification: |
+              Decomposes FileScope-System-Pruning and FileScope-System-GlobDepth: only the pattern list knows whether a
+              later include brings back what an exclusion removed.
+            children:
+              - FileScope-Glob-GlobPattern-CouldMatchBelow
+              - FileScope-Glob-GlobPattern-DepthOption
+              - FileScope-Glob-PatternList-Prune
+            tests:
+              - GlobSubsystem_Prune_OrderedListAndIgnore_FoldersDecided
+
+          - id: FileScope-Glob-LiteralSegments
+            title: >-
+              The Glob subsystem shall report a pattern's literal base and whether a pattern spells a name literally at
+              a position after its first wildcard segment.
+            justification: |
+              Decomposes FileScope-System-LinkRecursion: a walk starts at the literal base and enters a link the user
+              named literally.
+            children:
+              - FileScope-Glob-GlobPattern-LiteralSegments
+              - FileScope-Glob-PatternSplitter-LiteralTail
+            tests:
+              - GlobSubsystem_LiteralSegments_BaseAndTail_Reported

@@ -6,9 +6,11 @@ their tests one consistent, safe way to work with the file system, and for its c
 > **Status: design approved, partially implemented.** The owner decided the design's decisions on 2026-12-04 (see
 > *Decisions*). The first implementation step delivered the Paths subsystem (without `ConfigLocator` and
 > `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem.
-> The second step delivers the public `Scope` facade with `ScopeOptions` (the Policy subsystem except
+> The second step delivered the public `Scope` facade with `ScopeOptions` (the Policy subsystem except
 > `FileAccessCommandLine`), the write side of the Primitives subsystem, and the `ParentWalker` and `OutputWriter` units
-> of the Writing subsystem. Every other API in this document is planned (see *Implementation Plan*).
+> of the Writing subsystem. The third step delivers the Glob subsystem (glob patterns, ordered pattern lists, and
+> in-memory matching) and the Traversal subsystem with `Scope.Glob`. Every other API in this document is planned (see
+> *Implementation Plan*).
 
 ## Purpose
 
@@ -82,8 +84,8 @@ src/DemaConsulting.FileScope/
 │                       with ScopedFile.cs and ScopedEntry.cs; FileAccessCommandLine.cs (planned)
 ├── Primitives/       — FileSystemPrimitives.cs, PosixPrimitives.cs, WindowsPrimitives.cs, LinuxPrimitives.cs,
 │                       MacPrimitives.cs, ManagedPrimitives.cs
-├── Glob/             — GlobPattern, PatternList, PatternSplitter (planned)
-├── Traversal/        — VisitedSet, TreeWalker, GlobEnumerator (planned)
+├── Glob/             — GlobPattern.cs with GlobOptions.cs, PatternList.cs, PatternSplitter.cs
+├── Traversal/        — VisitedSet.cs, TreeWalker.cs, GlobEnumerator.cs with GlobResult.cs
 └── Writing/          — ParentWalker.cs, OutputWriter.cs; InPlaceRewriter, TreeDeleter, ScratchDirectory (planned)
 
 src/DemaConsulting.FileScope.Testing/
@@ -200,20 +202,24 @@ The owner decided the remaining open items on 2026-12-04:
 
 ## Implementation Plan
 
-The implementation is planned in four right-sized steps, each one pull request with its tests and documents:
+The implementation is planned in six right-sized steps, each one pull request with its tests and documents:
 
 1. **Paths and the contained-read core** (done) - the Paths subsystem without `ConfigLocator` and `VariableExpander`,
    the fault model, the read side of the Primitives subsystem for Windows, Linux, and macOS (built on the TOCTOU
    spike), the contained-read core of the Policy subsystem (`LinkMode`, `RootSet`, `AccessEvaluator`, and
    `PathWalker`) with deterministic and real race tests, the target frameworks, and removal of the `Demo` unit.
-2. **Scope and writing** (this step, moved ahead of globbing so that tools can adopt the scope first) - the `Scope`
+2. **Scope and writing** (done, moved ahead of globbing so that tools can adopt the scope first) - the `Scope`
    facade and `ScopeOptions` with read-only scopes and the try forms, the fail-closed decision at scope creation,
    per-operation reporting of reduced guarantees, the write side of the Primitives subsystem, and the `ParentWalker`
    and `OutputWriter` units of the Writing subsystem (atomic outputs, exclusive creation, and single-entry deletion).
-3. **Glob and traversal** - the Glob subsystem with deny patterns, the Traversal subsystem with `Scope.Glob`,
-   `ConfigLocator`, `VariableExpander`, the ReviewMark-derived conformance suite, the remaining Writing units
-   (`InPlaceRewriter`, `TreeDeleter`, and `ScratchDirectory`), and the shared command-line options.
-4. **Testing package** - the FileScope.Testing system, then adoption in TemplateDotNetTool and
+3. **Glob and traversal** (this step) - the Glob subsystem (pattern language, ordered pattern lists, in-memory
+   matching, and the ReviewMark-derived conformance suite) and the Traversal subsystem with `Scope.Glob`
+   (handle-based, loop-safe walks with a depth limit, decisions on every folder and matched file, and deterministic
+   results with diagnostics).
+4. **Access rules and configuration** - deny patterns (`ScopeOptions.DenyPatterns`), the shared command-line options
+   (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`.
+5. **Remaining writing** - `InPlaceRewriter`, `TreeDeleter`, and `ScratchDirectory`.
+6. **Testing package** - the FileScope.Testing system, then adoption in TemplateDotNetTool and
    TemplateDotNetLibrary.
 
 ## Document Conventions

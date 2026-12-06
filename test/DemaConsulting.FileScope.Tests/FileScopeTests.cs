@@ -12,7 +12,7 @@ namespace DemaConsulting.FileScope.Tests;
 ///     The contained-mode scenarios drive the internal read core directly until the public Scope type lands; they then
 ///     move to Scope unchanged in intent.
 /// </remarks>
-public class FileScopeTests
+public partial class FileScopeTests
 {
     /// <summary>
     ///     Validates that a relative path is resolved against the caller's base folder, never the process working

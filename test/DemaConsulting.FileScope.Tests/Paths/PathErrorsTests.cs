@@ -44,6 +44,7 @@ public class PathErrorsTests
     {
         // Act / Assert: input fault, access refusal, and missing entry
         Assert.IsType<PathException>(PathDecision.Refuse(PathFault.Escapes, "x").ToException());
+        Assert.IsType<PathException>(PathDecision.Refuse(PathFault.InvalidPattern, "x").ToException());
         Assert.IsType<PathAccessException>(PathDecision.Refuse(PathFault.LinkRefused, "x").ToException());
         Assert.IsType<FileNotFoundException>(PathDecision.Refuse(PathFault.NotFound, "x").ToException());
     }

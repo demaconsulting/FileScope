@@ -111,12 +111,25 @@ contained scope, which never opens by path.
    this marker is the only report that a given operation crossed a file system mounted inside a local root (threat
    model R15).
 
+**`OpenChild(folder, root, requested, name, intent, input)`** - opens one name relative to a held folder with the
+primitives' no-follow `OpenChild` and decides on the opened entry with the same `Decide` step as the end of a walk
+(step 6 above: locality, settled name confirmation, real path under a root, kind, hard links, and in the block mode the
+spelling against `requested`), marked reduced when the root is not local or the primitives are the name-based
+fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result and is never opened; a missing name or a
+non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. In the
+block mode a spelling refusal (`ShortName` from `CheckOpened`) is reported as `Changed`: the requested names are a base
+the path walk already checked plus names from the held folder's own listing, and the spelling comparison ignores case
+and normalization, so a real path that no longer spells them means the entry or a folder above it was renamed or
+exchanged after it was listed or opened, not that an alias reached it. The
+Traversal subsystem uses it to open each listed name relative to the folder it holds, so a child decision is never
+weaker than a path decision.
+
 #### Error Handling
 
-Decisions are returned, not thrown, from `TryOpen` and `Resolve`. Operating-system errors that are not decisions
-propagate: `UnauthorizedAccessException` when the operating system denies access, and `IOException` otherwise. Every
-handle the walk does not return is closed in a `finally` block, including on exceptions, so a refusal leaks no handle.
-Null arguments throw `ArgumentNullException`.
+Decisions are returned, not thrown, from `TryOpen`, `Resolve`, and `OpenChild`. Operating-system errors that are not
+decisions propagate: `UnauthorizedAccessException` when the operating system denies access, and `IOException` otherwise.
+Every handle the walk does not return is closed in a `finally` block, including on exceptions, so a refusal leaks no
+handle. Null arguments throw `ArgumentNullException`.
 
 #### Dependencies
 
@@ -131,4 +144,5 @@ Null arguments throw `ArgumentNullException`.
 #### Callers
 
 The `Scope` facade (reads, listings, metadata, and `Check`) and the Writing subsystem's `ParentWalker` (the folders of
-every change) call it; the planned Traversal subsystem will too.
+every change) call it, and so does the Traversal subsystem: `GlobEnumerator` opens literal patterns and bases with
+`TryOpen`, and `TreeWalker` opens listed names with `OpenChild` and resolves links with `Resolve` and `OpenFollowing`.

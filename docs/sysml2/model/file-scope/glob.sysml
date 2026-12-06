@@ -9,6 +9,7 @@ package FileScope_GlobSubsystem {
         doc /* The pattern language: parsing, matching relative paths, ordered pattern lists, ignore sets, and splitting absolute patterns. */
 
         metadata info : SoftwareInfo {
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Glob/GlobSubsystemTests.cs");
             designFiles = ("docs/design/file-scope/glob.md");
             verificationFiles = ("docs/verification/file-scope/glob.md");
             requirementFiles = ("docs/reqstream/file-scope/glob.yaml");

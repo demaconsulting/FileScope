@@ -850,6 +850,51 @@ public class ScopeTests
             .Select(entry => Path.GetRelativePath(folder, entry) + (File.Exists(entry) ? "=" + File.ReadAllText(entry) : "/")));
 
     /// <summary>
+    ///     Validates that a glob refuses null patterns and a disposed scope, and that a pattern the options make invalid
+    ///     throws InvalidPattern.
+    /// </summary>
+    [Fact]
+    public void Scope_Glob_AfterDispose_ThrowsObjectDisposed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var scope = tree.OpenScope(LinkMode.Block);
+        var overCap = PatternList.Of(string.Concat(Enumerable.Repeat("{a,b,c}", 6)));
+
+        // Act
+        var nullError = Assert.Throws<ArgumentNullException>(() => scope.Glob(null!));
+        var invalid = Assert.Throws<PathException>(() => scope.Glob(overCap, new GlobOptions { Braces = true }));
+        scope.Dispose();
+        var disposed = Assert.Throws<ObjectDisposedException>(() => scope.Glob(PatternList.Of("*")));
+
+        // Assert
+        Assert.Equal("patterns", nullError.ParamName);
+        Assert.Equal(PathFault.InvalidPattern, invalid.Fault);
+        Assert.NotNull(disposed);
+    }
+
+    /// <summary>
+    ///     Validates that a pattern whose base the scope refuses gives a refused diagnostic, never an exception, and that
+    ///     the other patterns of the list still match.
+    /// </summary>
+    [Fact]
+    public void Scope_Glob_RefusedBase_DiagnosticNotException()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var result = scope.Glob(PatternList.Of("*.txt", "../outside/*.txt"));
+
+        // Assert
+        Assert.Equal(tree.R("a.txt"), Assert.Single(result.Matches).FullPath);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal((PathDiagnosticKind.Refused, PathFault.OutsideRoots), (diagnostic.Kind, diagnostic.Fault));
+        Assert.Contains("outside the allowed roots", diagnostic.Message, StringComparison.Ordinal);
+    }
+    /// <summary>
     ///     Runs every operation of a scope on entries in a folder and reports each decision with the reduced flag of its
     ///     result object, where it has one.
     /// </summary>

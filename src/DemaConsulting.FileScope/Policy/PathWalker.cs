@@ -200,6 +200,77 @@ internal sealed class PathWalker
     }
 
     /// <summary>
+    ///     Opens one name relative to a held folder without following a link, and decides on the opened entry as a walk
+    ///     decides on the entry it ends on.
+    /// </summary>
+    /// <remarks>
+    ///     A recursive walk lists a folder it holds and then opens each listed name; opening the name relative to that
+    ///     folder's handle, without following, means a name swapped for a link after the listing is reported as a link
+    ///     and never opened, and a folder swapped elsewhere cannot redirect the open. The opened entry is decided exactly
+    ///     as <see cref="Resolve"/> decides the end of a walk (kind, file-system locality, settled name confirmation, real
+    ///     path under a root, hard links, and in the block mode the spelling), so a child decision cannot be weaker than a
+    ///     path decision. In the block mode a child whose real path no longer spells its requested names is refused with
+    ///     <see cref="PathFault.Changed"/> rather than <see cref="PathFault.ShortName"/>, because the names come from the
+    ///     folder's own listing: the entry or a folder above it was renamed or exchanged. A walk from a root that is not
+    ///     local, or on the name-based fallback, is marked reduced.
+    /// </remarks>
+    /// <param name="folder">The held folder; it stays owned by the caller.</param>
+    /// <param name="root">The root the folder was reached under, or <see langword="null"/> in the follow mode.</param>
+    /// <param name="requested">The requested segments of the child below <paramref name="root"/> (the folder's segments and the name).</param>
+    /// <param name="name">The single name to open.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path of the child as reported to the caller, for decisions.</param>
+    /// <returns>
+    ///     The status of the open and the result: with <see cref="ChildStatus.Opened"/>, the decided result (the handle is
+    ///     owned by the caller when allowed; in the block mode a child renamed or exchanged after it was listed or opened
+    ///     is refused with <see cref="PathFault.Changed"/>); with <see cref="ChildStatus.Link"/>, a refusal with
+    ///     <see cref="PathFault.LinkRefused"/> (nothing was opened); with <see cref="ChildStatus.NotFound"/> or
+    ///     <see cref="ChildStatus.NotDirectory"/>, a refusal with <see cref="PathFault.NotFound"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument other than <paramref name="root"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening the name.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public (ChildStatus Status, WalkResult Result) OpenChild(
+        FsHandle folder,
+        HeldRoot? root,
+        IReadOnlyList<string> requested,
+        string name,
+        OpenIntent intent,
+        string input)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(requested);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(input);
+
+        var child = Primitives.OpenChild(folder, name, intent);
+        return child.Status switch
+        {
+            ChildStatus.Opened => (child.Status, AsChanged(Decide(child.Handle!, root, requested, intent, input, root is not null && StartsReduced(root)), input)),
+            ChildStatus.Link => (child.Status, WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input))),
+            ChildStatus.AccessDenied => throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system."),
+            _ => (child.Status, WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input))),
+        };
+    }
+
+    /// <summary>
+    ///     Maps a block-mode spelling refusal of a listed child to <see cref="PathFault.Changed"/>.
+    /// </summary>
+    /// <remarks>
+    ///     The requested names of a child come from the held folder's own listing and from a base the path walk already
+    ///     checked, so a real path that no longer spells them means the entry or a folder above it was renamed or
+    ///     exchanged after it was listed or opened, not that an alias (such as a short name) reached it. The refused
+    ///     handle has already been closed when the decision was made.
+    /// </remarks>
+    /// <param name="result">The decided result.</param>
+    /// <param name="input">The path of the child as reported to the caller.</param>
+    /// <returns>The result, with a <see cref="PathFault.ShortName"/> refusal reported as <see cref="PathFault.Changed"/>.</returns>
+    private static WalkResult AsChanged(WalkResult result, string input) =>
+        result.Decision.Fault == PathFault.ShortName
+            ? WalkResult.Refused(PathDecision.Refuse(PathFault.Changed, input))
+            : result;
+
+    /// <summary>
     ///     Decides whether a contained walk from a root runs with reduced guarantees before it opens anything.
     /// </summary>
     /// <param name="root">The root the walk starts from or was mapped onto.</param>

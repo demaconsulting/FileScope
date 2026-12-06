@@ -526,6 +526,48 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that a glob applies the scope's link mode to a link named by a pattern and to a link to the outside
+    ///     met while following links: followed in the follow mode, followed under a root in the within mode, refused in the
+    ///     block mode.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_Glob_LinkModesApplied()
+    {
+        // Arrange: 'named' links inside the root, 'out' links to the outside
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        tree.FolderLink("named", tree.R("real"));
+        tree.FolderLink("out", tree.Outside);
+        var follow = new GlobOptions { FollowLinks = true };
+        var expected = new Dictionary<LinkMode, (int Named, PathFault Outside)>
+        {
+            [LinkMode.Follow] = (1, PathFault.None),
+            [LinkMode.Within] = (1, PathFault.OutsideRoots),
+            [LinkMode.Block] = (0, PathFault.LinkRefused),
+        };
+
+        foreach (var (mode, (named, outside)) in expected)
+        {
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var literal = scope.Glob(PatternList.Of("named/*.txt"));
+            var walked = scope.Glob(PatternList.Of("out/*.txt"), follow);
+
+            // Assert
+            Assert.Equal(named, literal.Matches.Count);
+            if (outside == PathFault.None)
+            {
+                Assert.Equal(2, walked.Matches.Count);
+            }
+            else
+            {
+                Assert.Empty(walked.Matches);
+                Assert.Equal(outside, Assert.Single(walked.Diagnostics).Fault);
+            }
+        }
+    }
+    /// <summary>
     ///     Checks a written path as the walker does.
     /// </summary>
     /// <param name="evaluator">The evaluator.</param>

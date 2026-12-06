@@ -1,0 +1,93 @@
+---
+# Software Unit Requirements for TreeWalker
+#
+# These requirements describe the design-level behavior of the TreeWalker unit of the Traversal
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Traversal Requirements
+        sections:
+          - title: TreeWalker Requirements
+            requirements:
+              - id: FileScope-Traversal-TreeWalker-HandleWalk
+                title: >-
+                  The TreeWalker unit shall list each folder through the handle it decided on, open each listed name
+                  relative to that held handle without following a link, and decide on the opened handle before listing
+                  or selecting it, so a name swapped for a link after the listing is met as a link.
+                justification: |
+                  A walk that re-expands paths as text can be redirected by a folder swapped for a link during the walk
+                  (time-of-check to time-of-use).
+                tests:
+                  - TreeWalker_Walk_ChildSwappedForLinkAfterListing_NotEntered
+                  - TreeWalkerRace_FolderSwappedForLink_LinkNeverEnteredInAnyMode
+
+              - id: FileScope-Traversal-TreeWalker-Links
+                title: >-
+                  The TreeWalker unit shall resolve a link found during a walk only when its path is selected or
+                  something below it could be, through the scope's link mode (followed in the follow mode, walked from a
+                  held root in the within mode, refused in the block mode), enter a link to a folder only with link
+                  following or when a pattern spells its name literally, and report a link it does not enter.
+                justification: |
+                  Not following discovered links can never loop or leave the tree (decision C2); a name the user
+                  wrote is a name the user meant.
+                tests:
+                  - TreeWalker_Walk_ChildSwappedForLinkAfterListing_NotEntered
+                  - TreeWalker_Walk_LinkCycle_EnteredOnce
+
+              - id: FileScope-Traversal-TreeWalker-Cycles
+                title: >-
+                  The TreeWalker unit shall enter a folder only when its identity, read from the opened handle, can be
+                  added to the walk's visited set, and report a folder skipped as already visited.
+                justification: |
+                  Following links must stay finite and visit each folder once.
+                tests:
+                  - TreeWalker_Walk_LinkCycle_EnteredOnce
+
+              - id: FileScope-Traversal-TreeWalker-Prune
+                title: >-
+                  The TreeWalker unit shall not open or list a folder that the pattern list prunes.
+                justification: |
+                  Excluded trees such as 'node_modules' are not read at all.
+                tests:
+                  - TreeWalker_Walk_ExcludedFolder_NeverListed
+
+              - id: FileScope-Traversal-TreeWalker-Depth
+                title: >-
+                  The TreeWalker unit shall not open a folder deeper than the depth limit allows and shall report each
+                  such folder that could hold matches.
+                justification: |
+                  A depth limit bounds the walk without making its result silently short.
+                tests:
+                  - TreeWalker_Walk_MaxDepth_DeeperNotListedReported
+
+              - id: FileScope-Traversal-TreeWalker-Matches
+                title: >-
+                  The TreeWalker unit shall, in the within and block modes, open each selected file for its facts
+                  relative to its held folder and select it only when the scope allows it and it is a regular file; in
+                  the follow mode it shall select a listed regular file without opening it.
+                justification: |
+                  A contained match is decided like a read (hard links, removed names, locality, containment); the
+                  follow mode has no boundary to decide.
+                tests:
+                  - TreeWalker_Walk_SelectedFile_DecidedOnHandleInContainedModes
+
+              - id: FileScope-Traversal-TreeWalker-Errors
+                title: >-
+                  The TreeWalker unit shall report a folder or entry it cannot open or list with its path and the
+                  operating system's reason, skip an entry removed after the listing, and continue the walk.
+                justification: |
+                  A swallowed exception empties a listing (AgentKit B1).
+                tests:
+                  - TreeWalker_Walk_ListFails_UnreadableAndContinues
+
+              - id: FileScope-Traversal-TreeWalker-Reduced
+                title: >-
+                  The TreeWalker unit shall decide every listing and opened folder, file, and link target on file-system
+                  locality through the scope, reporting a refusal and recording every reduced guarantee.
+                justification: |
+                  A mount of a network or userspace file system can be met anywhere below a local root.
+                tests:
+                  - TreeWalker_Walk_EntryOnOtherFileSystem_RefusedOrMarked
+                  - TreeWalker_Walk_FolderNotLocal_RefusedOrMarked

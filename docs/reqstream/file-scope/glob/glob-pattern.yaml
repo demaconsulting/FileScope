@@ -1,0 +1,116 @@
+---
+# Software Unit Requirements for GlobPattern
+#
+# These requirements describe the design-level behavior of the GlobPattern unit of the Glob
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Glob Requirements
+        sections:
+          - title: GlobPattern Requirements
+            requirements:
+              - id: FileScope-Glob-GlobPattern-Parse
+                title: >-
+                  The GlobPattern unit shall compile a pattern into segments, refusing with the InvalidPattern fault an
+                  empty pattern, '**' that is not a whole segment, and an unterminated, empty, or reversed character
+                  class.
+                justification: |
+                  A pattern that cannot mean what its author wrote is reported as an input fault when it is parsed.
+                tests:
+                  - GlobPattern_Parse_MalformedPatterns_ThrowInvalidPattern
+
+              - id: FileScope-Glob-GlobPattern-Wildcards
+                title: >-
+                  The GlobPattern unit shall match a path, normalized lexically, segment by segment: '*' within a
+                  segment, '?' as one character, '[...]' sets, ranges, and negations, '**' as zero or more whole
+                  segments, '\' as a separator under the Windows rules only, and a leading '..' only where the pattern
+                  spells it.
+                justification: |
+                  One engine with one alphabet replaces seven engines with different alphabets; normalizing the path
+                  first makes './a' and 'a' the same path.
+                tests:
+                  - GlobPattern_IsMatch_WildcardTable_MatchesExpected
+                  - GlobPattern_IsMatch_StarNeverCrossesSeparator
+                  - GlobPattern_IsMatch_DoubleStarZeroSegments
+                  - GlobPattern_IsMatch_BackslashOnWindowsOnly
+                  - GlobPattern_IsMatch_LeadingParentAndEmptyPaths_MatchOnlySpelled
+
+              - id: FileScope-Glob-GlobPattern-Braces
+                title: >-
+                  The GlobPattern unit shall expand balanced '{a,b}' groups, nested groups included, only when braces
+                  are enabled, keep unbalanced braces and groups without a comma literal, and refuse a pattern that
+                  expands to more than 256 alternatives with the InvalidPattern fault.
+                justification: |
+                  Braces are opt-in so existing patterns with brace characters keep matching literally; the cap
+                  keeps a pattern's cost bounded.
+                tests:
+                  - GlobPattern_IsMatch_Braces_ExpandedOnlyWhenEnabled
+                  - GlobPattern_Parse_BraceExpansionOverCap_ThrowsInvalidPattern
+
+              - id: FileScope-Glob-GlobPattern-Case
+                title: >-
+                  The GlobPattern unit shall compare names with culture-independent ordinal case folding unless
+                  case-sensitive matching is requested, after converting pattern and path to Unicode normalization
+                  form C; a pattern anchored at a base folder for a file-system glob shall compare its anchored literal
+                  base with the operating system's path identity rule and only its wildcard tail with the case option.
+                justification: |
+                  The same configuration selects the same files on every operating system and in every culture, and
+                  a macOS name stored decomposed matches a pattern written composed. The anchored base is opened as a
+                  path, so a file-system glob must compare it the way the opener and the grouping of bases do.
+                tests:
+                  - GlobPattern_IsMatch_DefaultIgnoresCase_CaseSensitiveExact
+                  - GlobPattern_IsMatch_NfdNameNfcPattern_Matches
+                  - GlobPattern_Anchored_LiteralBaseFollowsIdentityRule_TailFollowsCaseOption
+
+              - id: FileScope-Glob-GlobPattern-DotEntries
+                title: >-
+                  The GlobPattern unit shall let wildcards and '**' match names that start with a dot, and with the
+                  literal-dot option match such a name only with a segment that starts with a literal dot.
+                justification: |
+                  Decision C3 treats dot entries like any other; the option keeps the cspell rule for TextLint.
+                tests:
+                  - GlobPattern_IsMatch_DotEntries_DefaultAndLiteralOnly
+
+              - id: FileScope-Glob-GlobPattern-Bounded
+                title: >-
+                  The GlobPattern unit shall match without regular expressions, with a two-pointer scan within a
+                  segment and a table over segment positions for '**', so the result of any pattern is computed
+                  without exponential backtracking.
+                justification: |
+                  Patterns come from configuration files and command lines; a pattern must not be able to stall a tool
+                  (no regular-expression denial of service). The polynomial bound is a design property; the tests
+                  check the results of adversarial patterns.
+                tests:
+                  - GlobPattern_IsMatch_AdversarialStarsAndDoubleStars_CorrectResult
+
+              - id: FileScope-Glob-GlobPattern-CouldMatchBelow
+                title: >-
+                  The GlobPattern unit shall decide whether some path strictly below a folder could match, and whether
+                  every path below it matches, by following the pattern's segments over the folder's segments.
+                justification: |
+                  Pruning needs both answers: an include that cannot match below a folder, and an exclusion that removes
+                  it whole.
+                tests:
+                  - GlobPattern_CouldMatchBelow_Folders_Expected
+
+              - id: FileScope-Glob-GlobPattern-LiteralSegments
+                title: >-
+                  The GlobPattern unit shall report its literal base in forward-slash form and whether it spells a name
+                  literally at the position after a folder.
+                justification: |
+                  The walk starts at the base and enters a link only when the user named it.
+                tests:
+                  - GlobPattern_LiteralBase_Forms_Expected
+                  - GlobPattern_NamesLiteralSegment_LiteralTail_Reported
+
+              - id: FileScope-Glob-GlobPattern-DepthOption
+                title: >-
+                  The GlobPattern unit's options shall accept a depth limit of zero or more, or none, and refuse a
+                  negative depth limit with an argument-out-of-range error when it is set.
+                justification: |
+                  A negative limit has no meaning, and refusing it where the options are built reports the caller's
+                  error at its source.
+                tests:
+                  - GlobPattern_Options_NegativeMaxDepth_ThrowsArgumentOutOfRange

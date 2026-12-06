@@ -1,0 +1,62 @@
+---
+# Software Unit Requirements for PatternSplitter
+#
+# These requirements describe the design-level behavior of the PatternSplitter unit of the Glob
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Glob Requirements
+        sections:
+          - title: PatternSplitter Requirements
+            requirements:
+              - id: FileScope-Glob-PatternSplitter-Split
+                title: >-
+                  The PatternSplitter unit shall split a pattern at the first segment that contains '*', '?', '[', or,
+                  when braces expand, '{', into a literal base and a tail, under explicit Windows or POSIX rules.
+                justification: |
+                  The literal base is the folder a walk starts from; explicit rules let both forms be tested on every
+                  operating system.
+                tests:
+                  - PatternSplitter_Split_PrefixForms_LiteralBase
+                  - PatternSplitter_Split_PosixForms_LiteralBase
+
+              - id: FileScope-Glob-PatternSplitter-Prefixes
+                title: >-
+                  The PatternSplitter unit shall classify a pattern's prefix as a path before looking for wildcards,
+                  so drive, network, '\\?\', and '//?/' prefixes are literal.
+                justification: |
+                  Four of six existing splitters break extended-length patterns at the '?' of '\\?\' (bug 7).
+                tests:
+                  - PatternSplitter_Split_PrefixForms_LiteralBase
+
+              - id: FileScope-Glob-PatternSplitter-RefusedForms
+                title: >-
+                  The PatternSplitter unit shall refuse drive-relative, root-relative, and device-namespace patterns
+                  with their path faults, and a malformed network prefix, a NUL character, or brace alternatives that
+                  change the root with the InvalidPattern fault.
+                justification: |
+                  These forms resolve against hidden per-drive state or bypass normal path handling, as paths do.
+                tests:
+                  - PatternSplitter_Split_DriveRelative_ThrowsDriveRelative
+                  - PatternSplitter_Split_BracesChangingRoot_ThrowsInvalidPattern
+
+              - id: FileScope-Glob-PatternSplitter-ParentSegments
+                title: >-
+                  The PatternSplitter unit shall collapse '.' and '..' in the literal base, keeping leading '..' of a
+                  relative pattern, drop '.' in the tail, and refuse '..' in the tail with the Escapes fault.
+                justification: |
+                  Decision C5: '../src/**' is a usable pattern, while '..' after a wildcard could climb out of whatever
+                  the wildcard matched.
+                tests:
+                  - PatternSplitter_Split_LeadingParents_FoldedIntoBase
+                  - PatternSplitter_Split_ParentAfterWildcard_ThrowsEscapes
+
+              - id: FileScope-Glob-PatternSplitter-LiteralTail
+                title: >-
+                  The PatternSplitter unit shall report the literal segments of every alternative's tail.
+                justification: |
+                  A link named by a literal tail segment is entered even when links are not followed.
+                tests:
+                  - PatternSplitter_Split_LiteralTailSegments_Reported

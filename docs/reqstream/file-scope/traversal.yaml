@@ -1,0 +1,140 @@
+---
+# Subsystem Requirements for Traversal
+#
+# The Traversal subsystem walks folders for glob patterns: link handling during recursion, cycle
+# safety, pruning, decisions on every folder and matched file, result ordering, and per-entry reporting.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Traversal Requirements
+        requirements:
+          - id: FileScope-Traversal-LinkRecursion
+            title: >-
+              The Traversal subsystem shall not descend into a link to a folder found during a walk unless the caller
+              enables link following, and shall report each link it does not enter.
+            justification: |
+              Decomposes FileScope-System-LinkRecursion (decision C2).
+            children:
+              - FileScope-Traversal-TreeWalker-Links
+            tests:
+              - TraversalSubsystem_LinkRecursion_DiscoveredLink_NotEnteredAndReported
+              - TraversalSubsystem_LinkRecursion_FollowLinksOption_EnteredOnce
+
+          - id: FileScope-Traversal-ExplicitRoots
+            title: >-
+              The Traversal subsystem shall enter the literal base of a pattern and each literal link segment of a
+              pattern even when they are links, subject to the scope's link mode.
+            justification: |
+              Decomposes FileScope-System-LinkRecursion: a user who names a link means it.
+            children:
+              - FileScope-Traversal-TreeWalker-Links
+              - FileScope-Traversal-GlobEnumerator-Bases
+            tests:
+              - TraversalSubsystem_ExplicitRoots_LiteralLinkSegment_Entered
+
+          - id: FileScope-Traversal-CycleSafe
+            title: >-
+              The Traversal subsystem shall record the file-system identity of every folder it enters during one walk
+              and never enter a folder with a recorded identity again.
+            justification: |
+              Decomposes FileScope-System-CycleSafety (probes P1 and P2; LintMark bug 23).
+            children:
+              - FileScope-Traversal-VisitedSet-Identity
+              - FileScope-Traversal-TreeWalker-Cycles
+            tests:
+              - TraversalSubsystem_CycleSafe_LinkToAncestor_CycleSkippedReported
+              - TraversalSubsystem_CycleSafe_SiblingAliases_SecondSkipped
+
+          - id: FileScope-Traversal-Results
+            title: >-
+              The Traversal subsystem shall return each matched file once by path identity, sorted by ordinal comparison
+              of its forward-slash path relative to the scope's base folder, or its full path when outside it, with its
+              full path, its relative path from the pattern's base, and the pattern that decided it.
+            justification: |
+              Decomposes FileScope-System-DeterministicResults.
+            children:
+              - FileScope-Traversal-GlobEnumerator-Anchor
+              - FileScope-Traversal-GlobEnumerator-Dedupe
+              - FileScope-Traversal-GlobEnumerator-Order
+            tests:
+              - TraversalSubsystem_Results_DuplicatesAcrossPatterns_ReturnedOnceSorted
+              - TraversalSubsystem_Results_EachMatch_CarriesFullRelativeAndPattern
+
+          - id: FileScope-Traversal-Prune
+            title: >-
+              The Traversal subsystem shall not list a folder that no pattern can match below or that an exclusion
+              removes as a whole, and shall not list outside each pattern's literal base.
+            justification: |
+              Decomposes FileScope-System-Pruning.
+            children:
+              - FileScope-Traversal-TreeWalker-Prune
+              - FileScope-Traversal-GlobEnumerator-Bases
+            tests:
+              - TraversalSubsystem_Prune_ExcludedFolder_NoListingCall
+
+          - id: FileScope-Traversal-Reporting
+            title: >-
+              The Traversal subsystem shall report the match count of every pattern, each literal path that does not
+              exist, each entry that could not be read or listed with its path and reason, each folder skipped as
+              already visited or beyond the depth limit, and each entry the scope refused with its fault.
+            justification: |
+              Decomposes FileScope-System-GlobReporting (decision C6; AgentKit B1).
+            children:
+              - FileScope-Traversal-GlobEnumerator-Literals
+              - FileScope-Traversal-GlobEnumerator-Counts
+              - FileScope-Traversal-TreeWalker-Errors
+            tests:
+              - TraversalSubsystem_Reporting_CountsMissingLiteralsAndUnreadable
+              - TraversalSubsystem_Reporting_PathLongerThan260_ListedNotCrashed
+
+          - id: FileScope-Traversal-ContainedListing
+            title: >-
+              In the within and block modes the Traversal subsystem shall descend from an open folder handle into
+              each child by a no-follow open, and apply the scope's decision to the opened child before listing it.
+            justification: |
+              Decomposes FileScope-System-ContainedListing (AgentKit B1, probe P4).
+            children:
+              - FileScope-Traversal-TreeWalker-HandleWalk
+            tests:
+              - TraversalSubsystem_ContainedListing_FolderSwappedDuringWalk_NotEntered
+
+          - id: FileScope-Traversal-DepthLimit
+            title: >-
+              The Traversal subsystem shall not list a folder deeper below a pattern's literal base than the caller's
+              depth limit, and shall report each such folder that could hold matches as depth-limited.
+            justification: |
+              Decomposes FileScope-System-GlobDepth: a depth limit bounds the cost of a walk over a large tree
+              (threat model residual risk R6), and a limited result is never silently short.
+            children:
+              - FileScope-Traversal-TreeWalker-Depth
+            tests:
+              - TraversalSubsystem_DepthLimit_DeeperFoldersReported
+
+          - id: FileScope-Traversal-DecideMatches
+            title: >-
+              In the within and block modes the Traversal subsystem shall open each matched file without following,
+              relative to its held folder or through the scope's decision for a literal path, and decide on the opened
+              handle, reporting a refused file as a diagnostic instead of a match.
+            justification: |
+              Decomposes FileScope-System-HardLinks and FileScope-System-ContainedListing: a listed name is not
+              evidence that the file is inside the roots, because a hard link inside a root can name a file outside
+              every root, so a contained match is decided like a read.
+            children:
+              - FileScope-Traversal-TreeWalker-Matches
+              - FileScope-Traversal-GlobEnumerator-Literals
+            tests:
+              - TraversalSubsystem_DecideMatches_HardLinkedFile_RefusedNotMatched
+
+          - id: FileScope-Traversal-ReducedGuarantees
+            title: >-
+              In the within and block modes the Traversal subsystem shall refuse with NetworkRefused, unless reduced
+              guarantees were accepted, every folder, listing, link target, and matched file not on a known local file
+              system, and with the opt-in shall use it and mark the result as reduced.
+            justification: |
+              Decomposes FileScope-System-ReducedGuarantees and FileScope-System-LocalFileSystems: a mount inside a
+              local root can be met anywhere in a walk, and a glob reports it in its result like every other operation.
+            children:
+              - FileScope-Traversal-TreeWalker-Reduced
+            tests:
+              - TraversalSubsystem_ReducedGuarantees_MountNotLocal_RefusedOrMarked
