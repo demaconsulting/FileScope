@@ -32,7 +32,7 @@ namespace DemaConsulting.FileScope;
 ///         race safety (<see cref="HasRaceSafety"/> false) reports it for every operation. In a scope that reports race
 ///         safety, a file system mounted inside a local root is met only during an operation, so the operation reports it:
 ///         every <c>Try</c> form in its decision (<see cref="PathDecision.ReducedGuarantees"/>), and
-///         <see cref="OpenRead"/>, <see cref="List"/>, and <see cref="GetInfo"/> in their result objects. The forms
+///         <see cref="OpenRead"/>, <see cref="List"/>, <see cref="GetInfo"/>, and <see cref="Glob"/> in their result objects. The forms
 ///         whose result cannot carry the report (<see cref="ReadAllBytes"/>, <see cref="ReadAllText"/>,
 ///         <see cref="Exists"/>, <see cref="WriteFile"/>, <see cref="WriteAllText"/>, <see cref="CreateNew"/>, and
 ///         <see cref="Delete"/>) refuse such an operation with <see cref="PathFault.NetworkRefused"/> instead, before
@@ -771,6 +771,48 @@ public sealed class Scope : IDisposable
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
     public bool TryDelete(string path, out PathDecision decision) => TryRemove(path, refuseReduced: false, out decision);
+
+    /// <summary>
+    ///     Selects the files a pattern list matches, walking the folder tree through the scope, and reports everything it
+    ///     could not do instead of throwing.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Every pattern is resolved against <see cref="BaseDirectory"/>. A wildcard-free pattern names one path, which
+    ///         is opened through the scope; a missing one is listed in <see cref="GlobResult.MissingLiterals"/>. A wildcard
+    ///         pattern is walked from its literal base, which is entered even when it is a link, subject to the link mode.
+    ///         Below the base the walk lists each folder through its held handle and opens each name relative to it without
+    ///         following, so a folder swapped for a link during the walk is never entered as a folder; links found while
+    ///         walking are entered only with <see cref="GlobOptions.FollowLinks"/> or when a pattern spells their name, and
+    ///         only as the link mode allows (followed, under a root in the within mode, refused in the block mode). No
+    ///         folder is entered twice, and folders that no pattern can match below, or that an exclusion removes whole,
+    ///         are never listed.
+    ///     </para>
+    ///     <para>
+    ///         In the within and block modes every selected file is opened and decided on its handle like a read: a file
+    ///         with more than one hard link is refused with <see cref="PathFault.HardLinkRefused"/> unless
+    ///         <see cref="ScopeOptions.AllowHardLinks"/> is set, and an entry not on a known local file system with
+    ///         <see cref="PathFault.NetworkRefused"/> unless reduced guarantees were accepted, in which case
+    ///         <see cref="GlobResult.ReducedGuarantees"/> is set. Every refusal, unreadable folder, link not entered, folder
+    ///         already visited or beyond <see cref="GlobOptions.MaxDepth"/>, and pattern without a match is a
+    ///         <see cref="PathDiagnostic"/>, so the call never throws for a refusal and never returns silently fewer files.
+    ///     </para>
+    /// </remarks>
+    /// <param name="patterns">The ordered patterns ('!' excludes) and ignore patterns. Must not be null.</param>
+    /// <param name="options">The options, or <see langword="null"/> for <see cref="GlobOptions.Default"/>.</param>
+    /// <returns>The matches in ordinal order of their path relative to the base folder, with counts and diagnostics.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="patterns"/> is null.</exception>
+    /// <exception cref="PathException">
+    ///     Thrown with <see cref="PathFault.InvalidPattern"/> when <see cref="GlobOptions.Braces"/> makes a pattern invalid
+    ///     (too many alternatives, or alternatives that change its root).
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public GlobResult Glob(PatternList patterns, GlobOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(patterns);
+        ThrowIfDisposed();
+        return GlobEnumerator.Run(patterns, options ?? GlobOptions.Default, _walker);
+    }
 
     /// <summary>
     ///     Closes the held root handles. Operations after disposal throw <see cref="ObjectDisposedException"/>.

@@ -9,13 +9,13 @@ types, the `PathDecision` value returned by decision-returning operations, and t
 refusal one line of text. Keeping the text in one place guarantees that the throwing and the decision-returning form
 of an operation report identical messages, so tools can print the message as their own error and agent hosts can pass
 it to a language model. The source is `src/DemaConsulting.FileScope/Paths/PathErrors.cs`. `PathDiagnostic` (non-fatal
-walk findings) is not part of this unit yet; it arrives with the Traversal subsystem.
+walk findings) is not part of this unit: it is part of the glob result of the Traversal subsystem.
 
 #### Data Model
 
 | Type | Kind | Description |
 | --- | --- | --- |
-| `PathFault` | public enum | `None` and one stable code per refusal, from `Rooted` to `Unsupported` |
+| `PathFault` | public enum | `None` and one stable code per refusal, from `Rooted` to `MountCrossing` (appended) |
 | `PathException` | public class : `ArgumentException` | An invalid input: `Fault`, `Input`, `Hint` |
 | `PathAccessException` | public class : `UnauthorizedAccessException` | An access refusal: `Fault`, `Input`, `Hint` |
 | `PathDecision` | public readonly record struct | `IsAllowed`, `Fault`, `Input`, `Message`, `Hint`, reduced marker |
@@ -82,9 +82,11 @@ hint is replaced with `?`, so a newline in a file name cannot forge a second out
 
 True for the faults that describe the written input: `Rooted`, `Escapes`, `DriveRelative`, `RootRelative`,
 `DeviceNamespace`, `InvalidName`, `ReservedName`, `TooLong`, `AlternateStream`, `ShortName`, `Ambiguous`,
-`UndefinedVariable`, `InvalidOption`, `Unsupported`, `NoMatch`, and `Exists`. The others (`LinkRefused`,
-`HardLinkRefused`, `OutsideRoots`, `NetworkRefused`, `Denied`, `NotRegularFile`, `NotFound`, `Changed`) are access
-refusals.
+`UndefinedVariable`, `InvalidOption`, `Unsupported`, `NoMatch`, `Exists`, and `InvalidPattern` (a malformed glob
+pattern, whose message names a pattern rather than a path). The others (`LinkRefused`, `HardLinkRefused`,
+`OutsideRoots`, `NetworkRefused`, `Denied`, `NotRegularFile`, `NotFound`, `Changed`, and `MountCrossing`) are access
+refusals. `MountCrossing` ("Path 'x' is on another mounted file system than the folder that contains it") has the
+hint "add the mounted folder to the allowed roots".
 
 #### Error Handling
 

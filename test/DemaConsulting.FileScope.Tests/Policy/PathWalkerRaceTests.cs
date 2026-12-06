@@ -602,6 +602,50 @@ public class PathWalkerRaceTests
     }
 
     /// <summary>
+    ///     Validates that a read whose settled folder had a local file system mounted over it after the walk passed it
+    ///     (a bind mount placed on root/a between the walk and the settle step) is refused with MountCrossing, with and
+    ///     without reduced guarantees accepted, although every folder the walk itself passed was on the root's mount
+    ///     (deterministic race injection).
+    /// </summary>
+    /// <remarks>
+    ///     The mount of root/a is flipped right after the final name is opened, so the walk saw one mount and the settled
+    ///     chain sees another. Windows pins the opened name and needs no settle step (and has no mount a walk could
+    ///     cross), so there the file is read.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_MountOverSettledFolder_RefusedMountCrossing()
+    {
+        foreach (var (name, platform, _) in PrimitiveMatrix.Native)
+        {
+            foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+            {
+                // Arrange: root/a/f.txt, walked component by component; root/a moves to another mount once f.txt is open
+                using var tree = new TestTree();
+                tree.Write("a/f.txt");
+                var mounted = false;
+                var otherMount = FaultInjectingPrimitives.OtherMountAt(tree.R("a"));
+                var injecting = new FaultInjectingPrimitives(platform)
+                {
+                    MapMountId = (real, mount) => mounted ? otherMount(real, mount) : mount,
+                    After = (operation, argument) => mounted |= operation == PrimitiveOperation.OpenChild && argument == "f.txt",
+                };
+                using var scope = tree.Open(mode, injecting, useKernelFastPath: false, acceptReducedGuarantees: accept);
+
+                // Act
+                var outcome = scope.Outcome("a/f.txt");
+
+                // Assert
+                var label = $"{name}/{mode}/accept={accept}";
+                _output.WriteLine($"{label}: outcome={outcome}");
+                Assert.True(
+                    outcome == (platform.OpenedNamesPinned ? "read:INSIDE" : "refused:MountCrossing"),
+                    $"{label}: {outcome}");
+                Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a link count of one read while a removal of the opened inside name is still in progress (the
     ///     kernel drops the count before the name leaves its name cache) is refused, because the folder of the name is
     ///     synchronized before the facts and the real path are read again (deterministic race injection).
@@ -922,6 +966,9 @@ public class PathWalkerRaceTests
 
         /// <inheritdoc/>
         public FileSystemLocality GetLocality(FsHandle handle) => inner.GetLocality(handle);
+
+        /// <inheritdoc/>
+        public ulong? GetMountId(FsHandle handle) => inner.GetMountId(handle);
 
         /// <inheritdoc/>
         public string? GetRealPath(FsHandle handle)

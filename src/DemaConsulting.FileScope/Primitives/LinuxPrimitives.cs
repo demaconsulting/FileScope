@@ -19,6 +19,27 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     /// <summary>The openat2 system call number on x64 and Arm64.</summary>
     private const long Openat2Syscall = 437;
 
+    /// <summary>The statx system call number on x64 (arch/x86/entry/syscalls/syscall_64.tbl).</summary>
+    private const long StatxSyscallX64 = 332;
+
+    /// <summary>The statx system call number on Arm64 (include/uapi/asm-generic/unistd.h).</summary>
+    private const long StatxSyscallArm64 = 291;
+
+    /// <summary>Operate on the descriptor itself when the path is empty (AT_EMPTY_PATH, include/uapi/linux/fcntl.h).</summary>
+    private const int AtEmptyPath = 0x1000;
+
+    /// <summary>Request the mount ID in statx (STATX_MNT_ID, Linux 5.8, include/uapi/linux/stat.h).</summary>
+    private const uint StatxMountId = 0x1000;
+
+    /// <summary>The size of struct statx (include/uapi/linux/stat.h).</summary>
+    private const int StatxSize = 256;
+
+    /// <summary>The offset of stx_mnt_id (a u64) in struct statx.</summary>
+    private const int StatxMountIdOffset = 144;
+
+    /// <summary>The prefix of the mount ID line of /proc/self/fdinfo (Linux 3.15 and later).</summary>
+    private const string FdInfoMountIdPrefix = "mnt_id:";
+
     /// <summary>The size of struct open_how passed to openat2.</summary>
     private const nuint OpenHowSize = 24;
 
@@ -99,6 +120,9 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     /// <summary>True on Arm64, whose O_NOFOLLOW, O_DIRECTORY, and struct stat differ from x64.</summary>
     private readonly bool _arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
+    /// <summary>True when statx reported a mount ID for '/' when probed, so it is tried before /proc/self/fdinfo.</summary>
+    private readonly bool _statxMountId;
+
     /// <summary>True when the C library lacks an fstat symbol (glibc before 2.33) and __fxstat must be used.</summary>
     private volatile bool _useFxStat;
 
@@ -122,6 +146,16 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
         if (ProbeRealPath())
         {
             capabilities |= PrimitiveCapabilities.HandleRealPath;
+        }
+
+        // The mount ID comes from statx (Linux 5.8) or, on older kernels or under a seccomp filter that refuses statx,
+        // from /proc/self/fdinfo; without either a mount inside a root cannot be detected, and a contained scope fails
+        // closed (or, with reduced guarantees accepted, runs without race safety)
+        var (statx, fdInfo) = ProbeMountId();
+        _statxMountId = statx;
+        if (statx || fdInfo)
+        {
+            capabilities |= PrimitiveCapabilities.HandleMount;
         }
 
         Capabilities = capabilities;
@@ -270,6 +304,70 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     The Linux mount ID, not the device number: a bind mount of a folder of the same file system (for example one
+    ///     made in an unprivileged user and mount namespace with <c>unshare -Urm</c>) keeps the device number, so only
+    ///     the mount ID reveals it, and a Btrfs subvolume changes the device number without a mount, which would be a
+    ///     false refusal. The 32-bit mount ID of a mount can be reused only after that mount is freed; an open handle
+    ///     pins its mount, and the walk holds both compared handles open, so two live mounts never share an ID
+    ///     (<c>STATX_MNT_ID_UNIQUE</c> of Linux 6.8 is not needed). statx is called through <c>syscall</c> with
+    ///     <c>AT_EMPTY_PATH</c> on the descriptor; when the kernel does not fill <c>stx_mnt_id</c>, the
+    ///     <c>mnt_id</c> line of <c>/proc/self/fdinfo</c> is read instead.
+    /// </remarks>
+    public override ulong? GetMountId(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        return handle.Use(fd => (_statxMountId ? StatxMountIdOf(fd, _arm64) : null) ?? FdInfoMountIdOf(fd));
+    }
+
+    /// <summary>
+    ///     Reads the mount ID from a struct statx buffer filled by statx.
+    /// </summary>
+    /// <remarks>
+    ///     A pure function of the buffer, so the layout is verified on every platform. struct statx
+    ///     (include/uapi/linux/stat.h) is the same on every architecture: stx_mask u32 @0, ..., stx_dev_minor u32 @140,
+    ///     stx_mnt_id u64 @144. The field is valid only when the kernel set <c>STATX_MNT_ID</c> in stx_mask (older
+    ///     kernels ignore the request and leave the field zero).
+    /// </remarks>
+    /// <param name="buffer">The struct statx buffer; at least 152 bytes.</param>
+    /// <returns>The mount ID, or <see langword="null"/> when stx_mask does not report it.</returns>
+    internal static ulong? ParseStatxMountId(byte[] buffer)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        return (BitConverter.ToUInt32(buffer, 0) & StatxMountId) != 0
+            ? BitConverter.ToUInt64(buffer, StatxMountIdOffset)
+            : null;
+    }
+
+    /// <summary>
+    ///     Reads the mount ID from the text of a /proc/self/fdinfo entry.
+    /// </summary>
+    /// <remarks>
+    ///     The entry holds one <c>key:</c> and value pair per line, separated by a tab
+    ///     (Documentation/filesystems/proc.rst); the <c>mnt_id</c> line exists since Linux 3.15.
+    /// </remarks>
+    /// <param name="text">The text of the entry.</param>
+    /// <returns>The mount ID, or <see langword="null"/> when no valid mnt_id line is present.</returns>
+    internal static ulong? ParseFdInfoMountId(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        foreach (var line in text.Split('\n'))
+        {
+            if (line.StartsWith(FdInfoMountIdPrefix, StringComparison.Ordinal) &&
+                ulong.TryParse(
+                    line.AsSpan(FdInfoMountIdPrefix.Length).Trim(),
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var id))
+            {
+                return id;
+            }
+        }
+
+        return null;
+    }
+
+    /// <inheritdoc/>
     protected override FileSystemLocality ClassifyFileSystem(nint fd)
     {
         // struct statfs: f_type (a long, the superblock magic set by the kernel) @0 on x64 and Arm64
@@ -394,6 +492,68 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     }
 
     /// <summary>
+    ///     Reads the mount ID of a descriptor with statx.
+    /// </summary>
+    /// <param name="fd">The descriptor.</param>
+    /// <param name="arm64">True on Arm64, whose system call number differs from x64.</param>
+    /// <returns>The mount ID, or <see langword="null"/> when statx failed or did not report it.</returns>
+    private static ulong? StatxMountIdOf(nint fd, bool arm64)
+    {
+        var buffer = new byte[StatxSize];
+        try
+        {
+            var number = arm64 ? StatxSyscallArm64 : StatxSyscallX64;
+            return LinuxNative.Statx(number, fd, string.Empty, AtEmptyPath, StatxMountId, buffer) == 0
+                ? ParseStatxMountId(buffer)
+                : null;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     Reads the mount ID of a descriptor from /proc/self/fdinfo.
+    /// </summary>
+    /// <param name="fd">The descriptor.</param>
+    /// <returns>The mount ID, or <see langword="null"/> when the entry cannot be read or has no mnt_id line.</returns>
+    private static ulong? FdInfoMountIdOf(nint fd)
+    {
+        try
+        {
+            var path = "/proc/self/fdinfo/" + fd.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return ParseFdInfoMountId(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     Probes which sources report mount IDs, by opening '/' and reading its mount ID from statx and from
+    ///     /proc/self/fdinfo.
+    /// </summary>
+    /// <returns>Whether statx and whether /proc/self/fdinfo reported a mount ID.</returns>
+    private (bool Statx, bool FdInfo) ProbeMountId()
+    {
+        try
+        {
+            using var root = OpenRoot("/");
+            return root.Use(fd => (StatxMountIdOf(fd, _arm64) is not null, FdInfoMountIdOf(fd) is not null));
+        }
+        catch (IOException)
+        {
+            return (false, false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return (false, false);
+        }
+    }
+
+    /// <summary>
     ///     Probes whether /proc/self/fd reports real paths, by opening '/' and reading its real path.
     /// </summary>
     /// <returns>True when the real path of '/' is reported as '/'.</returns>
@@ -445,6 +605,22 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
         [LibraryImport("libc", EntryPoint = "syscall", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial long Openat2(long number, int directory, string path, ref OpenHow how, nuint size);
+
+        /// <summary>Calls statx through syscall(), so no C library version is required.</summary>
+        /// <remarks>
+        ///     Every variadic argument is passed as a 64-bit value, as syscall() reads it; the kernel truncates the
+        ///     descriptor, the flags, and the mask to their 32-bit types.
+        /// </remarks>
+        /// <param name="number">The system call number.</param>
+        /// <param name="directory">The descriptor (with an empty path and AT_EMPTY_PATH).</param>
+        /// <param name="path">The path; empty.</param>
+        /// <param name="flags">The AT_* flags.</param>
+        /// <param name="mask">The STATX_* fields requested.</param>
+        /// <param name="buffer">The struct statx buffer.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "syscall", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial long Statx(long number, long directory, string path, long flags, long mask, [Out] byte[] buffer);
 
         /// <summary>Reads the status of a descriptor (fstat, glibc 2.33 and later, musl).</summary>
         /// <param name="fd">The descriptor.</param>

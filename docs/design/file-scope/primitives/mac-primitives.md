@@ -11,8 +11,11 @@ x64.
 #### Data Model
 
 - **Capabilities** are computed once in the constructor: `NoFollowOpen | HandleIdentity | HandleEnumeration` always,
-  `KernelResolve` when the `O_NOFOLLOW_ANY` probe passes (and the constructor argument `useKernelResolve` is true), and
-  `HandleRealPath` when the `proc_pidfdinfo` probe passes.
+  `KernelResolve` when the `O_NOFOLLOW_ANY` probe passes (and the constructor argument `useKernelResolve` is true),
+  `HandleRealPath` when the `proc_pidfdinfo` probe passes, and `HandleMount` always: the mount identifier of a handle
+  is its device number (`GetMountId` of PosixPrimitives), because every macOS mount has its own device and macOS has
+  no unprivileged bind mounts. Firmlinks between the sealed System volume and the Data volume change the device, so a
+  root spanning both (such as `/`) refuses the Data volume's folders with `MountCrossing` (threat model R3).
 - **`HardLinkPathsAmbiguous`** is true: for a file with more than one hard link, `proc_pidfdinfo` may name any of its
   links (the spike once saw the outside name), so the Policy subsystem treats real-path verification of such a file
   as walk-only. With the default refusal of hard-linked files in the contained modes this only matters when
@@ -20,13 +23,18 @@ x64.
 - **Flag values**: `O_NOFOLLOW` `0x100`, `O_DIRECTORY` `0x100000`, `O_CLOEXEC` `0x1000000`, `O_NONBLOCK` `0x4`,
   `O_NOFOLLOW_ANY` `0x20000000`, and `ELOOP` 62. `d_type` is at offset 20 and `d_name` at offset 21 of the 64-bit-inode
   `struct dirent`.
-- **Local file systems**: the type names `apfs` and `hfs`, kernel file systems with VFS locking and stable file
-  identifiers, accepted only together with the kernel-set `MNT_LOCAL` flag (`0x00001000`) and without the FSKit flag
-  `MNT_EXT_FSKIT` (`0x00000002` in `f_flags_ext`). Neither signal alone is trusted: macFUSE's `local` mount option sets
-  `MNT_LOCAL` on a userspace file system, and a type name says nothing about where a mount is stored. `msdos` and
-  `exfat` (no hard links, identities derived from directory positions), `macfuse` and `osxfuse`, `devfs`, `autofs`, and
-  every other type are unknown (threat model R16). User-mounted APFS or HFS+ disk images are kernel file systems and
-  are local.
+- **Local file systems**: the type name `apfs` only, a kernel file system with VFS locking, stable file identifiers,
+  and no folder hard links, accepted only together with the kernel-set `MNT_LOCAL` flag (`0x00001000`) and without the
+  FSKit flag `MNT_EXT_FSKIT` (`0x00000002` in `f_flags_ext`). Neither signal alone is trusted: macFUSE's `local` mount
+  option sets `MNT_LOCAL` on a userspace file system, and a type name says nothing about where a mount is stored.
+  `hfs` (HFS+) is unknown because it supports folder hard links: the kernel allows `link(2)` on a folder on a mount
+  that advertises `VOL_CAP_FMT_DIR_HARDLINKS` (`MNTK_DIR_HARDLINKS`), which the HFS+ driver does, and an unprivileged
+  caller only needs to own the folder; the link count cannot reveal one (an HFS+ folder's `st_nlink` is its subfolder
+  count plus two) and the real path cannot either (`proc_pidfdinfo` may report the alias inside a root), so a folder
+  inside a root could show a folder outside every root (threat model *Hard Links*). `msdos` and `exfat` (no hard links,
+  identities derived from directory positions), `macfuse` and `osxfuse`, `devfs`, `autofs`, and every other type are
+  unknown (threat model R16). User-mounted APFS disk images are kernel file systems and are local; HFS+ disk images are
+  unknown.
 - **Network file systems**: the six file-system type names of SMB (two spellings), NFS, AFP, WebDAV, and FTP.
 - **`struct statfs` offsets** (64-bit inode, `sys/mount.h`): `f_flags` (32 bits) at 64, `f_fstypename` (16
   characters) at 72, and `f_flags_ext` (32 bits) at 2,136, after `f_mntonname` and `f_mntfromname` (1,024 characters
@@ -64,7 +72,7 @@ x64.
   `ClassifyFileSystem(typeName, flags, extendedFlags)` of the type name, `f_flags`, and `f_flags_ext`. A failed
   `fstatfs` is `Unknown`.
 - **`ClassifyFileSystem(typeName, flags, extendedFlags)`** (internal, pure): `Network` for a network type name;
-  `Local` for a local type name with `MNT_LOCAL` and without `MNT_EXT_FSKIT`; `Unknown` otherwise.
+  `Local` for `apfs` with `MNT_LOCAL` and without `MNT_EXT_FSKIT`; `Unknown` otherwise, including `hfs`.
 - **`GetRealPathOfDescriptor(fd)`**: `proc_pidfdinfo` for the own process with the flavor
   `PROC_PIDFDVNODEPATHINFO` and a 1,200-byte buffer, reading the NUL-terminated path at offset 176 of the returned
   vnode path structure. The name is cached for the vnode and may be stale after the opened name was removed, so it is

@@ -46,6 +46,9 @@ The C library entry points are declared once in a nested `Native` class with sou
   name of the entry was removed after it was opened. The change time (`st_ctim` seconds times 10^9 plus nanoseconds)
   is the `ChangeStamp`.
 - **`GetLocality(handle)`**: the derived `ClassifyFileSystem` of the descriptor; it never throws.
+- **`GetMountId(handle)`** (virtual): the device number (`st_dev`) from the derived `Stat`, or `null` when `fstat`
+  fails. It identifies the mount on macOS, where every mount has its own device; LinuxPrimitives overrides it with the
+  mount ID, because a Linux bind mount keeps the device number. Each derived class claims `HandleMount` itself.
 - **`GetRealPath(handle)`**: duplicates the descriptor with `dup` and passes the duplicate to the derived
   `GetRealPathOfDescriptor`, closing it afterwards.
 - **`ListNames(folder)`**: `fdopendir` takes ownership of its descriptor, so a fresh descriptor of the same folder is

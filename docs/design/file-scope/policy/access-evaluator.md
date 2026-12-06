@@ -6,7 +6,7 @@
 FileScope decides whether a written path, a link met during a walk, or an opened entry is allowed. In the contained
 modes it decides twice: once on the written path before any I/O, and again on the facts of the open handle, which makes
 reads safe against links created or swapped after the first check. It also makes the read-only decision of a scope;
-deny patterns are planned with the Glob subsystem.
+deny patterns are planned for a later step.
 
 #### Data Model
 
@@ -45,6 +45,15 @@ it. The hard-link refusal, the removed-name refusal, and the settled name confir
 serializing name changes under the folder lock and reporting identities and link counts itself, which no other client
 of a network file system and no userspace file system guarantees (threat model R15).
 
+**`CheckMount(bool crossed, FileSystemLocality locality, string input)`** - the single decision point for the mount
+boundary: refused with `MountCrossing` in the contained modes when `crossed` (the entry is on another mount than the
+folder it was opened from and is not a held root, as `PathWalker` determines) and the entry's file system is `Local`,
+whether or not reduced guarantees were accepted; allowed otherwise. `PathWalker` calls it after `CheckLocality`, so a
+crossing onto a file system that is not local keeps its locality decision (`NetworkRefused`, or allowed and marked
+reduced with the opt-in), and only a crossing onto a local file system is a `MountCrossing`. Accepting reduced
+guarantees accepts weaker race guarantees, not less containment, so the refusal is not relaxed (threat model R3). The
+follow mode allows every crossing.
+
 **`CheckListing(bool crossesFileSystem, string input)`** - decides on a listing after the primitives classified its
 entries: when classifying an entry whose type the folder does not record reached another file system than the
 folder's (`DirectoryEntry.OtherFileSystem`, a mount point), the listing is decided as `CheckLocality` of
@@ -81,9 +90,12 @@ intent, string input)`** - decides on the facts of an open handle, in this order
 4. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
    `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
    after the open would otherwise pass as a single-link file inside a root.
-5. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
-   as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one the check
-   is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
+5. The real path is *known* unless the entry is a file with more than one hard link and the primitives report hard-link
+   real paths as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one
+   the check is walk-only, because the handle walk is the guarantee and the real path is defense in depth. The
+   exception is for hard-linked files only: a folder's link count counts its entries (APFS) or subfolders (Linux), and
+   folders are never hard-linked on the file systems accepted as local (HFS+, which allows it, is refused by step 3 or
+   marked reduced), so a folder's real path is always known.
 6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, or `Facts` is refused with
    `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are those of
    a file that may lie outside every root.
@@ -107,4 +119,5 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 #### Callers
 
 `PathWalker` calls the walk decisions; `Scope` calls `CheckChange`. `ParentWalker` and `OutputWriter` reach entries
-through `PathWalker` and so through the same decisions; later steps add `GlobEnumerator` and `TreeWalker` the same way.
+through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call
+`CheckListing` and `CheckLink` for the folders and links they meet.

@@ -158,6 +158,18 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     Always <see langword="null"/>: System.IO cannot identify the mount that holds an entry, so these primitives do
+    ///     not claim <see cref="PrimitiveCapabilities.HandleMount"/> and the contained walk cannot check mount
+    ///     boundaries (the scope reports no race safety).
+    /// </remarks>
+    public ulong? GetMountId(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        return null;
+    }
+
+    /// <inheritdoc/>
     public string? GetRealPath(FsHandle handle)
     {
         ArgumentNullException.ThrowIfNull(handle);

@@ -39,8 +39,10 @@ no operating-system calls of its own; the platform units implement the interface
   on before reporting the listing.
 - **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
   `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing
-  subsystem), `KernelResolve` (performance only), and the composites `RaceSafeRead` (`NoFollowOpen | HandleRealPath |
-  HandleIdentity | HandleEnumeration`; without the real path of a handle containment cannot be verified) and
+  subsystem), `KernelResolve` (performance only), `HandleMount` (the mount identifier of a handle, `GetMountId`), and
+  the composites `RaceSafeRead` (`NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration | HandleMount`;
+  without the real path of a handle containment cannot be verified, and without its mount a bind mount inside a root
+  cannot be detected) and
   `RaceSafe` (`RaceSafeRead` plus the three relative write operations).
 
 Invariants: a handle refers to the entry it opened, whatever later happens to its name; `GetRealPath` reports a path

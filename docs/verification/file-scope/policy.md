@@ -62,6 +62,12 @@ Each requirement is followed by the test that verifies it.
   the primitives classified on another file system than the folder (injected) is refused with `NetworkRefused` in
   block mode and allowed only marked reduced with reduced guarantees accepted. Before the fix (review of pull request
   6) it was listed without a decision or marker.
+- **FileScope-Policy-MountBoundaries** -
+  `PolicySubsystem_ContainedWalk_FolderOnAnotherMount_RefusedMountCrossing`: with `root/mnt` on another mount
+  (injected mount identifiers), reading, listing, querying the metadata of, rewriting, creating, and deleting below it
+  are refused with `MountCrossing` (and `ReadAllText` throws `PathAccessException`) in within and block mode with and
+  without reduced guarantees, and nothing below it changes. Before the fix (this pull request) every one of them
+  succeeded.
 - **FileScope-Policy-DecideOnHandle** - `PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased`: a file
   replaced by a link to the outside at the moment it is opened is refused with `OutsideRoots`, and no handle leaks.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk
@@ -101,6 +107,10 @@ Each requirement is followed by the test that verifies it.
   in a scope that reports race safety, with reduced guarantees accepted and a folder inside the root classified as not
   local, `ReadAllText` and `WriteAllText` in that folder are refused with `NetworkRefused` and the file is unchanged,
   while `TryReadAllText` and `TryWriteAllText` perform the same operations and mark them reduced.
+
+- **FileScope-Policy-Glob** - `PolicySubsystem_Glob_LinkModesApplied`: a link named by a pattern is entered in the
+  follow and within modes and refused in the block mode, and a link to the outside met while following links is
+  entered in the follow mode, refused with `OutsideRoots` in the within mode, and with `LinkRefused` in the block mode.
 
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

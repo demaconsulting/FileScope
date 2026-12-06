@@ -68,3 +68,14 @@ sections:
                 tests:
                   - RootSet_Open_PrimitivesWithoutRaceSafety_KeptWithoutRaceSafety
                   - RootSet_Open_RootsNotLocal_ClassifiedWithoutRaceSafety
+
+              - id: FileScope-Policy-RootSet-Identity
+                title: >-
+                  The RootSet unit shall keep the file-system identity of each held root read from its handle and decide
+                  by identity whether an opened entry is one of the held roots.
+                justification: |
+                  A contained walk never crosses onto another mount except into a folder that is itself a held root
+                  (FileScope-Policy-PathWalker-MountBoundary); the identity recognizes that folder whatever spelling
+                  reached it.
+                tests:
+                  - RootSet_Open_RootIdentity_IsRoot

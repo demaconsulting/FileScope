@@ -57,6 +57,21 @@ sections:
                   - AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted
                   - AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced
 
+              - id: FileScope-Policy-AccessEvaluator-MountCrossing
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with MountCrossing an entry that crossed
+                  onto another mount on a known local file system, whether or not reduced guarantees were accepted, and
+                  allow a crossing onto a file system that is not local (left to the locality decision) and any crossing
+                  in the follow mode.
+                justification: |
+                  One decision point for the mount boundary. Accepting reduced guarantees accepts weaker race
+                  guarantees on file systems FileScope cannot verify, not less containment, so a local crossing stays
+                  refused (threat model R3); the follow mode trusts mounts as it trusts links.
+                tests:
+                  - AccessEvaluator_CheckMount_CrossedLocal_RefusedEvenWithReducedGuarantees
+                  - AccessEvaluator_CheckMount_CrossedNotLocal_Allowed
+                  - AccessEvaluator_CheckMount_FollowMode_Allowed
+
               - id: FileScope-Policy-AccessEvaluator-ListedEntries
                 title: >-
                   In the contained modes the AccessEvaluator unit shall decide a listing whose entry was classified on
@@ -95,9 +110,14 @@ sections:
                   another link of a hard-linked file.
                 justification: |
                   On macOS the real path of a hard-linked file may name any of its links; for such a file the handle
-                  walk is the guarantee. Every other real path is checked.
+                  walk is the guarantee. Every other real path is checked, including the real path of a folder whose
+                  link count is above one: folders are never hard-linked on the file systems accepted as local (Linux
+                  refuses folder links on every file system; NTFS, ReFS, and APFS do not support them; the link count
+                  of a folder counts its entries on APFS and its subfolders on Linux), and HFS+, which supports them,
+                  is not local (FileScope-Primitives-MacPrimitives-Locality).
                 tests:
                   - AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly
+                  - AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked
 
               - id: FileScope-Policy-AccessEvaluator-Unverified
                 title: >-

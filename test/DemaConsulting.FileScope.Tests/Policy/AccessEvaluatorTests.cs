@@ -278,6 +278,36 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a folder whose link count is above one (it counts its entries on APFS and its subfolders on
+    ///     Linux) still gets the real-path checks where hard-link paths are ambiguous (macOS): a real path outside every
+    ///     root is refused with OutsideRoots and, in block mode, a real path not spelled as requested is refused with
+    ///     ShortName, because folders are never hard-linked on the file systems accepted as local (HFS+, which allows
+    ///     folder hard links, is not local).
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked()
+    {
+        // Arrange: primitives whose hard-link paths are ambiguous, a within and a block scope, and a folder with 5 links
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix, HardLinkPathsAmbiguous = true };
+        primitives.Existing.Add("/root");
+        using var withinRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, false);
+        using var blockRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Block, false);
+        var within = new AccessEvaluator(withinRoots);
+        var block = new AccessEvaluator(blockRoots);
+        var folder = new EntryFacts(EntryKind.Folder, 5, new FileIdentity(1, 7), FileSystemLocality.Local);
+
+        // Act
+        var outside = within.CheckOpened(folder, "/outside/d", withinRoots.Roots[0], ["d"], OpenIntent.ReadFolder, "d");
+        var misspelled = block.CheckOpened(folder, "/root/Other", blockRoots.Roots[0], ["d"], OpenIntent.ReadFolder, "d");
+        var inside = block.CheckOpened(folder, "/root/d", blockRoots.Roots[0], ["d"], OpenIntent.ReadFolder, "d");
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal(PathFault.ShortName, misspelled.Fault);
+        Assert.True(inside.IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates that an opened entry on a file system not known to be local (unknown, such as FUSE, or network) is
     ///     refused with NetworkRefused under a local root in the contained modes, before the hard-link check, and allowed
     ///     when the scope accepted reduced guarantees or in the follow mode.
@@ -375,6 +405,73 @@ public class AccessEvaluatorTests
         Assert.False(trusted.ReducedGuarantees);
         Assert.True(opened.IsAllowed);
         Assert.True(opened.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates that an entry that crossed onto another local mount is refused with MountCrossing in both contained
+    ///     modes, even when reduced guarantees were accepted, and that an entry that did not cross is allowed.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckMount_CrossedLocal_RefusedEvenWithReducedGuarantees()
+    {
+        // Arrange: a within scope, a block scope, and a within scope that accepted reduced guarantees
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        using var acceptedRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, acceptReducedGuarantees: true);
+        var accepted = new AccessEvaluator(acceptedRoots);
+
+        // Act
+        var decisions = new[] { within.Evaluator, block.Evaluator, accepted }
+            .Select(evaluator => evaluator.CheckMount(crossed: true, FileSystemLocality.Local, "mnt"))
+            .ToList();
+        var stayed = within.Evaluator.CheckMount(crossed: false, FileSystemLocality.Local, "mnt");
+
+        // Assert
+        Assert.All(decisions, decision => Assert.Equal(PathFault.MountCrossing, decision.Fault));
+        Assert.All(decisions, decision => Assert.Contains("'mnt'", decision.Message, StringComparison.Ordinal));
+        Assert.True(stayed.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a crossing onto a file system that is not known to be local is left to the locality decision
+    ///     (allowed by the mount rule), so it is refused with NetworkRefused or marked reduced, never MountCrossing.
+    /// </summary>
+    /// <param name="locality">The name of the crossed file system's locality.</param>
+    [Theory]
+    [InlineData("Unknown")]
+    [InlineData("Network")]
+    public void AccessEvaluator_CheckMount_CrossedNotLocal_Allowed(string locality)
+    {
+        // Arrange
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        var parsed = Enum.Parse<FileSystemLocality>(locality);
+
+        // Act
+        var mount = within.Evaluator.CheckMount(crossed: true, parsed, "mnt");
+        var byLocality = within.Evaluator.CheckLocality(parsed, "mnt");
+
+        // Assert
+        Assert.True(mount.IsAllowed);
+        Assert.Equal(PathFault.NetworkRefused, byLocality.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the follow mode allows a crossing onto another local mount: it trusts mounts as it trusts
+    ///     links.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckMount_FollowMode_Allowed()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+
+        // Act
+        var decision = follow.Evaluator.CheckMount(crossed: true, FileSystemLocality.Local, "mnt");
+
+        // Assert
+        Assert.True(decision.IsAllowed);
     }
 
     /// <summary>

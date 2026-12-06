@@ -32,8 +32,9 @@ public class FileSystemPrimitivesTests
     }
 
     /// <summary>
-    ///     Validates that the race-safe read composite is the four operations a contained read needs, including the
-    ///     real path of a handle without which containment of an opened entry cannot be verified.
+    ///     Validates that the race-safe read composite is the five operations a contained read needs, including the
+    ///     real path of a handle without which containment of an opened entry cannot be verified and the mount of a
+    ///     handle without which a mount inside a root cannot be detected.
     /// </summary>
     [Fact]
     public void FileSystemPrimitives_Capabilities_RaceSafeRead_IsCompositeOfReadOperations()
@@ -41,7 +42,7 @@ public class FileSystemPrimitivesTests
         // Act / Assert
         Assert.Equal(
             PrimitiveCapabilities.NoFollowOpen | PrimitiveCapabilities.HandleRealPath | PrimitiveCapabilities.HandleIdentity |
-            PrimitiveCapabilities.HandleEnumeration,
+            PrimitiveCapabilities.HandleEnumeration | PrimitiveCapabilities.HandleMount,
             PrimitiveCapabilities.RaceSafeRead);
         Assert.Equal(PrimitiveCapabilities.RaceSafeRead, PrimitiveCapabilities.RaceSafe & PrimitiveCapabilities.RaceSafeRead);
     }

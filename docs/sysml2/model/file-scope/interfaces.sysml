@@ -12,7 +12,7 @@ package FileScope_Interfaces {
     }
 
     port def GlobApi {
-        doc /* Public pattern operations: GlobPattern, PatternList, GlobOptions, GlobResult, and GlobMatch. */
+        doc /* Public pattern operations: GlobPattern, PatternList, GlobOptions, and, through Scope.Glob, GlobResult, GlobMatch, PathDiagnostic, and PathDiagnosticKind. */
     }
 
     port def OutputApi {

@@ -57,6 +57,9 @@ internal enum PrimitiveOperation
 
     /// <summary>Reading the metadata of a name in a folder without opening it.</summary>
     StatChild,
+
+    /// <summary>Reading the mount identifier of a handle.</summary>
+    GetMountId,
 }
 
 /// <summary>
@@ -119,9 +122,43 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public Func<string, ChildMetadata?, ChildMetadata?>? MapStatChild { get; set; }
 
     /// <summary>
+    ///     Gets or sets a function that replaces the real path the wrapped primitives report for a handle (in
+    ///     <see cref="GetRealPath"/> only; the logs keep the true path), so a test can report an entry as renamed after it
+    ///     was opened (on Windows a held folder cannot be renamed, because handles are opened without
+    ///     <c>FILE_SHARE_DELETE</c>).
+    /// </summary>
+    public Func<string?, string?>? MapRealPath { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that replaces the mount identifier the wrapped primitives report for a handle, given
+    ///     the handle's real path and the reported identifier, so a test can place any folder or file on another mount
+    ///     (a bind mount) on every operating system without privilege.
+    /// </summary>
+    public Func<string?, ulong?, ulong?>? MapMountId { get; set; }
+
+    /// <summary>
+    ///     Returns a mount map that places a folder and everything below it on another mount than its parent, as a bind
+    ///     mount of an outside folder onto it would.
+    /// </summary>
+    /// <param name="folder">The folder, in its real spelling.</param>
+    /// <returns>The map for <see cref="MapMountId"/>.</returns>
+    public static Func<string?, ulong?, ulong?> OtherMountAt(string folder) =>
+        (real, mount) =>
+            real is not null &&
+            (string.Equals(real, folder, StringComparison.OrdinalIgnoreCase) ||
+             real.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                ? 0xB1AD000000000000UL ^ (mount ?? 0)
+                : mount;
+
+    /// <summary>
     ///     Gets the real paths of every handle returned, in order.
     /// </summary>
     public ConcurrentQueue<string> OpenedRealPaths { get; } = new();
+
+    /// <summary>
+    ///     Gets the real paths of every folder listed, in order.
+    /// </summary>
+    public ConcurrentQueue<string> ListedRealPaths { get; } = new();
 
     /// <summary>
     ///     Gets the permission bits passed to <see cref="SetPermissions"/>, in order.
@@ -219,25 +256,50 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    public ulong? GetMountId(FsHandle handle)
+    {
+        Before?.Invoke(PrimitiveOperation.GetMountId, null);
+        var mount = _inner.GetMountId(handle);
+        if (MapMountId is not null)
+        {
+            mount = MapMountId(_inner.GetRealPath(handle), mount);
+        }
+
+        After?.Invoke(PrimitiveOperation.GetMountId, null);
+        return mount;
+    }
+
+    /// <inheritdoc/>
     public string? GetRealPath(FsHandle handle)
     {
         Before?.Invoke(PrimitiveOperation.GetRealPath, null);
         var path = _inner.GetRealPath(handle);
+        if (MapRealPath is not null)
+        {
+            path = MapRealPath(path);
+        }
+
         After?.Invoke(PrimitiveOperation.GetRealPath, null);
         return path;
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     The hooks receive the real path of the listed folder, which is also recorded in <see cref="ListedRealPaths"/>,
+    ///     so a test can act on one folder's listing and prove which folders were listed.
+    /// </remarks>
     public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder)
     {
-        Before?.Invoke(PrimitiveOperation.ListNames, null);
+        var realPath = _inner.GetRealPath(folder);
+        ListedRealPaths.Enqueue(realPath ?? string.Empty);
+        Before?.Invoke(PrimitiveOperation.ListNames, realPath);
         var entries = _inner.ListNames(folder);
         if (MapEntries is not null)
         {
             entries = MapEntries(entries);
         }
 
-        After?.Invoke(PrimitiveOperation.ListNames, null);
+        After?.Invoke(PrimitiveOperation.ListNames, realPath);
         return entries;
     }
 

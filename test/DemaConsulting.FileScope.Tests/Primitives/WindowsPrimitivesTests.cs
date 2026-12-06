@@ -495,4 +495,31 @@ public class WindowsPrimitivesTests
         Assert.Equal(before, tree.OutsideSnapshot());
         Assert.Null(primitives.GetPermissions(root));
     }
+
+    /// <summary>
+    ///     Validates that every handle on one volume reports the same mount identifier, the volume serial number of its
+    ///     identity, and that the primitives claim HandleMount.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_GetMountId_SameVolume_Equal()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var folder = primitives.OpenChild(root, "a", OpenIntent.ReadFolder).Handle!;
+        using var file = primitives.OpenChild(folder, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var mounts = new[] { root, folder, file }.Select(primitives.GetMountId).ToList();
+
+        // Assert
+        Assert.True(primitives.Capabilities.HasFlag(PrimitiveCapabilities.HandleMount));
+        Assert.All(mounts, mount => Assert.NotNull(mount));
+        Assert.Single(mounts.Distinct());
+        Assert.Equal(primitives.GetInfo(file).Identity.Volume, mounts[0]);
+    }
 }

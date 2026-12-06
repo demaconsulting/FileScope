@@ -271,4 +271,24 @@ public class ManagedPrimitivesTests
         Assert.Equal(OperatingSystem.IsWindows(), permissions is null);
         Assert.Equal(PrimitiveCapabilities.None, primitives.Capabilities);
     }
+
+    /// <summary>
+    ///     Validates that the managed primitives report no mount identifier (System.IO cannot identify a mount) and do not
+    ///     claim HandleMount.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_GetMountId_Null()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var mount = primitives.GetMountId(root);
+
+        // Assert
+        Assert.Null(mount);
+        Assert.Equal(PrimitiveCapabilities.None, primitives.Capabilities & PrimitiveCapabilities.HandleMount);
+    }
 }

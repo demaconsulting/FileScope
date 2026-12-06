@@ -89,6 +89,19 @@ public enum PathFault
 
     /// <summary>A path or operation that is not supported in this call or on this platform.</summary>
     Unsupported,
+
+    /// <summary>
+    ///     A glob pattern that cannot be parsed: empty, '**' that is not a whole segment, an unterminated or reversed
+    ///     character class, or a brace pattern with too many alternatives.
+    /// </summary>
+    InvalidPattern,
+
+    /// <summary>
+    ///     An entry on another mounted file system than the folder that contains it (a bind mount or another volume
+    ///     mounted inside a root), refused in the contained modes even when reduced guarantees were accepted, unless the
+    ///     mounted folder is itself an allowed root.
+    /// </summary>
+    MountCrossing,
 }
 
 /// <summary>
@@ -362,7 +375,7 @@ internal static class PathMessages
         or PathFault.DriveRelative or PathFault.RootRelative or PathFault.DeviceNamespace or PathFault.InvalidName
         or PathFault.ReservedName or PathFault.TooLong or PathFault.AlternateStream or PathFault.ShortName
         or PathFault.Ambiguous or PathFault.UndefinedVariable or PathFault.InvalidOption or PathFault.Unsupported
-        or PathFault.NoMatch or PathFault.Exists;
+        or PathFault.NoMatch or PathFault.Exists or PathFault.InvalidPattern;
 
     /// <summary>
     ///     Describes what is wrong with the quoted input for a fault (the message without its fix).
@@ -397,6 +410,8 @@ internal static class PathMessages
         PathFault.UndefinedVariable => $"Path {quoted} uses an undefined or empty variable",
         PathFault.InvalidOption => $"Option value {quoted} is not valid",
         PathFault.Unsupported => $"Path {quoted} is not supported here",
+        PathFault.InvalidPattern => $"Pattern {quoted} is not a valid glob pattern",
+        PathFault.MountCrossing => $"Path {quoted} is on another mounted file system than the folder that contains it",
         _ => $"Path {quoted} is refused",
     };
 
@@ -422,6 +437,7 @@ internal static class PathMessages
         PathFault.HardLinkRefused => "copy the file instead of hard-linking it",
         PathFault.OutsideRoots => "add a folder that contains it to the allowed roots",
         PathFault.NetworkRefused => "use a root on a local file system or accept reduced guarantees explicitly",
+        PathFault.MountCrossing => "add the mounted folder to the allowed roots",
         PathFault.Ambiguous => "write the exact case",
         PathFault.Changed => "retry the operation",
         PathFault.Exists => "choose another name or remove the existing entry",
@@ -449,14 +465,14 @@ internal static class PathMessages
     /// </summary>
     /// <param name="input">The input as written.</param>
     /// <returns>The input in single quotes.</returns>
-    private static string Quote(string input) => "'" + OneLine(input) + "'";
+    internal static string Quote(string input) => "'" + OneLine(input) + "'";
 
     /// <summary>
     ///     Replaces every control character with '?', so that no input can break a message across lines.
     /// </summary>
     /// <param name="text">The text to sanitize.</param>
     /// <returns>The text without control characters.</returns>
-    private static string OneLine(string text)
+    internal static string OneLine(string text)
     {
         var builder = new StringBuilder(text.Length);
         foreach (var c in text)

@@ -90,6 +90,26 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>
+    ///     Creates a root-relative folder and its parents.
+    /// </summary>
+    /// <param name="relative">The relative path.</param>
+    public void Folder(string relative) => Directory.CreateDirectory(R(relative));
+
+    /// <summary>
+    ///     Sets the hidden attribute of a root-relative entry on Windows; elsewhere hidden means a leading dot and nothing
+    ///     is changed.
+    /// </summary>
+    /// <param name="relative">The relative path.</param>
+    public void Hidden(string relative)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var path = R(relative);
+            File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden);
+        }
+    }
+
+    /// <summary>
     ///     Creates a link to a folder inside the root: a junction on Windows and a symbolic link elsewhere.
     /// </summary>
     /// <param name="relativeLink">The root-relative link path.</param>

@@ -200,6 +200,105 @@ system:
   `dev/null`, on the devfs mount, are refused the same way. Runs on macOS CI only; before the fix it was allowed
   (scratch CI evidence in the developer report).
 
+**FileScope-Policy-PathWalker-MountBoundary** - every entry of a contained walk must be on the mount of the folder it
+was opened from, unless it is a held root. The mount identifiers are injected with `FaultInjectingPrimitives.MapMountId`
+(`OtherMountAt` places a folder and everything below it on another mount, as a bind mount does; a map that returns no
+identifier makes a mount unreadable), so these tests run on every operating system without privilege; real mounts are
+covered by the Linux and macOS test below and by the manual check that follows:
+
+- `PathWalker_TryOpen_FolderOnAnotherMount_RefusedMountCrossing` - with `root/mnt` on another mount, `mnt/f.txt` is
+  refused with `MountCrossing` in within and block mode, with and without reduced guarantees, and with and without the
+  fast path (after a fast-path open the settled chain, and the comparison with the root's mount, detect it); walking to
+  `mnt` itself is refused too, and no handle leaks. Before the fix (this pull request) the file was read.
+- `PathWalker_OpenChild_FolderOnAnotherMount_RefusedMountCrossing` - `mnt` opened as a child of the held root folder is
+  refused with `MountCrossing` and closed in within and block mode, with and without reduced guarantees; the follow
+  mode opens it.
+- `PathWalker_OpenChild_FileOnAnotherMount_RefusedMountCrossing` - a single file on another mount (a file bind mount)
+  is refused with `MountCrossing` as a child (`ReadFile` and `Facts`) and as the final entry of a walk, in within and
+  block mode.
+- `PathWalker_OpenChild_MountThatIsAHeldRoot_Allowed` - with `root` and `root/mnt` both roots, `mnt` is opened as a
+  child of `root` and `mnt/f.txt` is read in within and block mode (boundary: the held-root exception).
+- `PathWalker_TryOpen_MountIdUnreadable_RefusedMountCrossing` - an unreadable mount identifier counts as a crossing
+  (fail closed): with the mount of `root/mnt` and everything below it unreadable, `mnt/f.txt` and `mnt` itself are
+  refused with `MountCrossing` in within and block mode, with and without reduced guarantees, and with and without the
+  fast path; with `root` and `root/mnt` both roots and only the mount of `mnt` unreadable, `mnt` is still opened as a
+  child of `root` (a held root) while `mnt/f.txt` is refused with `MountCrossing`. No handle leaks. Skipped where the
+  platform reports no mounts.
+- `PathWalker_TryOpen_MountNotLocal_RefusedNetworkRefusedFirst` - `root/mnt` on another mount whose file system is not
+  local is refused with `NetworkRefused` without the opt-in (locality is decided first) and read and marked reduced
+  with it, in within and block mode, with and without the fast path.
+- `PathWalkerRace_MountOverSettledFolder_RefusedMountCrossing` - `root/a` moves to another mount right after the walk
+  opened `a/f.txt` (deterministic hook): the settled chain refuses the read with `MountCrossing` on Linux and macOS,
+  with and without reduced guarantees; Windows pins the opened name, settles nothing, and reads it.
+- `PathWalker_TryOpen_LocalMountUnderRoot_RefusedMountCrossing` (Linux, macOS) - on a real local mount directly below a
+  local folder found on the machine (`Support/RealMounts.cs`: `/run` (tmpfs) or another local mount below `/` on Linux;
+  a volume below `/System/Volumes` on macOS), with that folder as the root, opening the mount is refused with
+  `MountCrossing` in within and block mode, with and without the fast path and reduced guarantees; skipped when no such
+  mount exists. On WSL 2 it ran on a local mount below `/`.
+
+Manual bind-mount check (WSL 2, Ubuntu 24.04, kernel 6.6.87.2, .NET SDK 10.0): an unprivileged bind mount of an outside
+folder inside a root, made in a user and mount namespace, with the console application listed below. For each of
+within and block, with and without reduced guarantees, it globs `**/*.txt`, reads `bind/secret.txt`, and writes
+`bind/written.txt`. `Check/Check.csproj` (`{checkout}` is the repository folder):
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="{checkout}/src/DemaConsulting.FileScope/DemaConsulting.FileScope.csproj" />
+  </ItemGroup>
+</Project>
+```
+
+`Check/Program.cs`:
+
+```csharp
+using DemaConsulting.FileScope;
+
+var root = args[0];
+foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+{
+    foreach (var accept in new[] { false, true })
+    {
+        using var scope = Scope.Create(new ScopeOptions
+        {
+            BaseDirectory = root,
+            Roots = [root],
+            LinkMode = mode,
+            AcceptReducedGuarantees = accept,
+        });
+        var glob = scope.Glob(PatternList.Of("**/*.txt"));
+        var matches = string.Join(",", glob.Matches.Select(match => match.RelativePath));
+        var diag = string.Join(",", glob.Diagnostics.Select(d => $"{d.Path}:{d.Kind}:{d.Fault}"));
+        var text = scope.TryReadAllText("bind/secret.txt", out var content, out var read) ? $"({content.Trim()})" : "";
+        scope.TryWriteAllText("bind/written.txt", "WRITTEN", out var write);
+        var line = $"matches={matches} diag={diag} read={read.Fault}{text} write={write.Fault}";
+        Console.WriteLine($"{mode} accept={accept}: {line}");
+    }
+}
+```
+
+Built with `dotnet build Check -c Release` and run as:
+
+```bash
+B=/dev/shm/fs-mnt; mkdir -p $B/root/bind $B/out
+echo SECRET > $B/out/secret.txt; echo INSIDE > $B/root/a.txt
+unshare --user --map-root-user --mount sh -c \
+  "mount --bind $B/out $B/root/bind && dotnet Check/bin/Release/net10.0/Check.dll $B/root"
+```
+
+`stat -c %d` reported 63 for both `root` and `root/bind` (the bind mount keeps the device number). With this change
+every line ended with `matches=a.txt diag=bind:Refused:MountCrossing read=MountCrossing write=MountCrossing` and the
+outside folder held only `secret.txt`; with the previous commit (`9af5a60`) every line matched `bind/secret.txt`, read
+`SECRET`, and the write created `written.txt` in the outside folder. An automated namespace test needs a helper process
+and, on GitHub runners, a change of the AppArmor restriction of unprivileged user namespaces, so it is not part of the
+suite.
+
 **FileScope-Policy-PathWalker-ReducedGuarantees** - with the opt-in, an allowed contained open reports whether it lost
 a guarantee:
 
@@ -224,6 +323,20 @@ a guarantee:
 
 - `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - the outside file is read through the link.
 - `PathWalker_TryOpen_MissingAndWrongKind_Refused` - a folder read as a file is refused with `NotRegularFile`.
+
+**FileScope-Policy-PathWalker-OpenChild** - one name opened relative to a held folder and decided on its handle:
+
+- `PathWalker_OpenChild_FolderAndFile_DecidedOnHandle` - in every mode a folder and a file are opened and allowed with
+  their kinds, and a missing name is `NotFound`.
+- `PathWalker_OpenChild_Link_ReportedNotOpened` - a folder link is reported as a link with `LinkRefused`, and its
+  outside target is never opened.
+- `PathWalker_OpenChild_HardLinkedFileFacts_RefusedInContainedModes` - a file with two links is refused with
+  `HardLinkRefused` in the within and block modes and allowed in the follow mode.
+- `PathWalker_OpenChild_FolderNotLocal_RefusedOrReduced` - a folder not on a local file system is refused with
+  `NetworkRefused` without the opt-in and allowed and marked reduced with it.
+- `PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged` - a folder whose real path is reported under another name
+  after it was opened (through the fault-injection hook) is refused with `Changed`, not `ShortName`, in the block mode
+  and allowed in the within mode, with no handle leaked.
 
 **FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
 

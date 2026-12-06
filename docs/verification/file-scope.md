@@ -14,8 +14,8 @@ in the fault-injecting test seam described in the introduction, and in the fail-
 primitives that report no race-safe operations. Until the FileScope.Testing package exists, fixture trees, link
 factories, the seams, and the race harness are local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` in the `DemaConsulting.FileScope.Tests` project; test names use the prefix
-`FileScope`.
+System tests reside in `FileScopeTests.cs` and, for the glob scenarios, its partial `FileScopeTests.Glob.cs` in the
+`DemaConsulting.FileScope.Tests` project; test names use the prefix `FileScope`.
 
 ## Test Environment
 
@@ -115,7 +115,34 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   guarantees accepted the scope reports no race safety and reads the file. Before the fix (commit `9fac1ec`) both
   scopes were created. `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Ubuntu) and
   `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) refuse real procfs and devfs mounts
-  inside the local root `/`.
+  inside the local root `/`. `FileScope_Contained_RootOnFileSystemWithFolderHardLinks_ThrowsNetworkRefused` reports
+  every handle of a real tree with the macOS classification of HFS+ (`hfs` with `MNT_LOCAL`), a file system that
+  supports folder hard links: creating a within or block scope throws `NetworkRefused` and leaks no handle, and with
+  reduced guarantees accepted the scope reports no race safety and marks a read `ReducedGuarantees`. Before the fix
+  (`hfs` on the macOS allowlist) both scopes were created with race safety. On macOS,
+  `FileScope_Contained_RealHfsPlusVolume_RefusedOrMarked` (supporting evidence, not linked; skips when `hdiutil` cannot
+  attach an image) attaches a real journaled HFS+ disk image inside an APFS root and plants a folder hard link from the
+  image's root folder to a folder outside it (asserted created; journaled HFS+ allows it for the folder's owner when the
+  parents differ and neither is the volume root): a contained read that walks into the image is refused with
+  `NetworkRefused` (not `MountCrossing`), within and block scopes rooted on it throw `NetworkRefused`, and with reduced
+  guarantees accepted the scope reports no race safety and every allowed read, listing, or glob, including through
+  the folder hard link, is marked `ReducedGuarantees`.
+- **MountBoundaries**: with a folder of a real tree placed on another mount by injected mount identifiers (as a bind
+  mount of an outside folder would be), `FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing` refuses a
+  read below the folder and of a single file on another mount with `MountCrossing` (a `PathAccessException` from
+  `ReadAllText`) in within and block mode with and without reduced guarantees, while a read on the root's mount is
+  allowed and a trusted scope reads the file; `FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged`
+  refuses a rewrite, a creation in a new subfolder, and a deletion there and changes nothing;
+  `FileScope_ContainedGlob_FolderOnAnotherMount_RefusedNothingListed` matches only the files on the root's mount,
+  reports one `Refused` diagnostic with `MountCrossing`, and never lists the mounted folder, while the follow mode
+  matches below it; `FileScope_Contained_MountAddedAsRoot_Allowed` reads, lists, writes, and globs below the mounted
+  folder when it is a root too. `FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing` (Ubuntu and macOS)
+  refuses a real local mount directly below a local folder (`/run` or another mount below `/`; a volume below
+  `/System/Volumes`) for a listing and a glob, and `FileScope_ContainedGlob_VolumeMountPointJunction_Refused`
+  (Windows) shows that a junction to the volume GUID path of the test volume is refused as a link (`LinkRefused` in
+  block, `OutsideRoots` in within). Before the fix (this pull request) the reads, writes, and globs reached the
+  mounted folder; the manual unprivileged bind-mount check on WSL 2 in the PathWalker verification shows the escape
+  before and the refusal after the fix.
 - **ReducedGuarantees**: `FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees` reports `root/mnt`
   of a real tree on an unknown file system: without the opt-in the read of `mnt/f.txt` is refused with
   `NetworkRefused`; with reduced guarantees accepted it is allowed and marked `ReducedGuarantees` in its decision and
@@ -153,6 +180,70 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 - **TryForms**: `FileScope_TryForms_RefusedOperations_ReturnDecision` - a refused write, creation, deletion, and read
   return false with `OutsideRoots` and a message naming the path, without throwing.
 
+### Glob Patterns
+
+The pattern scenarios below match path text through the public `GlobPattern` and `PatternList` without the file
+system; the file-system scenarios of the same requirements run through `Scope.Glob` (see *Glob and Traversal*).
+
+- **GlobSyntax**: `FileScope_PatternList_WildcardsAndBraces_MatchExpected` - `*`, `**`, `?`, and a class match, braces
+  expand only when enabled, and `**` inside a segment is refused.
+- **GlobLists**: `FileScope_PatternList_ExcludeReIncludeAndIgnore_LastMatchDecides` - an exclusion removes, a later
+  literal include brings back, and an ignore pattern removes whatever the list says.
+- **GlobMatchingRules**: `FileScope_PatternList_CaseAndDotEntries_SameOnEveryPlatform` - a dot folder matches like any
+  other and case is ignored unless asked, with the same results under the Windows and the POSIX rules;
+  `FileScope_PatternList_CaseSensitiveRootedPattern_RootCaseMatters` - the UNC server and share of a rooted pattern
+  follow the case option too under both rule sets (before the fix the root was always compared ignoring case), and the
+  list's patterns cannot be changed through a cast.
+- **GlobPatternForms**: `FileScope_GlobPattern_AbsoluteAndParentForms_SplitExpected` - the `\\?\` prefix is literal and
+  the `?` after it a wildcard, leading `..` move the base, and `..` after a wildcard and drive-relative patterns are
+  refused.
+- **InMemoryMatching**: `FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem` - package entry names that exist
+  nowhere are filtered from their text.
+
+### Glob and Traversal
+
+The scenarios below run `Scope.Glob` on real temporary trees; the race scenarios use the real-race harness, assert
+safety only, and report their outcome counts.
+
+- **GlobSyntax**: `FileScope_GlobConformance_Case_MatchesExpected` - for nine conformance lists, in the follow and the
+  block modes, the glob selects exactly what the in-memory list selects from the same names;
+  `FileScope_Glob_BracesOptIn_ExpandedOnlyWhenEnabled`.
+- **GlobLists**: `FileScope_Glob_ExcludeThenReInclude_LastMatchWins`;
+  `FileScope_Glob_CommandLinePatternsWithConfigExcludes_LiteralNamesKept` - the decision C9 recipe: command-line
+  wildcards, then the configuration's exclusions, then command-line literal names, keep a literal name an exclusion
+  matches.
+- **GlobMatchingRules**: `FileScope_Glob_DotAndHiddenEntries_Matched` (a Windows hidden file and a dot folder match
+  like any other; with the literal-dot option only the dot folder is skipped),
+  `FileScope_Glob_PatternCaseDiffers_MatchesUnlessCaseSensitive`, and
+  `FileScope_Glob_CaseVariantFiles_BothMatchedOrdinalOrder` (Linux: `A.md` and `a.md` both returned, `A.md` first).
+- **GlobPatternForms**: `FileScope_Glob_ExtendedLengthAbsolutePattern_QuestionMarkIsLiteral` and
+  `FileScope_Glob_DriveRelativePattern_ThrowsDriveRelative` (Windows), `FileScope_Glob_LeadingParentSegments_MoveBase`,
+  `FileScope_Glob_ParentAfterWildcard_ThrowsEscapes`, `FileScope_Glob_AbsolutePattern_SplitAtFirstWildcard`.
+- **LinkRecursion**: `FileScope_Glob_LinkFoundDuringWalk_NotEntered`, `FileScope_Glob_LiteralLinkBase_Entered` (entered
+  in the follow and within modes, `LinkRefused` in the block mode), `FileScope_Glob_FollowLinksOption_EnteredOnce`.
+- **CycleSafety**: `FileScope_Glob_JunctionCycle_CompletesOnce` (a junction on Windows, a symbolic link elsewhere, to an
+  ancestor), `FileScope_Glob_TwoLinksToOneFolder_EnteredOnce`.
+- **DeterministicResults**: `FileScope_Glob_SameTree_SameOrderOnEveryPlatform` (a hard-coded order that every CI
+  platform must produce), `FileScope_Glob_DuplicatesAcrossPatterns_ReturnedOnce`.
+- **Pruning**: `FileScope_Glob_ExcludedFolder_NeverListed` (the fault-injecting primitives record no listing of the
+  excluded folder).
+- **GlobReporting**: `FileScope_Glob_UnreadableFolder_ReportsDiagnosticAndOtherMatches` (the operating system's denial
+  is injected through the primitives seam on every platform), `FileScope_Glob_MissingLiteral_Reported`,
+  `FileScope_Glob_WildcardNoMatch_ReportsNoMatch`.
+- **GlobDepth**: `FileScope_Glob_MaxDepth_DeeperFoldersReported`.
+- **ContainedListing** (matching): `FileScope_ContainedGlob_JunctionToOutside_NoOutsideNames` (with link following,
+  within refuses with `OutsideRoots` and block with `LinkRefused`; the trusted scope does not enter the link);
+  `FileScope_ContainedGlob_ConcurrentDirectorySwap_NeverListsOutside` (real race, within, block, and follow without link
+  following); `FileScope_ContainedGlob_JunctionToggle_NeverListsOutside` (Windows, real race with the junction toggler
+  and the junction-target flipper).
+- **HardLinks** (matching): `FileScope_ContainedGlob_HardLinkedFile_RefusedNotMatched` (and matched with
+  `AllowHardLinks`), `FileScope_ContainedGlob_HardLinkFlip_NeverMatchesOutside` (real race).
+- **ReducedGuarantees** and **LocalFileSystems** (matching):
+  `FileScope_ContainedGlob_ProcMountedUnderLocalRoot_RefusedOrMarked` (Linux) and
+  `FileScope_ContainedGlob_DevMountedUnderLocalRoot_RefusedOrMarked` (macOS) on real mounts below `/` (devfs holds
+  devices only, which a glob never selects, so with the opt-in the macOS test expects no match and no refusal);
+  `FileScope_ContainedGlob_AcceptReducedGuarantees_ResultMarked` (the name-based fallback marks the result reduced).
+
 ### Writing
 
 - **AtomicOutputs**: `FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough` - in every link mode a write
@@ -187,17 +278,6 @@ scenarios:
 - **AccessRules** (deny patterns): `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`.
 - **CommandLine**: `FileScope_CommandLine_AllowRootWithFollow_ThrowsWithSharedMessage`,
   `FileScope_CommandLine_LegacyValues_MapToModes`.
-- **GlobSyntax**, **GlobLists**, **GlobMatchingRules**, **GlobPatternForms**: the conformance suite run through
-  `Scope.Glob` (`FileScope_GlobConformance_Case_MatchesExpected`), plus
-  `FileScope_Glob_ExtendedLengthAbsolutePattern_QuestionMarkIsLiteral`.
-- **InMemoryMatching**: `FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem`.
-- **LinkRecursion**: `FileScope_Glob_LinkFoundDuringWalk_NotEntered`, `FileScope_Glob_LiteralLinkBase_Entered`.
-- **CycleSafety**: `FileScope_Glob_JunctionCycle_CompletesOnce`, `FileScope_Glob_TwoLinksToOneFolder_EnteredOnce`.
-- **DeterministicResults**: `FileScope_Glob_SameTree_SameOrderOnEveryPlatform`.
-- **Pruning**: `FileScope_Glob_ExcludedFolder_NeverListed`.
-- **GlobReporting**: `FileScope_Glob_UnreadableFolder_ReportsDiagnosticAndOtherMatches`,
-  `FileScope_Glob_MissingLiteral_Reported`.
-- **ContainedListing** (matching): `FileScope_ContainedGlob_JunctionToOutside_NoOutsideNames`.
 - **ReplaceInPlace**: `FileScope_ReplaceInPlace_ThroughLink_TargetRewrittenLinkKept`,
   `FileScope_ReplaceInPlace_ContentChanged_ThrowsChanged`.
 - **DeleteTree**: `FileScope_DeleteTree_ContainsJunctionToOutside_OutsideUntouched`.

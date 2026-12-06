@@ -42,6 +42,8 @@ in (decision D5).
 - **Locality** (`GetLocality` and the facts): `Network` for a Windows UNC path (`\\server\share`), decided from the
   path text, and `Unknown` for everything else, never `Local`: `System.IO` cannot identify the file system that holds
   an entry, so a contained scope on these primitives always runs with the reduced guarantees it accepted.
+- **Mount** (`GetMountId`): always `null`, and `HandleMount` is not claimed: `System.IO` cannot identify a mount, so
+  the policy cannot check mount boundaries on these primitives (threat model R3 and R11).
 
 **Write side** - by joined path: `CreateFile` uses `File.OpenHandle` with `FileMode.CreateNew` and sharing deletion (so
 the name can be replaced while held), reporting an existing name, including a dangling link, as `Exists`;

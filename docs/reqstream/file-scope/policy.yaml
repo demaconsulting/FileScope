@@ -91,6 +91,22 @@ sections:
               - PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted
               - PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted
 
+          - id: FileScope-Policy-MountBoundaries
+            title: >-
+              In the within and block modes, where the platform reports mounts, the Policy subsystem shall refuse with
+              MountCrossing, whether or not reduced
+              guarantees were accepted, every read, listing, metadata query, write, creation, and deletion that would
+              open an entry on another local mount than the folder it was opened from, unless that entry is a held root.
+            justification: |
+              Decomposes FileScope-System-MountBoundaries. Every contained open goes through the policy walker, so one
+              rule covers every operation of the scope and of a glob.
+            children:
+              - FileScope-Policy-PathWalker-MountBoundary
+              - FileScope-Policy-AccessEvaluator-MountCrossing
+              - FileScope-Policy-RootSet-Identity
+            tests:
+              - PolicySubsystem_ContainedWalk_FolderOnAnotherMount_RefusedMountCrossing
+
           - id: FileScope-Policy-DecideOnHandle
             title: >-
               In the within and block modes the Policy subsystem shall make its read decision after opening the entry,
@@ -109,6 +125,7 @@ sections:
               - FileScope-Policy-AccessEvaluator-WalkOnly
               - FileScope-Policy-AccessEvaluator-Unverified
               - FileScope-Policy-AccessEvaluator-Unchanged
+              - FileScope-Policy-PathWalker-OpenChild
             tests:
               - PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased
 
@@ -286,3 +303,17 @@ sections:
               - FileScope-Policy-Scope-UnreportedReductions
             tests:
               - PolicySubsystem_UnreportedReductions_PlainFormsRefusedTryFormsMarked
+
+          - id: FileScope-Policy-Glob
+            title: >-
+              The Policy subsystem shall evaluate a pattern list for a scope through the Traversal subsystem, applying
+              the scope's link mode, roots, and decisions to every base, folder, link, and matched file, and opening
+              each listed name relative to a held folder.
+            justification: |
+              Decomposes FileScope-System-ContainedListing and FileScope-System-LinkRecursion: the glob is reached
+              through the scope, so it cannot bypass the scope's policy.
+            children:
+              - FileScope-Policy-Scope-Glob
+              - FileScope-Policy-PathWalker-OpenChild
+            tests:
+              - PolicySubsystem_Glob_LinkModesApplied

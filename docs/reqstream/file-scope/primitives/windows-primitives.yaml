@@ -64,6 +64,17 @@ sections:
                   - WindowsPrimitives_ClassifyVolume_OtherVolume_Unknown
                   - "windows@WindowsPrimitives_GetLocality_TempFolder_Local"
 
+              - id: FileScope-Primitives-WindowsPrimitives-MountId
+                title: >-
+                  On Windows the WindowsPrimitives unit shall report the volume serial number of FILE_ID_INFO as the
+                  mount identifier of a handle and claim HandleMount.
+                justification: |
+                  A volume mount point is a name-surrogate reparse point (IO_REPARSE_TAG_MOUNT_POINT) that the walk
+                  already treats as a link, so Windows has no mount a walk crosses silently; the serial number is
+                  defense in depth and equals the volume part of the handle's identity.
+                tests:
+                  - "windows@WindowsPrimitives_GetMountId_SameVolume_Equal"
+
               - id: FileScope-Primitives-WindowsPrimitives-RealPath
                 title: >-
                   On Windows the WindowsPrimitives unit shall report the real path of an open handle with its on-disk

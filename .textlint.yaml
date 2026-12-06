@@ -53,6 +53,7 @@ words:
   - autofs
   - automount
   - bcachefs
+  - bindfs
   - birthtimespec
   - Btrfs
   - CDFS
@@ -71,10 +72,13 @@ words:
   - exfat
   - FDCWD
   - fcntl
+  - fdinfo
   - fdinfowithpath
   - fdopendir
   - FILETIME
   - FILESCOPE
+  - firmlink
+  - firmlinks
   - FSKit
   - fstatat
   - fstatfs
@@ -84,19 +88,28 @@ words:
   - fxstatat
   - FSCC
   - FSCTL
+  - getattrlist
   - getattrlistbulk
   - getdents
   - getpid
   - GETPATH
   - Harddisk
   - hardlinks
+  - JHFS
+  - journaled
+  - LINKCOUNT
   - macfuse
   - MAGICLINKS
   - mntfromname
+  - MNTK
   - mntonname
+  - mountpoint
   - msdos
   - NILFS
+  - noautoopen
+  - nobrowse
   - nocto
+  - noverify
   - mkdirat
   - mkfifo
   - mtim
@@ -122,7 +135,9 @@ words:
   - sshfs
   - statfs
   - statx
+  - subvolume
   - subvolumes
+  - syscalls
   - sysdeps
   - sysfs
   - sysv
@@ -130,8 +145,11 @@ words:
   - timespecs
   - tmpfs
   - uapi
+  - UDIF
+  - unistd
   - unlinkat
   - virtiofs
+  - volname
   - webdav
   - demaconsulting
   - distinguishability

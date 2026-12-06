@@ -19,7 +19,7 @@ It contains these implemented units:
 - **FsPath** - the public static path operations
 - **PortableName** - portable name validation and mapping
 
-and these planned units, which arrive with the Glob and Traversal step:
+and these planned units, which arrive in a later step:
 
 - **ConfigLocator** - configuration discovery with an explicit stop rule
 - **VariableExpander** - `${NAME}` expansion

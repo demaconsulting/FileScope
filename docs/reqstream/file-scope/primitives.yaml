@@ -88,7 +88,9 @@ sections:
             justification: |
               Decomposes FileScope-System-LocalFileSystems: the hard-link and removed-name refusals rely on the local
               kernel serializing name changes under the folder lock and reporting identities and link counts itself,
-              which no network client or userspace file system guarantees. Classification is per handle and never
+              which no network client or userspace file system guarantees. The folder containment checks also rely on
+              every file system in the set never letting a folder have a second name (a folder hard link), so a file
+              system that allows one (HFS+) is not in the set. Classification is per handle and never
               cached, because a mount can change the file system under a name at any time; a failed query can only make
               a file system less than local (fail closed).
             children:
@@ -99,6 +101,25 @@ sections:
               - FileScope-Primitives-ManagedPrimitives-Facts
             tests:
               - PrimitivesSubsystem_GetLocality_TempFolder_Local
+
+          - id: FileScope-Primitives-MountIdentity
+            title: >-
+              The Primitives subsystem shall report for an open handle an identifier of the mount that holds it, equal
+              for handles on one mount and different for handles on two mounts while both are open, where the platform
+              can report one, and report whether it can.
+            justification: |
+              Decomposes FileScope-System-MountBoundaries: the policy compares the mount of every opened entry with the
+              mount of its folder. A Linux bind mount keeps the device number, so Linux reports mount IDs; macOS mounts
+              have their own devices; Windows reports the volume serial number as defense in depth.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-Capabilities
+              - FileScope-Primitives-LinuxPrimitives-MountId
+              - FileScope-Primitives-MacPrimitives-MountId
+              - FileScope-Primitives-WindowsPrimitives-MountId
+              - FileScope-Primitives-ManagedPrimitives-NoCapabilities
+            tests:
+              - "ubuntu@PrimitivesSubsystem_GetMountId_SystemMountUnderRoot_Differs"
+              - "macos@PrimitivesSubsystem_GetMountId_SystemMountUnderRoot_Differs"
 
           - id: FileScope-Primitives-Enumerate
             title: >-

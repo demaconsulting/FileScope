@@ -14,8 +14,9 @@
 - **dotnet**: targets `net10.0` and `net11.0` only (design decision D3); users need the .NET 10 or 11 runtime
 - **tests**: xUnit v3 on Microsoft.Testing.Platform (`global.json` `test.runner`), multi-targeted `net10.0` and
   `net11.0`, in `test/DemaConsulting.FileScope.Tests/`; `FileScopeTests.cs` (system tests), one folder per subsystem
-  (`Paths/`, `Policy/`, `Primitives/`) with `{Subsystem}SubsystemTests.cs` and `{Unit}Tests.cs`, and local test
-  support in `Support/`; `Path.Combine` is banned by `BannedSymbols.txt` in source and tests
+  (`Paths/`, `Policy/`, `Primitives/`, `Glob/`, `Traversal/`, `Writing/`) with `{Subsystem}SubsystemTests.cs` and
+  `{Unit}Tests.cs`, and local test support in `Support/`; `Path.Combine` is banned by `BannedSymbols.txt` in source and
+  tests
 - **naming**: requirement IDs `FileScope-{Item}-{Feature}` (e.g., `FileScope-System-Join`, `FileScope-Paths-Join`,
   `FileScope-Paths-FsPath-Join`, `FileScope-OTS-xUnit-Execute`); test names
   `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix `FileScope` (system), `{Subsystem}Subsystem`

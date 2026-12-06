@@ -115,6 +115,27 @@ internal interface IFileSystemPrimitives
     FileSystemLocality GetLocality(FsHandle handle);
 
     /// <summary>
+    ///     Reports the identifier of the mount that holds the entry of an open handle.
+    /// </summary>
+    /// <remarks>
+    ///     Two handles on the same mounted file system report the same identifier, and handles on two different
+    ///     mounts report different identifiers while both are open (an open handle pins its mount, so a freed
+    ///     identifier cannot be reused under it). The contained modes compare the identifier of every entry a walk
+    ///     opens with that of the folder it was opened from, so a bind mount or another file system mounted inside a
+    ///     root is never crossed (threat model R3). Linux reports the mount ID (<c>statx</c> <c>STATX_MNT_ID</c>, or
+    ///     <c>mnt_id</c> of <c>/proc/self/fdinfo</c>), because a bind mount of the same file system keeps the device
+    ///     number and a Btrfs subvolume changes it without a mount; macOS reports the device number (every mount has
+    ///     its own); Windows reports the volume serial number, as defense in depth, because a volume mount point is a
+    ///     name-surrogate reparse point that the walk already treats as a link.
+    /// </remarks>
+    /// <param name="handle">The open handle.</param>
+    /// <returns>
+    ///     The mount identifier, or <see langword="null"/> when the implementation cannot report one (then it does not
+    ///     claim <see cref="PrimitiveCapabilities.HandleMount"/>) or the query failed.
+    /// </returns>
+    ulong? GetMountId(FsHandle handle);
+
+    /// <summary>
     ///     Reports the real path of an open handle.
     /// </summary>
     /// <remarks>
@@ -721,11 +742,15 @@ internal enum PrimitiveCapabilities
     /// <summary>The kernel fast path passed its probe (openat2 on Linux, O_NOFOLLOW_ANY on macOS); performance only.</summary>
     KernelResolve = 128,
 
+    /// <summary>Report the identifier of the mount that holds the entry of a handle (see <see cref="IFileSystemPrimitives.GetMountId"/>).</summary>
+    HandleMount = 256,
+
     /// <summary>
     ///     Every operation a contained read needs: without the real path of a handle, containment of an opened entry
-    ///     cannot be verified, so a platform that cannot report it fails closed when a contained scope is created.
+    ///     cannot be verified, and without the mount of a handle a mount inside a root cannot be detected, so a
+    ///     platform that cannot report them fails closed when a contained scope is created.
     /// </summary>
-    RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration,
+    RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration | HandleMount,
 
     /// <summary>
     ///     Every operation a contained scope needs, including creating, replacing, and deleting: a platform that lacks

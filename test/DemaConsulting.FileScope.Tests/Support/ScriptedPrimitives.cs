@@ -90,6 +90,10 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public FileSystemLocality GetLocality(FsHandle handle) => GetInfo(handle).Locality;
 
     /// <inheritdoc/>
+    /// <remarks>Every scripted entry is on one mount.</remarks>
+    public ulong? GetMountId(FsHandle handle) => 1;
+
+    /// <inheritdoc/>
     public string? GetRealPath(FsHandle handle) => RealPaths.TryGetValue(handle.Path!, out var real) ? real : handle.Path;
 
     /// <inheritdoc/>

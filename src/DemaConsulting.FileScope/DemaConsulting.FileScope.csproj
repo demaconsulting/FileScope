@@ -71,6 +71,13 @@ using DemaConsulting.FileScope;
 using var scope = Scope.Trusted(Environment.CurrentDirectory);
 scope.WriteAllText("reports/summary.md", scope.ReadAllText("docs/input.md"));
 
+// Glob patterns: ordered '!' excludes, sorted matches, and diagnostics instead of exceptions
+var docs = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
+foreach (var match in docs.Matches)
+{
+    Console.WriteLine(match.RelativePath);
+}
+
 // An agent host: contain the workspace, following links only when they stay inside it
 var workspaceFolder = Path.GetFullPath("agent-workspace", Path.GetTempPath());
 Directory.CreateDirectory(workspaceFolder);
@@ -82,7 +89,7 @@ if (!workspace.TryReadAllText(requestedPath, out var content, out var decision))
 }
 ```
 
-Where to start: `Scope` (trusted and contained scopes and their operations), `ScopeOptions` (reduced-guarantee opt-ins), `PathDecision` and `PathFault` (why an operation was refused), and `FsPath` (joining, normalizing and resolving paths).</ApiMarkLibraryDescription>
+Where to start: `Scope` (trusted and contained scopes and their operations), `ScopeOptions` (reduced-guarantee opt-ins), `PathDecision` and `PathFault` (why an operation was refused), `FsPath` (joining, normalizing and resolving paths), and `PatternList`, `GlobOptions` and `GlobResult` (selecting files with glob patterns, on disk or in memory).</ApiMarkLibraryDescription>
     <ApiMarkEnforceDocs>Public</ApiMarkEnforceDocs>
     <ApiMarkEnforceDocsSeverity>Error</ApiMarkEnforceDocsSeverity>
   </PropertyGroup>

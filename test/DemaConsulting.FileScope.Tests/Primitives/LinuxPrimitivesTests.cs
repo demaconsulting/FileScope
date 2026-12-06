@@ -333,4 +333,100 @@ public class LinuxPrimitivesTests
         // Assert
         Assert.Equal(StatLayouts.Expected, stat);
     }
+
+    /// <summary>
+    ///     Validates that the mount ID is read from a struct statx at stx_mnt_id (offset 144, include/uapi/linux/stat.h)
+    ///     only when stx_mask reports STATX_MNT_ID (0x1000), and that a kernel that ignored the request (mask without the
+    ///     bit) gives no mount ID; the neighbors stx_dev_minor (140) and the field after it (152) hold other values. Pure;
+    ///     runs on every operating system.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_ParseStatxMountId_Layout()
+    {
+        // Arrange: a 256-byte struct statx with sentinels around stx_mnt_id
+        var reported = new byte[256];
+        BitConverter.GetBytes(0x17FFu).CopyTo(reported, 0);
+        BitConverter.GetBytes(0xDEADu).CopyTo(reported, 140);
+        BitConverter.GetBytes(0x1122334455667788UL).CopyTo(reported, 144);
+        BitConverter.GetBytes(0x9999999999999999UL).CopyTo(reported, 152);
+        var ignored = (byte[])reported.Clone();
+        BitConverter.GetBytes(0x07FFu).CopyTo(ignored, 0);
+
+        // Act / Assert
+        Assert.Equal(0x1122334455667788UL, LinuxPrimitives.ParseStatxMountId(reported));
+        Assert.Null(LinuxPrimitives.ParseStatxMountId(ignored));
+    }
+
+    /// <summary>
+    ///     Validates that the mount ID is read from the mnt_id line of a /proc/self/fdinfo entry, whatever its position,
+    ///     and that an entry without a valid mnt_id line gives no mount ID. Pure; runs on every operating system.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_ParseFdInfoMountId_Parses()
+    {
+        // Arrange: an entry with the mnt_id line between others, one with it alone, and entries without a valid one
+        var between = string.Join('\n', "pos:\t0", "flags:\t02100000", "mnt_id:\t574", "ino:\t12", string.Empty);
+
+        // Act / Assert
+        Assert.Equal(574UL, LinuxPrimitives.ParseFdInfoMountId(between));
+        Assert.Equal(26UL, LinuxPrimitives.ParseFdInfoMountId("mnt_id:\t26"));
+        Assert.Null(LinuxPrimitives.ParseFdInfoMountId(string.Join('\n', "pos:\t0", "flags:\t02100000")));
+        Assert.Null(LinuxPrimitives.ParseFdInfoMountId("mnt_id:\t-1"));
+        Assert.Null(LinuxPrimitives.ParseFdInfoMountId("old_mnt_id:\t5"));
+    }
+
+    /// <summary>
+    ///     Validates on the real kernel that procfs mounted below '/' has another mount ID than '/', that two handles of
+    ///     one folder report the same one, and that the primitives claim HandleMount.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetMountId_ProcUnderRoot_Differs()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        var primitives = new LinuxPrimitives();
+        using var slash = primitives.OpenRoot("/");
+        using var again = primitives.OpenRoot("/");
+        using var proc = primitives.OpenRoot("/proc");
+
+        // Act
+        var slashMount = primitives.GetMountId(slash);
+        var againMount = primitives.GetMountId(again);
+        var procMount = primitives.GetMountId(proc);
+
+        // Assert
+        Assert.True(primitives.Capabilities.HasFlag(PrimitiveCapabilities.HandleMount));
+        Assert.NotNull(slashMount);
+        Assert.NotNull(procMount);
+        Assert.Equal(slashMount, againMount);
+        Assert.NotEqual(slashMount, procMount);
+    }
+
+    /// <summary>
+    ///     Validates on the real kernel that the mount ID of a handle is the mnt_id that /proc/self/fdinfo reports for its
+    ///     descriptor, for a folder and a file of a test tree and for procfs.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_GetMountId_StatxAgreesWithFdInfo()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new LinuxPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        using var proc = primitives.OpenRoot("/proc");
+
+        // Act / Assert
+        foreach (var handle in new[] { root, file, proc })
+        {
+            var fdInfo = handle.Use(fd => LinuxPrimitives.ParseFdInfoMountId(
+                File.ReadAllText("/proc/self/fdinfo/" + fd.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+            Assert.NotNull(fdInfo);
+            Assert.Equal(fdInfo, primitives.GetMountId(handle));
+        }
+    }
 }

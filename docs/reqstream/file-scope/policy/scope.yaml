@@ -187,3 +187,15 @@ sections:
                   - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside
                   - ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside
+
+              - id: FileScope-Policy-Scope-Glob
+                title: >-
+                  The Scope unit shall select the files a pattern list matches through the Traversal subsystem with the
+                  scope's walk, report every refusal as a diagnostic instead of throwing, and throw
+                  ObjectDisposedException after the scope was disposed.
+                justification: |
+                  A glob is one operation of the scope: the same base folder, link mode, roots, and decisions apply, and
+                  a refusal of one entry must not lose the other matches.
+                tests:
+                  - Scope_Glob_AfterDispose_ThrowsObjectDisposed
+                  - Scope_Glob_RefusedBase_DiagnosticNotException

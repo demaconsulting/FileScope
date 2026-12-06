@@ -26,14 +26,17 @@ sections:
               - id: FileScope-Primitives-ManagedPrimitives-NoCapabilities
                 title: >-
                   The ManagedPrimitives unit shall report no race-safe capability, always defer kernel resolution,
-                  report opened names as not pinned, and do nothing when asked to synchronize a folder.
+                  report opened names as not pinned, report no mount identifier, and do nothing when asked to
+                  synchronize a folder.
                 justification: |
                   Name-based calls race with concurrent changes, so the policy must fail closed unless the caller opts
-                  in; there is no race-safe guarantee for a synchronization to protect.
+                  in; there is no race-safe guarantee for a synchronization to protect, and System.IO cannot identify
+                  a mount.
                 tests:
                   - ManagedPrimitives_Capabilities_None
                   - ManagedPrimitives_TryKernelResolve_AlwaysDefers
                   - ManagedPrimitives_SynchronizeFolder_NotPinned_LeavesFolderUsable
+                  - ManagedPrimitives_GetMountId_Null
 
               - id: FileScope-Primitives-ManagedPrimitives-Facts
                 title: >-

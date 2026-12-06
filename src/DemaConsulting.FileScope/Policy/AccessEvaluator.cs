@@ -153,6 +153,38 @@ internal sealed class AccessEvaluator
     }
 
     /// <summary>
+    ///     Decides whether an entry opened in a contained walk may be on another mount than the folder it was opened
+    ///     from, given the locality of its file system.
+    /// </summary>
+    /// <remarks>
+    ///     A bind mount or another volume mounted inside a root shows files from outside every root under a name
+    ///     inside it, and the real path of such a file is reported inside the root, so neither the walk nor the
+    ///     real-path check would notice. In the contained modes every opened entry must therefore be on the mount of the
+    ///     folder it was opened from (by induction, the mount of the held root the walk started from), unless the crossed
+    ///     folder is itself a held root (the walker decides that and does not report the crossing). This decision comes
+    ///     after <see cref="CheckLocality"/>: a crossing onto a file system that is not known to be local is decided by
+    ///     locality (refused with <see cref="PathFault.NetworkRefused"/>, or allowed and marked reduced with the
+    ///     opt-in), and a crossing onto a known local file system is refused with <see cref="PathFault.MountCrossing"/>
+    ///     even when reduced guarantees were accepted, because accepting weaker race guarantees never accepts less
+    ///     containment. The follow mode trusts mounts as it trusts links.
+    /// </remarks>
+    /// <param name="crossed">True when the entry is on another mount than its folder and is not a held root.</param>
+    /// <param name="locality">The locality of the entry's file system.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.MountCrossing"/> in the contained modes when the entry crossed onto a known
+    ///     local file system; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckMount(bool crossed, FileSystemLocality locality, string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return Roots.IsContained && crossed && locality == FileSystemLocality.Local
+            ? PathDecision.Refuse(PathFault.MountCrossing, input)
+            : PathDecision.Allow(input);
+    }
+
+    /// <summary>
     ///     Decides on a listing whose entries the primitives classified, given whether classifying an entry reached a file
     ///     system other than the listed folder's.
     /// </summary>
@@ -249,7 +281,10 @@ internal sealed class AccessEvaluator
     ///     facts (metadata and existence) unless allowed; and in block mode the real path must spell the requested
     ///     segments, which
     ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
-    ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. Every fact
+    ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. The
+    ///     exception applies to hard-linked files only: folders are never hard-linked on the file systems accepted as
+    ///     local (a folder's link count counts its entries or subfolders, never other names; HFS+, which supports folder
+    ///     hard links, is not accepted as local), so the real path of a folder is always checked. Every fact
     ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
@@ -301,8 +336,12 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.Changed, input);
         }
 
-        // The real path is checked only when it names this entry unambiguously
-        var hardLinked = facts.LinkCount > 1;
+        // The real path is checked only when it names this entry unambiguously. Folders cannot be hard-linked on the
+        // file systems accepted as local (Linux refuses link(2) on folders on every file system; NTFS, ReFS, and APFS
+        // do not support it; a folder's link count counts its subfolders or entries), and HFS+, which does support
+        // folder hard links, is not local, so it was refused or reported as reduced by the locality check above. A
+        // folder's real path is therefore always checked
+        var hardLinked = facts.LinkCount > 1 && facts.Kind != EntryKind.Folder;
         var realKnown = !(hardLinked && Roots.Primitives.HardLinkPathsAmbiguous);
         var realRoot = realKnown ? Roots.RootForRealPath(realPath) : null;
         if (realKnown && realRoot is null)

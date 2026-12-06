@@ -1,0 +1,66 @@
+---
+# Software Unit Requirements for PatternList
+#
+# These requirements describe the design-level behavior of the PatternList unit of the Glob
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Glob Requirements
+        sections:
+          - title: PatternList Requirements
+            requirements:
+              - id: FileScope-Glob-PatternList-Ordered
+                title: >-
+                  The PatternList unit shall evaluate its patterns in order, a pattern with a leading '!' excluding,
+                  and select a path only when the last pattern that matches it is an include.
+                justification: |
+                  Ordered exclusion with re-inclusion is the contract of ReviewMark, TextLint, and SarifMark.
+                tests:
+                  - PatternList_IsMatch_ExcludeThenReInclude_LastMatchWins
+                  - PatternList_IsMatch_NoIncludeMatches_False
+                  - PatternList_IsMatch_LeadingParentPath_MatchesOnlySpelledParent
+
+              - id: FileScope-Glob-PatternList-Ignore
+                title: >-
+                  The PatternList unit shall never select a path that any ignore pattern matches.
+                justification: |
+                  Tools keep fixed excludes, such as '.git/**', that a user's pattern cannot override.
+                tests:
+                  - PatternList_IsMatch_IgnoreSet_AlwaysExcludes
+
+              - id: FileScope-Glob-PatternList-Filter
+                title: >-
+                  The PatternList unit shall filter a sequence of paths to those it selects, in input order, with the
+                  matching options given per call.
+                justification: |
+                  In-memory consumers filter zip entries and report URIs; the case option is chosen per call
+                  (decision C1).
+                tests:
+                  - PatternList_Filter_KeepsInputOrder
+                  - PatternList_IsMatch_OptionsPerCall_Applied
+
+              - id: FileScope-Glob-PatternList-Immutable
+                title: >-
+                  The PatternList unit shall validate every pattern when it is added, return a new list from each
+                  addition, and expose its patterns and ignore patterns only through read-only views of private copies,
+                  so a list is never changed after it is created.
+                justification: |
+                  A list shared by threads of a scope must not change under them, and a configuration error is reported
+                  where the configuration is read. A caller that casts the exposed lists must not be able to change the
+                  patterns the compiled matchers were built from.
+                tests:
+                  - PatternList_Add_ReturnsNewListOriginalUnchanged
+                  - PatternList_Of_InvalidPatterns_Refused
+                  - PatternList_Patterns_CannotBeChangedThroughCast
+
+              - id: FileScope-Glob-PatternList-Prune
+                title: >-
+                  The PatternList unit shall decide whether a walk lists a folder: yes while an include could match
+                  below it, no once a later exclusion or any ignore pattern removes it whole until a later include could
+                  match below it again, and depth-limited when only an include deeper than the limit could.
+                justification: |
+                  Excluded trees are never read, and a depth limit never silently shortens a result.
+                tests:
+                  - PatternList_CouldMatchBelow_ExcludedWholeFolder_False

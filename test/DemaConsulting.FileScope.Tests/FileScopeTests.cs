@@ -12,7 +12,7 @@ namespace DemaConsulting.FileScope.Tests;
 ///     The contained-mode scenarios drive the internal read core directly until the public Scope type lands; they then
 ///     move to Scope unchanged in intent.
 /// </remarks>
-public class FileScopeTests
+public partial class FileScopeTests
 {
     /// <summary>
     ///     Validates that a relative path is resolved against the caller's base folder, never the process working
@@ -702,6 +702,102 @@ public class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a contained scope whose root is on a file system that supports folder hard links (HFS+, as
+    ///     classified by the macOS primitives, which name it unknown) is refused with NetworkRefused in both contained
+    ///     modes, because a folder inside the root could be another name of a folder outside every root, and that
+    ///     explicitly accepting reduced guarantees creates the scope and marks a read as reduced.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_RootOnFileSystemWithFolderHardLinks_ThrowsNetworkRefused()
+    {
+        // Arrange: the real tree, with every handle reported on HFS+ flagged local (MNT_LOCAL) by the kernel
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var hfs = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (_, _) => MacPrimitives.ClassifyFileSystem("hfs", 0x00001000, 0),
+        };
+
+        // Act
+        var withinError = Assert.Throws<PathAccessException>(() => tree.OpenScope(LinkMode.Within, hfs));
+        var blockError = Assert.Throws<PathAccessException>(() => tree.OpenScope(LinkMode.Block, hfs));
+        using var accepted = tree.OpenScope(LinkMode.Within, hfs, acceptReducedGuarantees: true);
+        var read = accepted.TryReadAllText("a/f.txt", out var text, out var decision);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, withinError.Fault);
+        Assert.Equal(PathFault.NetworkRefused, blockError.Fault);
+        Assert.IsType<UnauthorizedAccessException>(withinError, exactMatch: false);
+        Assert.IsType<UnauthorizedAccessException>(blockError, exactMatch: false);
+        Assert.Empty(hfs.Leaked(accepted.RootSet.Roots[0].Handle));
+        Assert.False(accepted.HasRaceSafety);
+        Assert.True(read);
+        Assert.Equal(TestTree.Inside, text);
+        Assert.True(decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates on a real HFS+ disk image attached with hdiutil, mounted inside an APFS root, that HFS+ is refused
+    ///     with NetworkRefused (never MountCrossing) by a contained walk that reaches it and by the creation of a
+    ///     contained scope rooted on it, in both contained modes; that with reduced guarantees accepted a scope rooted
+    ///     on it reports no race safety and marks its reads reduced; and that a folder hard link to a folder outside the
+    ///     HFS+ root, planted on the journaled image and asserted to be created, has every allowed operation through it
+    ///     marked reduced (macOS only; skips when hdiutil cannot create or attach the image).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_RealHfsPlusVolume_RefusedOrMarked()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: root/vol is a journaled HFS+ volume holding vol/root and vol/outside/secret, with vol/root/alias a
+        // folder hard link to vol/outside/secret (asserted created last, so the refusal evidence is always evaluated)
+        using var tree = new TestTree();
+        using var image = HfsPlusImage.TryAttach(tree.O("image"), tree.R("vol"), out var reason);
+        Assert.SkipWhen(image is null, $"hdiutil could not attach an HFS+ image: {reason}");
+        Directory.CreateDirectory(tree.R("vol/outside/secret"));
+        File.WriteAllText(tree.R("vol/outside/secret/key.txt"), TestTree.Secret);
+        Directory.CreateDirectory(tree.R("vol/root"));
+        File.WriteAllText(tree.R("vol/root/f.txt"), TestTree.Inside);
+        var aliased = LinkFactory.TryCreateFolderHardLink(tree.R("vol/root/alias"), tree.R("vol/outside/secret"), out var error);
+        TestContext.Current.TestOutputHelper?.WriteLine($"folder hard link created: {aliased} (errno {error})");
+        var hfsRoot = tree.R("vol/root");
+
+        // Act: a walk from the APFS root into the HFS+ volume
+        using var apfsScope = tree.OpenScope(LinkMode.Within);
+        apfsScope.TryReadAllText("vol/root/f.txt", out _, out var walked);
+
+        // Act: contained scopes rooted on the HFS+ volume
+        var errors = new[] { LinkMode.Within, LinkMode.Block }
+            .Select(mode => Record.Exception(() => Scope.Create(new ScopeOptions { BaseDirectory = hfsRoot, LinkMode = mode, Roots = [hfsRoot] })))
+            .ToList();
+        using var accepted = Scope.Create(new ScopeOptions
+        {
+            BaseDirectory = hfsRoot,
+            LinkMode = LinkMode.Within,
+            Roots = [hfsRoot],
+            AcceptReducedGuarantees = true,
+        });
+        accepted.TryReadAllText("f.txt", out var text, out var local);
+        accepted.TryReadAllText("alias/key.txt", out _, out var throughAlias);
+        accepted.TryList("alias", out _, out var listedAlias);
+        var glob = accepted.Glob(PatternList.Of("**/*.txt"));
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, walked.Fault);
+        Assert.All(errors, error => Assert.Equal(PathFault.NetworkRefused, Assert.IsType<PathAccessException>(error).Fault));
+        Assert.False(accepted.HasRaceSafety);
+        Assert.True(local.IsAllowed);
+        Assert.True(local.ReducedGuarantees);
+        Assert.Equal(TestTree.Inside, text);
+        Assert.True(!throughAlias.IsAllowed || throughAlias.ReducedGuarantees);
+        Assert.True(!listedAlias.IsAllowed || listedAlias.ReducedGuarantees);
+        Assert.True(glob.Matches.Count == 0 || glob.ReducedGuarantees);
+        Assert.True(aliased, $"journaled HFS+ refused the folder hard link: errno {error}");
+    }
+
+    /// <summary>
     ///     Validates that a read through a file system that is not identified as local, mounted inside a local root, is
     ///     refused without the opt-in and, with reduced guarantees accepted, is allowed only with the reduced marker,
     ///     while the scope keeps reporting race safety and a read on the local file system is not marked.
@@ -742,6 +838,145 @@ public class FileScopeTests
             Assert.False(local.ReducedGuarantees);
             Assert.True(accepting.HasRaceSafety);
         }
+    }
+
+    /// <summary>
+    ///     Validates that a contained read of a file below a folder on another local mount inside a root (as a bind mount
+    ///     of an outside folder), and of a single file on another mount, is refused with MountCrossing in both contained
+    ///     modes even with reduced guarantees accepted, while a trusted scope reads it and a read on the root's mount is
+    ///     allowed.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing()
+    {
+        // Arrange: root/bind is another mount, as is the single file root/single.txt
+        using var tree = new TestTree();
+        tree.Write("bind/secret.txt");
+        tree.Write("single.txt");
+        tree.Write("f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var bind = FaultInjectingPrimitives.OtherMountAt(tree.R("bind"));
+        var single = FaultInjectingPrimitives.OtherMountAt(tree.R("single.txt"));
+        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = (real, mount) => single(real, bind(real, mount)) };
+        var faults = new List<string>();
+
+        // Act
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            using var scope = tree.OpenScope(mode, primitives, acceptReducedGuarantees: accept);
+            scope.TryReadAllText("bind/secret.txt", out _, out var throughFolder);
+            scope.TryReadAllText("single.txt", out _, out var singleFile);
+            var thrown = Assert.Throws<PathAccessException>(() => scope.ReadAllText("bind/secret.txt"));
+            faults.Add($"{throughFolder.Fault}/{singleFile.Fault}/{thrown.Fault}/{scope.ReadAllText("f.txt")}");
+        }
+
+        using var trusted = tree.OpenScope(LinkMode.Follow, primitives);
+
+        // Assert
+        Assert.All(faults, fault => Assert.Equal("MountCrossing/MountCrossing/MountCrossing/INSIDE", fault));
+        Assert.Equal("INSIDE", trusted.ReadAllText("bind/secret.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that a contained write, creation, or deletion below a folder on another local mount inside a root is
+    ///     refused with MountCrossing and changes nothing there, in both contained modes and with reduced guarantees
+    ///     accepted.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged()
+    {
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("bind/f.txt", "OLD");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("bind")) };
+            using var scope = tree.OpenScope(mode, primitives, acceptReducedGuarantees: accept);
+
+            // Act
+            var write = Assert.Throws<PathAccessException>(() => scope.WriteAllText("bind/f.txt", "NEW"));
+            var create = Assert.Throws<PathAccessException>(() => scope.WriteAllText("bind/sub/new.txt", "NEW"));
+            var delete = Assert.Throws<PathAccessException>(() => scope.Delete("bind/f.txt"));
+
+            // Assert
+            var label = $"{mode}/accept={accept}";
+            Assert.Equal(PathFault.MountCrossing, write.Fault);
+            Assert.Equal(PathFault.MountCrossing, create.Fault);
+            Assert.Equal(PathFault.MountCrossing, delete.Fault);
+            Assert.Equal("OLD", File.ReadAllText(tree.R("bind/f.txt")));
+            Assert.False(Directory.Exists(tree.R("bind/sub")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a folder on another local mount inside a root is used when the caller adds it as a root of its
+    ///     own: reads, listings, writes, and globs below it are allowed in both contained modes.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_MountAddedAsRoot_Allowed()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: root/bind is another mount and a root
+            using var tree = new TestTree();
+            tree.Write("bind/f.txt");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("bind")) };
+            var options = new ScopeOptions { BaseDirectory = tree.Root, LinkMode = mode, Roots = [tree.Root, tree.R("bind")] };
+            using var scope = Scope.Create(options, primitives, useKernelFastPath: false);
+
+            // Act
+            var text = scope.ReadAllText("bind/f.txt");
+            var listing = scope.List("bind");
+            scope.WriteAllText("bind/w.txt", "W");
+            var glob = scope.Glob(PatternList.Of("**/*.txt"));
+
+            // Assert
+            Assert.Equal("INSIDE", text);
+            Assert.Contains(listing, entry => entry.Name == "f.txt");
+            Assert.Equal("W", File.ReadAllText(tree.R("bind/w.txt")));
+            Assert.Equal(["bind/f.txt", "bind/w.txt"], glob.Matches.Select(m => m.RelativePath));
+            Assert.DoesNotContain(glob.Diagnostics, d => d.Fault == PathFault.MountCrossing);
+        }
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that a local file system mounted directly below a local folder (Linux: for example
+    ///     '/run' below '/'; macOS: a volume below '/System/Volumes') is refused with MountCrossing by a path operation and
+    ///     reported as a Refused diagnostic by a glob, in both contained modes and with reduced guarantees accepted.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Linux and macOS only");
+
+        // Arrange
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var mount = RealMounts.FindLocalMountBelowLocalFolder(platform);
+        Assert.SkipWhen(mount is null, "no local mount directly below a local folder");
+        var (parent, name) = mount!.Value;
+        var failures = new List<string>();
+
+        // Act
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            using var scope = Scope.Create(new ScopeOptions { BaseDirectory = parent, LinkMode = mode, Roots = [parent], AcceptReducedGuarantees = accept });
+            scope.TryList(name, out _, out var listed);
+            var glob = scope.Glob(PatternList.Of(name + "/*"));
+            var refused = glob.Diagnostics.Any(d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.MountCrossing);
+            if (listed.Fault != PathFault.MountCrossing || glob.Matches.Count > 0 || !refused)
+            {
+                failures.Add($"{mode}/accept={accept}: list={listed.Fault} matches={glob.Matches.Count} refused={refused}");
+            }
+        }
+
+        // Assert
+        TestContext.Current.TestOutputHelper?.WriteLine($"mount: {parent} / {name}");
+        Assert.True(failures.Count == 0, $"'{parent}' / '{name}' expected MountCrossing but: {string.Join("; ", failures)}");
     }
 
     /// <summary>

@@ -112,6 +112,37 @@ internal static partial class LinkFactory
     }
 
     /// <summary>
+    ///     Tries to create a junction whose target is the volume GUID path ('\??\Volume{GUID}\') of the volume that holds
+    ///     a folder, as a volume mount point stores it (Windows; no privilege is needed to set the reparse point, but the
+    ///     file system may refuse it).
+    /// </summary>
+    /// <param name="link">The junction path to create.</param>
+    /// <param name="onVolume">A folder on the volume to mount.</param>
+    /// <returns>True when the junction was created; false when the volume name or the reparse point was refused.</returns>
+    public static bool TryCreateVolumeJunction(string link, string onVolume)
+    {
+        var name = new char[64];
+        if (Native.GetVolumeNameForVolumeMountPoint(Path.GetPathRoot(Path.GetFullPath(onVolume))!, name, (uint)name.Length) == 0)
+        {
+            return false;
+        }
+
+        // '\\?\Volume{GUID}\' becomes the target 'Volume{GUID}\', stored as '\??\Volume{GUID}\'
+        var volume = new string(name).TrimEnd('\0');
+        Directory.CreateDirectory(link);
+        try
+        {
+            SetJunction(link, volume[4..]);
+            return true;
+        }
+        catch (IOException)
+        {
+            Directory.Delete(link);
+            return false;
+        }
+    }
+
+    /// <summary>
     ///     Turns a junction back into a plain empty folder.
     /// </summary>
     /// <param name="folder">The junction.</param>
@@ -145,6 +176,36 @@ internal static partial class LinkFactory
         {
             throw new IOException($"link failed with errno {Marshal.GetLastPInvokeError()}.");
         }
+    }
+
+    /// <summary>
+    ///     Tries to create a hard link to an existing folder with link(2).
+    /// </summary>
+    /// <remarks>
+    ///     Only HFS+ on macOS allows folder hard links, and xnu creates one only when all of these hold: the volume is
+    ///     journaled HFS+; the caller is root or owns the folder; the folder's parent differs from the link's parent;
+    ///     neither parent is the volume root; and the link is not below the folder (nor below another folder hard
+    ///     link).
+    /// </remarks>
+    /// <param name="link">The new link path.</param>
+    /// <param name="existingFolder">The existing folder.</param>
+    /// <param name="error">The errno when link(2) failed; 0 when created or on Windows.</param>
+    /// <returns>True when created; false when the platform or the file system refused.</returns>
+    public static bool TryCreateFolderHardLink(string link, string existingFolder, out int error)
+    {
+        error = 0;
+        if (OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        if (Native.Link(existingFolder, link) == 0)
+        {
+            return true;
+        }
+
+        error = Marshal.GetLastPInvokeError();
+        return false;
     }
 
     /// <summary>
@@ -298,6 +359,15 @@ internal static partial class LinkFactory
         [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static partial int CreateHardLinkW(string link, string existing, nint security);
+
+        /// <summary>Reads the volume GUID path of a volume mount point (GetVolumeNameForVolumeMountPointW).</summary>
+        /// <param name="mountPoint">The mount point, such as 'C:\', with a trailing backslash.</param>
+        /// <param name="name">Receives '\\?\Volume{GUID}\' and a terminating NUL.</param>
+        /// <param name="length">The length of <paramref name="name"/> in characters.</param>
+        /// <returns>Nonzero on success.</returns>
+        [LibraryImport("kernel32.dll", EntryPoint = "GetVolumeNameForVolumeMountPointW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static partial int GetVolumeNameForVolumeMountPoint(string mountPoint, [Out] char[] name, uint length);
 
         /// <summary>Opens a path (CreateFileW).</summary>
         /// <param name="name">The path.</param>

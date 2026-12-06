@@ -232,6 +232,17 @@ internal sealed class RootSet : IDisposable
     }
 
     /// <summary>
+    ///     Decides whether an entry is one of the held roots, by identity.
+    /// </summary>
+    /// <remarks>
+    ///     A folder that is itself a held root may be on another mount than the folder that contains it: the caller
+    ///     allowed it explicitly, so a contained walk may cross into it (threat model R3).
+    /// </remarks>
+    /// <param name="identity">The identity of an opened entry.</param>
+    /// <returns>True when a held root has that identity.</returns>
+    public bool IsRoot(FileIdentity identity) => Roots.Any(root => root.Identity == identity);
+
+    /// <summary>
     ///     Closes the held root handles.
     /// </summary>
     public void Dispose()
@@ -280,7 +291,7 @@ internal sealed class RootSet : IDisposable
             var real = FsPath.Resolve(baseDirectory, realText, rules);
             // A root written as a network path is never local, whatever its server reports
             var local = facts.Locality == FileSystemLocality.Local && !requested.Root.StartsWith(@"\\", StringComparison.Ordinal);
-            return new HeldRoot(requested, real, handle, local);
+            return new HeldRoot(requested, real, handle, local) { Identity = facts.Identity };
         }
         catch
         {
@@ -337,6 +348,16 @@ internal sealed class HeldRoot : IDisposable
     ///     a scope keeps a root that is not local only when it accepted reduced guarantees.
     /// </summary>
     public bool IsLocal { get; }
+
+    /// <summary>
+    ///     Gets the identity of the root folder, read from its handle when the scope was created, or
+    ///     <see langword="null"/> when unknown.
+    /// </summary>
+    /// <remarks>
+    ///     A contained walk never crosses onto another mount, except into a folder that is itself a held root: the
+    ///     caller allowed that folder explicitly (see <see cref="RootSet.IsRoot"/>).
+    /// </remarks>
+    public FileIdentity? Identity { get; init; }
 
     /// <summary>
     ///     Gets both spellings of the root with their segment counts, for mapping written paths onto the root.

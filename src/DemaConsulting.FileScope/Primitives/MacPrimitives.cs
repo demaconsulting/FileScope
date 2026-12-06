@@ -65,19 +65,22 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     private const int StatFsSize = 4096;
 
     /// <summary>
-    ///     The file-system type names of the local file systems: APFS and HFS+, kernel file systems with VFS locking
-    ///     and stable file identifiers. A name alone is not enough: the mount must also carry MNT_LOCAL and must not
-    ///     be an FSKit mount.
+    ///     The file-system type names of the local file systems: APFS only, a kernel file system with VFS locking,
+    ///     stable file identifiers, and no folder hard links. A name alone is not enough: the mount must also carry
+    ///     MNT_LOCAL and must not be an FSKit mount.
     /// </summary>
     /// <remarks>
-    ///     Deliberately absent: msdos and exfat (no hard links and identities derived from directory positions),
-    ///     macFUSE and other userspace file systems (macFUSE can set MNT_LOCAL with its "local" option, so neither the
-    ///     flag nor the name alone is trusted), devfs, autofs, and every less common type; those are classified
-    ///     unknown and refused unless reduced guarantees are accepted.
+    ///     Deliberately absent: hfs, because HFS+ supports folder hard links (VOL_CAP_FMT_DIR_HARDLINKS) that the
+    ///     folder's owner can create without privilege, and neither the link count (st_nlink of an HFS+ folder counts
+    ///     its subfolders) nor the real path (which may report the alias inside a root) reveals them, so a folder
+    ///     inside a root could show a folder outside every root; msdos and exfat (no hard links and identities derived
+    ///     from directory positions); macFUSE and other userspace file systems (macFUSE can set MNT_LOCAL with its
+    ///     "local" option, so neither the flag nor the name alone is trusted); devfs, autofs, and every less common
+    ///     type. Those are classified unknown and refused unless reduced guarantees are accepted.
     /// </remarks>
     private static readonly HashSet<string> LocalFileSystems = new(StringComparer.Ordinal)
     {
-        "apfs", "hfs",
+        "apfs",
     };
 
     /// <summary>The file-system type names of network file systems.</summary>
@@ -95,9 +98,14 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <param name="useKernelResolve">False to disable the O_NOFOLLOW_ANY fast path, so every resolution uses the walk.</param>
     public MacPrimitives(bool useKernelResolve = true)
     {
+        // The mount of a handle is its device number (the base GetMountId): every macOS mount has its own device,
+        // and macOS has no bind mounts. Firmlinks between the sealed System volume and the Data volume change the
+        // device, so a root that spans both (such as '/') is refused at '/Users' and similar folders: add the Data
+        // volume folder as a root instead
         var capabilities = PrimitiveCapabilities.NoFollowOpen | PrimitiveCapabilities.HandleIdentity |
                            PrimitiveCapabilities.HandleEnumeration | PrimitiveCapabilities.RelativeCreate |
-                           PrimitiveCapabilities.RelativeReplace | PrimitiveCapabilities.RelativeDelete;
+                           PrimitiveCapabilities.RelativeReplace | PrimitiveCapabilities.RelativeDelete |
+                           PrimitiveCapabilities.HandleMount;
         if (useKernelResolve && ProbeNoFollowAny())
         {
             capabilities |= PrimitiveCapabilities.KernelResolve;
@@ -260,8 +268,8 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <param name="flags">The f_flags value.</param>
     /// <param name="extendedFlags">The f_flags_ext value (zero on releases that do not report it).</param>
     /// <returns>
-    ///     Local for APFS or HFS+ with MNT_LOCAL that is not an FSKit mount; Network for a known network type name;
-    ///     Unknown otherwise.
+    ///     Local for APFS with MNT_LOCAL that is not an FSKit mount; Network for a known network type name; Unknown
+    ///     otherwise (including HFS+, which supports folder hard links).
     /// </returns>
     internal static FileSystemLocality ClassifyFileSystem(string typeName, uint flags, uint extendedFlags)
     {

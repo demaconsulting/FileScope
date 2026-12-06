@@ -38,8 +38,10 @@ package FileScope_Scope {
     dependency Scope to PathErrors;
     dependency Scope to PathWalker;
 
-    // Planned: Glob, in-place rewriting, and tree deletion arrive with later steps.
+    // Glob patterns are evaluated through the Traversal subsystem.
     dependency Scope to GlobEnumerator;
+
+    // Planned: in-place rewriting and tree deletion arrive with later steps.
     dependency Scope to InPlaceRewriter;
     dependency Scope to TreeDeleter;
 }

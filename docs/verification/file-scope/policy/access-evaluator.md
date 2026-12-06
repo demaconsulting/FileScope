@@ -61,6 +61,16 @@ Each requirement is followed by the tests that verify it.
   marked, and the follow mode is never marked. Before the fix (this pull request) the opt-in returned an unmarked
   allowed decision.
 
+**FileScope-Policy-AccessEvaluator-MountCrossing** - a crossing onto another local mount is refused in the contained
+modes, even with the opt-in:
+
+- `AccessEvaluator_CheckMount_CrossedLocal_RefusedEvenWithReducedGuarantees` - a crossing onto a local file system is
+  refused with `MountCrossing` (message naming the input) in within mode, in block mode, and in a within scope that
+  accepted reduced guarantees; an entry that did not cross is allowed.
+- `AccessEvaluator_CheckMount_CrossedNotLocal_Allowed` - a crossing onto an `Unknown` or `Network` file system is left
+  to the locality decision, which refuses it with `NetworkRefused` (boundary: locality decides first).
+- `AccessEvaluator_CheckMount_FollowMode_Allowed` - the follow mode allows a local crossing.
+
 **FileScope-Policy-AccessEvaluator-ListedEntries** - a listing that crossed onto another file system is never trusted
 as local:
 
@@ -88,6 +98,10 @@ as local:
 
 - `AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly` - with primitives that report ambiguous hard-link real
   paths and hard links allowed, a two-link file whose reported real path is outside the root is allowed.
+- `AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked` - with the same primitives, a folder with five
+  links is still checked: a real path outside the root is refused with `OutsideRoots` (within), a real path not spelled
+  as requested is refused with `ShortName` (block), and one spelled as requested is allowed. Before the fix every macOS
+  folder skipped both checks, which made `PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged` fail on macOS CI.
 
 **FileScope-Policy-AccessEvaluator-Unverified** - what cannot be confirmed is refused in the contained modes:
 
