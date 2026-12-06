@@ -1,0 +1,47 @@
+namespace DemaConsulting.FileScope;
+
+/// <summary>
+///     Safe, consistent file and path access: <c>Scope</c> resolves paths against an explicit base folder, applies a
+///     chosen policy for symbolic links and junctions, and decides every read, write, listing and deletion on the entry
+///     it actually opened. Start at <c>Scope.Trusted</c> (a command-line tool) or <c>Scope.Contained</c> (an agent host
+///     confined to its roots); <c>FsPath</c> joins, normalizes and resolves path text without touching the disk.
+/// </summary>
+/// <remarks>
+///     <para>
+///         Key rules: a scope never resolves against the process working directory. A trusted scope
+///         (<c>LinkMode.Follow</c>) follows links wherever they lead and enforces no roots. A contained scope confines
+///         every operation to its roots and checks the handle it opened, not the path text: <c>LinkMode.Within</c>
+///         follows a link only when its final target is under a root, <c>LinkMode.Block</c> refuses every link, and
+///         both refuse a file with more than one hard link unless <c>ScopeOptions.AllowHardLinks</c> is set. Writes
+///         replace the destination atomically and never write through a link or a hard link.
+///     </para>
+///     <para>
+///         Reads, writes, listings and deletions have a throwing form and a <c>Try</c> form. The throwing form raises
+///         <c>PathException</c> for an invalid path and <c>PathAccessException</c> for a refusal; the <c>Try</c> form
+///         returns false with a <c>PathDecision</c> whose <c>Fault</c> (a <c>PathFault</c>) and <c>Message</c> say why.
+///         A contained scope fails closed on network and unknown file systems unless
+///         <c>ScopeOptions.AcceptReducedGuarantees</c> is set, and then every operation that loses a guarantee reports
+///         it.
+///     </para>
+/// </remarks>
+/// <example>
+///     Read and write through a trusted scope, then confine an agent's request to its workspace.
+///     <code language="csharp">
+/// using System;
+/// using DemaConsulting.FileScope;
+///
+/// using var scope = Scope.Trusted(Environment.CurrentDirectory);
+/// scope.WriteAllText("reports/summary.md", scope.ReadAllText("docs/input.md"));
+///
+/// using var workspace = Scope.Contained("/work/agent", ["."], LinkMode.Within);
+/// if (!workspace.TryReadAllText("../secrets.txt", out var content, out var decision))
+/// {
+///     Console.WriteLine($"Refused ({decision.Fault}): {decision.Message}");
+/// }
+///
+/// var output = FsPath.Join("/work/agent", "reports", "summary.md");
+/// </code>
+/// </example>
+internal static class NamespaceDoc
+{
+}

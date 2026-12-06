@@ -33,6 +33,7 @@ input-files:
   - docs/verification/file-scope/writing/output-writer.md
   - docs/verification/file-scope-testing.md
   - docs/verification/ots.md
+  - docs/verification/ots/tools/apimark.md
   - docs/verification/ots/tools/buildmark.md
   - docs/verification/ots/tools/canvasnet.md
   - docs/verification/ots/tools/fileassert.md

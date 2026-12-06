@@ -67,6 +67,7 @@ reviews:
       - "docs/design/file-scope.md"                               # system design
       - "docs/verification/introduction.md"                                    # verification introduction
       - "docs/verification/file-scope.md"                        # system verification
+      - "src/DemaConsulting.FileScope/NamespaceDoc.cs"          # namespace documentation and usage example
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.cs"  # integration tests
 
   # FileScope-Design Review (one per system)
@@ -456,6 +457,14 @@ reviews:
       - "docs/verification/file-scope/policy.md"
     paths:
       - "test/DemaConsulting.FileScope.Tests/Support/*.cs"  # temporary trees, link factory, seams, race harness
+
+  # OTS-ApiMark Review (one per OTS item)
+  - id: OTS-ApiMark
+    title: Review that ApiMark Provides Required Functionality
+    paths:
+      - "docs/reqstream/ots/tools/apimark.yaml"                     # OTS requirements
+      - "docs/design/ots/tools/apimark.md"                          # OTS integration design
+      - "docs/verification/ots/tools/apimark.md"                    # OTS verification
 
   # OTS-BuildMark Review (one per OTS item)
   - id: OTS-BuildMark

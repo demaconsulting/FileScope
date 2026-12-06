@@ -174,7 +174,8 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 - **NeverExits**: `FileScope_Library_NoConsoleOrExitReferences` (reads the assembly metadata for references to
   `System.Console`, `Environment.Exit`, and `Environment.FailFast`).
 - **NoDependencies**: `FileScope_Library_ReferencesOnlyFrameworkAssemblies` (every assembly the library references is
-  part of the shared framework).
+  part of the shared framework) and `FileScope_Package_HasNoDependencies` (a FileAssert check in the build job that the
+  packed `.nupkg` ships both target frameworks and its `.nuspec` declares no package dependency).
 
 ### Planned Scenarios
 

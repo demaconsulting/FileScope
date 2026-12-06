@@ -302,9 +302,10 @@ public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEnt
 FileScope has no runtime OTS items and no Shared Packages. It is implemented against the .NET Base Class Library and,
 in the Primitives subsystem, against operating-system libraries through P/Invoke (`kernel32` and `ntdll` on Windows,
 `libc` on Linux and macOS), which are part of the platform rather than shipped dependencies. Its package references
-(analyzers, SourceLink, SBOM generation, and the banned-API analyzer) are private build-time assets that do not flow to
-consumers. The OTS tools that build, test, and document the library never ship; they are described in *OTS
-Integration Design*.
+(analyzers, SourceLink, SBOM generation, the banned-API analyzer, and ApiMark) are private build-time assets that do not
+flow to consumers. ApiMark generates the Markdown API reference shipped in the package's `api/` folder from the XML
+documentation comments; the namespace page comes from the internal `NamespaceDoc` class in `NamespaceDoc.cs`. The OTS
+tools that build, test, and document the library never ship; they are described in *OTS Integration Design*.
 
 The unit-level dependencies are recorded in the SysML2 model as `dependency` statements and shown per subsystem in the
 subsystem designs; `sysml2tools query dependencies --element FileScope::FileScopeSystem` lists them.

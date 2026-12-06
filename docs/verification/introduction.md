@@ -31,7 +31,7 @@ This document covers the verification design for:
   subsystems
 - **FileScopeTesting (System)**
 
-The OTS tools (BuildMark, CanvasNet, FileAssert, LintMark, Pandoc, ReqStream, ReviewMark, SarifMark, SonarMark,
+The OTS tools (ApiMark, BuildMark, CanvasNet, FileAssert, LintMark, Pandoc, ReqStream, ReviewMark, SarifMark, SonarMark,
 SonarScanner, SysML2Tools, TextLint, VersionMark, WeasyPrint, xUnit, and YamlLint) are verified by the evidence they
 produce in CI, described in *OTS Verification Evidence*.
 

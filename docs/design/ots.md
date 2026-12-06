@@ -9,7 +9,7 @@ OTS items fall into two categories:
 - **Runtime OTS items** are linked into the library and ship with it. FileScope
   has none: the library is implemented exclusively against the .NET Base Class Library (native
   calls use source-generated `LibraryImport` interop to the operating system), and its package
-  references (analyzers, the banned-API analyzer, SourceLink, and SBOM generation) are all private
+  references (analyzers, the banned-API analyzer, SourceLink, SBOM generation, and ApiMark) are all private
   build-time assets that do not flow to consumers.
 - **OTS tools** build, test, document, and check the library but never ship. Each one provides a
   stage of the documentation, requirements-traceability, testing, linting, and quality-reporting
@@ -22,6 +22,7 @@ OTS items fall into two categories:
 
 | OTS Tool | Purpose |
 | --- | --- |
+| ApiMark | Generates the Markdown API reference packed into the NuGet package |
 | BuildMark | Generates build-notes documentation from GitHub Actions metadata |
 | CanvasNet | Renders the diagrams and pictures of the documents through its Pandoc filter |
 | FileAssert | Validates generated documents (HTML/PDF) against acceptance criteria |
