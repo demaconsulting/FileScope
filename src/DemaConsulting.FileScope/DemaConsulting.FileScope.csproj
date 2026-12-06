@@ -63,6 +63,8 @@
 Install: `dotnet add package DemaConsulting.FileScope` (targets net10.0 and net11.0).
 
 ```csharp
+using System;
+using System.IO;
 using DemaConsulting.FileScope;
 
 // A command-line tool: a trusted scope follows links and resolves paths against its base folder
@@ -70,6 +72,9 @@ using var scope = Scope.Trusted(Environment.CurrentDirectory);
 scope.WriteAllText("reports/summary.md", scope.ReadAllText("docs/input.md"));
 
 // An agent host: contain the workspace, following links only when they stay inside it
+var workspaceFolder = Path.GetFullPath("agent-workspace", Path.GetTempPath());
+Directory.CreateDirectory(workspaceFolder);
+var requestedPath = "../secrets.txt";
 using var workspace = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
 if (!workspace.TryReadAllText(requestedPath, out var content, out var decision))
 {

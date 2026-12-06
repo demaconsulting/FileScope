@@ -28,18 +28,22 @@ namespace DemaConsulting.FileScope;
 ///     Read and write through a trusted scope, then confine an agent's request to its workspace.
 ///     <code language="csharp">
 /// using System;
+/// using System.IO;
 /// using DemaConsulting.FileScope;
 ///
 /// using var scope = Scope.Trusted(Environment.CurrentDirectory);
 /// scope.WriteAllText("reports/summary.md", scope.ReadAllText("docs/input.md"));
 ///
-/// using var workspace = Scope.Contained("/work/agent", ["."], LinkMode.Within);
+/// // An absolute workspace folder on every platform; a contained scope opens its roots, so the folder must exist
+/// var workspaceFolder = Path.GetFullPath("agent-workspace", Path.GetTempPath());
+/// Directory.CreateDirectory(workspaceFolder);
+/// using var workspace = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
 /// if (!workspace.TryReadAllText("../secrets.txt", out var content, out var decision))
 /// {
 ///     Console.WriteLine($"Refused ({decision.Fault}): {decision.Message}");
 /// }
 ///
-/// var output = FsPath.Join("/work/agent", "reports", "summary.md");
+/// var output = FsPath.Join(workspaceFolder, "reports", "summary.md");
 /// </code>
 /// </example>
 internal static class NamespaceDoc
