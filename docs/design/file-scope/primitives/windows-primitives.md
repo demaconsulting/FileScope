@@ -84,7 +84,11 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
 `FILE_DIRECTORY_FILE` (`STATUS_NOT_A_DIRECTORY` for a file at the name is `Exists`) and closes the new handle.
 `ReplaceName` calls `NtSetInformationFile` on the open source handle with `FileRenameInformationEx`
 (`REPLACE_IF_EXISTS | POSIX_SEMANTICS`) and the folder handle as the root directory of the new name, falling back to
-`FileRenameInformation` with `ReplaceIfExists` when the class or the flags are not supported. The
+`FileRenameInformation` with `ReplaceIfExists` when the class or the flags are not supported. With POSIX semantics a
+destination held open by another process is replaced only when every holder shares deletion (the holders keep reading
+the replaced file); a holder without delete sharing makes NTFS fail the rename with `STATUS_SHARING_VIOLATION`, an
+`IOException` with error 32, and the destination stays. The fallback class reports any held destination as
+`STATUS_ACCESS_DENIED` (`UnauthorizedAccessException`), also leaving it in place. The
 `FILE_RENAME_INFORMATION` layout is computed from the pointer size: flags at 0, `RootDirectory` at one pointer,
 `FileNameLength` at two pointers, and the name after it. `DeleteChild` opens the name with `DELETE |
 FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, refuses a folder that is not a name surrogate (`IsFolder`), and

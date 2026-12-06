@@ -172,6 +172,36 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that renameat replaces a destination that another handle holds open: the name then holds the new
+    ///     content, the holder keeps reading the replaced file, and the source name is gone (Linux and macOS).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReplaceName_DestinationHeldOpen_ReplacedHolderKeepsOld()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: root/held.txt open for reading by another handle, and a written temporary file
+        using var tree = new TestTree();
+        tree.Write("held.txt", "OLD");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
+        temporary.WriteAndFlush("NEW"u8);
+        using var holder = new FileStream(tree.R("held.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+        // Act: replace, then close the written file as the output writer does
+        primitives.ReplaceName(root, temporary, "tmp", "held.txt");
+        temporary.Dispose();
+        using var reader = new StreamReader(holder);
+        var held = reader.ReadToEnd();
+
+        // Assert
+        Assert.Equal("NEW", File.ReadAllText(tree.R("held.txt")));
+        Assert.Equal("OLD", held);
+        Assert.False(File.Exists(tree.R("tmp")));
+    }
+
+    /// <summary>
     ///     Validates that a file whose only name was removed after it was opened reports no link and a removed name.
     /// </summary>
     [Fact]

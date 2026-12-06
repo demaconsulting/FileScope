@@ -73,8 +73,14 @@ supplementary network test passes or skips.
   - `PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed` (Windows) - exclusive creation with
     `FILE_CREATE`.
 - `FileScope-Primitives-WindowsPrimitives-Rename`:
-  - `WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused` - a destination held without delete sharing makes the
-    rename throw `IOException` and leaves both names in place.
+  - `WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused` - a destination held without any sharing makes the
+    rename throw `IOException` with `HResult` 32 (a sharing violation, which only the POSIX-semantics rename class
+    reports; the fallback reports access denied) and leaves both names in place.
+  - `WindowsPrimitives_ReplaceName_DestinationHeldSharingDelete_ReplacedHolderKeepsOld` - a destination held by a handle
+    that shares reading, writing, and deletion is replaced: the name holds the new content, the holder still reads the
+    old content, and the temporary name is gone. With `POSIX_SEMANTICS` masked out temporarily (review of pull request
+    6), both tests failed with `UnauthorizedAccessException`; with the flag they pass, which also shows that the
+    extended rename class ran.
   - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` (Windows) - the open handle replaces a
     hard link as a name.
 - `FileScope-Primitives-WindowsPrimitives-Delete`:

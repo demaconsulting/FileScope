@@ -59,12 +59,33 @@ A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`,
 `DeleteChild` runs, so with `refuseReduced` set a change through a folder reached with reduced guarantees creates,
 replaces, and removes nothing.
 
+#### Replace Semantics per Operating System
+
+The replacement is the primitives' `ReplaceName`, so a destination that another process holds open, or that is
+read-only, behaves as the operating system's rename does:
+
+- **Linux and macOS** - a destination held open by another handle is replaced in one step, and its holders keep
+  reading the replaced file; a read-only destination is replaced and its permission bits are kept.
+- **Windows on NTFS and ReFS** (the POSIX-semantics rename) - a destination whose holders all share deletion is
+  replaced, and they keep reading the replaced file; a holder without delete sharing makes the write fail with
+  `IOException` (a sharing violation, error 32) and the destination is unchanged. A read-only destination is refused
+  with `UnauthorizedAccessException` and unchanged.
+- **Windows on other file systems** (the fallback rename class) - any holder, and a read-only destination, make the
+  write fail with `UnauthorizedAccessException`, and the destination is unchanged.
+
+The fallback rename class serves file systems that do not know the POSIX-semantics rename. The FAT family
+and exFAT are among them, and they are not local, so the contained modes refuse them. No operation needs an exclusive
+rename: `CreateNew` and the temporary file are created with one exclusive create (`O_CREAT | O_EXCL | O_NOFOLLOW` or
+`FILE_CREATE`) and are never renamed over a name that must not exist.
+
 #### Error Handling
 
 Decisions are returned. `AccessDenied` from the primitives, and an `UnauthorizedAccessException` from `StatChild` when
 the destination is inspected, throw `UnauthorizedAccessException` with the path as written, as `PathWalker` reports a
 denied open. Operating-system errors that are not decisions propagate unchanged: `IOException` for a full disk or, on
-Windows, a destination another process holds without delete sharing (threat model R9). A failure before the replacement
+Windows, a destination another process holds without delete sharing (a sharing violation, error 32; threat model R9),
+and `UnauthorizedAccessException` for a read-only destination on Windows (see *Replace Semantics per Operating
+System*). A failure before the replacement
 leaves the destination unchanged and no temporary file behind.
 
 #### Dependencies

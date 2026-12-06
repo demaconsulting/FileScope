@@ -422,12 +422,48 @@ public class WindowsPrimitivesTests
         var deleted = primitives.DeleteChild(root, "readonly.txt");
         File.SetAttributes(tree.R("readonly.txt"), FileAttributes.Normal);
 
-        // Assert
+        // Assert: a sharing violation (ERROR_SHARING_VIOLATION, 32), which only the POSIX-semantics rename class reports
+        // for a held destination (the fallback class reports access denied)
         Assert.NotNull(replaceError);
+        Assert.Equal(32, replaceError.HResult);
         Assert.Equal("OLD", File.ReadAllText(tree.R("held.txt")));
         Assert.True(File.Exists(tree.R("tmp")));
         Assert.Equal(ChangeStatus.AccessDenied, deleted);
         Assert.True(File.Exists(tree.R("readonly.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that replacing a destination that another process holds open sharing deletion replaces it, as
+    ///     renameat does on Linux and macOS: the name then holds the new content, the holder keeps reading the replaced
+    ///     file, and the temporary name is gone.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_ReplaceName_DestinationHeldSharingDelete_ReplacedHolderKeepsOld()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: root/held.txt held by another handle that shares reading, writing, and deletion
+        using var tree = new TestTree();
+        tree.Write("held.txt", "OLD");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
+        temporary.WriteAndFlush("NEW"u8);
+        var holder = LinkFactory.OpenSharingDelete(tree.R("held.txt"));
+
+        // Act: replace, then close the written file as the output writer does
+        primitives.ReplaceName(root, temporary, "tmp", "held.txt");
+        temporary.Dispose();
+        string held;
+        using (var reader = new StreamReader(holder.OpenReadStream()))
+        {
+            held = reader.ReadToEnd();
+        }
+
+        // Assert
+        Assert.Equal("NEW", File.ReadAllText(tree.R("held.txt")));
+        Assert.Equal("OLD", held);
+        Assert.False(File.Exists(tree.R("tmp")));
     }
 
     /// <summary>

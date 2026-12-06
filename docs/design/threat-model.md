@@ -264,7 +264,10 @@ variants cannot avoid them.
   file-system access, not where data came from.
 - **R9 - Pinned folders on Windows.** While a contained operation holds a folder, other processes cannot rename or
   delete it, and a contained operation fails with a sharing violation when another process holds delete access. This
-  is a deliberate trade of availability for safety.
+  is a deliberate trade of availability for safety. The same applies to an output's destination: a write fails with a
+  sharing violation (`IOException`, error 32) and leaves the destination unchanged when another process holds it
+  without sharing deletion; a holder that shares deletion keeps reading the replaced file, as on Linux and macOS. On a
+  file system without the POSIX-semantics rename, any holder makes the write fail with an access denial instead.
 - **R10 - Absolute links with another spelling.** A within-mode link whose absolute target names a root by a different
   spelling is refused. Use relative links inside workspaces.
 - **R11 - Reduced guarantees.** A platform without native primitives (any operating system other than Windows, Linux,

@@ -201,16 +201,21 @@ internal interface IFileSystemPrimitives
     ///     unlinked and its target is never written or followed. Windows renames the open source handle itself
     ///     (relative to <paramref name="folder"/>), so the source name is not resolved again; Linux and macOS rename
     ///     the source name relative to the folder descriptor, so the caller confirms afterwards that the destination is
-    ///     the source entry.
+    ///     the source entry. A destination another process holds open is replaced on Linux and macOS, and the holder
+    ///     keeps the replaced file; on Windows it is replaced only when every holder shares deletion (the holders keep the
+    ///     replaced file), and otherwise the call fails and the destination is unchanged.
     /// </remarks>
     /// <param name="folder">The open folder that holds both names.</param>
     /// <param name="source">The open handle of the source entry (a file created with <see cref="CreateFile"/>).</param>
     /// <param name="sourceName">The source entry's name in the folder.</param>
     /// <param name="destinationName">The name to replace.</param>
-    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the change.</exception>
+    /// <exception cref="UnauthorizedAccessException">
+    ///     Thrown when the operating system denies the change, for example a read-only destination on Windows or, on a
+    ///     Windows file system without the POSIX-semantics rename, a destination held open by any other process.
+    /// </exception>
     /// <exception cref="IOException">
     ///     Thrown for other operating-system errors, for example a folder at the destination or, on Windows, a
-    ///     destination that another process holds open without sharing deletion.
+    ///     destination that another process holds open without sharing deletion (a sharing violation, error 32).
     /// </exception>
     void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName);
 

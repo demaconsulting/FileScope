@@ -92,6 +92,9 @@ and a failed directory read is an error instead of a short listing.
 - `FileScope-Primitives-PosixPrimitives-Rename`:
   - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` (Ubuntu and macOS) - `renameat`
     replaces a hard link and a symbolic link at the destination as names.
+  - `PosixPrimitives_ReplaceName_DestinationHeldOpen_ReplacedHolderKeepsOld` (Ubuntu and macOS) - a destination held
+    open for reading by another stream is replaced: the name holds the new content, the holder still reads the old
+    content, and the source name is gone.
 - `FileScope-Primitives-PosixPrimitives-Delete`:
   - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - a symbolic link to
     an outside file is removed and the file keeps its content; a folder is reported as `IsFolder` and kept.

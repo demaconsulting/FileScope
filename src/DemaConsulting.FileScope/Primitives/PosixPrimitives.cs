@@ -414,7 +414,8 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <remarks>
     ///     <c>renameat</c> with both names relative to the same folder descriptor, which replaces the destination name
     ///     atomically and never follows a link at either name. The source is named, not passed by descriptor (POSIX has no
-    ///     rename of an open descriptor), so the caller confirms afterwards that the destination is the source entry.
+    ///     rename of an open descriptor), so the caller confirms afterwards that the destination is the source entry. A
+    ///     destination another process holds open is replaced too; the holder keeps reading the replaced file.
     /// </remarks>
     public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName)
     {

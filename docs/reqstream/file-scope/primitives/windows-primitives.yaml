@@ -111,12 +111,17 @@ sections:
                 title: >-
                   On Windows the WindowsPrimitives unit shall rename the open source handle over a name of the open
                   folder with NtSetInformationFile (FileRenameInformationEx with replace and POSIX semantics, falling
-                  back to FileRenameInformation), and report a destination held without delete sharing as an I/O error.
+                  back to FileRenameInformation), report a destination held without delete sharing as an I/O error
+                  (sharing violation) leaving it in place, and replace a destination whose holders share deletion,
+                  which keep the replaced file.
                 justification: |
                   Renaming the open handle never resolves the source name again, and the destination is replaced as a
-                  name; a destination another process holds is left in place (threat model R9).
+                  name; a destination another process holds without delete sharing is left in place (threat model R9).
+                  POSIX semantics match renameat on Linux and macOS as closely as Windows allows (review of pull request
+                  6: the held destination is still refused, so the flag is kept on purpose).
                 tests:
                   - "windows@WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused"
+                  - "windows@WindowsPrimitives_ReplaceName_DestinationHeldSharingDelete_ReplacedHolderKeepsOld"
                   - "windows@PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName"
 
               - id: FileScope-Primitives-WindowsPrimitives-Delete

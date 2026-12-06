@@ -60,7 +60,11 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>Replace an existing destination (FILE_RENAME_REPLACE_IF_EXISTS).</summary>
     private const uint FileRenameReplaceIfExists = 0x1;
 
-    /// <summary>Rename with POSIX semantics: a destination held open by others is still replaced (FILE_RENAME_POSIX_SEMANTICS).</summary>
+    /// <summary>
+    ///     Rename with POSIX semantics (FILE_RENAME_POSIX_SEMANTICS): a destination whose holders share deletion is
+    ///     replaced, and they keep the replaced file; a holder without delete sharing still fails the rename with a
+    ///     sharing violation.
+    /// </summary>
     private const uint FileRenamePosixSemantics = 0x2;
 
     /// <summary>Delete the entry when the handle closes (FILE_DISPOSITION_DELETE).</summary>
@@ -539,7 +543,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     (<c>REPLACE_IF_EXISTS | POSIX_SEMANTICS</c>) and the held folder as the root directory of the new name, so the
     ///     source is renamed as the object it is, never by resolving its name again. A file system that does not know the
     ///     extended class or flags (an older Windows or a third-party file system) falls back to
-    ///     <c>FileRenameInformation</c> with <c>ReplaceIfExists</c>. A read-only destination is not overridden.
+    ///     <c>FileRenameInformation</c> with <c>ReplaceIfExists</c>. A read-only destination is not overridden. With the
+    ///     extended class a destination held open by another process is replaced when every holder shares deletion (the
+    ///     holders keep reading the replaced file, as on Linux and macOS), and otherwise the rename fails with
+    ///     <c>STATUS_SHARING_VIOLATION</c> (an <see cref="IOException"/> with error 32) and the destination is unchanged;
+    ///     with the fallback class any holder makes it fail with <c>STATUS_ACCESS_DENIED</c>
+    ///     (<see cref="UnauthorizedAccessException"/>), the destination unchanged.
     /// </remarks>
     public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName)
     {

@@ -81,7 +81,8 @@ The C library entry points are declared once in a nested `Native` class with sou
 mode 0666 (`Default`) or 0600 (`OwnerOnly`) through the overridable `OpenCreate`; `EEXIST` (also for a dangling link) is
 `Exists`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied`. The created mode is then read with
 `fstat`, and any bit beyond the requested mode is cleared with `fchmod` before the handle is returned. `CreateFolder`
-calls `mkdirat(dir, name, 0777)`. `ReplaceName` calls `renameat(dir, source, dir, destination)`. `DeleteChild` calls
+calls `mkdirat(dir, name, 0777)`. `ReplaceName` calls `renameat(dir, source, dir, destination)`, which also replaces a
+destination another process holds open; the holder keeps reading the replaced file. `DeleteChild` calls
 `unlinkat(dir, name, 0)`; `EISDIR` (Linux) or `EPERM` (macOS) is classified by opening the name without following it,
 `IsFolder` for a folder and `AccessDenied` otherwise. `StatChild(folder, name)` reads the name with the derived `StatAt`
 (`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening it: the kind from the `st_mode` type bits, the identity

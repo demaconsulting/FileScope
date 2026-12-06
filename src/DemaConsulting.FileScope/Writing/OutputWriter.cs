@@ -80,11 +80,14 @@ internal sealed class OutputWriter
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="UnauthorizedAccessException">
     ///     Thrown when the operating system denies a step, including reading the metadata of an existing destination, in
-    ///     which case nothing is created or replaced.
+    ///     which case nothing is created or replaced, and, on Windows, replacing a read-only destination or, on a file
+    ///     system without the POSIX-semantics rename, a destination held open by another process.
     /// </exception>
     /// <exception cref="IOException">
     ///     Thrown for operating-system errors that are not decisions, for example a full disk or, on Windows, a destination
-    ///     that another process holds open without sharing deletion.
+    ///     that another process holds open without sharing deletion (a sharing violation, error 32); the destination is
+    ///     then unchanged. A destination held by a process that shares deletion, and any held destination on Linux and
+    ///     macOS, is replaced, and its holders keep the replaced file.
     /// </exception>
     public PathDecision WriteFile(string path, ReadOnlySpan<byte> content, bool refuseReduced)
     {

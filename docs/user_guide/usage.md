@@ -127,6 +127,11 @@ replaced output keeps the permission bits of the file it replaces, even one the 
 write-only file); if the operating system denies reading even those, the write throws `UnauthorizedAccessException`
 and changes nothing.
 
+Another program may have the output open while it is replaced. On Linux and macOS the output is replaced and that
+program keeps reading the old content. Windows does the same when the program shares deletion; otherwise the write
+fails with `IOException` (a sharing violation) and the old content stays. A read-only output is refused on Windows
+with `UnauthorizedAccessException`; on Linux and macOS it is replaced and keeps its permissions.
+
 ## Fixing a File in Place (planned)
 
 ```csharp
