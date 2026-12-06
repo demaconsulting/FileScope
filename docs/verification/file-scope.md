@@ -153,6 +153,23 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 - **TryForms**: `FileScope_TryForms_RefusedOperations_ReturnDecision` - a refused write, creation, deletion, and read
   return false with `OutsideRoots` and a message naming the path, without throwing.
 
+### Glob Patterns
+
+The pattern scenarios below match path text through the public `GlobPattern` and `PatternList` without the file
+system; the file-system scenarios of the same requirements are planned with the Traversal subsystem.
+
+- **GlobSyntax**: `FileScope_PatternList_WildcardsAndBraces_MatchExpected` - `*`, `**`, `?`, and a class match, braces
+  expand only when enabled, and `**` inside a segment is refused.
+- **GlobLists**: `FileScope_PatternList_ExcludeReIncludeAndIgnore_LastMatchDecides` - an exclusion removes, a later
+  literal include brings back, and an ignore pattern removes whatever the list says.
+- **GlobMatchingRules**: `FileScope_PatternList_CaseAndDotEntries_SameOnEveryPlatform` - a dot folder matches like any
+  other and case is ignored unless asked, with the same results under the Windows and the POSIX rules.
+- **GlobPatternForms**: `FileScope_GlobPattern_AbsoluteAndParentForms_SplitExpected` - the `\\?\` prefix is literal and
+  the `?` after it a wildcard, leading `..` move the base, and `..` after a wildcard and drive-relative patterns are
+  refused.
+- **InMemoryMatching**: `FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem` - package entry names that exist
+  nowhere are filtered from their text.
+
 ### Writing
 
 - **AtomicOutputs**: `FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough` - in every link mode a write
@@ -187,10 +204,9 @@ scenarios:
 - **AccessRules** (deny patterns): `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`.
 - **CommandLine**: `FileScope_CommandLine_AllowRootWithFollow_ThrowsWithSharedMessage`,
   `FileScope_CommandLine_LegacyValues_MapToModes`.
-- **GlobSyntax**, **GlobLists**, **GlobMatchingRules**, **GlobPatternForms**: the conformance suite run through
-  `Scope.Glob` (`FileScope_GlobConformance_Case_MatchesExpected`), plus
+- **GlobSyntax**, **GlobLists**, **GlobMatchingRules**, **GlobPatternForms** (on the file system): the conformance
+  suite run through `Scope.Glob` (`FileScope_GlobConformance_Case_MatchesExpected`), plus
   `FileScope_Glob_ExtendedLengthAbsolutePattern_QuestionMarkIsLiteral`.
-- **InMemoryMatching**: `FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem`.
 - **LinkRecursion**: `FileScope_Glob_LinkFoundDuringWalk_NotEntered`, `FileScope_Glob_LiteralLinkBase_Entered`.
 - **CycleSafety**: `FileScope_Glob_JunctionCycle_CompletesOnce`, `FileScope_Glob_TwoLinksToOneFolder_EnteredOnce`.
 - **DeterministicResults**: `FileScope_Glob_SameTree_SameOrderOnEveryPlatform`.

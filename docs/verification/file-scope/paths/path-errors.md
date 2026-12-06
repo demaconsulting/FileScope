@@ -26,8 +26,8 @@ including the template check for every `PathFault` value.
   `ArgumentException` carrying the fault, the input `C:docs`, and the default hint.
 - `PathErrors_PathAccessException_IsUnauthorizedAccessExceptionWithFacts` - an `OutsideRoots` `PathAccessException` is
   an `UnauthorizedAccessException` carrying the fault and the input.
-- `PathErrors_ToException_MapsFaultCategory` - refused decisions map to `PathException` (`Escapes`),
-  `PathAccessException` (`LinkRefused`), and `FileNotFoundException` (`NotFound`).
+- `PathErrors_ToException_MapsFaultCategory` - refused decisions map to `PathException` (`Escapes`,
+  `InvalidPattern`), `PathAccessException` (`LinkRefused`), and `FileNotFoundException` (`NotFound`).
 
 ##### FileScope-Paths-PathErrors-Message: One-Line Message Catalog
 

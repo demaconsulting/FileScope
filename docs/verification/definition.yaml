@@ -27,6 +27,9 @@ input-files:
   - docs/verification/file-scope/primitives/windows-primitives.md
   - docs/verification/file-scope/primitives/managed-primitives.md
   - docs/verification/file-scope/glob.md
+  - docs/verification/file-scope/glob/glob-pattern.md
+  - docs/verification/file-scope/glob/pattern-list.md
+  - docs/verification/file-scope/glob/pattern-splitter.md
   - docs/verification/file-scope/traversal.md
   - docs/verification/file-scope/writing.md
   - docs/verification/file-scope/writing/parent-walker.md

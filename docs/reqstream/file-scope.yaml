@@ -406,6 +406,74 @@ sections:
         tests:
           - FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal
 
+      - id: FileScope-System-GlobSyntax
+        title: >-
+          The library shall match glob patterns with '*', '**', '?', and character classes, with optional brace
+          alternatives, using its own engine and no third-party dependency.
+        tags: [system]
+        justification: |
+          Seven engines with different wildcard alphabets exist today; Microsoft.Extensions.FileSystemGlobbing
+          treats '?' and '[' as literals while the tools' own splitters treat them as wildcards.
+        children:
+          - FileScope-Glob-Syntax
+          - FileScope-Glob-Braces
+        tests:
+          - FileScope_PatternList_WildcardsAndBraces_MatchExpected
+
+      - id: FileScope-System-GlobLists
+        title: >-
+          The library shall evaluate a pattern list in order with '!' exclusions where the last matching pattern
+          decides, and shall support an ignore set that always excludes.
+        tags: [system]
+        justification: |
+          Ordered exclusion with re-inclusion is the contract of ReviewMark, TextLint, and SarifMark;
+          tools also need fixed excludes that a user pattern cannot override.
+        children:
+          - FileScope-Glob-OrderedList
+          - FileScope-Glob-IgnoreSet
+        tests:
+          - FileScope_PatternList_ExcludeReIncludeAndIgnore_LastMatchDecides
+
+      - id: FileScope-System-GlobMatchingRules
+        title: >-
+          The library shall match hidden and dot entries like any other entry, shall ignore case by default with
+          a per-call case-sensitive option, and shall match the same way on every operating system.
+        tags: [system]
+        justification: |
+          A committed configuration must select the same files on Windows and on Linux CI (decisions C1
+          and C3).
+        children:
+          - FileScope-Glob-DotEntries
+          - FileScope-Glob-Case
+        tests:
+          - FileScope_PatternList_CaseAndDotEntries_SameOnEveryPlatform
+
+      - id: FileScope-System-GlobPatternForms
+        title: >-
+          The library shall split an absolute pattern at its first wildcard segment, treat extended-length and
+          network prefixes as literal, allow leading '..' segments, and refuse '..' after a wildcard.
+        tags: [system]
+        justification: |
+          Six separate splitters exist and four of them break extended-length patterns at the '?' of '\\?\'
+          (bug 7); decision C5 sets the '..' rules.
+        children:
+          - FileScope-Glob-SplitAbsolute
+          - FileScope-Glob-ParentSegments
+        tests:
+          - FileScope_GlobPattern_AbsoluteAndParentForms_SplitExpected
+
+      - id: FileScope-System-InMemoryMatching
+        title: >-
+          The library shall match patterns against a list of relative paths without accessing the file system.
+        tags: [system]
+        justification: |
+          SarifMark, FileAssert, and ReviewMark match static-analysis URIs, zip entries, and deleted files
+          that are not on disk.
+        children:
+          - FileScope-Glob-InMemory
+        tests:
+          - FileScope_PatternList_ZipEntries_FiltersWithoutFileSystem
+
       - id: FileScope-System-AtomicOutputs
         title: >-
           The library shall write an output file by creating missing parent folders, writing a new temporary file

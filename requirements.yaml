@@ -29,6 +29,10 @@ includes:
   - docs/reqstream/file-scope/policy/path-walker.yaml
   - docs/reqstream/file-scope/policy/scope-options.yaml
   - docs/reqstream/file-scope/policy/scope.yaml
+  - docs/reqstream/file-scope/glob.yaml
+  - docs/reqstream/file-scope/glob/glob-pattern.yaml
+  - docs/reqstream/file-scope/glob/pattern-list.yaml
+  - docs/reqstream/file-scope/glob/pattern-splitter.yaml
   - docs/reqstream/file-scope/writing.yaml
   - docs/reqstream/file-scope/writing/parent-walker.yaml
   - docs/reqstream/file-scope/writing/output-writer.yaml
