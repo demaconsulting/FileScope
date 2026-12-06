@@ -100,6 +100,10 @@ operation opens an entry outside the folder it was given.
   - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` - a written temporary file replaces a
     hard link to an outside file (and a symbolic link where one can be created) as a name: the destination holds the
     new content as a regular file, the temporary name is gone, and the outside files are unchanged.
+- `FileScope-Primitives-NameMetadata`:
+  - `PrimitivesSubsystem_StatChild_FileAndLink_MetadataWithoutFollowing` - on the platform primitives, the metadata of
+    a file name reports `File` and the identity of the file's opened handle, and a folder link is reported as `Link`
+    without being followed.
 - `FileScope-Primitives-DeleteBeneath`:
   - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` - a file and a folder link are
     removed (the link's target and its files are kept), a folder is reported as `IsFolder` and kept, and a missing

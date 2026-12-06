@@ -711,6 +711,9 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public void SetPermissions(FsHandle handle, UnixFileMode mode) => Inner.SetPermissions(handle, mode);
+
+        /// <inheritdoc/>
+        public ChildMetadata? StatChild(FsHandle folder, string name) => Inner.StatChild(folder, name);
     }
 
     /// <summary>
@@ -796,5 +799,8 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public void SetPermissions(FsHandle handle, UnixFileMode mode) => Inner.SetPermissions(handle, mode);
+
+        /// <inheritdoc/>
+        public ChildMetadata? StatChild(FsHandle folder, string name) => Inner.StatChild(folder, name);
     }
 }

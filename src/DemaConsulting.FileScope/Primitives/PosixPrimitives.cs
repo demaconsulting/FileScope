@@ -488,6 +488,20 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         }
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>fstatat</c> with <c>AT_SYMLINK_NOFOLLOW</c> (the derived <see cref="StatAt"/>): the identity is
+    ///     <c>(st_dev, st_ino)</c> as for <see cref="GetInfo"/>, and the permissions are <c>st_mode &amp; 07777</c>.
+    /// </remarks>
+    public ChildMetadata? StatChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        return StatAt(folder, name) is { } stat
+            ? new ChildMetadata(KindOf(stat.Mode), new FileIdentity(stat.Device, stat.Inode), (UnixFileMode)(stat.Mode & PermissionMask))
+            : null;
+    }
+
     /// <summary>
     ///     Creates a name relative to a folder descriptor with <c>openat</c> and a mode argument.
     /// </summary>

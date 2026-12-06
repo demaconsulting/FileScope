@@ -121,4 +121,8 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     {
         // The pure fake has no permissions to set
     }
+
+    /// <inheritdoc/>
+    /// <remarks>The pure fake holds no entries: every name is missing.</remarks>
+    public ChildMetadata? StatChild(FsHandle folder, string name) => null;
 }

@@ -84,3 +84,8 @@ supplementary network test passes or skips.
     kept.
   - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` (Windows) - a folder is reported as
     `IsFolder`.
+- `FileScope-Primitives-WindowsPrimitives-NameMetadata`:
+  - `WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity` - a file held open by another stream without
+    any sharing is reported as `File` with the identity of its opened handle and no permission bits, because the
+    attribute-only open is refused by no sharing mode; a folder is `Folder`, a junction is `Link` and is not followed,
+    and a missing name is `null`.

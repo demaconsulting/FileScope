@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace DemaConsulting.FileScope.Tests.Writing;
 
 /// <summary>
@@ -135,6 +137,119 @@ public class OutputWriterTests
         Assert.True(decision.IsAllowed);
         Assert.Equal(mode, after);
     }
+
+    /// <summary>
+    ///     Validates that replacing a file the process cannot read (mode 0200 or 0000) keeps its permissions and is
+    ///     confirmed as written, instead of being treated as a new name and given default permissions (Linux and macOS,
+    ///     as a user without the capability to bypass permissions).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_WriteFile_UnreadableDestination_PermissionsKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        foreach (var mode in new[] { UnixFileMode.UserWrite, UnixFileMode.None })
+        {
+            // Arrange: an existing file that its owner may not read
+            using var tree = new TestTree();
+            tree.Write("f.txt", "OLD");
+            File.SetUnixFileMode(tree.R("f.txt"), mode);
+            using var scope = tree.Open(LinkMode.Block);
+
+            // Act
+            var decision = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+            var after = File.GetUnixFileMode(tree.R("f.txt"));
+            File.SetUnixFileMode(tree.R("f.txt"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            // Assert: allowed and confirmed (not Changed), the mode kept, and the new content written
+            Assert.True(decision.IsAllowed, $"{mode}: {decision.Fault}");
+            Assert.Equal(mode, after);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+            Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a destination whose open for reading the operating system denies (as an access-control list or
+    ///     a mandatory access policy may, even to its owner) keeps its permissions, because the destination is inspected
+    ///     from its name's metadata, never by opening it (Linux and macOS).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_WriteFile_DestinationOpenDenied_PermissionsStillKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: an existing file with mode 0604, which no umask gives a new file; opening it is denied
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.OtherRead;
+        File.SetUnixFileMode(tree.R("f.txt"), mode);
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapOpenChild = DenyOpen("f.txt"),
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var decision = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed, decision.Fault.ToString());
+        Assert.Equal(mode, File.GetUnixFileMode(tree.R("f.txt")));
+        Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that when the operating system denies reading the metadata of the destination (and opening it), the
+    ///     write fails with an access denial naming the path as written, and nothing is created or replaced: an existing
+    ///     file is never treated as a new name that would receive default permissions.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_DestinationMetadataDenied_ThrowsNothingReplaced()
+    {
+        // Arrange: an existing file whose open and metadata are both denied
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapOpenChild = DenyOpen("f.txt"),
+            Before = (operation, name) =>
+            {
+                if (operation == PrimitiveOperation.StatChild && name == "f.txt")
+                {
+                    throw new UnauthorizedAccessException("metadata denied");
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var error = Assert.Throws<UnauthorizedAccessException>(() => scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false));
+
+        // Assert
+        Assert.Contains("'f.txt'", error.Message, StringComparison.Ordinal);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("f.txt")));
+        Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Builds an open-child mapping that reports a name as denied by the operating system, closing any handle the
+    ///     real primitives opened for it.
+    /// </summary>
+    /// <param name="denied">The name to deny.</param>
+    /// <returns>The mapping.</returns>
+    private static Func<string, ChildResult, ChildResult> DenyOpen(string denied) => (name, result) =>
+    {
+        if (name != denied)
+        {
+            return result;
+        }
+
+        result.Handle?.Dispose();
+        return new ChildResult(null, ChildStatus.AccessDenied);
+    };
 
     /// <summary>
     ///     Validates that a failure after the temporary file was created (here at the replacement) removes the temporary

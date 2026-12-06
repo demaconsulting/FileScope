@@ -32,6 +32,9 @@ refusal carries the expected `PathFault`.
   - `WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole` - in block mode an existing file
     and a hard link to an outside file are replaced with the new content, no `.fs-*.tmp` file remains, and the outside
     file is unchanged.
+  - `WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept` (Linux and macOS) - in within mode an output
+    with mode 0200 in a subfolder is replaced with the new content, keeps mode 0200, is confirmed as written, and leaves
+    no `.fs-*.tmp` file.
 - `FileScope-Writing-CreateParents`:
   - `WritingSubsystem_CreateParents_MissingFolders_Created` - writing `a/b/c/report.txt` creates the three folders and
     the file in the follow, within, and block modes.

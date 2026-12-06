@@ -104,6 +104,43 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the name-based metadata of a name reports a file and a folder by kind with the identity the
+    ///     managed facts report, a symbolic link as a link without following it, and a missing name as null.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_StatChild_FileLinkMissing_Kinds()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("d/x.txt");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        FileIdentity identity;
+        using (var file = primitives.OpenChild(root, "f.txt", OpenIntent.Facts).Handle!)
+        {
+            identity = primitives.GetInfo(file).Identity;
+        }
+
+        // Act
+        var file1 = primitives.StatChild(root, "f.txt");
+        var folder = primitives.StatChild(root, "d");
+        var missing = primitives.StatChild(root, "missing.txt");
+
+        // Assert: permission bits are reported outside Windows only
+        Assert.Equal(EntryKind.File, file1?.Kind);
+        Assert.Equal(identity, file1?.Identity);
+        Assert.Equal(OperatingSystem.IsWindows(), file1?.Permissions is null);
+        Assert.Equal(EntryKind.Folder, folder?.Kind);
+        Assert.Null(missing);
+        if (LinkFactory.CanCreateSymbolicLinks)
+        {
+            tree.SymbolicLink("l", tree.O("secret.txt"));
+            Assert.Equal(EntryKind.Link, primitives.StatChild(root, "l")?.Kind);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a file with a second hard link is reported with a link count of one, because System.IO
     ///     exposes no link count (a documented reduced guarantee).
     /// </summary>

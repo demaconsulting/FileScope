@@ -241,6 +241,27 @@ internal interface IFileSystemPrimitives
     /// <param name="mode">The permission bits.</param>
     /// <exception cref="IOException">Thrown for operating-system errors.</exception>
     void SetPermissions(FsHandle handle, UnixFileMode mode);
+
+    /// <summary>
+    ///     Reads the kind, identity, and permission bits of a name in an open folder without opening the entry for
+    ///     reading and without following a link at the name.
+    /// </summary>
+    /// <remarks>
+    ///     An output's destination is inspected before it is replaced and confirmed after: opening it for reading would
+    ///     fail for a file the process may not read (mode 0200 or 0000) and make it look like a new name, so its
+    ///     permissions would be lost. Linux and macOS read the name's metadata with <c>fstatat</c> and
+    ///     <c>AT_SYMLINK_NOFOLLOW</c>, which needs only search permission on the folder; Windows opens the name with
+    ///     <c>FILE_READ_ATTRIBUTES</c> only, which no sharing mode refuses.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>
+    ///     The metadata of the entry the name holds (a link is reported as <see cref="EntryKind.Link"/>, never followed),
+    ///     or <see langword="null"/> when the name does not exist.
+    /// </returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reading the metadata.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    ChildMetadata? StatChild(FsHandle folder, string name);
 }
 
 /// <summary>
@@ -632,6 +653,17 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     /// </summary>
     public DateTime LastWriteTimeUtc { get; init; }
 }
+
+/// <summary>
+///     The metadata of a name in a folder, read without opening the entry for reading and without following a link.
+/// </summary>
+/// <param name="Kind">The kind of the entry the name holds; a link is <see cref="EntryKind.Link"/>.</param>
+/// <param name="Identity">
+///     The file-system identity of the entry, equal to the identity <see cref="IFileSystemPrimitives.GetInfo"/> reports
+///     for a handle of it (the name-based fallback derives it from the real path and reports none for a link).
+/// </param>
+/// <param name="Permissions">The permission bits on Linux and macOS; <see langword="null"/> on Windows.</param>
+internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions);
 
 /// <summary>
 ///     One entry of a folder listing.

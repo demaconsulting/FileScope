@@ -136,6 +136,42 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the metadata of a name is read without opening the entry: a file the process may not read
+    ///     (mode 0000) reports its kind, its permissions, and the identity a handle of it reports; a symbolic link is a
+    ///     link and is not followed; a missing name is null (Linux and macOS).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file nobody may read, its identity taken while it was still readable, and a link to the outside
+        using var tree = new TestTree();
+        tree.Write("locked.txt");
+        tree.SymbolicLink("l", tree.O("secret.txt"));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        FileIdentity identity;
+        using (var file = primitives.OpenChild(root, "locked.txt", OpenIntent.Facts).Handle!)
+        {
+            identity = primitives.GetInfo(file).Identity;
+        }
+
+        File.SetUnixFileMode(tree.R("locked.txt"), UnixFileMode.None);
+
+        // Act
+        var locked = primitives.StatChild(root, "locked.txt");
+        var link = primitives.StatChild(root, "l");
+        var missing = primitives.StatChild(root, "missing.txt");
+
+        // Assert
+        Assert.Equal(new ChildMetadata(EntryKind.File, identity, UnixFileMode.None), locked);
+        Assert.Equal(EntryKind.Link, link?.Kind);
+        Assert.Null(missing);
+    }
+
+    /// <summary>
     ///     Validates that a file whose only name was removed after it was opened reports no link and a removed name.
     /// </summary>
     [Fact]

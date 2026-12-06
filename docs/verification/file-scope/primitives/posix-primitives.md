@@ -100,3 +100,7 @@ and a failed directory read is an error instead of a short listing.
     `fchmod` are read back with `fstat`.
   - `PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime` (Ubuntu and macOS) - `st_size` and `st_mtime` are
     reported as the length and the last write time.
+- `FileScope-Primitives-PosixPrimitives-NameMetadata`:
+  - `PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening` (Ubuntu and macOS) - a file with mode
+    0000 is reported as `File` with mode 0000 and the identity of its opened handle, without being opened; a symbolic
+    link is `Link` and is not followed; a missing name is `null`.

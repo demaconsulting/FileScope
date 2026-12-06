@@ -131,3 +131,15 @@ sections:
                   - "windows@WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly"
                   - "windows@WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused"
                   - "windows@PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept"
+
+              - id: FileScope-Primitives-WindowsPrimitives-NameMetadata
+                title: >-
+                  On Windows the WindowsPrimitives unit shall report the kind and identity of a name relative to an open
+                  folder by opening it with FILE_READ_ATTRIBUTES and FILE_OPEN_REPARSE_POINT only, reporting a junction
+                  or symbolic link as a link, a missing name as absent, an access denial as such, and no permission
+                  bits.
+                justification: |
+                  An attribute-only open is refused by no sharing mode and needs no read access, so a destination that
+                  denies reading or is held without sharing is still inspected as the existing file it is.
+                tests:
+                  - "windows@WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity"

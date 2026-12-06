@@ -169,6 +169,35 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the metadata of a name is read without following a link: a file reports the identity of its
+    ///     opened handle and a folder link is reported as a link, relative to an open folder.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_StatChild_FileAndLink_MetadataWithoutFollowing()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("file.txt");
+        tree.FolderLink("link", tree.Outside);
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        FileIdentity identity;
+        using (var file = primitives.OpenChild(root, "file.txt", OpenIntent.Facts).Handle!)
+        {
+            identity = primitives.GetInfo(file).Identity;
+        }
+
+        // Act
+        var file1 = primitives.StatChild(root, "file.txt");
+        var link = primitives.StatChild(root, "link");
+
+        // Assert
+        Assert.Equal(EntryKind.File, file1?.Kind);
+        Assert.Equal(identity, file1?.Identity);
+        Assert.Equal(EntryKind.Link, link?.Kind);
+    }
+
+    /// <summary>
     ///     Validates that the name a held file was opened by is either pinned against removal or, once removed and its
     ///     folder synchronized, reported as removed with no real path.
     /// </summary>

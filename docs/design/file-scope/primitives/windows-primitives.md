@@ -91,7 +91,11 @@ FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, refuses a folder that is no
 marks that handle for deletion with `FileDispositionInformationEx` (`DELETE | POSIX_SEMANTICS`, falling back to
 `FileDispositionInformation`); `STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`. `GetPermissions` returns `null`
 and `SetPermissions` does nothing: a new file inherits its folder's access-control list (threat model R5). `GetInfo`
-reports the size and the last write time from `BY_HANDLE_FILE_INFORMATION`.
+reports the size and the last write time from `BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens the name
+relative to the folder with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT` only, an access that no
+sharing mode refuses and that needs no read access, and reports the kind from `FILE_ATTRIBUTE_TAG_INFO` (`KindOf`), the
+identity as `GetInfo` reports it, and no permission bits; a gone name is `null` and `STATUS_ACCESS_DENIED` throws
+`UnauthorizedAccessException`.
 
 #### Error Handling
 

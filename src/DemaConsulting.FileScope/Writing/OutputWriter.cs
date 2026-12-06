@@ -57,11 +57,12 @@ internal sealed class OutputWriter
     /// <remarks>
     ///     In order: reach the destination folder with missing folders created; refuse a folder or a special file at the
     ///     destination (<see cref="PathFault.NotRegularFile"/>), keeping the permissions of a regular file there on Linux
-    ///     and macOS; create a temporary file <c>.fs-{random}.tmp</c> exclusively in the folder (owner-only when it will
+    ///     and macOS, read from the name's metadata without opening it, so they are kept even for a file the process may
+    ///     not read; create a temporary file <c>.fs-{random}.tmp</c> exclusively in the folder (owner-only when it will
     ///     receive the destination's permissions); write and flush the content through its handle; apply the kept
     ///     permissions; replace the destination name with the temporary name in one step; and, where opened names are not
-    ///     pinned and identities come from handles, confirm that the destination name now opens, without following a
-    ///     link, as the written file. On any
+    ///     pinned and identities come from handles, confirm from the destination name's metadata, without following a
+    ///     link, that it now holds the written file. On any
     ///     failure before the replacement the temporary name is removed. A link or hard link at the destination is
     ///     replaced as a name; its target is never written.
     /// </remarks>
@@ -77,7 +78,10 @@ internal sealed class OutputWriter
     ///     with reduced guarantees, in which case no change is made.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
-    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="UnauthorizedAccessException">
+    ///     Thrown when the operating system denies a step, including reading the metadata of an existing destination, in
+    ///     which case nothing is created or replaced.
+    /// </exception>
     /// <exception cref="IOException">
     ///     Thrown for operating-system errors that are not decisions, for example a full disk or, on Windows, a destination
     ///     that another process holds open without sharing deletion.
@@ -230,28 +234,70 @@ internal sealed class OutputWriter
         new($"Access to '{path}' is denied by the operating system.");
 
     /// <summary>
-    ///     Inspects the entry at a destination name without following a link.
+    ///     Builds the exception for an operating-system denial of a step, keeping the primitive's exception.
     /// </summary>
+    /// <param name="path">The path as the caller wrote it.</param>
+    /// <param name="inner">The exception of the denied primitive operation.</param>
+    /// <returns>The exception, naming the path as written, as the walker reports a denied open.</returns>
+    private static UnauthorizedAccessException Denied(string path, Exception inner) =>
+        new($"Access to '{path}' is denied by the operating system.", inner);
+
+    /// <summary>
+    ///     Inspects the entry at a destination name from the name's metadata, without opening it and without following
+    ///     a link.
+    /// </summary>
+    /// <remarks>
+    ///     Opening the destination for reading would fail for a file the process may not read (mode 0200 or 0000, or an
+    ///     access-control list), which must not make an existing file look like a new name: it would be replaced with
+    ///     default permissions. The metadata needs only search permission on the folder. A denial of the metadata itself
+    ///     fails the write before anything is created; it never falls back to default permissions for an existing file.
+    /// </remarks>
     /// <param name="folder">The verified folder.</param>
     /// <param name="name">The destination name.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Refused with <see cref="PathFault.NotRegularFile"/> for a folder or a special file; otherwise allowed, with the
-    ///     permission bits of a regular file to keep (Linux and macOS), or <see langword="null"/> for a new name or a link.
+    ///     permission bits of a regular file to keep (Linux and macOS), or <see langword="null"/> for a new name, a link,
+    ///     or on Windows.
     /// </returns>
+    /// <exception cref="UnauthorizedAccessException">
+    ///     Thrown, naming the path as written, when the operating system denies reading the destination's metadata.
+    /// </exception>
+    /// <exception cref="IOException">
+    ///     Thrown for other operating-system errors, and when a regular file's permission bits are not reported outside
+    ///     Windows.
+    /// </exception>
     private (PathDecision Decision, UnixFileMode? Permissions) InspectDestination(FsHandle folder, string name, string input)
     {
-        var existing = Primitives.OpenChild(folder, name, OpenIntent.Facts);
-        if (existing.Status != ChildStatus.Opened)
+        ChildMetadata? existing;
+        try
+        {
+            existing = Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw Denied(input, ex);
+        }
+
+        // A new name or a link is replaced as a name: the new file gets default permissions
+        if (existing is null || existing.Kind == EntryKind.Link)
         {
             return (PathDecision.Allow(input), null);
         }
 
-        using var handle = existing.Handle!;
-        var kind = Primitives.GetInfo(handle).Kind;
-        return kind == EntryKind.File
-            ? (PathDecision.Allow(input), Primitives.GetPermissions(handle))
-            : (PathDecision.Refuse(PathFault.NotRegularFile, input), null);
+        if (existing.Kind != EntryKind.File)
+        {
+            return (PathDecision.Refuse(PathFault.NotRegularFile, input), null);
+        }
+
+        // An existing file keeps its permissions; outside Windows they are always reported, so a missing value is an
+        // error rather than a reason to apply default permissions
+        if (existing.Permissions is null && !OperatingSystem.IsWindows())
+        {
+            throw new IOException($"The permissions of '{input}' were not reported.");
+        }
+
+        return (PathDecision.Allow(input), existing.Permissions);
     }
 
     /// <summary>
@@ -303,21 +349,30 @@ internal sealed class OutputWriter
     }
 
     /// <summary>
-    ///     Decides whether a name in a folder opens, without following a link, as the entry of an identity.
+    ///     Decides whether a name in a folder holds, without following a link, the entry of an identity, from the name's
+    ///     metadata.
     /// </summary>
+    /// <remarks>
+    ///     The metadata is read without opening the entry, so an output whose kept permissions forbid reading it (mode
+    ///     0200 or 0000) is still confirmed. A denial of the metadata is not a confirmation: it returns false, which the
+    ///     caller reports as <see cref="PathFault.Changed"/> (fail closed).
+    /// </remarks>
     /// <param name="folder">The folder.</param>
     /// <param name="name">The name.</param>
     /// <param name="identity">The expected identity.</param>
-    /// <returns>True when the name is that entry.</returns>
+    /// <returns>True when the name is that entry and not a link.</returns>
     private bool NameIs(FsHandle folder, string name, FileIdentity identity)
     {
-        var opened = Primitives.OpenChild(folder, name, OpenIntent.Facts);
-        if (opened.Status != ChildStatus.Opened)
+        ChildMetadata? current;
+        try
+        {
+            current = Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException)
         {
             return false;
         }
 
-        using var handle = opened.Handle!;
-        return Primitives.GetInfo(handle).Identity == identity;
+        return current is not null && current.Kind != EntryKind.Link && current.Identity == identity;
     }
 }

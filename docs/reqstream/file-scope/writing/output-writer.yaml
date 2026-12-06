@@ -38,18 +38,30 @@ sections:
               - id: FileScope-Writing-OutputWriter-Permissions
                 title: >-
                   On Linux and macOS the OutputWriter unit shall give a replaced output the permission bits of the file
-                  it replaces, keeping the temporary file owner-only until they are applied.
+                  it replaces, including a file the process cannot read, read from the name's metadata, keeping the
+                  temporary file owner-only until they are applied; it shall fail rather than give an existing file
+                  default permissions when they cannot be read, and shall surface an operating-system denial of the
+                  destination's metadata as an access denial naming the path, never treating the name as missing.
                 justification: |
                   An output that replaces a file must not become readable to more users than before, even for a moment.
+                  Opening the destination for reading fails for a file its owner made write-only (mode 0200) or
+                  unreadable (0000), which made such a file look like a new name and replaced it with default
+                  permissions, for example 0644 (review of pull request 6).
                 tests:
                   - "ubuntu@OutputWriter_WriteFile_ExistingFile_PermissionsKept"
                   - "macos@OutputWriter_WriteFile_ExistingFile_PermissionsKept"
+                  - "ubuntu@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
+                  - "macos@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
+                  - "ubuntu@OutputWriter_WriteFile_DestinationOpenDenied_PermissionsStillKept"
+                  - "macos@OutputWriter_WriteFile_DestinationOpenDenied_PermissionsStillKept"
+                  - OutputWriter_WriteFile_DestinationMetadataDenied_ThrowsNothingReplaced
 
               - id: FileScope-Writing-OutputWriter-Confirm
                 title: >-
                   Where opened names are not pinned and the primitives read identity from a handle, the OutputWriter
-                  unit shall confirm after the replacement that the destination name opens, without following a link, as
-                  the written file, and refuse with the Changed fault otherwise; every step of a write shall stay in the
+                  unit shall confirm after the replacement, by the destination name's metadata and without following a
+                  link, that the name holds the written file, so an output the process cannot read is confirmed, and
+                  refuse with the Changed fault otherwise; every step of a write shall stay in the
                   verified folder even when that folder is renamed or replaced by a link during the write.
                 justification: |
                   POSIX renames by name, so another writer of the same folder can swap the temporary name; the write
@@ -59,6 +71,8 @@ sections:
                 tests:
                   - OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned
                   - OutputWriter_WriteFile_FolderSwappedAfterReach_NeverWritesOutside
+                  - "ubuntu@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
+                  - "macos@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
 
               - id: FileScope-Writing-OutputWriter-NameBasedFallback
                 title: >-

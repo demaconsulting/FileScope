@@ -24,6 +24,8 @@ sections:
               - FileScope-Writing-OutputWriter-NameBasedFallback
             tests:
               - WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole
+              - "ubuntu@WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept"
+              - "macos@WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept"
 
           - id: FileScope-Writing-CreateParents
             title: >-

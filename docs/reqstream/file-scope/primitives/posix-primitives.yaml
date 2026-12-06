@@ -137,3 +137,15 @@ sections:
                   - "macos@PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip"
                   - "ubuntu@PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime"
                   - "macos@PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime"
+
+              - id: FileScope-Primitives-PosixPrimitives-NameMetadata
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall report the kind, identity (st_dev and st_ino), and
+                  permission bits of a name relative to an open folder from fstatat with AT_SYMLINK_NOFOLLOW, without
+                  opening it, reporting a missing name as absent and EACCES as an access denial.
+                justification: |
+                  fstatat needs only search permission on the folder, so a file its owner may not read (mode 0200 or
+                  0000) is still inspected and its permissions kept when it is replaced.
+                tests:
+                  - "ubuntu@PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening"
+                  - "macos@PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening"

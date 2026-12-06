@@ -623,6 +623,40 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <remarks>Does nothing: a new file inherits its folder's access-control list (threat model R5).</remarks>
     public void SetPermissions(FsHandle handle, UnixFileMode mode) => ArgumentNullException.ThrowIfNull(handle);
 
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Opens the name relative to the held folder with <c>FILE_READ_ATTRIBUTES</c> only and
+    ///     <c>FILE_OPEN_REPARSE_POINT</c>, so a destination that denies reading, or that another process holds without
+    ///     sharing, is still inspected; the kind comes from the attributes and reparse tag, and the identity is the one
+    ///     <see cref="GetInfo"/> reports. Windows keeps no permission bits (threat model R5).
+    /// </remarks>
+    public ChildMetadata? StatChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var status = OpenRelative(folder, name, FileReadAttributes | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
+        if (IsGone(status))
+        {
+            return null;
+        }
+
+        // STATUS_ACCESS_DENIED throws UnauthorizedAccessException: the name exists and is never reported as missing
+        ThrowIfFailed(status, name);
+        using var handle = new FsHandle(raw);
+
+        // BY_HANDLE_FILE_INFORMATION feeds the identity fallback of GetIdentity, as in GetInfo
+        var info = new byte[52];
+        if (handle.Use(h => WindowsNative.GetFileInformationByHandle(h, info)) == 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            throw new IOException($"GetFileInformationByHandle failed with error {error}.", error);
+        }
+
+        var (attributes, tag) = QueryTag(handle);
+        return new ChildMetadata(KindOf(attributes, tag), GetIdentity(handle, info), null);
+    }
+
     /// <summary>
     ///     Maps the NTSTATUS of an exclusive create to its outcome.
     /// </summary>

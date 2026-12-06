@@ -419,6 +419,7 @@ sections:
           - FileScope-Writing-AtomicReplace
           - FileScope-Writing-CreateParents
           - FileScope-Primitives-RenameBeneath
+          - FileScope-Primitives-NameMetadata
         tests:
           - FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough
           - FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged

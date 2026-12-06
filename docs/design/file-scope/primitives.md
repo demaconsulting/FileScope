@@ -58,6 +58,7 @@ internal interface IFileSystemPrimitives
     ChangeStatus DeleteChild(FsHandle folder, string name);                         // a link is removed as a link
     UnixFileMode? GetPermissions(FsHandle handle);                                  // null on Windows
     void SetPermissions(FsHandle handle, UnixFileMode mode);                        // no-op on Windows
+    ChildMetadata? StatChild(FsHandle folder, string name);                         // metadata of a name, never opened
 }
 
 internal sealed class FsHandle : IDisposable    // owns a SafeFileHandle and records the raw value at creation
@@ -98,6 +99,8 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     public long Length { get; init; }        // size in bytes
     public DateTime LastWriteTimeUtc { get; init; }
 }
+
+internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions); // null on Windows
 
 internal sealed record DirectoryEntry(string Name, EntryKind Kind)
 {
@@ -148,6 +151,7 @@ The write side changes one name relative to an open folder handle and never foll
 | `ReplaceName` | `NtSetInformationFile` rename of the handle | `renameat` in one folder | `File.Move` |
 | `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |
 | Permissions | none (inherited access-control list) | `fstat`, `fchmod` | `File.SetUnixFileMode` |
+| Name metadata | `NtCreateFile`, `FILE_READ_ATTRIBUTES` | `fstatat`, `AT_SYMLINK_NOFOLLOW` | `FileSystemInfo` |
 
 An existing name, including a symbolic link (even a dangling one) or a junction, makes a creation report `Exists`. A
 replacement replaces the destination as a name, so a link or hard link there is unlinked and its target is never

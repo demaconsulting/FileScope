@@ -23,18 +23,24 @@ The unit holds no other state and is thread-safe while the scope's root set is o
 1. `Parents.Reach(path, createMissing: true, refuseReduced)`; a refusal is returned. With `refuseReduced` set, a folder
    reached with reduced guarantees is refused with `NetworkRefused` here, before any of the following steps, so no
    temporary file is created and no name is replaced.
-2. Inspect the destination name with `OpenChild(Facts)`, which never follows a link: a folder or special file is
-   refused with `NotRegularFile`; a regular file's permission bits are kept (`GetPermissions`, Linux and macOS); a link
-   or a missing name needs nothing.
+2. Inspect the destination name with `StatChild`, which reads the name's metadata without opening the entry for reading
+   and never follows a link: a folder or special file is refused with `NotRegularFile`; a regular file's permission
+   bits are kept (Linux and macOS), also for a file the process cannot read (mode 0200 or 0000), which opening it would
+   have made look like a new name; a link or a missing name needs nothing. A denial of the metadata
+   (`UnauthorizedAccessException`) throws `UnauthorizedAccessException` naming the path as written, with the primitive's
+   exception inside, before anything is created; a regular file whose permission bits are not reported outside Windows
+   throws `IOException`. An existing file never receives default permissions.
 3. Create `.fs-{12 random hex digits}.tmp` with `CreateFile`, owner-only when permissions were kept; a collision draws
    another name, at most eight times (then `Changed`); a vanished folder is `Changed`.
 4. Write and flush the content through the temporary handle (`FsHandle.WriteAndFlush`), apply the kept permissions,
    read the temporary file's identity (where the replacement is confirmed), and `ReplaceName` it over the destination
    name. If any of these steps throws, the temporary handle is closed, the temporary name is removed (best effort), and
    the exception propagates.
-5. Where opened names are not pinned and the primitives read identity from a handle (`HandleIdentity`), open the
-   destination name again without following a link and refuse with `Changed` unless it has the temporary file's
-   identity: POSIX renames by name, so another writer of the same folder could have swapped the temporary name; the
+5. Where opened names are not pinned and the primitives read identity from a handle (`HandleIdentity`), read the
+   destination name's metadata again with `StatChild` and refuse with `Changed` unless it is not a link and has the
+   temporary file's identity, so an output whose kept permissions forbid reading it is still confirmed; a denial of the
+   metadata is not a confirmation and is refused with `Changed` (fail closed). POSIX renames by name, so another writer
+   of the same folder could have swapped the temporary name; the
    write itself never left the folder. On the name-based fallback the identity is derived from the path, so a renamed
    file never keeps it. The confirmation is skipped there, and the write is allowed. In the contained modes it is
    already marked reduced, because `ParentWalker` reached the folder with reduced guarantees. The follow mode claims no
@@ -55,8 +61,9 @@ replaces, and removes nothing.
 
 #### Error Handling
 
-Decisions are returned. `AccessDenied` from the primitives throws `UnauthorizedAccessException` with the path as
-written. Operating-system errors that are not decisions propagate unchanged: `IOException` for a full disk or, on
+Decisions are returned. `AccessDenied` from the primitives, and an `UnauthorizedAccessException` from `StatChild` when
+the destination is inspected, throw `UnauthorizedAccessException` with the path as written, as `PathWalker` reports a
+denied open. Operating-system errors that are not decisions propagate unchanged: `IOException` for a full disk or, on
 Windows, a destination another process holds without delete sharing (threat model R9). A failure before the replacement
 leaves the destination unchanged and no temporary file behind.
 
@@ -64,7 +71,7 @@ leaves the destination unchanged and no temporary file behind.
 
 - **Writing** - `ParentWalker` and `ParentResult`.
 - **Paths** - `PathDecision`, `PathFault`.
-- **Primitives** - `OpenChild`, `GetInfo`, `GetPermissions`, `SetPermissions`, `CreateFile`, `ReplaceName`,
+- **Primitives** - `StatChild`, `GetInfo`, `SetPermissions`, `CreateFile`, `ReplaceName`,
   `DeleteChild`, `OpenedNamesPinned`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`WriteAndFlush`,
   `OpenWriteStream`).
 

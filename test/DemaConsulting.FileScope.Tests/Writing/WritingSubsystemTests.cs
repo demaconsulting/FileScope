@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace DemaConsulting.FileScope.Tests.Writing;
 
 /// <summary>
@@ -31,6 +33,34 @@ public class WritingSubsystemTests
         Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
         Assert.Equal(before, tree.OutsideSnapshot());
         Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+    }
+
+    /// <summary>
+    ///     Validates that replacing an output the process may not read (mode 0200) through the parent walker and the
+    ///     output writer keeps its permissions and is confirmed as written (Linux and macOS).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: out/f.txt is writable but not readable by its owner
+        using var tree = new TestTree();
+        tree.Write("out/f.txt", "OLD");
+        File.SetUnixFileMode(tree.R("out/f.txt"), UnixFileMode.UserWrite);
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var decision = scope.Writer.WriteFile("out/f.txt", "NEW"u8, refuseReduced: false);
+        var mode = File.GetUnixFileMode(tree.R("out/f.txt"));
+        File.SetUnixFileMode(tree.R("out/f.txt"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        // Assert
+        Assert.True(decision.IsAllowed, decision.Fault.ToString());
+        Assert.Equal(UnixFileMode.UserWrite, mode);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/f.txt")));
+        Assert.Empty(Directory.GetFiles(tree.R("out"), ".fs-*.tmp"));
     }
 
     /// <summary>

@@ -250,9 +250,12 @@ variants cannot avoid them.
 - **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read or
   metadata query checks the link count of the handle it opened, so a later one is refused too; a read of a single-link
   file is safe.
-- **R5 - Replaced outputs lose their own permissions.** Replacing an output creates a new file, so the destination's
-  access-control list is inherited from its folder rather than kept. Outputs are generated files; `ReplaceInPlace`
-  keeps the permissions of a file that is fixed in place.
+- **R5 - Replaced outputs lose their own access-control lists.** Replacing an output creates a new file. On Windows
+  the destination's access-control list is not kept: the new file inherits its folder's. On Linux and macOS the
+  destination's permission bits are kept, read from the name's metadata without opening it, so they are kept also for a
+  destination the host cannot read (mode 0200 or 0000); an existing file never receives default permissions, and a
+  denial of its metadata fails the write. Ownership, access-control lists, and extended attributes are not kept.
+  Outputs are generated files; `ReplaceInPlace` keeps the permissions of a file that is fixed in place.
 - **R6 - Large trees.** A walk over a very large tree can take a long time or return many results. Hosts should bound
   result counts; patterns prune excluded folders before they are entered.
 - **R7 - Names outside the roots in the follow mode.** In the contained modes listings stay under the roots; in the

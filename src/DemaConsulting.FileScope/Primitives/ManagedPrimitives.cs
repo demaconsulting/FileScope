@@ -345,6 +345,37 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         }
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Name based, like every operation here: a link is reported without its identity, and any other entry with the
+    ///     identity derived from its real path and, outside Windows, its permission bits read by path.
+    /// </remarks>
+    public ChildMetadata? StatChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var path = Path.Join(PathOf(folder), name);
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        if (info.LinkTarget is not null)
+        {
+            return new ChildMetadata(EntryKind.Link, default, null);
+        }
+
+        if (!info.Exists)
+        {
+            return null;
+        }
+
+        UnixFileMode? permissions = null;
+        if (!OperatingSystem.IsWindows())
+        {
+            permissions = File.GetUnixFileMode(path);
+        }
+
+        return new ChildMetadata(KindOf(path), IdentityOf(path), permissions);
+    }
+
     /// <summary>
     ///     Decides whether any entry, including a link (even a dangling one), has a path.
     /// </summary>

@@ -109,6 +109,44 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the metadata of a name is read with an attribute-only open of the name itself: a file held open
+    ///     by another process without sharing reports its kind and the identity a handle of it reports, a folder is a
+    ///     folder, a junction is a link and is not followed, and a missing name is null.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: a file held open without any sharing, a folder, a junction, and a missing name
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("d/x.txt");
+        tree.FolderLink("j", tree.Outside);
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        FileIdentity identity;
+        using (var file = primitives.OpenChild(root, "f.txt", OpenIntent.Facts).Handle!)
+        {
+            identity = primitives.GetInfo(file).Identity;
+        }
+
+        using var held = new FileStream(tree.R("f.txt"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        // Act
+        var file1 = primitives.StatChild(root, "f.txt");
+        var folder = primitives.StatChild(root, "d");
+        var junction = primitives.StatChild(root, "j");
+        var missing = primitives.StatChild(root, "missing.txt");
+
+        // Assert: attribute reads ignore sharing, so even an exclusively held file is inspected; Windows keeps no bits
+        Assert.Equal(new ChildMetadata(EntryKind.File, identity, null), file1);
+        Assert.Equal(EntryKind.Folder, folder?.Kind);
+        Assert.Equal(EntryKind.Link, junction?.Kind);
+        Assert.Null(missing);
+    }
+
+    /// <summary>
     ///     Validates the facts of a handle: kind, hard-link count, identity, and local location.
     /// </summary>
     [Fact]

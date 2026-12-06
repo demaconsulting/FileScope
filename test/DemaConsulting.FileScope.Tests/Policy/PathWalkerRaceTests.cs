@@ -955,5 +955,8 @@ public class PathWalkerRaceTests
 
         /// <inheritdoc/>
         public void SetPermissions(FsHandle handle, UnixFileMode mode) => inner.SetPermissions(handle, mode);
+
+        /// <inheritdoc/>
+        public ChildMetadata? StatChild(FsHandle folder, string name) => inner.StatChild(folder, name);
     }
 }

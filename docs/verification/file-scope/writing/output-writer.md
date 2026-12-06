@@ -35,6 +35,17 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-Permissions`:
   - `OutputWriter_WriteFile_ExistingFile_PermissionsKept` (Linux and macOS) - a file with mode 0640 keeps 0640 after it
     is replaced.
+  - `OutputWriter_WriteFile_UnreadableDestination_PermissionsKept` (Linux and macOS, as a user without the capability
+    to bypass permissions) - a file with mode 0200, then one with mode 0000, is replaced with the new content, keeps its
+    mode, and the write is allowed (confirmed, not `Changed`). Before the fix (review of pull request 6) the 0200 file
+    was replaced with mode 0644 on WSL 2, because opening it for reading failed and it was treated as a new name.
+  - `OutputWriter_WriteFile_DestinationOpenDenied_PermissionsStillKept` (Linux and macOS) - with every open of the
+    destination name denied (injected), a file with mode 0604 (no umask gives it to a new file) keeps it; before the
+    fix the write was refused as `Changed` on WSL 2 after giving the file default permissions.
+  - `OutputWriter_WriteFile_DestinationMetadataDenied_ThrowsNothingReplaced` (every operating system) - with the open
+    and the metadata of the destination denied (injected), the write throws `UnauthorizedAccessException` naming
+    `'f.txt'`, the file keeps its content, and no temporary file is created. Before the fix the denial was treated as a
+    missing name and the file was replaced on Windows and WSL 2.
 - `FileScope-Writing-OutputWriter-Confirm`:
   - `OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned` - the temporary name re-created as
     another file just before the replacement is refused with `Changed` on Linux and macOS; on Windows the swap fails

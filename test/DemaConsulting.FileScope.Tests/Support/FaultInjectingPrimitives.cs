@@ -54,6 +54,9 @@ internal enum PrimitiveOperation
 
     /// <summary>Setting the permission bits of a handle.</summary>
     SetPermissions,
+
+    /// <summary>Reading the metadata of a name in a folder without opening it.</summary>
+    StatChild,
 }
 
 /// <summary>
@@ -96,6 +99,12 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     ///     the reported locality, so a test can place any folder or file on a file system that is not local.
     /// </summary>
     public Func<string?, FileSystemLocality, FileSystemLocality>? MapLocality { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that replaces the result of opening a child, given its name and the real result, so a
+    ///     test can make the operating system deny an open; a replaced handle must be closed by the function.
+    /// </summary>
+    public Func<string, ChildResult, ChildResult>? MapOpenChild { get; set; }
 
     /// <summary>
     ///     Gets or sets a function that replaces the entries the wrapped primitives list for a folder, so a test can
@@ -141,6 +150,11 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     {
         Before?.Invoke(PrimitiveOperation.OpenChild, name);
         var result = _inner.OpenChild(folder, name, intent);
+        if (MapOpenChild is not null)
+        {
+            result = MapOpenChild(name, result);
+        }
+
         Log(result.Handle);
         After?.Invoke(PrimitiveOperation.OpenChild, name);
         return result;
@@ -275,6 +289,15 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.SetPermissions, null);
         _inner.SetPermissions(handle, mode);
         After?.Invoke(PrimitiveOperation.SetPermissions, null);
+    }
+
+    /// <inheritdoc/>
+    public ChildMetadata? StatChild(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.StatChild, name);
+        var metadata = _inner.StatChild(folder, name);
+        After?.Invoke(PrimitiveOperation.StatChild, name);
+        return metadata;
     }
 
     /// <summary>

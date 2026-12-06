@@ -122,7 +122,10 @@ scope.WriteFile("reports/summary.bin", bytes);
 
 Missing parent folders are created, and the report is written to a new temporary file in the destination folder that
 then replaces the destination in one step: a reader sees the old or the new content, a killed run leaves the old
-content, and a link or hard link at the destination is replaced, never written through.
+content, and a link or hard link at the destination is replaced, never written through. On Linux and macOS the
+replaced output keeps the permission bits of the file it replaces, even one the program cannot read (for example a
+write-only file); if the operating system denies reading even those, the write throws `UnauthorizedAccessException`
+and changes nothing.
 
 ## Fixing a File in Place (planned)
 
