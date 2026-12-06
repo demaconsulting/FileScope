@@ -115,7 +115,18 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   guarantees accepted the scope reports no race safety and reads the file. Before the fix (commit `9fac1ec`) both
   scopes were created. `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Ubuntu) and
   `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) refuse real procfs and devfs mounts
-  inside the local root `/`.
+  inside the local root `/`. `FileScope_Contained_RootOnFileSystemWithFolderHardLinks_ThrowsNetworkRefused` reports
+  every handle of a real tree with the macOS classification of HFS+ (`hfs` with `MNT_LOCAL`), a file system that
+  supports folder hard links: creating a within or block scope throws `NetworkRefused` and leaks no handle, and with
+  reduced guarantees accepted the scope reports no race safety and marks a read `ReducedGuarantees`. Before the fix
+  (`hfs` on the macOS allowlist) both scopes were created with race safety. On macOS,
+  `FileScope_Contained_RealHfsPlusVolume_RefusedOrMarked` (supporting evidence, not linked; skips when `hdiutil` cannot
+  attach an image) attaches a real journaled HFS+ disk image inside an APFS root and plants a folder hard link from the
+  image's root folder to a folder outside it (asserted created; journaled HFS+ allows it for the folder's owner when the
+  parents differ and neither is the volume root): a contained read that walks into the image is refused with
+  `NetworkRefused` (not `MountCrossing`), within and block scopes rooted on it throw `NetworkRefused`, and with reduced
+  guarantees accepted the scope reports no race safety and every allowed read, listing, or glob, including through
+  the folder hard link, is marked `ReducedGuarantees`.
 - **MountBoundaries**: with a folder of a real tree placed on another mount by injected mount identifiers (as a bind
   mount of an outside folder would be), `FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing` refuses a
   read below the folder and of a single file on another mount with `MountCrossing` (a `PathAccessException` from

@@ -702,6 +702,102 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a contained scope whose root is on a file system that supports folder hard links (HFS+, as
+    ///     classified by the macOS primitives, which name it unknown) is refused with NetworkRefused in both contained
+    ///     modes, because a folder inside the root could be another name of a folder outside every root, and that
+    ///     explicitly accepting reduced guarantees creates the scope and marks a read as reduced.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_RootOnFileSystemWithFolderHardLinks_ThrowsNetworkRefused()
+    {
+        // Arrange: the real tree, with every handle reported on HFS+ flagged local (MNT_LOCAL) by the kernel
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var hfs = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (_, _) => MacPrimitives.ClassifyFileSystem("hfs", 0x00001000, 0),
+        };
+
+        // Act
+        var withinError = Assert.Throws<PathAccessException>(() => tree.OpenScope(LinkMode.Within, hfs));
+        var blockError = Assert.Throws<PathAccessException>(() => tree.OpenScope(LinkMode.Block, hfs));
+        using var accepted = tree.OpenScope(LinkMode.Within, hfs, acceptReducedGuarantees: true);
+        var read = accepted.TryReadAllText("a/f.txt", out var text, out var decision);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, withinError.Fault);
+        Assert.Equal(PathFault.NetworkRefused, blockError.Fault);
+        Assert.IsType<UnauthorizedAccessException>(withinError, exactMatch: false);
+        Assert.IsType<UnauthorizedAccessException>(blockError, exactMatch: false);
+        Assert.Empty(hfs.Leaked(accepted.RootSet.Roots[0].Handle));
+        Assert.False(accepted.HasRaceSafety);
+        Assert.True(read);
+        Assert.Equal(TestTree.Inside, text);
+        Assert.True(decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates on a real HFS+ disk image attached with hdiutil, mounted inside an APFS root, that HFS+ is refused
+    ///     with NetworkRefused (never MountCrossing) by a contained walk that reaches it and by the creation of a
+    ///     contained scope rooted on it, in both contained modes; that with reduced guarantees accepted a scope rooted
+    ///     on it reports no race safety and marks its reads reduced; and that a folder hard link to a folder outside the
+    ///     HFS+ root, planted on the journaled image and asserted to be created, has every allowed operation through it
+    ///     marked reduced (macOS only; skips when hdiutil cannot create or attach the image).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_RealHfsPlusVolume_RefusedOrMarked()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange: root/vol is a journaled HFS+ volume holding vol/root and vol/outside/secret, with vol/root/alias a
+        // folder hard link to vol/outside/secret (asserted created last, so the refusal evidence is always evaluated)
+        using var tree = new TestTree();
+        using var image = HfsPlusImage.TryAttach(tree.O("image"), tree.R("vol"), out var reason);
+        Assert.SkipWhen(image is null, $"hdiutil could not attach an HFS+ image: {reason}");
+        Directory.CreateDirectory(tree.R("vol/outside/secret"));
+        File.WriteAllText(tree.R("vol/outside/secret/key.txt"), TestTree.Secret);
+        Directory.CreateDirectory(tree.R("vol/root"));
+        File.WriteAllText(tree.R("vol/root/f.txt"), TestTree.Inside);
+        var aliased = LinkFactory.TryCreateFolderHardLink(tree.R("vol/root/alias"), tree.R("vol/outside/secret"), out var error);
+        TestContext.Current.TestOutputHelper?.WriteLine($"folder hard link created: {aliased} (errno {error})");
+        var hfsRoot = tree.R("vol/root");
+
+        // Act: a walk from the APFS root into the HFS+ volume
+        using var apfsScope = tree.OpenScope(LinkMode.Within);
+        apfsScope.TryReadAllText("vol/root/f.txt", out _, out var walked);
+
+        // Act: contained scopes rooted on the HFS+ volume
+        var errors = new[] { LinkMode.Within, LinkMode.Block }
+            .Select(mode => Record.Exception(() => Scope.Create(new ScopeOptions { BaseDirectory = hfsRoot, LinkMode = mode, Roots = [hfsRoot] })))
+            .ToList();
+        using var accepted = Scope.Create(new ScopeOptions
+        {
+            BaseDirectory = hfsRoot,
+            LinkMode = LinkMode.Within,
+            Roots = [hfsRoot],
+            AcceptReducedGuarantees = true,
+        });
+        accepted.TryReadAllText("f.txt", out var text, out var local);
+        accepted.TryReadAllText("alias/key.txt", out _, out var throughAlias);
+        accepted.TryList("alias", out _, out var listedAlias);
+        var glob = accepted.Glob(PatternList.Of("**/*.txt"));
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, walked.Fault);
+        Assert.All(errors, error => Assert.Equal(PathFault.NetworkRefused, Assert.IsType<PathAccessException>(error).Fault));
+        Assert.False(accepted.HasRaceSafety);
+        Assert.True(local.IsAllowed);
+        Assert.True(local.ReducedGuarantees);
+        Assert.Equal(TestTree.Inside, text);
+        Assert.True(!throughAlias.IsAllowed || throughAlias.ReducedGuarantees);
+        Assert.True(!listedAlias.IsAllowed || listedAlias.ReducedGuarantees);
+        Assert.True(glob.Matches.Count == 0 || glob.ReducedGuarantees);
+        Assert.True(aliased, $"journaled HFS+ refused the folder hard link: errno {error}");
+    }
+
+    /// <summary>
     ///     Validates that a read through a file system that is not identified as local, mounted inside a local root, is
     ///     refused without the opt-in and, with reduced guarantees accepted, is allowed only with the reduced marker,
     ///     while the scope keeps reporting race safety and a read on the local file system is not marked.

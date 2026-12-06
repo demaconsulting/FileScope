@@ -88,7 +88,9 @@ sections:
             justification: |
               Decomposes FileScope-System-LocalFileSystems: the hard-link and removed-name refusals rely on the local
               kernel serializing name changes under the folder lock and reporting identities and link counts itself,
-              which no network client or userspace file system guarantees. Classification is per handle and never
+              which no network client or userspace file system guarantees. The folder containment checks also rely on
+              every file system in the set never letting a folder have a second name (a folder hard link), so a file
+              system that allows one (HFS+) is not in the set. Classification is per handle and never
               cached, because a mount can change the file system under a name at any time; a failed query can only make
               a file system less than local (fail closed).
             children:

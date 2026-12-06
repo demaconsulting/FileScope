@@ -112,12 +112,14 @@ every folder and file below it, only on a file system it positively identifies a
 | Operating system | Local file systems |
 | --- | --- |
 | Linux | ext2, ext3, ext4, XFS, Btrfs, F2FS, tmpfs, ramfs, ZFS |
-| macOS | APFS and HFS+ volumes the system marks as local (not FSKit or macFUSE mounts) |
+| macOS | APFS volumes the system marks as local (not FSKit or macFUSE mounts) |
 | Windows | NTFS and ReFS on a local disk (not a network share or a mapped network drive) |
 
 Everything else is refused with `NetworkRefused`: network shares (NFS, SMB, AFS, Ceph), FUSE and macFUSE file systems
 (`sshfs`, encrypted or cloud-synced folders), overlayfs (the root file system of most containers), the FAT family and
-exFAT, the WSL drives under `/mnt` (served over 9P), and any file system whose type cannot be read. A root on such a
+exFAT, HFS+ (Mac OS Extended, including older external drives and Time Machine HFS+ disks), which lets a folder have a
+second name that FileScope cannot see, the WSL drives under `/mnt` (served over 9P), and any file system whose type
+cannot be read. A root on such a
 file system is refused when the scope is created, and a folder or file met during a walk (for example a share mounted
 inside a root) is refused when it is opened. A root written as a network path (`\\server\share`) is never local,
 whatever its server reports. A listing of a folder whose file system does not record the types of its entries (for
@@ -138,6 +140,8 @@ file that is not local, these protections are lost:
 - Another computer can add or remove a hard link without FileScope seeing it, so the hard-link and removed-name
   refusals can be defeated, and a cached link count may be stale.
 - The file identity, kind, and link count are reported by the server or the file-system program and may be false.
+- On HFS+ a folder inside a root can be a second name (a folder hard link) of a folder outside every root, and
+  FileScope cannot see it, so a recursive glob or listing through it reads the outside folder's contents.
 - A file system that is not local mounted inside a root is classified when the walk enters it, but it is allowed
   whatever its type (a mount of a local file system is still refused, see *Mount Boundaries*).
 

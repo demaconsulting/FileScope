@@ -263,7 +263,11 @@ sections:
           serializing name changes under the folder lock and reporting identities and link counts itself. Another
           client of a network file system changes names without that lock, and a userspace or unrecognized file
           system (FUSE, overlayfs, a failed query) reports whatever it likes, so the guarantees hold only on an
-          allowlist of local file systems (second independent security review of pull request 4). A file system
+          allowlist of local file systems (second independent security review of pull request 4). The folder
+          containment checks also rely on no allowlisted file system letting a folder have a second name: HFS+
+          supports folder hard links that the folder's owner can create and that neither the link count nor the real
+          path reveals, so an in-root folder could show a folder outside every root, and HFS+ is not local (security
+          review of pull request 8). A file system
           can be mounted inside a local root, so every handle a contained walk opens is classified, and the kernel
           fast paths never cross a mount point. With the opt-in the native walk is kept, such roots, folders, and
           entries are classified and then allowed, the scope reports no race safety when a root is not local, and
@@ -277,6 +281,7 @@ sections:
           - FileScope-Traversal-ReducedGuarantees
         tests:
           - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
+          - FileScope_Contained_RootOnFileSystemWithFolderHardLinks_ThrowsNetworkRefused
           - "ubuntu@FileScope_ContainedGlob_ProcMountedUnderLocalRoot_RefusedOrMarked"
           - "macos@FileScope_ContainedGlob_DevMountedUnderLocalRoot_RefusedOrMarked"
           - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"

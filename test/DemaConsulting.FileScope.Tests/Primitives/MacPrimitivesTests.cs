@@ -172,13 +172,12 @@ public class MacPrimitivesTests
     }
 
     /// <summary>
-    ///     Validates that APFS and HFS+ mounts flagged local by the kernel (MNT_LOCAL) are classified as local (pure:
-    ///     runs on every platform).
+    ///     Validates that APFS mounts flagged local by the kernel (MNT_LOCAL) are classified as local (pure: runs on
+    ///     every platform).
     /// </summary>
     /// <param name="typeName">The f_fstypename value.</param>
     [Theory]
     [InlineData("apfs")]
-    [InlineData("hfs")]
     public void MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local(string typeName)
     {
         // Act
@@ -186,6 +185,26 @@ public class MacPrimitivesTests
 
         // Assert
         Assert.Equal(FileSystemLocality.Local, locality);
+    }
+
+    /// <summary>
+    ///     Validates that HFS+, which supports folder hard links that neither the link count nor the real path reveals,
+    ///     is classified as unknown even with MNT_LOCAL set, with and without the FSKit flag (pure: runs on every
+    ///     platform).
+    /// </summary>
+    /// <param name="flags">The f_flags value.</param>
+    /// <param name="extendedFlags">The f_flags_ext value.</param>
+    [Theory]
+    [InlineData(0x00001000u, 0u)]
+    [InlineData(0x00001000u, 0x00000002u)]
+    [InlineData(0u, 0u)]
+    public void MacPrimitives_ClassifyFileSystem_FolderHardLinkFileSystem_Unknown(uint flags, uint extendedFlags)
+    {
+        // Act
+        var locality = MacPrimitives.ClassifyFileSystem("hfs", flags, extendedFlags);
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, locality);
     }
 
     /// <summary>
@@ -256,6 +275,34 @@ public class MacPrimitivesTests
         // Assert
         Assert.Equal(FileSystemLocality.Local, rootLocality);
         Assert.Equal(FileSystemLocality.Local, fileLocality);
+    }
+
+    /// <summary>
+    ///     Validates on a real HFS+ disk image attached with hdiutil that a folder and a file on it are classified as
+    ///     unknown, through both the locality query and the facts (macOS only; skips when hdiutil cannot create or
+    ///     attach the image).
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetLocality_HfsPlusImage_Unknown()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        using var image = HfsPlusImage.TryAttach(tree.O("image"), tree.R("vol"), out var reason);
+        Assert.SkipWhen(image is null, $"hdiutil could not attach an HFS+ image: {reason}");
+        File.WriteAllText(tree.R("vol/f.txt"), TestTree.Inside);
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.R("vol"));
+        using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+        // Act
+        var rootLocality = primitives.GetLocality(root);
+        var fileLocality = primitives.GetInfo(file).Locality;
+
+        // Assert
+        Assert.Equal(FileSystemLocality.Unknown, rootLocality);
+        Assert.Equal(FileSystemLocality.Unknown, fileLocality);
     }
 
     /// <summary>

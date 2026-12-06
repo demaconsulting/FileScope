@@ -94,7 +94,8 @@ intent, string input)`** - decides on the facts of an open handle, in this order
    real paths as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one
    the check is walk-only, because the handle walk is the guarantee and the real path is defense in depth. The
    exception is for hard-linked files only: a folder's link count counts its entries (APFS) or subfolders (Linux), and
-   folders are never hard-linked on the supported file systems, so a folder's real path is always known.
+   folders are never hard-linked on the file systems accepted as local (HFS+, which allows it, is refused by step 3 or
+   marked reduced), so a folder's real path is always known.
 6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, or `Facts` is refused with
    `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are those of
    a file that may lie outside every root.

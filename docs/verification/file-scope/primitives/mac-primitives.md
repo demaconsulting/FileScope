@@ -14,7 +14,10 @@ Every test except the pure `ParseStat` layout tests skips itself on any operatin
 (`Assert.SkipUnless`), and every requirement links its test
 with the `macos@` source filter, so the evidence comes from the macOS CI test results only; developer machines on
 Windows and Linux skip these tests. The probe test needs macOS 11 or later. Symbolic links are created through
-`TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing).
+`TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing). The HFS+ test
+attaches an 8 MB journaled HFS+ disk image with `hdiutil` (no privilege is needed to attach at a folder the user owns)
+through `Support/HfsPlusImage.cs` and detaches it when disposed; it skips (rather than fails) when `hdiutil` is missing
+or cannot create or attach the image, so it is supporting evidence and is not linked to a requirement.
 
 #### Acceptance Criteria
 
@@ -47,12 +50,18 @@ real path is reported in its `/private` spelling; hard-link real paths are repor
     (commit `31b5471`, scratch CI run 47488164409, macOS job) it failed with "NamesSameFile returned true for a path
     through a folder link".
 - `FileScope-Primitives-MacPrimitives-Locality` (pure tests on every platform; the real test on macOS):
-  - `MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local` - `apfs` and `hfs` with `MNT_LOCAL` are `Local`.
+  - `MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local` - `apfs` with `MNT_LOCAL` is `Local`.
+  - `MacPrimitives_ClassifyFileSystem_FolderHardLinkFileSystem_Unknown` - `hfs` (HFS+, which supports folder hard
+    links) is `Unknown` with `MNT_LOCAL`, with `MNT_LOCAL` and the FSKit flag, and without `MNT_LOCAL`. Before the fix
+    (`hfs` on the allowlist) it reported `Local` with `MNT_LOCAL`.
   - `MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown` - `apfs` without `MNT_LOCAL`, `apfs` with the FSKit flag,
     `macfuse` and `osxfuse` with `MNT_LOCAL`, `msdos`, `exfat`, `devfs`, and an empty name are `Unknown`.
   - `MacPrimitives_ClassifyFileSystem_NetworkType_Network` - `smbfs`, `nfs`, `afpfs`, and `webdav` are `Network`,
     even with `MNT_LOCAL`.
   - `MacPrimitives_GetLocality_TempFolder_Local` - the test tree root (APFS) and a file in it are `Local`.
+  - `MacPrimitives_GetLocality_HfsPlusImage_Unknown` (supporting evidence, not linked) - the root of an attached HFS+
+    disk image and a file on it are `Unknown` through both the locality query and the facts; skips when `hdiutil`
+    fails.
 - `FileScope-Primitives-MacPrimitives-MountId` (macOS):
   - `MacPrimitives_GetMountId_DevUnderRoot_Differs` - `HandleMount` is claimed, two handles of `/` report one mount
     identifier, and `/dev` (devfs) another, equal to the volume of its identity (the device number).

@@ -49,7 +49,7 @@ the permissions of the user that runs the host. The trusted mode assumes the sam
 | T1 | Concurrent mutation between a check and a use | Swap `docs/` for a junction to `C:\Users\me` |
 | T2 | Planting symbolic links | `notes.md -> /home/me/.ssh/id_ed25519` |
 | T3 | Planting junctions, mount points, and bind mounts (no privilege needed) | `work\out -> C:\Windows`; `bind/` |
-| T4 | Planting hard links to outside files | `report.md` as a second name of a file outside the roots |
+| T4 | Planting hard links to outside files, HFS+ folders | `report.md` as a second name of a file outside the roots |
 | T5 | Short (8.3) names | `SECRET~1.TXT` to dodge a deny pattern on `secrets.txt` |
 | T6 | Alternate data streams | `readme.md:payload` |
 | T7 | Path prefix and form games | `\\?\C:\r\..\x`, `\\.\PhysicalDrive0`, `C:x`, `\x`, `\\host\share` |
@@ -228,6 +228,19 @@ open would hide the second link, so a file whose opened name was removed is refu
 and the Decision*). The refusal needs the link count of the open handle, which the managed fallback cannot read: with
 reduced guarantees accepted it does not apply (R11).
 
+Folder hard links are a different hazard, because neither the link count nor the real path can reveal them. Linux
+refuses `link(2)` on a folder on every file system (`vfs_link` returns `EPERM`), and NTFS, ReFS, and APFS support hard
+links to files only, so on the file systems the contained modes accept as local a folder has exactly one name and its
+link count counts its entries or subfolders. **HFS+ supports folder hard links**: the macOS kernel allows `link(2)` on
+a folder on a mount that advertises `VOL_CAP_FMT_DIR_HARDLINKS`, which the HFS+ driver does on a journaled volume, and
+an unprivileged caller only needs to own the folder, so an attacker with the host user's rights can make a folder
+inside a root a second name of the host's own folder outside every root (for example `~/.ssh`) on the same volume. An
+HFS+ folder's `st_nlink` is its subfolder count plus two (the number of folder hard links is only in `getattrlist`
+`ATTR_DIR_LINKCOUNT`), and `proc_pidfdinfo` may report the alias inside the root, so a recursive glob or listing
+through it would read the outside folder's contents. HFS+ is therefore not on the local allowlist (platform matrix
+note 5): a root, folder, or entry on HFS+ is refused with `NetworkRefused` unless reduced guarantees are accepted (R15,
+R16). This was a finding of the security review of pull request 8.
+
 ### Name and Form Hazards
 
 Paths are classified lexically before any I/O. Device-namespace, drive-relative, and root-relative paths are refused in
@@ -386,17 +399,22 @@ variants cannot avoid them.
     lookup is only as fresh as the client's name-cache revalidation;
   - the identity, kind, and link count are reported by a server or a userspace process and may be false;
   - Windows name pinning is enforced by SMB servers for other clients but not by NFS servers;
+  - on HFS+ a folder hard link inside a root can show a folder outside every root, and a recursive walk through it
+    reads the outside contents; neither the link count nor the real path reveals it (see *Hard Links*);
   - a file system mounted inside a root is still classified when the walk enters it and allowed whatever its class
     (including a FUSE `bindfs` view of an outside folder, which is not local and therefore not a `MountCrossing`);
     the scope's race-safety report does not change, but the operation that crossed it is marked as reduced. A mount
     of a known local file system is never allowed this way (R3).
 - **R16 - Limits of the local allowlist.** The allowlist trades availability for safety. False refusals: a workspace
   on overlayfs (a container's root file system), FUSE (encrypted or cloud-synced home folders, `sshfs`), bcachefs,
-  the FAT family and exFAT, read-only images (squashfs, erofs, ISO 9660), WSL drives under `/mnt` (9P), and macOS
-  FSKit modules is refused unless reduced guarantees are accepted; container users should place roots on a
+  the FAT family and exFAT, read-only images (squashfs, erofs, ISO 9660), WSL drives under `/mnt` (9P), macOS
+  FSKit modules, and HFS+ (Mac OS Extended) volumes, including older external drives and Time Machine HFS+ disks, is
+  refused unless reduced guarantees are accepted; an HFS+ volume mounted inside an APFS root is refused with
+  `NetworkRefused` rather than `MountCrossing`. Container users should place roots on a
   bind-mounted volume or a tmpfs, which are classified by their real file system. A file system can be added to the
   allowlist only with evidence that the local kernel serializes its name changes and reports its identities and link
-  counts. On Windows the file-system name is reported by the driver, so a third-party file system on a disk device that
+  counts, and that it never lets a folder have a second name (see *Hard Links*). On Windows the file-system name is
+  reported by the driver, so a third-party file system on a disk device that
   claims NTFS (a Dokan or WinFsp driver that does) is not detected; it can only be reached as a root the caller chose,
   because a volume mounted inside a root is a mount-point reparse point (R3). Classification costs one `fstatfs` per
   opened folder and entry on Linux and macOS and three volume queries on Windows.
@@ -480,7 +498,8 @@ Notes:
 3. Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`; the walker reclassifies
    without `O_DIRECTORY`.
 4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is
-   walk-only on macOS. Folders are never hard-linked (a folder's link count counts its entries or subfolders), so
+   walk-only on macOS. Folders are never hard-linked on the file systems accepted as local (a folder's link count
+   counts its entries or subfolders; HFS+, which supports folder hard links, is not local, note 5), so
    the real path of a folder is always checked, on macOS too. Linux and Windows report the name used to open the
    file. A reported name is used only when it
    still names the handle's file: Linux refuses a name marked ` (deleted)`, and macOS confirms the name with `fstatat`
@@ -488,8 +507,9 @@ Notes:
    settled folder relative to a held handle.
 5. A positive allowlist on every platform; every other file system, and every failed query, is not local. Linux: the
    full 64-bit `statfs.f_type` must be ext2/3/4, XFS, Btrfs, F2FS, tmpfs, ramfs, or ZFS (the kernel sets `f_type`, so
-   FUSE cannot claim ext4). macOS: the `f_fstypename` must be `apfs` or `hfs` and `MNT_LOCAL` set, and the mount must
-   not be served by FSKit (neither alone is trusted: macFUSE's `local` option sets `MNT_LOCAL`). Windows: the
+   FUSE cannot claim ext4). macOS: the `f_fstypename` must be `apfs` and `MNT_LOCAL` set, and the mount must
+   not be served by FSKit (neither alone is trusted: macFUSE's `local` option sets `MNT_LOCAL`); `hfs` is excluded
+   because HFS+ supports folder hard links (see *Hard Links*). Windows: the
    `GetVolumeInformationByHandleW` file-system name must be `NTFS` or `ReFS` on a `FILE_DEVICE_DISK` or
    `FILE_DEVICE_VIRTUAL_DISK` device without `FILE_REMOTE_DEVICE`, and `FileRemoteProtocolInfo` must fail; an SMB
    share whose server reports NTFS (the loopback administrative share does) is network by the remote checks. CI proves

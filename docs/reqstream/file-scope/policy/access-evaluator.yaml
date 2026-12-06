@@ -111,8 +111,10 @@ sections:
                 justification: |
                   On macOS the real path of a hard-linked file may name any of its links; for such a file the handle
                   walk is the guarantee. Every other real path is checked, including the real path of a folder whose
-                  link count is above one: folders are never hard-linked on the supported file systems (the link count
-                  of a folder counts its entries on APFS and its subfolders on Linux).
+                  link count is above one: folders are never hard-linked on the file systems accepted as local (Linux
+                  refuses folder links on every file system; NTFS, ReFS, and APFS do not support them; the link count
+                  of a folder counts its entries on APFS and its subfolders on Linux), and HFS+, which supports them,
+                  is not local (FileScope-Primitives-MacPrimitives-Locality).
                 tests:
                   - AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly
                   - AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked

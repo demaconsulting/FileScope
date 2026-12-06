@@ -282,8 +282,9 @@ internal sealed class AccessEvaluator
     ///     segments, which
     ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
     ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. The
-    ///     exception applies to hard-linked files only: a folder's link count counts its entries or subfolders, never
-    ///     other names, so the real path of a folder is always checked. Every fact
+    ///     exception applies to hard-linked files only: folders are never hard-linked on the file systems accepted as
+    ///     local (a folder's link count counts its entries or subfolders, never other names; HFS+, which supports folder
+    ///     hard links, is not accepted as local), so the real path of a folder is always checked. Every fact
     ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
@@ -336,8 +337,10 @@ internal sealed class AccessEvaluator
         }
 
         // The real path is checked only when it names this entry unambiguously. Folders cannot be hard-linked on the
-        // supported file systems (APFS, NTFS, and Linux count subfolders or entries in a folder's link count), so a
-        // folder's real path is always checked
+        // file systems accepted as local (Linux refuses link(2) on folders on every file system; NTFS, ReFS, and APFS
+        // do not support it; a folder's link count counts its subfolders or entries), and HFS+, which does support
+        // folder hard links, is not local, so it was refused or reported as reduced by the locality check above. A
+        // folder's real path is therefore always checked
         var hardLinked = facts.LinkCount > 1 && facts.Kind != EntryKind.Folder;
         var realKnown = !(hardLinked && Roots.Primitives.HardLinkPathsAmbiguous);
         var realRoot = realKnown ? Roots.RootForRealPath(realPath) : null;

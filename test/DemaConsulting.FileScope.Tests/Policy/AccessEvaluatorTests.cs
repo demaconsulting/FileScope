@@ -281,7 +281,8 @@ public class AccessEvaluatorTests
     ///     Validates that a folder whose link count is above one (it counts its entries on APFS and its subfolders on
     ///     Linux) still gets the real-path checks where hard-link paths are ambiguous (macOS): a real path outside every
     ///     root is refused with OutsideRoots and, in block mode, a real path not spelled as requested is refused with
-    ///     ShortName, because folders are never hard-linked.
+    ///     ShortName, because folders are never hard-linked on the file systems accepted as local (HFS+, which allows
+    ///     folder hard links, is not local).
     /// </summary>
     [Fact]
     public void AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked()

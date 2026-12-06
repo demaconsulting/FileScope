@@ -60,14 +60,18 @@ sections:
               - id: FileScope-Primitives-MacPrimitives-Locality
                 title: >-
                   On macOS the MacPrimitives unit shall classify a handle's file system as local only when its statfs
-                  type name is apfs or hfs, its MNT_LOCAL flag is set, and it is not an FSKit mount; as network for the
+                  type name is apfs, its MNT_LOCAL flag is set, and it is not an FSKit mount; as network for the
                   smbfs, nfs, afpfs, webdav, ftp, and cifs type names; and as unknown otherwise and when fstatfs fails.
                 justification: |
                   Neither signal alone is enough: macFUSE can set MNT_LOCAL on a userspace file system with its local
                   option, and a type name says nothing about where a mount is stored. msdos and exfat are excluded for
-                  their missing hard links and unstable identities.
+                  their missing hard links and unstable identities. HFS+ (hfs) is excluded because it supports folder
+                  hard links that the folder's owner can create without privilege and that neither the link count (an
+                  HFS+ folder's st_nlink counts its subfolders) nor the real path reveals, so a folder inside a root
+                  could be another name of a folder outside every root (security review of pull request 8).
                 tests:
                   - MacPrimitives_ClassifyFileSystem_LocalTypeWithLocalFlag_Local
+                  - MacPrimitives_ClassifyFileSystem_FolderHardLinkFileSystem_Unknown
                   - MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown
                   - MacPrimitives_ClassifyFileSystem_NetworkType_Network
                   - "macos@MacPrimitives_GetLocality_TempFolder_Local"

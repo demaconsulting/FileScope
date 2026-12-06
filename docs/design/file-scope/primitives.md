@@ -207,7 +207,9 @@ source-generated `LibraryImport` interop (decision D3). Each unit is described i
 File-system locality is a positive allowlist on every platform: a file system is `Local` only when the handle's file
 system is identified as one of a few local file systems whose name changes the local kernel serializes under the
 folder lock and whose identities and link counts it reports itself (Linux: ext2/3/4, XFS, Btrfs, F2FS, tmpfs, ramfs,
-ZFS; macOS: APFS and HFS+ with `MNT_LOCAL`, not FSKit; Windows: NTFS and ReFS on a local disk device). Known network
+ZFS; macOS: APFS with `MNT_LOCAL`, not FSKit; Windows: NTFS and ReFS on a local disk device). None of the allowlisted
+file systems lets a folder have a second name (a folder hard link), which the folder containment checks rely on, so
+HFS+, which supports folder hard links, is not on the list (see *MacPrimitives*). Known network
 file systems are `Network`; everything else, including FUSE, overlayfs, and every failed query, is `Unknown`. The
 query is made per handle and never cached, because a mount can change the file system under a name at any time; it
 costs one `fstatfs` on Linux and macOS and three volume queries on Windows.

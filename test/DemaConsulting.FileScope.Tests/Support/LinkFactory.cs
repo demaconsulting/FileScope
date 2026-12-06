@@ -179,6 +179,36 @@ internal static partial class LinkFactory
     }
 
     /// <summary>
+    ///     Tries to create a hard link to an existing folder with link(2).
+    /// </summary>
+    /// <remarks>
+    ///     Only HFS+ on macOS allows folder hard links, and xnu creates one only when all of these hold: the volume is
+    ///     journaled HFS+; the caller is root or owns the folder; the folder's parent differs from the link's parent;
+    ///     neither parent is the volume root; and the link is not below the folder (nor below another folder hard
+    ///     link).
+    /// </remarks>
+    /// <param name="link">The new link path.</param>
+    /// <param name="existingFolder">The existing folder.</param>
+    /// <param name="error">The errno when link(2) failed; 0 when created or on Windows.</param>
+    /// <returns>True when created; false when the platform or the file system refused.</returns>
+    public static bool TryCreateFolderHardLink(string link, string existingFolder, out int error)
+    {
+        error = 0;
+        if (OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        if (Native.Link(existingFolder, link) == 0)
+        {
+            return true;
+        }
+
+        error = Marshal.GetLastPInvokeError();
+        return false;
+    }
+
+    /// <summary>
     ///     Creates a named pipe (Linux and macOS).
     /// </summary>
     /// <param name="path">The pipe path.</param>
