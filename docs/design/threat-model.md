@@ -48,7 +48,7 @@ the permissions of the user that runs the host. The trusted mode assumes the sam
 | --- | --- | --- |
 | T1 | Concurrent mutation between a check and a use | Swap `docs/` for a junction to `C:\Users\me` |
 | T2 | Planting symbolic links | `notes.md -> /home/me/.ssh/id_ed25519` |
-| T3 | Planting junctions and mount points (no privilege needed) | `work\out -> C:\Windows` |
+| T3 | Planting junctions, mount points, and bind mounts (no privilege needed) | `work\out -> C:\Windows`; `bind/` |
 | T4 | Planting hard links to outside files | `report.md` as a second name of a file outside the roots |
 | T5 | Short (8.3) names | `SECRET~1.TXT` to dodge a deny pattern on `secrets.txt` |
 | T6 | Alternate data streams | `readme.md:payload` |
@@ -60,12 +60,14 @@ the permissions of the user that runs the host. The trusted mode assumes the sam
 | T12 | Redirection to a network share | A link to `\\attacker\share` that sends credentials on open |
 | T13 | Content change between read and rewrite | Edit a file after a `--fix` tool read it |
 
-Out of scope: an attacker with administrator or root rights, with the ability to create privileged mounts or bind
-mounts, with code running inside the host process, or with write access to a root's ancestors *before* the scope is
-created. An agent host that also gives the model a shell has no file boundary at all; FileScope cannot add one. Mounts
-an unprivileged user can create inside a root (FUSE and macFUSE file systems, user-mounted disk images, network shares
-mounted by an automatic mounting service or a desktop session) are in scope: every folder and entry a contained walk
-opens is classified by file-system locality, and anything not positively identified as local is refused (R3, R15).
+Out of scope: an attacker with administrator or root rights, with the ability to create privileged mounts, with code
+running inside the host process, or with write access to a root's ancestors *before* the scope is created. An agent
+host that also gives the model a shell has no file boundary at all; FileScope cannot add one. Mounts an unprivileged
+user can create inside a root (FUSE and macFUSE file systems, user-mounted disk images, network shares mounted by an
+automatic mounting service or a desktop session, and on Linux bind mounts made in an unprivileged user and mount
+namespace) are in scope: every folder and entry a contained walk opens is classified by file-system locality, and
+anything not positively identified as local is refused (R15), and every entry must be on the mount of the folder it was
+opened from, so a contained walk never crosses onto another mount unless that mount is an allowed root (R3).
 
 ## Mitigations
 
@@ -76,7 +78,7 @@ fault and nothing outside the roots is touched.
 | --- | --- | --- | --- |
 | T1 | Not mitigated (no boundary) | Decision on the opened handle; handle-relative walks | Same as within |
 | T2 | Followed | Allowed only if the final target is under a root | Refused anywhere at or below a root |
-| T3 | Followed; cycle-safe | Same rule as symbolic links | Refused |
+| T3 | Followed; cycle-safe | Same rule as symbolic links; a mount refused (R3) | Refused |
 | T4 | Outputs replace, never write through | Refused for reads and in-place rewrites | Same as within |
 | T5 | Accepted | Refused | Refused |
 | T6 | Refused | Refused | Refused |
@@ -94,7 +96,8 @@ The core mitigation for T1 to T4 is that, in the contained modes, every decision
 actually opened, never on path text alone.
 
 - **Reads** open the entry with no link following on the final name (every folder on the way classified as on a local
-  file system, R15), query the kind, identity, link count, and file-system locality of the open handle and its real
+  file system, R15, and on the mount of the folder it was opened from, R3), query the kind, identity, link count, and
+  file-system locality of the open handle and its real
   path, settle its folder where needed, read both again, and decide on the last readings. If
   the decision is a refusal, the handle is closed unread. A link swapped in before the open is either not followed
   (block) or produces a real path outside the roots (within), and a swap after the open is irrelevant because the handle
@@ -243,18 +246,38 @@ variants cannot avoid them.
   offer the contained modes. The real path of a handle is one of them, so, for example, a Linux system without a
   mounted `/proc` needs the opt-in. The scope refuses to be created (fail closed) unless the caller explicitly accepts
   reduced, name-based guarantees; R11 lists what those reduced guarantees do not detect.
-- **R3 - Mounts are not links.** A mount inside a root is entered like a folder when the mounted file system is on the
-  local allowlist (a local bind mount, a mounted local volume): it gives the same guarantees as the root. A mount of any
-  other file system (a network share, FUSE, macFUSE, overlayfs) is refused with `NetworkRefused` at the first folder of
-  it a contained walk opens, because every folder and entry the walk opens, and every folder of the settled chain, is
-  classified, and the kernel fast paths never cross a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers when the opened
-  entry is on another device than the root). Every handle is classified, not only one whose device differs from its
-  parent's: a classification cached per device could be inherited by a file system mounted later with a recycled
-  anonymous device number. A listing on a file system that does not record entry types (`DT_UNKNOWN`) classifies each
-  entry from the metadata of its name, never by opening it, and an entry on another device than the folder (a mount
-  point) makes the listing refused with `NetworkRefused` in the contained modes, or allowed and marked reduced with the
-  opt-in (R18). On Windows a volume mounted inside a root is a mount-point reparse point, which block refuses
-  and within cannot map onto a root, so another volume can be reached only as a root the caller chose.
+- **R3 - Mounts are a boundary.** In the contained modes every entry a walk opens (each folder it passes, the final
+  entry, each child a listing or glob opens, an entry the kernel fast path opened, compared with the root, and each
+  folder of the settled chain) must be on the same mount as the folder it was opened from, so by induction every entry
+  is on the mount of the held root the walk started from. An entry on another mount is refused with `MountCrossing` (a
+  `PathAccessException`), whether or not reduced guarantees were accepted: a bind mount of an outside folder, or
+  another local volume mounted inside a root, shows outside files under names inside the root, and their real paths
+  are reported inside the root, so neither the walk nor the real-path check would notice. Accepting reduced guarantees
+  trades race guarantees on file systems FileScope cannot verify for availability; it never trades containment. The
+  exception is a folder that is itself a held root (by identity): the caller allowed it, and adding a mounted folder as
+  a root is the remedy for a legitimate mount (a container volume, a separate partition). Locality is decided first:
+  a mount of a file system that is not local (a network share, FUSE, macFUSE, overlayfs) is refused with
+  `NetworkRefused`, or used and marked reduced with the opt-in (R15), exactly as before; only a crossing onto a known
+  local file system is a `MountCrossing`. Mount identity is per platform: Linux compares mount IDs (`statx` with
+  `STATX_MNT_ID`, or `mnt_id` of `/proc/self/fdinfo`), not device numbers, because a bind mount of a folder of the same
+  file system keeps the device number (WSL 2: `st_dev` 63 for the root and the bind mount, `mnt_id` 546 and 574) and a
+  Btrfs subvolume changes it without a mount. A 32-bit mount ID can be reused only after its mount is freed, and the
+  walk holds both compared handles open, which pins their mounts. macOS compares device numbers, since every mount has
+  its own device and macOS has no unprivileged bind mounts; firmlinks between the sealed System volume and the Data
+  volume change the device, so a root that spans both (such as `/`) refuses the Data volume's folders below it (add
+  the Data volume folder as a root). Windows compares volume serial numbers as defense in depth: a volume mount point
+  is a name-surrogate reparse point (`IO_REPARSE_TAG_MOUNT_POINT`), which `OpenChild` reports as a link, block refuses
+  with `LinkRefused`, and within reads as a `\??\Volume{GUID}\` target that maps onto no root (`OutsideRoots`), so
+  another volume can be reached only as a root the caller chose. The kernel fast paths never cross a mount point
+  (Linux `RESOLVE_NO_XDEV`; macOS defers when the opened entry is on another device than the root). Every handle is
+  classified, not only one whose device differs from its parent's: a classification cached per device could be
+  inherited by a file system mounted later with a recycled anonymous device number. A listing on a file system that
+  does not record entry types (`DT_UNKNOWN`) classifies each entry from the metadata of its name, never by opening it,
+  and an entry on another device than the folder (a mount point) makes the listing refused with `NetworkRefused` in the
+  contained modes, or allowed and marked reduced with the opt-in (R18); a listing only names its entries, and an entry
+  on another mount is refused when it is opened. The follow mode trusts mounts as it trusts links (R1). Without
+  `HandleMount` (the name-based fallback) mounts cannot be compared; such a scope exists only with the opt-in and
+  reports no race safety (R11). The cost is two mount queries per opened entry (one `statx` each on Linux).
 - **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read or
   metadata query checks the link count of the handle it opened, so a later one is refused too; a read of a single-link
   file is safe.
@@ -359,8 +382,10 @@ variants cannot avoid them.
     lookup is only as fresh as the client's name-cache revalidation;
   - the identity, kind, and link count are reported by a server or a userspace process and may be false;
   - Windows name pinning is enforced by SMB servers for other clients but not by NFS servers;
-  - a file system mounted inside a root is still classified when the walk enters it and allowed whatever its class;
-    the scope's race-safety report does not change, but the operation that crossed it is marked as reduced.
+  - a file system mounted inside a root is still classified when the walk enters it and allowed whatever its class
+    (including a FUSE `bindfs` view of an outside folder, which is not local and therefore not a `MountCrossing`);
+    the scope's race-safety report does not change, but the operation that crossed it is marked as reduced. A mount
+    of a known local file system is never allowed this way (R3).
 - **R16 - Limits of the local allowlist.** The allowlist trades availability for safety. False refusals: a workspace
   on overlayfs (a container's root file system), FUSE (encrypted or cloud-synced home folders, `sshfs`), bcachefs,
   the FAT family and exFAT, read-only images (squashfs, erofs, ISO 9660), WSL drives under `/mnt` (9P), and macOS
@@ -423,9 +448,12 @@ modes never read or listed a secret or changed the outside folder.
 | Delete beneath | `FileDispositionInformationEx` (note 6) | `unlinkat` | `unlinkat` |
 | Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
 | Local file system (note 5) | Name, device, remote checks | `fstatfs` type allowlist | `fstatfs` name, flags |
+| Mount of a handle (R3) | `FILE_ID_INFO` volume serial | `statx` mount ID, or `fdinfo` | `fstat` `st_dev` |
 
-All rows except the last are proven in the block and within modes, including the race tests; nothing in scope was found
-not achievable. The last row was added after the spike, by the second independent security review of pull request 4.
+All rows except the last two are proven in the block and within modes, including the race tests; nothing in scope was
+found not achievable. The local file system row was added after the spike, by the second independent security review of
+pull request 4, and the mount row by the security review of pull request 8 (verified on WSL 2 with an unprivileged
+bind mount made by `unshare -Urm`, see the PathWalker verification).
 CI runs on x64 Windows, x64 Linux, and Arm64 macOS only: the `struct stat` layouts of Linux Arm64 and of macOS x64 are
 verified by pure layout tests on every runner and a real-file comparison on the running platform, not on a native
 runner of those architectures.
@@ -436,10 +464,12 @@ Notes:
    forced in every test. Block uses `RESOLVE_BENEATH | RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`;
    within uses `RESOLVE_BENEATH | RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS` and defers to the walker on `EXDEV`, because
    `RESOLVE_BENEATH` rejects every absolute link, even one into the root, and `RESOLVE_NO_XDEV` rejects every mount
-   crossing, so the walker classifies the folders of every mounted file system.
+   crossing, including a bind mount of the same file system, so the walker classifies the folders of every mounted file
+   system and applies the mount boundary (R3) to them.
 2. `O_NOFOLLOW_ANY` must be passed alone (with `O_NOFOLLOW` it fails on macOS 26) and is detected by probing `/etc`
    (must fail with `ELOOP`) and `hosts` relative to `/private/etc` (must open). Within always walks. An opened entry on
-   another device than the root (a mount crossing; macOS has no `RESOLVE_NO_XDEV`) is closed and walked instead.
+   another device than the root (a mount crossing; macOS has no `RESOLVE_NO_XDEV`) is closed and walked instead, so the
+   walker refuses it (R3).
 3. Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`; the walker reclassifies
    without `O_DIRECTORY`.
 4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is

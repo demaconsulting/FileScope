@@ -745,6 +745,145 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a contained read of a file below a folder on another local mount inside a root (as a bind mount
+    ///     of an outside folder), and of a single file on another mount, is refused with MountCrossing in both contained
+    ///     modes even with reduced guarantees accepted, while a trusted scope reads it and a read on the root's mount is
+    ///     allowed.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing()
+    {
+        // Arrange: root/bind is another mount, as is the single file root/single.txt
+        using var tree = new TestTree();
+        tree.Write("bind/secret.txt");
+        tree.Write("single.txt");
+        tree.Write("f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var bind = FaultInjectingPrimitives.OtherMountAt(tree.R("bind"));
+        var single = FaultInjectingPrimitives.OtherMountAt(tree.R("single.txt"));
+        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = (real, mount) => single(real, bind(real, mount)) };
+        var faults = new List<string>();
+
+        // Act
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            using var scope = tree.OpenScope(mode, primitives, acceptReducedGuarantees: accept);
+            scope.TryReadAllText("bind/secret.txt", out _, out var throughFolder);
+            scope.TryReadAllText("single.txt", out _, out var singleFile);
+            var thrown = Assert.Throws<PathAccessException>(() => scope.ReadAllText("bind/secret.txt"));
+            faults.Add($"{throughFolder.Fault}/{singleFile.Fault}/{thrown.Fault}/{scope.ReadAllText("f.txt")}");
+        }
+
+        using var trusted = tree.OpenScope(LinkMode.Follow, primitives);
+
+        // Assert
+        Assert.All(faults, fault => Assert.Equal("MountCrossing/MountCrossing/MountCrossing/INSIDE", fault));
+        Assert.Equal("INSIDE", trusted.ReadAllText("bind/secret.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that a contained write, creation, or deletion below a folder on another local mount inside a root is
+    ///     refused with MountCrossing and changes nothing there, in both contained modes and with reduced guarantees
+    ///     accepted.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged()
+    {
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("bind/f.txt", "OLD");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("bind")) };
+            using var scope = tree.OpenScope(mode, primitives, acceptReducedGuarantees: accept);
+
+            // Act
+            var write = Assert.Throws<PathAccessException>(() => scope.WriteAllText("bind/f.txt", "NEW"));
+            var create = Assert.Throws<PathAccessException>(() => scope.WriteAllText("bind/sub/new.txt", "NEW"));
+            var delete = Assert.Throws<PathAccessException>(() => scope.Delete("bind/f.txt"));
+
+            // Assert
+            var label = $"{mode}/accept={accept}";
+            Assert.Equal(PathFault.MountCrossing, write.Fault);
+            Assert.Equal(PathFault.MountCrossing, create.Fault);
+            Assert.Equal(PathFault.MountCrossing, delete.Fault);
+            Assert.Equal("OLD", File.ReadAllText(tree.R("bind/f.txt")));
+            Assert.False(Directory.Exists(tree.R("bind/sub")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a folder on another local mount inside a root is used when the caller adds it as a root of its
+    ///     own: reads, listings, writes, and globs below it are allowed in both contained modes.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_MountAddedAsRoot_Allowed()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: root/bind is another mount and a root
+            using var tree = new TestTree();
+            tree.Write("bind/f.txt");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("bind")) };
+            var options = new ScopeOptions { BaseDirectory = tree.Root, LinkMode = mode, Roots = [tree.Root, tree.R("bind")] };
+            using var scope = Scope.Create(options, primitives, useKernelFastPath: false);
+
+            // Act
+            var text = scope.ReadAllText("bind/f.txt");
+            var listing = scope.List("bind");
+            scope.WriteAllText("bind/w.txt", "W");
+            var glob = scope.Glob(PatternList.Of("**/*.txt"));
+
+            // Assert
+            Assert.Equal("INSIDE", text);
+            Assert.Contains(listing, entry => entry.Name == "f.txt");
+            Assert.Equal("W", File.ReadAllText(tree.R("bind/w.txt")));
+            Assert.Equal(["bind/f.txt", "bind/w.txt"], glob.Matches.Select(m => m.RelativePath));
+            Assert.DoesNotContain(glob.Diagnostics, d => d.Fault == PathFault.MountCrossing);
+        }
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that a local file system mounted directly below a local folder (Linux: for example
+    ///     '/run' below '/'; macOS: a volume below '/System/Volumes') is refused with MountCrossing by a path operation and
+    ///     reported as a Refused diagnostic by a glob, in both contained modes and with reduced guarantees accepted.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Linux and macOS only");
+
+        // Arrange
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var mount = RealMounts.FindLocalMountBelowLocalFolder(platform);
+        Assert.SkipWhen(mount is null, "no local mount directly below a local folder");
+        var (parent, name) = mount!.Value;
+        var failures = new List<string>();
+
+        // Act
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            using var scope = Scope.Create(new ScopeOptions { BaseDirectory = parent, LinkMode = mode, Roots = [parent], AcceptReducedGuarantees = accept });
+            scope.TryList(name, out _, out var listed);
+            var glob = scope.Glob(PatternList.Of(name + "/*"));
+            var refused = glob.Diagnostics.Any(d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.MountCrossing);
+            if (listed.Fault != PathFault.MountCrossing || glob.Matches.Count > 0 || !refused)
+            {
+                failures.Add($"{mode}/accept={accept}: list={listed.Fault} matches={glob.Matches.Count} refused={refused}");
+            }
+        }
+
+        // Assert
+        TestContext.Current.TestOutputHelper?.WriteLine($"mount: {parent} / {name}");
+        Assert.True(failures.Count == 0, $"'{parent}' / '{name}' expected MountCrossing but: {string.Join("; ", failures)}");
+    }
+
+    /// <summary>
     ///     Validates on a real mount that a read of procfs, mounted inside the local root folder '/', is refused without
     ///     the opt-in and, with reduced guarantees accepted, is allowed only with the reduced marker while the scope
     ///     reports race safety (Linux only).

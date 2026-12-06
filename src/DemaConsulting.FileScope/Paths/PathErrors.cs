@@ -95,6 +95,13 @@ public enum PathFault
     ///     character class, or a brace pattern with too many alternatives.
     /// </summary>
     InvalidPattern,
+
+    /// <summary>
+    ///     An entry on another mounted file system than the folder that contains it (a bind mount or another volume
+    ///     mounted inside a root), refused in the contained modes even when reduced guarantees were accepted, unless the
+    ///     mounted folder is itself an allowed root.
+    /// </summary>
+    MountCrossing,
 }
 
 /// <summary>
@@ -404,6 +411,7 @@ internal static class PathMessages
         PathFault.InvalidOption => $"Option value {quoted} is not valid",
         PathFault.Unsupported => $"Path {quoted} is not supported here",
         PathFault.InvalidPattern => $"Pattern {quoted} is not a valid glob pattern",
+        PathFault.MountCrossing => $"Path {quoted} is on another mounted file system than the folder that contains it",
         _ => $"Path {quoted} is refused",
     };
 
@@ -429,6 +437,7 @@ internal static class PathMessages
         PathFault.HardLinkRefused => "copy the file instead of hard-linking it",
         PathFault.OutsideRoots => "add a folder that contains it to the allowed roots",
         PathFault.NetworkRefused => "use a root on a local file system or accept reduced guarantees explicitly",
+        PathFault.MountCrossing => "add the mounted folder to the allowed roots",
         PathFault.Ambiguous => "write the exact case",
         PathFault.Changed => "retry the operation",
         PathFault.Exists => "choose another name or remove the existing entry",

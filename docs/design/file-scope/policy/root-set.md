@@ -23,7 +23,8 @@ capabilities (decision D5) are made by *Scope* when it creates a contained scope
 
 Each `HeldRoot` records `RequestedPath` (the root resolved against the base), `RealPath` and `RealSegments` (the real
 path of the opened folder), `Handle` (the held folder handle), `IsLocal` (the root's file system is classified `Local`
-and the root is not written as a network path), and `Spellings` (both spellings with their segment counts). Invariants:
+and the root is not written as a network path), `Identity` (the file-system identity read from the root's handle,
+for `IsRoot`), and `Spellings` (both spellings with their segment counts). Invariants:
 the set is immutable after `Open`; every held handle names a folder; duplicate and nested roots are kept.
 
 #### Key Methods
@@ -54,6 +55,10 @@ spellings lets a written path that names a root through a link, or by its real n
 
 **`RootForRealPath(string)`** - normalizes a real path and returns the deepest root whose real path contains it, or
 `null` (also for a real path that cannot be parsed).
+
+**`IsRoot(FileIdentity)`** - true when a held root has the identity (`HeldRoot.Identity`, read from the root's facts in
+`Open`). `PathWalker` uses it for the one exception to the mount boundary: an entry on another mount than its folder
+is allowed when it is itself a held root, because the caller allowed that folder explicitly (threat model R3).
 
 **`Dispose()`** - closes every held handle; it must not race with walks that use them.
 

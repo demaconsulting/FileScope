@@ -5,7 +5,7 @@ package FileScope_MacPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def MacPrimitives {
-        doc /* macOS implementation: the shared POSIX operations, O_NOFOLLOW_ANY as the probed block-mode fast path that defers at a device change, the real path from proc_pidfdinfo, and file-system locality classification by type-name allowlist and MNT_LOCAL. Write side: the shared POSIX calls with the macOS flag values and stat layout, passing the variadic openat mode on the stack on Apple Arm64. */
+        doc /* macOS implementation: the shared POSIX operations, O_NOFOLLOW_ANY as the probed block-mode fast path that defers at a device change, the real path from proc_pidfdinfo, file-system locality classification by type-name allowlist and MNT_LOCAL, and mount identity by device number. Write side: the shared POSIX calls with the macOS flag values and stat layout, passing the variadic openat mode on the stack on Apple Arm64. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Primitives/MacPrimitives.cs");

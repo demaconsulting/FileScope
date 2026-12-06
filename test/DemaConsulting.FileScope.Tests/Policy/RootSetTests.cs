@@ -179,4 +179,26 @@ public class RootSetTests
         Assert.False(unc.Roots[1].IsLocal);
         Assert.True(unc.AcceptsReducedGuarantees);
     }
+
+    /// <summary>
+    ///     Validates that every held root keeps the identity read from its handle, so an entry is recognized as a held
+    ///     root by identity (the exception to the mount boundary) and any other entry is not.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_RootIdentity_IsRoot()
+    {
+        // Arrange: /a and /a/mnt are roots with their own identities
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Facts["/a"] = ScriptedPrimitives.Folder with { Identity = new FileIdentity(1, 10) };
+        primitives.Facts["/a/mnt"] = ScriptedPrimitives.Folder with { Identity = new FileIdentity(2, 20) };
+
+        // Act
+        using var roots = RootSet.Open(primitives, "/a", ["/a", "/a/mnt"], LinkMode.Within, false);
+
+        // Assert
+        Assert.Equal([new FileIdentity(1, 10), new FileIdentity(2, 20)], roots.Roots.Select(root => root.Identity!.Value));
+        Assert.True(roots.IsRoot(new FileIdentity(2, 20)));
+        Assert.True(roots.IsRoot(new FileIdentity(1, 10)));
+        Assert.False(roots.IsRoot(new FileIdentity(2, 21)));
+    }
 }

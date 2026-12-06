@@ -365,4 +365,39 @@ public class TraversalSubsystemTests
         Assert.Equal(["mnt/f.txt"], marked.Matched(tree));
         Assert.True(marked.ReducedGuarantees);
     }
+
+    /// <summary>
+    ///     Validates that a folder on another local mount inside a root is refused with MountCrossing, whether the walk
+    ///     meets it below a base or a pattern's literal base enters it, in both contained modes and with reduced
+    ///     guarantees accepted, and that it is never listed.
+    /// </summary>
+    [Fact]
+    public void TraversalSubsystem_Glob_FolderOnAnotherMount_RefusedNotListed()
+    {
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            // Arrange: root/mnt and everything below it is on another mount
+            using var tree = new TestTree();
+            tree.Write("mnt/f.txt");
+            tree.Write("g.txt");
+            var mnt = tree.R("mnt");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(mnt) };
+            using var scope = tree.Open(mode, primitives, acceptReducedGuarantees: accept);
+
+            // Act
+            var below = scope.Glob(PatternList.Of("**/*.txt"));
+            var based = scope.Glob(PatternList.Of("mnt/*.txt"));
+
+            // Assert
+            var label = $"{mode}/accept={accept}";
+            Assert.Equal(["g.txt"], below.Matched(tree));
+            Assert.Empty(based.Matches);
+            Assert.Contains(below.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Path == "mnt" && d.Fault == PathFault.MountCrossing);
+            Assert.Contains(based.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.MountCrossing);
+            Assert.DoesNotContain(primitives.ListedRealPaths, path => path.StartsWith(mnt, StringComparison.OrdinalIgnoreCase));
+            Assert.False(below.ReducedGuarantees, label);
+        }
+    }
 }

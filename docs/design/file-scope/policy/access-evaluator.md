@@ -45,6 +45,15 @@ it. The hard-link refusal, the removed-name refusal, and the settled name confir
 serializing name changes under the folder lock and reporting identities and link counts itself, which no other client
 of a network file system and no userspace file system guarantees (threat model R15).
 
+**`CheckMount(bool crossed, FileSystemLocality locality, string input)`** - the single decision point for the mount
+boundary: refused with `MountCrossing` in the contained modes when `crossed` (the entry is on another mount than the
+folder it was opened from and is not a held root, as `PathWalker` determines) and the entry's file system is `Local`,
+whether or not reduced guarantees were accepted; allowed otherwise. `PathWalker` calls it after `CheckLocality`, so a
+crossing onto a file system that is not local keeps its locality decision (`NetworkRefused`, or allowed and marked
+reduced with the opt-in), and only a crossing onto a local file system is a `MountCrossing`. Accepting reduced
+guarantees accepts weaker race guarantees, not less containment, so the refusal is not relaxed (threat model R3). The
+follow mode allows every crossing.
+
 **`CheckListing(bool crossesFileSystem, string input)`** - decides on a listing after the primitives classified its
 entries: when classifying an entry whose type the folder does not record reached another file system than the
 folder's (`DirectoryEntry.OtherFileSystem`, a mount point), the listing is decided as `CheckLocality` of

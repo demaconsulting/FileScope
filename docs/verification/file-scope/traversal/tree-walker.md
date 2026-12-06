@@ -69,3 +69,11 @@ closed; and each diagnostic has the expected kind, path, and fault.
   mode.
 - `TreeWalker_Walk_FolderNotLocal_RefusedOrMarked` - a folder not on a local file system is refused without the opt-in
   and entered and marked reduced with it.
+
+**FileScope-Traversal-TreeWalker-MountBoundary**:
+
+- `TreeWalker_Walk_FolderOnAnotherMount_RefusedNotListed` - with `root/mnt` on another mount (injected mount
+  identifiers), a `**/*.txt` walk matches only `g.txt` and reports one `Refused` diagnostic for `mnt` with
+  `MountCrossing` in within and block mode, with and without reduced guarantees, never lists `mnt` or a folder below
+  it, and is not marked reduced; the follow mode matches the files below `mnt`. Before the fix (this pull request)
+  they were matched in every mode.

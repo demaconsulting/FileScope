@@ -703,6 +703,244 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a file below a folder on another local mount than its parent (as a bind mount of an outside
+    ///     folder onto root/mnt) is refused with MountCrossing in both contained modes, with and without the kernel fast
+    ///     path, and even when reduced guarantees were accepted; nothing leaks. The mount IDs are injected, so the walk
+    ///     (and, after a kernel fast path open, the settled chain) is what detects the crossing.
+    /// </summary>
+    /// <param name="fast">True to use the kernel fast path where the platform offers one.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathWalker_TryOpen_FolderOnAnotherMount_RefusedMountCrossing(bool fast)
+    {
+        // Arrange: root/mnt and everything below it is on another (local) mount
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")) };
+        var scopes = new[]
+        {
+            tree.Open(LinkMode.Within, primitives, fast),
+            tree.Open(LinkMode.Block, primitives, fast),
+            tree.Open(LinkMode.Within, primitives, fast, acceptReducedGuarantees: true),
+            tree.Open(LinkMode.Block, primitives, fast, acceptReducedGuarantees: true),
+        };
+
+        try
+        {
+            // Act
+            var outcomes = scopes.Select(scope => scope.Outcome("mnt/f.txt")).ToList();
+            var walked = new PathWalker(scopes[0].Roots, scopes[0].Walker.Evaluator, useKernelFastPath: false).TryOpen("mnt", OpenIntent.ReadFolder);
+            walked.Handle?.Dispose();
+
+            // Assert
+            Assert.All(outcomes, outcome => Assert.Equal("refused:MountCrossing", outcome));
+            Assert.Equal(PathFault.MountCrossing, walked.Decision.Fault);
+            Assert.Empty(primitives.Leaked(scopes.Select(scope => scope.Roots.Roots[0].Handle).ToArray()));
+        }
+        finally
+        {
+            foreach (var scope in scopes)
+            {
+                scope.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a folder on another local mount than the held folder it is opened from is refused with
+    ///     MountCrossing in both contained modes, with and without reduced guarantees, and that the refused handle is
+    ///     closed; the follow mode opens it.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_FolderOnAnotherMount_RefusedMountCrossing()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")) };
+        var failures = new List<string>();
+
+        // Act
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true), (LinkMode.Follow, false) })
+        {
+            using var scope = tree.Open(mode, primitives, acceptReducedGuarantees: accept);
+            using var folder = scope.Walker.Open(".", OpenIntent.ReadFolder);
+            var root = mode == LinkMode.Follow ? null : scope.Roots.Roots[0];
+            var (status, result) = scope.Walker.OpenChild(folder, root, ["mnt"], "mnt", OpenIntent.ReadFolder, "mnt");
+            result.Handle?.Dispose();
+            var expected = mode == LinkMode.Follow ? PathFault.None : PathFault.MountCrossing;
+            if (status != ChildStatus.Opened || result.Decision.Fault != expected || (expected != PathFault.None && result.Handle is not null))
+            {
+                failures.Add($"{mode}/accept={accept}: {status} {result.Decision.Fault}");
+            }
+        }
+
+        // Assert
+        Assert.True(failures.Count == 0, string.Join("; ", failures));
+        Assert.Empty(primitives.Leaked());
+    }
+
+    /// <summary>
+    ///     Validates that a single file on another local mount than its folder (a file bind mount) is refused with
+    ///     MountCrossing when opened as a child and as the final entry of a walk, in both contained modes.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_FileOnAnotherMount_RefusedMountCrossing()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("f.txt")) };
+        var faults = new List<PathFault>();
+
+        // Act
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            using var scope = tree.Open(mode, primitives, useKernelFastPath: false);
+            using (var folder = scope.Walker.Open(".", OpenIntent.ReadFolder))
+            {
+                foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.Facts })
+                {
+                    var (_, child) = scope.Walker.OpenChild(folder, scope.Roots.Roots[0], ["f.txt"], "f.txt", intent, "f.txt");
+                    child.Handle?.Dispose();
+                    faults.Add(child.Decision.Fault);
+                }
+            }
+
+            var walked = scope.Walker.TryOpen("f.txt", OpenIntent.ReadFile);
+            walked.Handle?.Dispose();
+            faults.Add(walked.Decision.Fault);
+        }
+
+        // Assert
+        Assert.All(faults, fault => Assert.Equal(PathFault.MountCrossing, fault));
+        Assert.Empty(primitives.Leaked());
+    }
+
+    /// <summary>
+    ///     Validates that a folder on another mount than its parent is entered when it is itself a held root, as a child
+    ///     of the outer root and by a path, in both contained modes.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_MountThatIsAHeldRoot_Allowed()
+    {
+        // Arrange: root/mnt is on another mount and is a root of its own
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")) };
+        var outcomes = new List<string>();
+
+        // Act
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            using var roots = RootSet.Open(primitives, tree.Root, [tree.Root, tree.R("mnt")], mode, false);
+            var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: false);
+            using (var folder = walker.Open(".", OpenIntent.ReadFolder))
+            {
+                var (_, child) = walker.OpenChild(folder, roots.Roots[0], ["mnt"], "mnt", OpenIntent.ReadFolder, "mnt");
+                child.Handle?.Dispose();
+                outcomes.Add($"child:{child.Decision.Fault}");
+            }
+
+            var read = new TestScope(roots, walker).Outcome("mnt/f.txt");
+            outcomes.Add(read);
+        }
+
+        // Assert
+        Assert.Equal(["child:None", "read:INSIDE", "child:None", "read:INSIDE"], outcomes);
+    }
+
+    /// <summary>
+    ///     Validates that a crossing onto a mount whose file system is not known to be local is decided by locality
+    ///     first: refused with NetworkRefused without the opt-in, and allowed and marked reduced with it, in both
+    ///     contained modes, with and without the kernel fast path.
+    /// </summary>
+    /// <param name="fast">True to use the kernel fast path where the platform offers one.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathWalker_TryOpen_MountNotLocal_RefusedNetworkRefusedFirst(bool fast)
+    {
+        // Arrange: root/mnt is another mount on an unknown file system
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = Below(tree.R("mnt"), includeFolder: true),
+            MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")),
+        };
+        var refused = new List<string>();
+        var accepted = new List<WalkResult>();
+
+        // Act
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            using (var refusing = tree.Open(mode, primitives, fast))
+            {
+                refused.Add(refusing.Outcome("mnt/f.txt"));
+            }
+
+            using var accepting = tree.Open(mode, primitives, fast, acceptReducedGuarantees: true);
+            var result = accepting.Walker.TryOpen("mnt/f.txt", OpenIntent.ReadFile);
+            result.Handle?.Dispose();
+            accepted.Add(result);
+        }
+
+        // Assert
+        Assert.All(refused, outcome => Assert.Equal("refused:NetworkRefused", outcome));
+        Assert.All(accepted, result => Assert.True(result.Decision.IsAllowed && result.Decision.ReducedGuarantees));
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that a local file system mounted directly below a local folder (Linux: a tmpfs or
+    ///     another local mount below '/', such as '/run'; macOS: an APFS volume below '/System/Volumes', such as 'Data')
+    ///     is refused with MountCrossing when that folder is the root, in both contained modes, with and without the
+    ///     kernel fast path and reduced guarantees.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_LocalMountUnderRoot_RefusedMountCrossing()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Linux and macOS only");
+
+        // Arrange
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var mount = RealMounts.FindLocalMountBelowLocalFolder(platform);
+        Assert.SkipWhen(mount is null, "no local mount directly below a local folder");
+        var (parent, name) = mount!.Value;
+        var failures = new List<string>();
+
+        // Act
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (fast, accept) in new[] { (true, false), (false, false), (true, true), (false, true) })
+            {
+                using var roots = RootSet.Open(platform, parent, [parent], mode, accept);
+                var result = new PathWalker(roots, new AccessEvaluator(roots), fast).TryOpen(name, OpenIntent.ReadFolder);
+                result.Handle?.Dispose();
+                if (result.Decision.Fault != PathFault.MountCrossing)
+                {
+                    failures.Add($"{mode}/fast={fast}/accept={accept}: {(result.Decision.IsAllowed ? "allowed" : result.Decision.Fault)}");
+                }
+            }
+        }
+
+        // Assert
+        TestContext.Current.TestOutputHelper?.WriteLine($"mount: {parent} / {name}");
+        Assert.True(failures.Count == 0, $"'{parent}' / '{name}' expected MountCrossing but: {string.Join("; ", failures)}");
+    }
+
+    /// <summary>
     ///     Returns a locality map that marks everything below a folder (and optionally the folder itself) as unknown.
     /// </summary>
     /// <param name="folder">The folder.</param>
@@ -838,6 +1076,9 @@ public class PathWalkerTests
         public FileSystemLocality GetLocality(FsHandle handle) => Inner.GetLocality(handle);
 
         /// <inheritdoc/>
+        public ulong? GetMountId(FsHandle handle) => Inner.GetMountId(handle);
+
+        /// <inheritdoc/>
         public string? GetRealPath(FsHandle handle) => Inner.GetRealPath(handle);
 
         /// <inheritdoc/>
@@ -924,6 +1165,9 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public FileSystemLocality GetLocality(FsHandle handle) => Inner.GetLocality(handle);
+
+        /// <inheritdoc/>
+        public ulong? GetMountId(FsHandle handle) => Inner.GetMountId(handle);
 
         /// <inheritdoc/>
         public string? GetRealPath(FsHandle handle) => Inner.GetRealPath(handle);

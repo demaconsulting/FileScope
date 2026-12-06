@@ -284,6 +284,34 @@ sections:
           - "ubuntu@FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked"
           - "macos@FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked"
 
+      - id: FileScope-System-MountBoundaries
+        title: >-
+          In the contained link modes the library shall refuse with the MountCrossing fault, whether or not the caller
+          accepted reduced guarantees, every operation and glob that would use an entry on another mounted local file
+          system than the folder that contains it (a bind mount or another volume mounted inside a root), unless the
+          mounted folder is itself an allowed root.
+        tags: [system, security]
+        justification: |
+          A bind mount of an outside folder inside a root keeps the device number and makes the real path of every
+          file below it look inside the root, so the walk, the real-path check, and the locality check all accepted
+          it: a contained glob, read, listing, or write reached the outside folder (security review of pull request
+          8, verified with an unprivileged bind mount on WSL 2). Accepting reduced guarantees trades race guarantees
+          on file systems FileScope cannot verify for availability; it never trades containment. A legitimate mount
+          inside a root is used by adding it as a root. Mounts of file systems that are not local keep their locality
+          decision (FileScope-System-LocalFileSystems).
+        children:
+          - FileScope-Policy-MountBoundaries
+          - FileScope-Traversal-MountBoundaries
+          - FileScope-Primitives-MountIdentity
+        tests:
+          - FileScope_ContainedGlob_FolderOnAnotherMount_RefusedNothingListed
+          - FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing
+          - FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged
+          - FileScope_Contained_MountAddedAsRoot_Allowed
+          - "ubuntu@FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing"
+          - "macos@FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing"
+          - "windows@FileScope_ContainedGlob_VolumeMountPointJunction_Refused"
+
       - id: FileScope-System-ReducedGuarantees
         title: >-
           With reduced guarantees accepted, the library shall report every operation that ran with reduced guarantees

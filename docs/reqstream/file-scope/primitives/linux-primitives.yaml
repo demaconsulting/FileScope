@@ -63,6 +63,22 @@ sections:
                   - "ubuntu@LinuxPrimitives_GetLocality_TempFolder_Local"
                   - "ubuntu@LinuxPrimitives_GetLocality_ProcFileSystem_NotLocal"
 
+              - id: FileScope-Primitives-LinuxPrimitives-MountId
+                title: >-
+                  On Linux the LinuxPrimitives unit shall report the mount ID of a handle from statx with STATX_MNT_ID
+                  (stx_mnt_id, valid only when stx_mask reports it), falling back to the mnt_id line of
+                  /proc/self/fdinfo, and claim HandleMount only when one of them reported a mount ID when probed.
+                justification: |
+                  A bind mount of a folder of the same file system keeps the device number, so only the mount ID
+                  reveals it (verified on WSL 2: st_dev 63 for both, mnt_id 546 and 574), and a Btrfs subvolume changes
+                  the device number without a mount. statx needs Linux 5.8; fdinfo covers older kernels and seccomp
+                  filters that refuse statx. The pure parsers are verified on every operating system.
+                tests:
+                  - LinuxPrimitives_ParseStatxMountId_Layout
+                  - LinuxPrimitives_ParseFdInfoMountId_Parses
+                  - "ubuntu@LinuxPrimitives_GetMountId_ProcUnderRoot_Differs"
+                  - "ubuntu@LinuxPrimitives_GetMountId_StatxAgreesWithFdInfo"
+
               - id: FileScope-Primitives-LinuxPrimitives-StatLayout
                 title: >-
                   On Linux the LinuxPrimitives unit shall read struct stat with the x86_64 layout on x64 and the

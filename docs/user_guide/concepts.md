@@ -136,10 +136,29 @@ file that is not local, these protections are lost:
 - Another computer can add or remove a hard link without FileScope seeing it, so the hard-link and removed-name
   refusals can be defeated, and a cached link count may be stale.
 - The file identity, kind, and link count are reported by the server or the file-system program and may be false.
-- A file system mounted inside a root is classified when the walk enters it, but it is allowed whatever its type.
+- A file system that is not local mounted inside a root is classified when the walk enters it, but it is allowed
+  whatever its type (a mount of a local file system is still refused, see *Mount Boundaries*).
 
 Do not accept reduced guarantees for untrusted content that relies on these refusals (the FileScope Software Design
 document, threat model R15 and R16).
+
+### Mount Boundaries
+
+A bind mount of a folder outside the roots (on Linux any user can make one in a private namespace with
+`unshare -Urm`), or another local volume mounted inside a root, shows outside files under names inside the root. In
+the contained modes every folder and file FileScope opens must therefore be on the same mount as the folder it was
+opened from. An entry on another mount of a local file system is refused with `MountCrossing`, a
+`PathAccessException`; a glob reports it as a `Refused` diagnostic and lists nothing below it. The refusal applies
+**even when reduced guarantees are accepted**: that option accepts weaker race guarantees on file systems FileScope
+cannot verify, never less containment. A mount of a file system that is not local is decided by *Local File Systems*
+first (`NetworkRefused`, or used and reported with `ReducedGuarantees` when reduced guarantees are accepted).
+
+To use a mounted folder inside a root (a container volume, a separate partition, a macOS volume under
+`/System/Volumes`), add the mounted folder itself to the roots: a walk may cross into a folder that is an allowed root.
+On macOS the System and Data volumes are joined by firmlinks, so a root of `/` refuses folders such as `/Users`; use
+a folder on the Data volume as the root instead. On Windows a volume mounted inside a root is a junction-like mount
+point, which `block` refuses as a link and `within` refuses as outside the roots. The `follow` mode crosses mounts as it
+follows links.
 
 ## Hard Links and Outputs
 
@@ -272,6 +291,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `Changed` | A file that changed while in use (after it was read, or after it was opened in a contained mode) |
 | `UndefinedVariable`, `InvalidOption` | An undefined `${NAME}`, or a wrong command-line option value |
 | `InvalidPattern` | A glob pattern that cannot be parsed (for example `**` inside a segment or an unclosed `[`) |
+| `MountCrossing` | A folder or file on another mounted local file system inside a root, in a contained mode |
 | `Unsupported` | A contained scope on a platform without the race-safe operations |
 
 A refused input throws `PathException`, which derives from `ArgumentException`; a refused access throws

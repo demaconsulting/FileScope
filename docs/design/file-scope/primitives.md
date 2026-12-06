@@ -48,6 +48,7 @@ internal interface IFileSystemPrimitives
 
     EntryFacts GetInfo(FsHandle handle);                                            // kind, identity, link count
     FileSystemLocality GetLocality(FsHandle handle);                                // local only when allowlisted
+    ulong? GetMountId(FsHandle handle);                                             // mount ID, st_dev, or volume serial
     string? GetRealPath(FsHandle handle);                                           // null when unavailable or gone
     IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);                       // DT_UNKNOWN: metadata, never opened
     void SynchronizeFolder(FsHandle folder);                                        // waits out removals in progress
@@ -121,7 +122,8 @@ internal enum PrimitiveCapabilities
     RelativeReplace = 32,      // replace a name beneath a folder handle in one step
     RelativeDelete = 64,       // delete one name beneath a folder handle without following it
     KernelResolve = 128,       // openat2 (Linux) or O_NOFOLLOW_ANY (macOS) passed its probe; performance only
-    RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration,
+    HandleMount = 256,         // mount identifier of a handle
+    RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration | HandleMount,
     RaceSafe = RaceSafeRead | RelativeCreate | RelativeReplace | RelativeDelete
 }
 ```
@@ -134,6 +136,15 @@ verified, so a platform that cannot report it fails closed when the scope is cre
 the name the handle was opened by is gone or the reported path cannot be confirmed, which the policy refuses as changed.
 Only a real path that is ambiguous for a hard-linked file (macOS) makes post-walk containment verification *walk-only*:
 the handle walk is the guarantee, and the handle-path check is defense in depth.
+
+`RaceSafeRead` also includes `HandleMount`: the policy compares the mount of every entry a contained walk opens with the
+mount of its folder (threat model R3), because a bind mount inside a root shows outside files under inside names and
+real paths. `GetMountId` reports, per platform, an identifier that is equal for handles on one mount and different for
+handles on two mounts while both are open: Linux the mount ID (`statx` with `STATX_MNT_ID`, system call 332 on x64 and
+291 on Arm64, `stx_mnt_id` at offset 144 when `stx_mask` reports it; else `mnt_id` of `/proc/self/fdinfo`), not the
+device number, which a bind mount of the same file system keeps; macOS the device number (`st_dev`); Windows the
+volume serial number of `FILE_ID_INFO` (defense in depth, since a volume mount point is already a link to the walk);
+the managed fallback `null` without claiming `HandleMount`.
 
 `ChangeStamp` advances on every link and unlink of a file, so the policy compares it across two readings of the facts
 to see a name removed and re-created in between. `SynchronizeFolder` waits until every name removal that was in

@@ -14,7 +14,10 @@ namespace DemaConsulting.FileScope;
 ///         <see cref="GlobOptions.FollowLinks"/> or when a pattern spells their name literally (decision C2), and only
 ///         through the scope's link mode: followed by the operating system in the follow mode, walked from a held root in
 ///         the within mode, refused in the block mode. Every folder entered is recorded in a <see cref="VisitedSet"/>, so
-///         cycles and aliases are entered once.
+///         cycles and aliases are entered once. In the contained modes a folder or file on another mount than the
+///         folder it was listed in (a bind mount or another volume mounted inside a root) is refused by the policy walker
+///         with <see cref="PathFault.MountCrossing"/> and reported as a <see cref="PathDiagnosticKind.Refused"/>
+///         diagnostic; a refused folder is never listed, so nothing below it is reported or matched.
 ///     </para>
 ///     <para>
 ///         The walk is depth-first with an explicit stack, so deep trees cannot overflow the call stack and only one open

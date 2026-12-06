@@ -47,7 +47,8 @@ reduced); the entries are sorted in ordinal order.
 **Folder entry** - `ListMatcher.Below(child, MaxDepth)` decides first, so an excluded or unreachable folder is never
 opened (`DepthLimited` is reported). Then `PathWalker.OpenChild(folder, root, requested, name, ReadFolder)`: a link
 status goes to the link handling; a refusal is reported (a missing name is skipped: it no longer exists); an allowed
-folder is entered.
+folder is entered. A folder on another mount than the listed folder is refused by the policy walker with
+`MountCrossing` (reported as `Refused`, never listed), so the walk needs no mount check of its own.
 
 **File entry** - `ListMatcher.Decide(child)`; an unselected file only counts toward an exclusion. In the follow mode a
 selected file is matched from the listing. In the contained modes it is opened with `OpenChild(..., Facts)` and

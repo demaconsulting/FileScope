@@ -112,6 +112,37 @@ internal static partial class LinkFactory
     }
 
     /// <summary>
+    ///     Tries to create a junction whose target is the volume GUID path ('\??\Volume{GUID}\') of the volume that holds
+    ///     a folder, as a volume mount point stores it (Windows; no privilege is needed to set the reparse point, but the
+    ///     file system may refuse it).
+    /// </summary>
+    /// <param name="link">The junction path to create.</param>
+    /// <param name="onVolume">A folder on the volume to mount.</param>
+    /// <returns>True when the junction was created; false when the volume name or the reparse point was refused.</returns>
+    public static bool TryCreateVolumeJunction(string link, string onVolume)
+    {
+        var name = new char[64];
+        if (Native.GetVolumeNameForVolumeMountPoint(Path.GetPathRoot(Path.GetFullPath(onVolume))!, name, (uint)name.Length) == 0)
+        {
+            return false;
+        }
+
+        // '\\?\Volume{GUID}\' becomes the target 'Volume{GUID}\', stored as '\??\Volume{GUID}\'
+        var volume = new string(name).TrimEnd('\0');
+        Directory.CreateDirectory(link);
+        try
+        {
+            SetJunction(link, volume[4..]);
+            return true;
+        }
+        catch (IOException)
+        {
+            Directory.Delete(link);
+            return false;
+        }
+    }
+
+    /// <summary>
     ///     Turns a junction back into a plain empty folder.
     /// </summary>
     /// <param name="folder">The junction.</param>
@@ -298,6 +329,15 @@ internal static partial class LinkFactory
         [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static partial int CreateHardLinkW(string link, string existing, nint security);
+
+        /// <summary>Reads the volume GUID path of a volume mount point (GetVolumeNameForVolumeMountPointW).</summary>
+        /// <param name="mountPoint">The mount point, such as 'C:\', with a trailing backslash.</param>
+        /// <param name="name">Receives '\\?\Volume{GUID}\' and a terminating NUL.</param>
+        /// <param name="length">The length of <paramref name="name"/> in characters.</param>
+        /// <returns>Nonzero on success.</returns>
+        [LibraryImport("kernel32.dll", EntryPoint = "GetVolumeNameForVolumeMountPointW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static partial int GetVolumeNameForVolumeMountPoint(string mountPoint, [Out] char[] name, uint length);
 
         /// <summary>Opens a path (CreateFileW).</summary>
         /// <param name="name">The path.</param>

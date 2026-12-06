@@ -10,9 +10,15 @@ the only architectures it is selected on.
 #### Data Model
 
 - **Capabilities** are computed once in the constructor: `NoFollowOpen | HandleIdentity | HandleEnumeration` always,
-  `KernelResolve` when the `openat2` probe succeeds (and the constructor argument `useKernelResolve` is true), and
-  `HandleRealPath` when the `/proc/self/fd` probe succeeds. `HardLinkPathsAmbiguous` is false: Linux reports the name
-  used to open the file.
+  `KernelResolve` when the `openat2` probe succeeds (and the constructor argument `useKernelResolve` is true),
+  `HandleRealPath` when the `/proc/self/fd` probe succeeds, and `HandleMount` when `statx` or `/proc/self/fdinfo`
+  reports the mount ID of `/` (`_statxMountId` records whether `statx` did, so it is tried first).
+  `HardLinkPathsAmbiguous` is false: Linux reports the name used to open the file.
+- **Mount IDs**: `statx` is system call 332 on x64 and 291 on Arm64, called through `syscall` with every variadic
+  argument as a 64-bit value, the descriptor, an empty path, `AT_EMPTY_PATH` (`0x1000`), and the mask `STATX_MNT_ID`
+  (`0x1000`, Linux 5.8). `struct statx` is 256 bytes on every architecture; `stx_mask` (u32) is at 0 and `stx_mnt_id`
+  (u64) at 144, valid only when `stx_mask` has `STATX_MNT_ID`. The fallback is the `mnt_id:` line of
+  `/proc/self/fdinfo/<fd>` (Linux 3.15).
 - **Flag values**: `O_NOFOLLOW` is `0x8000` on Arm64 and `0x20000` on x64, `O_DIRECTORY` is `0x4000` on Arm64 and
   `0x10000` on x64, `O_CLOEXEC` is `0x80000`, `O_NONBLOCK` is `0x800`, and `ELOOP` is 40. `d_type` is at offset 18
   and `d_name` at offset 19 of `struct dirent`.
@@ -85,6 +91,15 @@ the only architectures it is selected on.
   aliases an allowlisted magic number. A failed `fstatfs` is `Unknown`.
 - **`ClassifyFileSystemType(type)`** (internal, pure): `Local` for a local type, `Network` for a network type, and
   `Unknown` for anything else.
+- **`GetMountId(handle)`** (overrides the device number of PosixPrimitives): the mount ID from `statx` when the probe
+  found it, else from `/proc/self/fdinfo`, else `null`. The mount ID, not `st_dev`: a bind mount of a folder of the
+  same file system keeps `st_dev` (verified on WSL 2, where the root and the bind mount both report 63 while their mount
+  IDs are 546 and 574), and a Btrfs subvolume changes `st_dev` without a mount. The 32-bit mount ID can be reused only
+  after its mount is freed, and an open handle pins its mount, so two handles held open at once never share an ID of
+  two different mounts (`STATX_MNT_ID_UNIQUE` of Linux 6.8 is not needed).
+- **`ParseStatxMountId(buffer)`** and **`ParseFdInfoMountId(text)`** (internal, static, pure): read `stx_mnt_id` when
+  `stx_mask` reports it, and the first valid `mnt_id:` line; both return `null` otherwise and are verified on every
+  runner.
 - **`GetRealPathOfDescriptor(fd)`**: `readlink("/proc/self/fd/<fd>")` into a 4,096-byte buffer, the magic link
   naming the path the file was opened by. Two results are reported as unavailable (`null`): a link text that fills the
   buffer, which may be truncated, and a text ending with ` (deleted)`, the marker the kernel appends once the opened
@@ -109,9 +124,9 @@ created.
 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
-- The Linux C library through source-generated `LibraryImport`: `syscall`, `fstat` and `fstatat` and their older
-  versioned forms, `fstatfs`, and the shared POSIX entry points
-- The `/proc` file system for real paths
+- The Linux C library through source-generated `LibraryImport`: `syscall` (for `openat2` and `statx`), `fstat` and
+  `fstatat` and their older versioned forms, `fstatfs`, and the shared POSIX entry points
+- The `/proc` file system for real paths and, without `statx`, mount IDs
 
 #### Callers
 

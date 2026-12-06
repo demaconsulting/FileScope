@@ -30,6 +30,10 @@ Policy subsystem tests that consume this subsystem:
   real path of every handle it returns, so a race (for example "before the final name is opened, replace it with a
   link to the outside") happens deterministically at the exact point under test, and a test can prove that no outside
   entry was opened and no handle leaked.
+- **`FaultInjectingPrimitives.MapMountId`** (with `OtherMountAt`) replaces the mount identifier of a handle by its real
+  path, so the Policy and Traversal tests place a folder or a file on another mount (as a bind mount would) on every
+  operating system without privilege; `Support/RealMounts.cs` finds a real local mount directly below a local folder
+  for the real-mount tests.
 - **`ScriptedPrimitives`** is a pure fake that returns scripted facts, real paths, listings, and capabilities, so
   decisions such as fail-closed scopes, roots not on a local file system, and ambiguous hard-link paths can be tested on
   any platform.
@@ -70,6 +74,10 @@ operation opens an entry outside the folder it was given.
     tests use (ext4 on Ubuntu, APFS on macOS, NTFS on Windows, tmpfs for the local WSL runs), a folder in it, and a file
     in that folder as local, so contained scopes over the test trees are accepted; skipped where only the managed
     primitives exist.
+- `FileScope-Primitives-MountIdentity`:
+  - `PrimitivesSubsystem_GetMountId_SystemMountUnderRoot_Differs` (Ubuntu and macOS) - the platform primitives claim
+    `HandleMount`, report the same mount identifier for two handles of `/`, and a different one for the system mount
+    below it (procfs at `/proc` on Linux, devfs at `/dev` on macOS).
 - `FileScope-Primitives-BeneathWalk`:
   - `PrimitivesSubsystem_TryKernelResolve_OutsideLink_NeverOpensOutside` - a path through a link to the outside is
     refused or deferred in block mode and deferred in within mode, never opened; a plain path is opened beneath the

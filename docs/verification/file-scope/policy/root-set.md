@@ -69,5 +69,10 @@ Each requirement is followed by the tests that verify it.
   given primitives kept; a set of local roots reports race safety; and under Windows rules a root written as a UNC
   path whose server reports a local file system is classified as not local.
 
+**FileScope-Policy-RootSet-Identity** - each held root keeps its identity, and an entry is recognized as a root by it:
+
+- `RootSet_Open_RootIdentity_IsRoot` - with scripted identities for `/a` and `/a/mnt`, both roots report their
+  identities, `IsRoot` is true for each and false for an identity that differs only in the file identifier.
+
 The refusals that `RootSet.Open` made before this step (`Unsupported` without race safety, `NetworkRefused` for a root
 that is not local) are verified at scope creation (see *Scope Unit Verification Design*).

@@ -12,8 +12,12 @@ namespace DemaConsulting.FileScope;
 ///     file-system locality, so a network or userspace file system mounted inside a root is refused unless the scope
 ///     accepted reduced guarantees, in which case the opened entry's decision is marked
 ///     <see cref="PathDecision.ReducedGuarantees"/> so the caller learns that this operation crossed such a file system.
+///     Every entry it opens (each folder passed, the final entry, a listed child, and each folder of the settled chain)
+///     must also be on the mount of the folder it was opened from, unless it is itself a held root, so a bind mount or
+///     another local volume mounted inside a root is refused with <see cref="PathFault.MountCrossing"/> (threat model
+///     R3), with or without reduced guarantees.
 ///     A kernel fast path is used where the primitives offer one; it may open, refuse, or
-///     defer to the walk, but never widen access. After the walk the
+///     defer to the walk, but never widen access or cross a mount. After the walk the
 ///     opened handle's facts are decided by <see cref="AccessEvaluator"/> as defense in depth, from observations on
 ///     the handle only: facts, real path, and facts again, so a name removed after the open is never trusted. Each
 ///     call is independent; the walker is thread-safe while its root set is open.
@@ -175,17 +179,23 @@ internal sealed class PathWalker
         // The root itself is reopened, so the caller always owns the returned handle
         if (relative.Count == 0)
         {
-            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced);
+            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced, crossed: false);
         }
 
-        // The kernel fast path may open, refuse, or defer; it never widens access
+        // The kernel fast path may open, refuse, or defer; it never widens access, and it never crosses a mount (Linux
+        // RESOLVE_NO_XDEV fails on any mount crossing, including a bind mount, and macOS defers when the opened entry is
+        // on another device than the root), so what it opens is on the root's mount; that is checked again against the
+        // root's mount as defense in depth
         if (UseKernelFastPath && (Primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0)
         {
             var fast = Primitives.TryKernelResolve(root.Handle, string.Join('/', relative), Roots.Mode, intent);
             switch (fast.Status)
             {
                 case KernelStatus.Opened:
-                    return Decide(fast.Handle!, root, relative, intent, input, reduced);
+                    {
+                        var crossed = fast.Handle!.CloseOnFailure(handle => Crosses(root.Handle, handle));
+                        return Decide(fast.Handle, root, relative, intent, input, reduced, crossed);
+                    }
                 case KernelStatus.Refused:
                     return WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input));
                 default:
@@ -196,7 +206,7 @@ internal sealed class PathWalker
         var walk = Walk(root, relative, intent, input);
         return walk.Handle is null
             ? WalkResult.Refused(walk.Decision)
-            : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees);
+            : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees, walk.Crossed);
     }
 
     /// <summary>
@@ -207,9 +217,10 @@ internal sealed class PathWalker
     ///     A recursive walk lists a folder it holds and then opens each listed name; opening the name relative to that
     ///     folder's handle, without following, means a name swapped for a link after the listing is reported as a link
     ///     and never opened, and a folder swapped elsewhere cannot redirect the open. The opened entry is decided exactly
-    ///     as <see cref="Resolve"/> decides the end of a walk (kind, file-system locality, settled name confirmation, real
-    ///     path under a root, hard links, and in the block mode the spelling), so a child decision cannot be weaker than a
-    ///     path decision. In the block mode a child whose real path no longer spells its requested names is refused with
+    ///     as <see cref="Resolve"/> decides the end of a walk (kind, file-system locality, mount boundary, settled name
+    ///     confirmation, real path under a root, hard links, and in the block mode the spelling), so a child decision
+    ///     cannot be weaker than a path decision; a child on another local mount than the folder (a mount point inside
+    ///     the walked tree) is refused with <see cref="PathFault.MountCrossing"/> unless it is itself a held root. In the block mode a child whose real path no longer spells its requested names is refused with
     ///     <see cref="PathFault.Changed"/> rather than <see cref="PathFault.ShortName"/>, because the names come from the
     ///     folder's own listing: the entry or a folder above it was renamed or exchanged. A walk from a root that is not
     ///     local, or on the name-based fallback, is marked reduced.
@@ -244,13 +255,52 @@ internal sealed class PathWalker
         ArgumentNullException.ThrowIfNull(input);
 
         var child = Primitives.OpenChild(folder, name, intent);
+        if (child.Status == ChildStatus.Opened)
+        {
+            // The child must be on its folder's mount unless it is a held root (decided after its locality)
+            var crossed = child.Handle!.CloseOnFailure(handle => Crosses(folder, handle));
+            var reduced = root is not null && StartsReduced(root);
+            return (child.Status, AsChanged(Decide(child.Handle, root, requested, intent, input, reduced, crossed), input));
+        }
+
         return child.Status switch
         {
-            ChildStatus.Opened => (child.Status, AsChanged(Decide(child.Handle!, root, requested, intent, input, root is not null && StartsReduced(root)), input)),
             ChildStatus.Link => (child.Status, WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input))),
             ChildStatus.AccessDenied => throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system."),
             _ => (child.Status, WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input))),
         };
+    }
+
+    /// <summary>
+    ///     Decides whether an entry opened from a folder in a contained walk crossed onto another mount.
+    /// </summary>
+    /// <remarks>
+    ///     Compares the mount of the entry with the mount of the folder it was opened from, so by induction every entry
+    ///     of a walk is on the mount of the held root the walk started from (or was mapped onto). A crossing into a
+    ///     folder that is itself a held root is not reported: the caller allowed that folder explicitly. A mount that
+    ///     cannot be read is reported as a crossing (fail closed); whether a crossing is refused is decided by
+    ///     <see cref="AccessEvaluator.CheckMount"/> after the locality of the entry. Primitives that cannot report mounts
+    ///     (<see cref="PrimitiveCapabilities.HandleMount"/>) run a contained scope only with reduced guarantees, and
+    ///     then no crossing is reported. The follow mode never reports one.
+    /// </remarks>
+    /// <param name="folder">The held folder the entry was opened from (the root, for an entry the kernel fast path opened).</param>
+    /// <param name="entry">The opened entry.</param>
+    /// <returns>True when the entry is on another mount than the folder and is not a held root.</returns>
+    /// <exception cref="IOException">Thrown when the identity of an entry on another mount cannot be read.</exception>
+    private bool Crosses(FsHandle folder, FsHandle entry)
+    {
+        if (!Roots.IsContained || (Primitives.Capabilities & PrimitiveCapabilities.HandleMount) == 0)
+        {
+            return false;
+        }
+
+        var folderMount = Primitives.GetMountId(folder);
+        if (folderMount is not null && folderMount == Primitives.GetMountId(entry))
+        {
+            return false;
+        }
+
+        return !Roots.IsRoot(Primitives.GetInfo(entry).Identity);
     }
 
     /// <summary>
@@ -314,7 +364,7 @@ internal sealed class PathWalker
             return WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input));
         }
 
-        return Decide(handle, null, null, intent, input, reduced: false);
+        return Decide(handle, null, null, intent, input, reduced: false, crossed: false);
     }
 
     /// <summary>
@@ -338,6 +388,10 @@ internal sealed class PathWalker
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <param name="reduced">True when the walk that opened the handle already ran with reduced guarantees.</param>
+    /// <param name="crossed">
+    ///     True when the handle is on another mount than the folder it was opened from and is not a held root (see
+    ///     <see cref="Crosses"/>); decided after the entry's locality.
+    /// </param>
     /// <returns>The result.</returns>
     private WalkResult Decide(
         FsHandle handle,
@@ -345,12 +399,14 @@ internal sealed class PathWalker
         IReadOnlyList<string>? requested,
         OpenIntent intent,
         string input,
-        bool reduced)
+        bool reduced,
+        bool crossed)
     {
         try
         {
             // Facts and real path, all on the same handle; an entry not on a known local file system is refused before
-            // the confirmation, whose settle step relies on the local kernel's folder lock
+            // the confirmation, whose settle step relies on the local kernel's folder lock, and an entry on another
+            // local mount than its folder is refused before it is used
             var facts = Primitives.GetInfo(handle);
             var realPath = Primitives.GetRealPath(handle);
             var decision = PathDecision.Allow(input);
@@ -358,6 +414,11 @@ internal sealed class PathWalker
             {
                 decision = Evaluator.CheckLocality(facts.Locality, input);
                 reduced |= decision.ReducedGuarantees;
+                if (decision.IsAllowed)
+                {
+                    decision = Evaluator.CheckMount(crossed, facts.Locality, input);
+                }
+
                 if (decision.IsAllowed)
                 {
                     (decision, facts, realPath) = Confirm(handle, facts, realPath, intent, input);
@@ -444,7 +505,9 @@ internal sealed class PathWalker
     ///     live there and is the held file. A name that is missing, is a link, cannot be opened, or is another file
     ///     fails the confirmation, which is refused as changed. The folder lock serializes only changes made through the
     ///     local kernel, so every folder of the chain must be on a known local file system (a file system mounted over a
-    ///     folder of the chain after the walk passed it is caught here), unless the scope accepted reduced guarantees,
+    ///     folder of the chain after the walk passed it is caught here) and on the mount of the folder above it (a local
+    ///     mount placed over a folder of the chain is refused with <see cref="PathFault.MountCrossing"/>), unless the
+    ///     scope accepted reduced guarantees for a file system that is not local,
     ///     in which case the confirmation is a best effort and the result is marked as reduced.
     /// </remarks>
     /// <param name="realPath">The real path of an opened entry.</param>
@@ -456,7 +519,8 @@ internal sealed class PathWalker
     ///     <see cref="PathDecision.ReducedGuarantees"/> when a folder of the chain is not local and reduced guarantees
     ///     were accepted; refused with
     ///     <see cref="PathFault.NetworkRefused"/> when a folder of the chain is not on a known local file system; refused
-    ///     with <see cref="PathFault.Changed"/> otherwise.
+    ///     with <see cref="PathFault.MountCrossing"/> when a folder of the chain is on another local mount than the folder
+    ///     above it and is not a held root; refused with <see cref="PathFault.Changed"/> otherwise.
     /// </returns>
     private PathDecision SettleAndConfirmName(string realPath, FileIdentity identity, string input)
     {
@@ -490,10 +554,18 @@ internal sealed class PathWalker
                 }
 
                 held.Add(child.Handle!);
-                var locality = Evaluator.CheckLocality(Primitives.GetLocality(child.Handle!), input);
+                var childLocality = Primitives.GetLocality(child.Handle!);
+                var locality = Evaluator.CheckLocality(childLocality, input);
                 if (!locality.IsAllowed)
                 {
                     return locality;
+                }
+
+                // A folder of the chain mounted over after the walk passed it is caught here too
+                var mount = Evaluator.CheckMount(Crosses(folder, child.Handle!), childLocality, input);
+                if (!mount.IsAllowed)
+                {
+                    return mount;
                 }
 
                 reduced |= locality.ReducedGuarantees;
@@ -552,11 +624,13 @@ internal sealed class PathWalker
     /// <param name="intent">What the caller will do with the final entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
-    ///     The final handle and the root it was reached under, or a refusal; an allowed decision is marked
-    ///     <see cref="PathDecision.ReducedGuarantees"/> when a folder passed is not local, or a link target was mapped
-    ///     onto a root that is not local, and reduced guarantees were accepted.
+    ///     The final handle, the root it was reached under, and whether the final entry crossed onto another mount than
+    ///     the folder it was opened from (see <see cref="Crosses"/>), or a refusal (with
+    ///     <see cref="PathFault.MountCrossing"/> when a folder passed is on another local mount than its folder); an
+    ///     allowed decision is marked <see cref="PathDecision.ReducedGuarantees"/> when a folder passed is not local, or a
+    ///     link target was mapped onto a root that is not local, and reduced guarantees were accepted.
     /// </returns>
-    private (FsHandle? Handle, HeldRoot? Root, PathDecision Decision) Walk(
+    private (FsHandle? Handle, HeldRoot? Root, PathDecision Decision, bool Crossed) Walk(
         HeldRoot start,
         IReadOnlyList<string> relative,
         OpenIntent intent,
@@ -584,7 +658,7 @@ internal sealed class PathWalker
                 {
                     if (stack.Count == 0)
                     {
-                        return (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input));
+                        return (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input), false);
                     }
 
                     stack[^1].Dispose();
@@ -599,17 +673,30 @@ internal sealed class PathWalker
                 switch (child.Status)
                 {
                     case ChildStatus.Opened when last:
-                        return (child.Handle, root, PathDecision.Allow(input).WithReducedGuarantees(reduced));
+                        {
+                            // The final entry's mount is decided with its locality, by the decision on the handle
+                            var crossed = child.Handle!.CloseOnFailure(handle => Crosses(folder, handle));
+                            return (child.Handle, root, PathDecision.Allow(input).WithReducedGuarantees(reduced), crossed);
+                        }
 
                     case ChildStatus.Opened:
                         {
                             // Every folder passed must be on a known local file system: a mount inside a root can switch
-                            // to a network or userspace file system at any folder
+                            // to a network or userspace file system at any folder. Then it must be on the mount of the
+                            // folder it was opened from: a bind mount or another local volume mounted inside a root
+                            // would show folders from outside every root
                             stack.Add(child.Handle!);
-                            var locality = Evaluator.CheckLocality(Primitives.GetLocality(child.Handle!), input);
+                            var childLocality = Primitives.GetLocality(child.Handle!);
+                            var locality = Evaluator.CheckLocality(childLocality, input);
                             if (!locality.IsAllowed)
                             {
-                                return (null, null, locality);
+                                return (null, null, locality, false);
+                            }
+
+                            var mount = Evaluator.CheckMount(Crosses(folder, child.Handle!), childLocality, input);
+                            if (!mount.IsAllowed)
+                            {
+                                return (null, null, mount, false);
                             }
 
                             reduced |= locality.ReducedGuarantees;
@@ -618,7 +705,7 @@ internal sealed class PathWalker
 
                     case ChildStatus.NotFound:
                     case ChildStatus.NotDirectory:
-                        return (null, null, PathDecision.Refuse(PathFault.NotFound, input));
+                        return (null, null, PathDecision.Refuse(PathFault.NotFound, input), false);
 
                     case ChildStatus.AccessDenied:
                         throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system.");
@@ -631,7 +718,7 @@ internal sealed class PathWalker
                 var linkDecision = Evaluator.CheckLink(input);
                 if (!linkDecision.IsAllowed)
                 {
-                    return (null, null, linkDecision);
+                    return (null, null, linkDecision, false);
                 }
 
                 var target = Primitives.ReadLink(folder, name);
@@ -640,7 +727,7 @@ internal sealed class PathWalker
                     // The name stopped being a link after it was classified; classify it again
                     if (++retries > MaxRetries)
                     {
-                        return (null, null, PathDecision.Refuse(PathFault.Changed, input));
+                        return (null, null, PathDecision.Refuse(PathFault.Changed, input), false);
                     }
 
                     queue.AddFirst(name);
@@ -652,28 +739,29 @@ internal sealed class PathWalker
                     return (null, null, PathDecision.Refuse(
                         PathFault.LinkRefused,
                         input,
-                        $"remove the link loop (a walk follows at most {MaxLinks} links)"));
+                        $"remove the link loop (a walk follows at most {MaxLinks} links)"), false);
                 }
 
                 var (spliced, mappedRoot) = Splice(target, queue, stack, input);
                 if (!spliced.IsAllowed)
                 {
-                    return (null, null, spliced);
+                    return (null, null, spliced, false);
                 }
 
                 root = mappedRoot ?? root;
                 reduced |= mappedRoot is not null && StartsReduced(mappedRoot);
             }
 
-            // The walk ended on a folder reached through '.' or '..' segments of a link target
+            // The walk ended on a folder reached through '.' or '..' segments of a link target, which was checked when
+            // it was passed (or is the root)
             if (stack.Count == 0)
             {
-                return (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input).WithReducedGuarantees(reduced));
+                return (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input).WithReducedGuarantees(reduced), false);
             }
 
             var final = stack[^1];
             stack.RemoveAt(stack.Count - 1);
-            return (final, root, PathDecision.Allow(input).WithReducedGuarantees(reduced));
+            return (final, root, PathDecision.Allow(input).WithReducedGuarantees(reduced), false);
         }
         finally
         {

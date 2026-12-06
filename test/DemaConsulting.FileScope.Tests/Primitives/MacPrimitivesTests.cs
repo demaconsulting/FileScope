@@ -337,4 +337,31 @@ public class MacPrimitivesTests
         // Assert
         Assert.Equal(StatLayouts.Expected with { Device = 0x0A0B0C0D }, stat);
     }
+
+    /// <summary>
+    ///     Validates on the real system that devfs mounted below '/' has another mount identifier (its device) than '/',
+    ///     that two handles of one folder report the same one, and that the primitives claim HandleMount.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_GetMountId_DevUnderRoot_Differs()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        var primitives = new MacPrimitives();
+        using var slash = primitives.OpenRoot("/");
+        using var again = primitives.OpenRoot("/");
+        using var dev = primitives.OpenRoot("/dev");
+
+        // Act
+        var slashMount = primitives.GetMountId(slash);
+        var devMount = primitives.GetMountId(dev);
+
+        // Assert
+        Assert.True(primitives.Capabilities.HasFlag(PrimitiveCapabilities.HandleMount));
+        Assert.NotNull(slashMount);
+        Assert.Equal(slashMount, primitives.GetMountId(again));
+        Assert.NotEqual(slashMount, devMount);
+        Assert.Equal(primitives.GetInfo(dev).Identity.Volume, devMount);
+    }
 }

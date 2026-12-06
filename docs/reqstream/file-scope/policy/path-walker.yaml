@@ -148,6 +148,32 @@ sections:
                   - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
                   - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
 
+              - id: FileScope-Policy-PathWalker-MountBoundary
+                title: >-
+                  In the contained modes the PathWalker unit shall refuse with MountCrossing, whether or not reduced
+                  guarantees were accepted, an entry on a known local file system that is on another mount than the
+                  folder it was opened from (each folder a walk passes, the final entry, a child opened from a held
+                  folder, an entry the kernel fast path opened compared with the root, and each folder of the settled
+                  chain), unless the entry is itself a held root, deciding the locality of the entry first.
+                justification: |
+                  A bind mount, or another local volume mounted inside a root, shows files from outside every root
+                  under names inside it, and the real path of such a file is reported inside the root, so neither the
+                  walk nor the real-path check notices it (security review of pull request 8). Comparing each opened
+                  entry with its folder keeps every entry on the mount of the held root the walk started from. A held
+                  root may be crossed into because the caller allowed it explicitly, which is also the remedy for a
+                  legitimate mount. Accepting reduced guarantees trades race guarantees for availability, never
+                  containment, so the refusal stays; a crossing onto a file system that is not local is decided by
+                  locality first (FileScope-Policy-PathWalker-MountCrossing).
+                tests:
+                  - PathWalker_TryOpen_FolderOnAnotherMount_RefusedMountCrossing
+                  - PathWalker_OpenChild_FolderOnAnotherMount_RefusedMountCrossing
+                  - PathWalker_OpenChild_FileOnAnotherMount_RefusedMountCrossing
+                  - PathWalker_OpenChild_MountThatIsAHeldRoot_Allowed
+                  - PathWalker_TryOpen_MountNotLocal_RefusedNetworkRefusedFirst
+                  - PathWalkerRace_MountOverSettledFolder_RefusedMountCrossing
+                  - "ubuntu@PathWalker_TryOpen_LocalMountUnderRoot_RefusedMountCrossing"
+                  - "macos@PathWalker_TryOpen_LocalMountUnderRoot_RefusedMountCrossing"
+
               - id: FileScope-Policy-PathWalker-ReducedGuarantees
                 title: >-
                   In the contained modes, with reduced guarantees accepted, the PathWalker unit shall mark an allowed

@@ -72,6 +72,17 @@ sections:
                   - MacPrimitives_ClassifyFileSystem_NetworkType_Network
                   - "macos@MacPrimitives_GetLocality_TempFolder_Local"
 
+              - id: FileScope-Primitives-MacPrimitives-MountId
+                title: >-
+                  On macOS the MacPrimitives unit shall report the device number (st_dev) of a handle as its mount
+                  identifier and claim HandleMount.
+                justification: |
+                  Every macOS mount has its own device and macOS has no unprivileged bind mounts. Firmlinks between the
+                  sealed System volume and the Data volume change the device, which makes a root spanning both (such
+                  as '/') refuse the Data volume's folders, a documented false refusal.
+                tests:
+                  - "macos@MacPrimitives_GetMountId_DevUnderRoot_Differs"
+
               - id: FileScope-Primitives-MacPrimitives-CreateMode
                 title: >-
                   On macOS the MacPrimitives unit shall pass the mode of a created file to the variadic openat as its

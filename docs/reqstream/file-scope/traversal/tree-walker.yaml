@@ -91,3 +91,14 @@ sections:
                 tests:
                   - TreeWalker_Walk_EntryOnOtherFileSystem_RefusedOrMarked
                   - TreeWalker_Walk_FolderNotLocal_RefusedOrMarked
+
+              - id: FileScope-Traversal-TreeWalker-MountBoundary
+                title: >-
+                  In the contained modes the TreeWalker unit shall report a folder or file that the scope refuses for
+                  being on another mount than the folder it was listed in as a Refused diagnostic with MountCrossing,
+                  and shall never list that folder.
+                justification: |
+                  A bind mount or another local volume mounted inside a root shows folders from outside every root; the
+                  glob must neither match below it nor stay silent about it.
+                tests:
+                  - TreeWalker_Walk_FolderOnAnotherMount_RefusedNotListed

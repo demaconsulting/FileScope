@@ -407,6 +407,73 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that an entry that crossed onto another local mount is refused with MountCrossing in both contained
+    ///     modes, even when reduced guarantees were accepted, and that an entry that did not cross is allowed.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckMount_CrossedLocal_RefusedEvenWithReducedGuarantees()
+    {
+        // Arrange: a within scope, a block scope, and a within scope that accepted reduced guarantees
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        using var acceptedRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, acceptReducedGuarantees: true);
+        var accepted = new AccessEvaluator(acceptedRoots);
+
+        // Act
+        var decisions = new[] { within.Evaluator, block.Evaluator, accepted }
+            .Select(evaluator => evaluator.CheckMount(crossed: true, FileSystemLocality.Local, "mnt"))
+            .ToList();
+        var stayed = within.Evaluator.CheckMount(crossed: false, FileSystemLocality.Local, "mnt");
+
+        // Assert
+        Assert.All(decisions, decision => Assert.Equal(PathFault.MountCrossing, decision.Fault));
+        Assert.All(decisions, decision => Assert.Contains("'mnt'", decision.Message, StringComparison.Ordinal));
+        Assert.True(stayed.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a crossing onto a file system that is not known to be local is left to the locality decision
+    ///     (allowed by the mount rule), so it is refused with NetworkRefused or marked reduced, never MountCrossing.
+    /// </summary>
+    /// <param name="locality">The name of the crossed file system's locality.</param>
+    [Theory]
+    [InlineData("Unknown")]
+    [InlineData("Network")]
+    public void AccessEvaluator_CheckMount_CrossedNotLocal_Allowed(string locality)
+    {
+        // Arrange
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        var parsed = Enum.Parse<FileSystemLocality>(locality);
+
+        // Act
+        var mount = within.Evaluator.CheckMount(crossed: true, parsed, "mnt");
+        var byLocality = within.Evaluator.CheckLocality(parsed, "mnt");
+
+        // Assert
+        Assert.True(mount.IsAllowed);
+        Assert.Equal(PathFault.NetworkRefused, byLocality.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the follow mode allows a crossing onto another local mount: it trusts mounts as it trusts
+    ///     links.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckMount_FollowMode_Allowed()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+
+        // Act
+        var decision = follow.Evaluator.CheckMount(crossed: true, FileSystemLocality.Local, "mnt");
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates that a read-only scope refuses every change with Denied in every link mode, and that a writable scope
     ///     allows it.
     /// </summary>

@@ -51,6 +51,9 @@ scope's link mode:
   `HardLinkRefused` unless `AllowHardLinks` is set.
 - **Folder, file, or listing not on a local file system** - follow: used; within and block: `Refused` with
   `NetworkRefused`, or with the opt-in used and `ReducedGuarantees` set.
+- **Folder or file on another mount of a local file system (a bind mount inside a root)** - follow: used; within and
+  block: `Refused` with `MountCrossing`, with or without the opt-in, and a refused folder is never listed; a mounted
+  folder that is itself a root is entered (threat model R3).
 - **Same folder reached twice (cycle or alias)** - `CycleSkipped` (in the block mode links are never entered).
 
 Each unit is described in its own design below.

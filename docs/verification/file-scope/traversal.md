@@ -92,3 +92,10 @@ reported in the test output.
 
 - `TraversalSubsystem_ReducedGuarantees_MountNotLocal_RefusedOrMarked` - a base on a file system that is not local is
   refused with `NetworkRefused` without the opt-in, and matched and marked reduced with it.
+
+**FileScope-Traversal-MountBoundaries**:
+
+- `TraversalSubsystem_Glob_FolderOnAnotherMount_RefusedNotListed` - with `root/mnt` on another mount (injected), a
+  glob that meets it below its base and a glob whose literal base enters it both report a `Refused` diagnostic with
+  `MountCrossing` and match nothing below it, in within and block mode with and without reduced guarantees; `mnt` is
+  never listed.

@@ -95,9 +95,14 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <param name="useKernelResolve">False to disable the O_NOFOLLOW_ANY fast path, so every resolution uses the walk.</param>
     public MacPrimitives(bool useKernelResolve = true)
     {
+        // The mount of a handle is its device number (the base GetMountId): every macOS mount has its own device,
+        // and macOS has no bind mounts. Firmlinks between the sealed System volume and the Data volume change the
+        // device, so a root that spans both (such as '/') is refused at '/Users' and similar folders: add the Data
+        // volume folder as a root instead
         var capabilities = PrimitiveCapabilities.NoFollowOpen | PrimitiveCapabilities.HandleIdentity |
                            PrimitiveCapabilities.HandleEnumeration | PrimitiveCapabilities.RelativeCreate |
-                           PrimitiveCapabilities.RelativeReplace | PrimitiveCapabilities.RelativeDelete;
+                           PrimitiveCapabilities.RelativeReplace | PrimitiveCapabilities.RelativeDelete |
+                           PrimitiveCapabilities.HandleMount;
         if (useKernelResolve && ProbeNoFollowAny())
         {
             capabilities |= PrimitiveCapabilities.KernelResolve;

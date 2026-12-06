@@ -57,6 +57,9 @@ internal enum PrimitiveOperation
 
     /// <summary>Reading the metadata of a name in a folder without opening it.</summary>
     StatChild,
+
+    /// <summary>Reading the mount identifier of a handle.</summary>
+    GetMountId,
 }
 
 /// <summary>
@@ -125,6 +128,27 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     ///     <c>FILE_SHARE_DELETE</c>).
     /// </summary>
     public Func<string?, string?>? MapRealPath { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that replaces the mount identifier the wrapped primitives report for a handle, given
+    ///     the handle's real path and the reported identifier, so a test can place any folder or file on another mount
+    ///     (a bind mount) on every operating system without privilege.
+    /// </summary>
+    public Func<string?, ulong?, ulong?>? MapMountId { get; set; }
+
+    /// <summary>
+    ///     Returns a mount map that places a folder and everything below it on another mount than its parent, as a bind
+    ///     mount of an outside folder onto it would.
+    /// </summary>
+    /// <param name="folder">The folder, in its real spelling.</param>
+    /// <returns>The map for <see cref="MapMountId"/>.</returns>
+    public static Func<string?, ulong?, ulong?> OtherMountAt(string folder) =>
+        (real, mount) =>
+            real is not null &&
+            (string.Equals(real, folder, StringComparison.OrdinalIgnoreCase) ||
+             real.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                ? 0xB1AD000000000000UL ^ (mount ?? 0)
+                : mount;
 
     /// <summary>
     ///     Gets the real paths of every handle returned, in order.
@@ -229,6 +253,20 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
 
         After?.Invoke(PrimitiveOperation.GetLocality, null);
         return locality;
+    }
+
+    /// <inheritdoc/>
+    public ulong? GetMountId(FsHandle handle)
+    {
+        Before?.Invoke(PrimitiveOperation.GetMountId, null);
+        var mount = _inner.GetMountId(handle);
+        if (MapMountId is not null)
+        {
+            mount = MapMountId(_inner.GetRealPath(handle), mount);
+        }
+
+        After?.Invoke(PrimitiveOperation.GetMountId, null);
+        return mount;
     }
 
     /// <inheritdoc/>

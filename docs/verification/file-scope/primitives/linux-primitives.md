@@ -51,6 +51,16 @@ kernel headers.
   - `LinuxPrimitives_GetLocality_TempFolder_Local` - the test tree root and a file in it are `Local` (ext4 on the CI
     runner, tmpfs for the WSL runs).
   - `LinuxPrimitives_GetLocality_ProcFileSystem_NotLocal` - `/proc` is `Unknown`.
+- `FileScope-Primitives-LinuxPrimitives-MountId` (pure tests on every platform; real tests on Ubuntu):
+  - `LinuxPrimitives_ParseStatxMountId_Layout` - a 256-byte `struct statx` with `STATX_MNT_ID` in `stx_mask` gives the
+    value at offset 144, not the neighbors at 140 and 152; the same buffer with the bit cleared (a kernel that ignored
+    the request) gives none.
+  - `LinuxPrimitives_ParseFdInfoMountId_Parses` - the `mnt_id:` line is read wherever it is; text without one, a
+    negative value, and a longer key give none.
+  - `LinuxPrimitives_GetMountId_ProcUnderRoot_Differs` - `HandleMount` is claimed, two handles of `/` report one mount
+    ID, and `/proc` another.
+  - `LinuxPrimitives_GetMountId_StatxAgreesWithFdInfo` - for a folder and a file of the test tree and for `/proc`, the
+    mount ID equals the `mnt_id` of `/proc/self/fdinfo` for the handle's descriptor.
 - `FileScope-Primitives-LinuxPrimitives-StatLayout` (pure tests on every platform, linked with `ubuntu@`; real test on
   Ubuntu):
   - `LinuxPrimitives_ParseStat_X64Layout_ReadsX64Offsets` - a 144-byte x64 `struct stat` whose every 8-byte slot holds

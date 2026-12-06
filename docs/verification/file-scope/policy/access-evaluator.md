@@ -61,6 +61,16 @@ Each requirement is followed by the tests that verify it.
   marked, and the follow mode is never marked. Before the fix (this pull request) the opt-in returned an unmarked
   allowed decision.
 
+**FileScope-Policy-AccessEvaluator-MountCrossing** - a crossing onto another local mount is refused in the contained
+modes, even with the opt-in:
+
+- `AccessEvaluator_CheckMount_CrossedLocal_RefusedEvenWithReducedGuarantees` - a crossing onto a local file system is
+  refused with `MountCrossing` (message naming the input) in within mode, in block mode, and in a within scope that
+  accepted reduced guarantees; an entry that did not cross is allowed.
+- `AccessEvaluator_CheckMount_CrossedNotLocal_Allowed` - a crossing onto an `Unknown` or `Network` file system is left
+  to the locality decision, which refuses it with `NetworkRefused` (boundary: locality decides first).
+- `AccessEvaluator_CheckMount_FollowMode_Allowed` - the follow mode allows a local crossing.
+
 **FileScope-Policy-AccessEvaluator-ListedEntries** - a listing that crossed onto another file system is never trusted
 as local:
 

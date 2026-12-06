@@ -11,7 +11,7 @@ path, so every contained resolution uses the component walk.
 #### Data Model
 
 The unit holds no state. `Capabilities` is the constant
-`NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration`, `HardLinkPathsAmbiguous` is false
+`NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration | HandleMount`, `HardLinkPathsAmbiguous` is false
 (`GetFinalPathNameByHandleW` reports the name used to open the file), and `Rules` is `PathRules.Windows`. Every handle
 is opened with `GENERIC_READ | SYNCHRONIZE` and the share mode `FILE_SHARE_READ | FILE_SHARE_WRITE` **without**
 `FILE_SHARE_DELETE`, so a held folder cannot be renamed, deleted, or replaced while it is in use, and the name a held
@@ -54,6 +54,11 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
   `FILE_REMOTE_DEVICE`), and the remote-protocol query fails with `ERROR_INVALID_PARAMETER`; the loopback
   administrative share `\\localhost\C$` reports `NTFS` and `FILE_DEVICE_DISK` too, but with `FILE_REMOTE_DEVICE`
   (`0x10`) and a successful remote-protocol query, and the WSL share reports `9P` the same way.
+- **`GetMountId(handle)`**: the 64-bit volume serial number at offset 0 of `FILE_ID_INFO`
+  (`GetFileInformationByHandleEx(FileIdInfo)`), the volume part of the identity, or `null` when the query fails.
+  Defense in depth: a volume mount point is a name-surrogate reparse point (`IO_REPARSE_TAG_MOUNT_POINT`), so
+  `OpenChild` reports it as a link, block refuses it, and within reads its `\??\Volume{GUID}\` target, which maps onto
+  no root (threat model R3).
 - **`ClassifyVolume(fileSystemName, deviceType, characteristics, remoteProtocol)`** (internal, pure): `Network` when a
   remote protocol serves the handle, the characteristics include `FILE_REMOTE_DEVICE`, or the device is
   `FILE_DEVICE_NETWORK_FILE_SYSTEM` (`0x14`); `Local` when the name is exactly `NTFS` or `ReFS` and the device is

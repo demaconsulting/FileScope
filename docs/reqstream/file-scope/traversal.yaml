@@ -138,3 +138,15 @@ sections:
               - FileScope-Traversal-TreeWalker-Reduced
             tests:
               - TraversalSubsystem_ReducedGuarantees_MountNotLocal_RefusedOrMarked
+
+          - id: FileScope-Traversal-MountBoundaries
+            title: >-
+              In the within and block modes the Traversal subsystem shall refuse with MountCrossing, whether or not
+              reduced guarantees were accepted, every base, folder, and matched file on another local mount than the
+              folder it was reached from, report it as a Refused diagnostic, and list nothing below it.
+            justification: |
+              Decomposes FileScope-System-MountBoundaries: a glob must not leave the roots through a bind mount.
+            children:
+              - FileScope-Traversal-TreeWalker-MountBoundary
+            tests:
+              - TraversalSubsystem_Glob_FolderOnAnotherMount_RefusedNotListed

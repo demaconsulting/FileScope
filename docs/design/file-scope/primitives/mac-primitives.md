@@ -11,8 +11,11 @@ x64.
 #### Data Model
 
 - **Capabilities** are computed once in the constructor: `NoFollowOpen | HandleIdentity | HandleEnumeration` always,
-  `KernelResolve` when the `O_NOFOLLOW_ANY` probe passes (and the constructor argument `useKernelResolve` is true), and
-  `HandleRealPath` when the `proc_pidfdinfo` probe passes.
+  `KernelResolve` when the `O_NOFOLLOW_ANY` probe passes (and the constructor argument `useKernelResolve` is true),
+  `HandleRealPath` when the `proc_pidfdinfo` probe passes, and `HandleMount` always: the mount identifier of a handle
+  is its device number (`GetMountId` of PosixPrimitives), because every macOS mount has its own device and macOS has
+  no unprivileged bind mounts. Firmlinks between the sealed System volume and the Data volume change the device, so a
+  root spanning both (such as `/`) refuses the Data volume's folders with `MountCrossing` (threat model R3).
 - **`HardLinkPathsAmbiguous`** is true: for a file with more than one hard link, `proc_pidfdinfo` may name any of its
   links (the spike once saw the outside name), so the Policy subsystem treats real-path verification of such a file
   as walk-only. With the default refusal of hard-linked files in the contained modes this only matters when

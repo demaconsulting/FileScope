@@ -53,6 +53,9 @@ real path is reported in its `/private` spelling; hard-link real paths are repor
   - `MacPrimitives_ClassifyFileSystem_NetworkType_Network` - `smbfs`, `nfs`, `afpfs`, and `webdav` are `Network`,
     even with `MNT_LOCAL`.
   - `MacPrimitives_GetLocality_TempFolder_Local` - the test tree root (APFS) and a file in it are `Local`.
+- `FileScope-Primitives-MacPrimitives-MountId` (macOS):
+  - `MacPrimitives_GetMountId_DevUnderRoot_Differs` - `HandleMount` is claimed, two handles of `/` report one mount
+    identifier, and `/dev` (devfs) another, equal to the volume of its identity (the device number).
 - `FileScope-Primitives-MacPrimitives-AmbiguousHardLinks` (macOS):
   - `MacPrimitives_HardLinkPathsAmbiguous_IsTrue` - the unit reports `HardLinkPathsAmbiguous`.
 - `FileScope-Primitives-MacPrimitives-CreateMode`:

@@ -749,6 +749,76 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a contained glob never lists or matches anything below a folder on another local mount inside a
+    ///     root (as a bind mount of an outside folder) and reports it as a Refused diagnostic with MountCrossing, in both
+    ///     contained modes and with reduced guarantees accepted, while a trusted scope lists it.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedGlob_FolderOnAnotherMount_RefusedNothingListed()
+    {
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true), (LinkMode.Follow, false) })
+        {
+            // Arrange: root/bind is another mount holding a copy of the outside secret
+            using var tree = new TestTree();
+            tree.Write("a.txt");
+            tree.Write("bind/secret.txt", TestTree.Secret);
+            var bind = tree.R("bind");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(bind) };
+            using var scope = tree.OpenScope(mode, primitives, acceptReducedGuarantees: accept);
+
+            // Act
+            var result = scope.Glob(PatternList.Of("**/*.txt"));
+
+            // Assert
+            var label = $"{mode}/accept={accept}";
+            if (mode == LinkMode.Follow)
+            {
+                Assert.Equal(["a.txt", "bind/secret.txt"], RelativeToRoot(tree, result));
+                continue;
+            }
+
+            Assert.Equal(["a.txt"], RelativeToRoot(tree, result));
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal((PathDiagnosticKind.Refused, "bind", PathFault.MountCrossing), (diagnostic.Kind, diagnostic.Path, diagnostic.Fault));
+            Assert.DoesNotContain(primitives.ListedRealPaths, path => path.StartsWith(bind, StringComparison.OrdinalIgnoreCase));
+            Assert.False(result.ReducedGuarantees, label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates on Windows that a junction to the volume GUID path of the volume that holds the tree (what a volume
+    ///     mount point stores) is a link to the walk: a glob that names it is refused with OutsideRoots in within mode,
+    ///     whose target maps onto no root, and with LinkRefused in block mode, and nothing below it is matched.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedGlob_VolumeMountPointJunction_Refused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        Assert.SkipUnless(LinkFactory.TryCreateVolumeJunction(tree.R("vol"), tree.Root), "the volume junction could not be created");
+        var faults = new List<PathFault>();
+        var matched = new List<string>();
+
+        // Act
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            using var scope = tree.OpenScope(mode);
+            var result = scope.Glob(PatternList.Of("vol/*/*.txt"));
+            matched.AddRange(result.Matches.Select(m => m.RelativePath));
+            faults.Add(Assert.Single(result.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused).Fault);
+        }
+
+        // Assert
+        Assert.Empty(matched);
+        Assert.Equal([PathFault.OutsideRoots, PathFault.LinkRefused], faults);
+    }
+
+    /// <summary>
     ///     Validates on a real mount that a contained glob of procfs, mounted inside the local root '/', is refused with
     ///     NetworkRefused without the opt-in and, with it, matches and reports reduced guarantees (Linux only).
     /// </summary>

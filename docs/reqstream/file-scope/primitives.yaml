@@ -100,6 +100,25 @@ sections:
             tests:
               - PrimitivesSubsystem_GetLocality_TempFolder_Local
 
+          - id: FileScope-Primitives-MountIdentity
+            title: >-
+              The Primitives subsystem shall report for an open handle an identifier of the mount that holds it, equal
+              for handles on one mount and different for handles on two mounts while both are open, where the platform
+              can report one, and report whether it can.
+            justification: |
+              Decomposes FileScope-System-MountBoundaries: the policy compares the mount of every opened entry with the
+              mount of its folder. A Linux bind mount keeps the device number, so Linux reports mount IDs; macOS mounts
+              have their own devices; Windows reports the volume serial number as defense in depth.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-Capabilities
+              - FileScope-Primitives-LinuxPrimitives-MountId
+              - FileScope-Primitives-MacPrimitives-MountId
+              - FileScope-Primitives-WindowsPrimitives-MountId
+              - FileScope-Primitives-ManagedPrimitives-NoCapabilities
+            tests:
+              - "ubuntu@PrimitivesSubsystem_GetMountId_SystemMountUnderRoot_Differs"
+              - "macos@PrimitivesSubsystem_GetMountId_SystemMountUnderRoot_Differs"
+
           - id: FileScope-Primitives-Enumerate
             title: >-
               The Primitives subsystem shall list the entries of an open folder with the kind of each entry, without

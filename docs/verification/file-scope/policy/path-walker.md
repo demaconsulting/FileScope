@@ -200,6 +200,54 @@ system:
   `dev/null`, on the devfs mount, are refused the same way. Runs on macOS CI only; before the fix it was allowed
   (scratch CI evidence in the developer report).
 
+**FileScope-Policy-PathWalker-MountBoundary** - every entry of a contained walk must be on the mount of the folder it
+was opened from, unless it is a held root. The mount identifiers are injected with
+`FaultInjectingPrimitives.MapMountId` (`OtherMountAt` places a folder and everything below it on another mount, as a
+bind mount does), so these tests run on every operating system without privilege; real mounts are covered by the
+Linux and macOS test below and by the manual check that follows:
+
+- `PathWalker_TryOpen_FolderOnAnotherMount_RefusedMountCrossing` - with `root/mnt` on another mount, `mnt/f.txt` is
+  refused with `MountCrossing` in within and block mode, with and without reduced guarantees, and with and without the
+  fast path (after a fast-path open the settled chain, and the comparison with the root's mount, detect it); walking to
+  `mnt` itself is refused too, and no handle leaks. Before the fix (this pull request) the file was read.
+- `PathWalker_OpenChild_FolderOnAnotherMount_RefusedMountCrossing` - `mnt` opened as a child of the held root folder is
+  refused with `MountCrossing` and closed in within and block mode, with and without reduced guarantees; the follow
+  mode opens it.
+- `PathWalker_OpenChild_FileOnAnotherMount_RefusedMountCrossing` - a single file on another mount (a file bind mount)
+  is refused with `MountCrossing` as a child (`ReadFile` and `Facts`) and as the final entry of a walk, in within and
+  block mode.
+- `PathWalker_OpenChild_MountThatIsAHeldRoot_Allowed` - with `root` and `root/mnt` both roots, `mnt` is opened as a
+  child of `root` and `mnt/f.txt` is read in within and block mode (boundary: the held-root exception).
+- `PathWalker_TryOpen_MountNotLocal_RefusedNetworkRefusedFirst` - `root/mnt` on another mount whose file system is not
+  local is refused with `NetworkRefused` without the opt-in (locality is decided first) and read and marked reduced
+  with it, in within and block mode, with and without the fast path.
+- `PathWalkerRace_MountOverSettledFolder_RefusedMountCrossing` - `root/a` moves to another mount right after the walk
+  opened `a/f.txt` (deterministic hook): the settled chain refuses the read with `MountCrossing` on Linux and macOS,
+  with and without reduced guarantees; Windows pins the opened name, settles nothing, and reads it.
+- `PathWalker_TryOpen_LocalMountUnderRoot_RefusedMountCrossing` (Linux, macOS) - on a real local mount directly below a
+  local folder found on the machine (`Support/RealMounts.cs`: `/run` (tmpfs) or another local mount below `/` on Linux;
+  a volume below `/System/Volumes` on macOS), with that folder as the root, opening the mount is refused with
+  `MountCrossing` in within and block mode, with and without the fast path and reduced guarantees; skipped when no such
+  mount exists. On WSL 2 it ran on a local mount below `/`.
+
+Manual bind-mount check (WSL 2, Ubuntu 24.04, kernel 6.6.87.2, .NET SDK 10.0): an unprivileged bind mount of an outside
+folder inside a root, made in a user and mount namespace, with a small console application that references the library
+and, for each of within and block with and without reduced guarantees, globs `**/*.txt`, reads `bind/secret.txt`, and
+writes `bind/written.txt`:
+
+```bash
+B=/dev/shm/fs-mnt; mkdir -p $B/root/bind $B/out
+echo SECRET > $B/out/secret.txt; echo INSIDE > $B/root/a.txt
+unshare --user --map-root-user --mount sh -c "mount --bind $B/out $B/root/bind && dotnet Check.dll $B/root"
+```
+
+`stat -c %d` reported 63 for both `root` and `root/bind` (the bind mount keeps the device number). With this change
+every line was `matches=a.txt diag=bind:Refused:MountCrossing read=MountCrossing write=MountCrossing` and the outside
+folder held only `secret.txt`; with the previous commit (`9af5a60`) every line matched `bind/secret.txt`, read
+`SECRET`, and the write created `written.txt` in the outside folder. An automated namespace test needs a helper process
+and, on GitHub runners, a change of the AppArmor restriction of unprivileged user namespaces, so it is not part of the
+suite.
+
 **FileScope-Policy-PathWalker-ReducedGuarantees** - with the opt-in, an allowed contained open reports whether it lost
 a guarantee:
 

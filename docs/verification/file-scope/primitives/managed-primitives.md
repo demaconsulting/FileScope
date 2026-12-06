@@ -37,6 +37,8 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
   - `ManagedPrimitives_TryKernelResolve_AlwaysDefers` - the kernel fast path returns `Defer` even in block mode.
   - `ManagedPrimitives_SynchronizeFolder_NotPinned_LeavesFolderUsable` - opened names are reported as not pinned, and
     synchronizing a folder leaves it open and listable.
+  - `ManagedPrimitives_GetMountId_Null` - no mount identifier is reported for a folder, and `HandleMount` is not
+    claimed.
 - `FileScope-Primitives-ManagedPrimitives-Facts`:
   - `ManagedPrimitives_GetInfo_HardLink_ReportsOneLink` - a file with a second hard link, which the native primitives
     report with two links, opens as `File` with a link count of one (the documented reduced guarantee, boundary).

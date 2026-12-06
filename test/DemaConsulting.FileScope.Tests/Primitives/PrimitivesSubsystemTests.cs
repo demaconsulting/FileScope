@@ -445,6 +445,33 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates on the real system that the platform primitives report a mount identifier that differs between '/'
+    ///     and the system mount below it (procfs on Linux, devfs on macOS) and is equal for two handles of one folder.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_GetMountId_SystemMountUnderRoot_Differs()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Linux and macOS only");
+
+        // Arrange
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using var slash = platform.OpenRoot("/");
+        using var again = platform.OpenRoot("/");
+        using var system = platform.OpenRoot(OperatingSystem.IsLinux() ? "/proc" : "/dev");
+
+        // Act
+        var slashMount = platform.GetMountId(slash);
+        var systemMount = platform.GetMountId(system);
+
+        // Assert
+        Assert.True(platform.Capabilities.HasFlag(PrimitiveCapabilities.HandleMount));
+        Assert.NotNull(slashMount);
+        Assert.NotNull(systemMount);
+        Assert.Equal(slashMount, platform.GetMountId(again));
+        Assert.NotEqual(slashMount, systemMount);
+    }
+
+    /// <summary>
     ///     Gets the distinct implementations a write contract test runs against: the platform and the managed ones.
     /// </summary>
     /// <returns>The implementations with their names.</returns>

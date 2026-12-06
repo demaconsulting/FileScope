@@ -224,7 +224,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
                                                  PrimitiveCapabilities.HandleEnumeration |
                                                  PrimitiveCapabilities.RelativeCreate |
                                                  PrimitiveCapabilities.RelativeReplace |
-                                                 PrimitiveCapabilities.RelativeDelete;
+                                                 PrimitiveCapabilities.RelativeDelete |
+                                                 PrimitiveCapabilities.HandleMount;
 
     /// <inheritdoc/>
     public bool HardLinkPathsAmbiguous => false;
@@ -367,6 +368,26 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             Length = length,
             LastWriteTimeUtc = DateTime.FromFileTimeUtc(lastWrite),
         };
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     The volume serial number of <c>FILE_ID_INFO</c>, the volume part of the identity. Windows has no mount that
+    ///     a walk could cross silently: a volume mount point (and a junction or symbolic link to a volume) is a
+    ///     name-surrogate reparse point (<c>IO_REPARSE_TAG_MOUNT_POINT</c>), which <see cref="OpenChild"/> reports as a
+    ///     link; block mode refuses it, and within mode reads its target, whose <c>\??\Volume{GUID}\</c> form maps onto
+    ///     no root and is refused with <see cref="PathFault.OutsideRoots"/>. The serial number is defense in depth
+    ///     against a mounted volume reached any other way.
+    /// </remarks>
+    public ulong? GetMountId(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+
+        // FILE_ID_INFO: VolumeSerialNumber u64 @0, FileId 16 bytes @8
+        var info = new byte[24];
+        return handle.Use(h => WindowsNative.GetFileInformationByHandleEx(h, FileIdInfo, info, 24)) != 0
+            ? BitConverter.ToUInt64(info, 0)
+            : null;
     }
 
     /// <inheritdoc/>

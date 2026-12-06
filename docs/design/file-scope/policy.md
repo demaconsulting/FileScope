@@ -35,6 +35,7 @@ omitted.
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
   an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
   `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
+  `AccessEvaluator.CheckMount(bool, FileSystemLocality, string)`, `RootSet.IsRoot(FileIdentity)`,
   `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)`,
   `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
@@ -81,7 +82,9 @@ classifies whether every root is on a known local file system; the fail-closed d
 refusing as changed what it cannot confirm (a removed name, an unknown real path, or facts that changed between two
 readings of the same handle), and refusing with `NetworkRefused` every folder and entry not on a known local file system
 unless reduced guarantees were accepted, in which case the decision is allowed and marked
-`PathDecision.ReducedGuarantees`. It also refuses every change of a read-only scope with `Denied`; the deny-pattern rule
+`PathDecision.ReducedGuarantees`. It refuses with `MountCrossing` an entry that crossed onto another mount of a local
+file system, with or without reduced guarantees (threat model R3). It also refuses every change of a read-only scope
+with `Denied`; the deny-pattern rule
 arrives in a later step. See *AccessEvaluator* below.
 
 #### PathWalker
@@ -92,7 +95,9 @@ handle before returning it, from the handle's facts, its real path, and (in the 
 In the contained modes it classifies the file system of every folder it opens, of the opened entry, and of every folder
 of the settled chain, so a file system mounted inside a root is used only when it is local or reduced guarantees were
 accepted. It marks the decision `PathDecision.ReducedGuarantees` when the walk started from a root that is not local,
-ran on primitives without race-safe reads, or crossed a folder or entry that is not local.
+ran on primitives without race-safe reads, or crossed a folder or entry that is not local. Every entry it opens must
+also be on the mount of the folder it was opened from unless it is a held root, so a bind mount or another local
+volume mounted inside a root is refused with `MountCrossing` in every operation (threat model R3).
 See *PathWalker* below.
 
 #### Scope

@@ -201,6 +201,46 @@ public class TreeWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a folder on another local mount than the folder it is listed in is refused with MountCrossing
+    ///     in both contained modes, with and without reduced guarantees, and never listed, so nothing below it is matched
+    ///     or reported; the follow mode walks it.
+    /// </summary>
+    [Fact]
+    public void TreeWalker_Walk_FolderOnAnotherMount_RefusedNotListed()
+    {
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true), (LinkMode.Follow, false) })
+        {
+            // Arrange: root/mnt and everything below it is on another mount
+            using var tree = new TestTree();
+            tree.Write("mnt/f.txt");
+            tree.Write("mnt/sub/h.txt");
+            tree.Write("g.txt");
+            var mnt = tree.R("mnt");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(mnt) };
+            using var scope = tree.Open(mode, primitives, acceptReducedGuarantees: accept);
+
+            // Act
+            var report = scope.WalkTree(PatternList.Of("**/*.txt"));
+
+            // Assert
+            var label = $"{mode}/accept={accept}";
+            if (mode == LinkMode.Follow)
+            {
+                Assert.Equal(["g.txt", "mnt/f.txt", "mnt/sub/h.txt"], report.Matched(tree));
+                continue;
+            }
+
+            Assert.Equal(["g.txt"], report.Matched(tree));
+            var diagnostic = Assert.Single(report.Diagnostics);
+            Assert.Equal((PathDiagnosticKind.Refused, "mnt", PathFault.MountCrossing), (diagnostic.Kind, diagnostic.Path, diagnostic.Fault));
+            Assert.DoesNotContain(primitives.ListedRealPaths, path => path.StartsWith(mnt, StringComparison.OrdinalIgnoreCase));
+            Assert.False(report.Reduced, label);
+        }
+    }
+
+    /// <summary>
     ///     Validates that with link following a link back to an ancestor is skipped as already visited and the walk
     ///     completes, and that without link following it is reported as not entered.
     /// </summary>

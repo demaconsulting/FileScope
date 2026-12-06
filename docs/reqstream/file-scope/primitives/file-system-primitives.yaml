@@ -26,10 +26,11 @@ sections:
               - id: FileScope-Primitives-FileSystemPrimitives-Capabilities
                 title: >-
                   The FileSystemPrimitives unit shall define race-safe reading as the combination of no-follow child
-                  opens, the real path of a handle, handle facts, and folder listing.
+                  opens, the real path of a handle, handle facts, folder listing, and the mount of a handle.
                 justification: |
                   The policy checks one composite capability before creating a contained scope; without the real path
-                  of a handle containment of an opened entry cannot be verified, so it is part of the composite.
+                  of a handle containment of an opened entry cannot be verified, and without the mount of a handle a
+                  bind mount inside a root cannot be detected, so both are part of the composite.
                 tests:
                   - FileSystemPrimitives_Capabilities_RaceSafeRead_IsCompositeOfReadOperations
 

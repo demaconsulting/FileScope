@@ -486,6 +486,42 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that every contained operation of a scope refuses an entry on another local mount inside a root with
+    ///     MountCrossing, with and without reduced guarantees accepted, and changes nothing there: reading, listing,
+    ///     metadata, writing, and deleting.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_ContainedWalk_FolderOnAnotherMount_RefusedMountCrossing()
+    {
+        foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+        {
+            // Arrange: root/mnt and everything below it is on another mount
+            using var tree = new TestTree();
+            tree.Write("mnt/f.txt", "OLD");
+            var platform = FileSystemPrimitives.ForCurrentPlatform();
+            Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+            var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")) };
+            using var scope = tree.OpenScope(mode, primitives, acceptReducedGuarantees: accept);
+
+            // Act
+            scope.TryReadAllText("mnt/f.txt", out _, out var read);
+            scope.TryList("mnt", out _, out var list);
+            scope.TryGetInfo("mnt/f.txt", out _, out var info);
+            scope.TryWriteAllText("mnt/f.txt", "NEW", out var write);
+            scope.TryWriteAllText("mnt/new.txt", "NEW", out var create);
+            scope.TryDelete("mnt/f.txt", out var delete);
+            var thrown = Assert.Throws<PathAccessException>(() => scope.ReadAllText("mnt/f.txt"));
+
+            // Assert
+            var label = $"{mode}/accept={accept}";
+            Assert.All(new[] { read, list, info, write, create, delete }, decision => Assert.Equal(PathFault.MountCrossing, decision.Fault));
+            Assert.Equal(PathFault.MountCrossing, thrown.Fault);
+            Assert.Equal("OLD", File.ReadAllText(tree.R("mnt/f.txt")));
+            Assert.False(File.Exists(tree.R("mnt/new.txt")), label);
+        }
+    }
+
+    /// <summary>
     ///     Validates that in a scope that reports race safety the forms that cannot report a reduced guarantee refuse an
     ///     operation that crosses a file system not known to be local with NetworkRefused and change nothing, while the Try
     ///     forms perform it and mark it reduced.

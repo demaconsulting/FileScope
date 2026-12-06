@@ -51,6 +51,9 @@ supplementary network test passes or skips.
     exact), NTFS on a non-disk device, NTFS with a failed device query, and a failed name query are `Unknown`.
   - `WindowsPrimitives_GetLocality_TempFolder_Local` - the test tree root and a file in it (NTFS on a fixed disk) are
     `Local`.
+- `FileScope-Primitives-WindowsPrimitives-MountId` (Windows):
+  - `WindowsPrimitives_GetMountId_SameVolume_Equal` - `HandleMount` is claimed, and the test tree root, a folder, and a
+    file report one mount identifier, the volume serial number of the file's identity.
 - `FileScope-Primitives-WindowsPrimitives-RealPath` (Windows):
   - `WindowsPrimitives_GetRealPath_CaseVariant_ReportsDiskSpelling` - a file opened as `folder/FILE.TXT` reports the
     on-disk spelling `Folder/File.txt`.

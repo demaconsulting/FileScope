@@ -258,6 +258,25 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     The default is the device number (<c>st_dev</c>) of the handle, which identifies the mount where every mount
+    ///     has its own device and no file system can be mounted twice under one device (macOS). Linux overrides it with
+    ///     the mount ID, because a Linux bind mount keeps the device number of the file system it shows.
+    /// </remarks>
+    public virtual ulong? GetMountId(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        try
+        {
+            return handle.Use(Stat).Device;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
     public string? GetRealPath(FsHandle handle)
     {
         ArgumentNullException.ThrowIfNull(handle);

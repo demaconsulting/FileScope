@@ -62,6 +62,12 @@ Each requirement is followed by the test that verifies it.
   the primitives classified on another file system than the folder (injected) is refused with `NetworkRefused` in
   block mode and allowed only marked reduced with reduced guarantees accepted. Before the fix (review of pull request
   6) it was listed without a decision or marker.
+- **FileScope-Policy-MountBoundaries** -
+  `PolicySubsystem_ContainedWalk_FolderOnAnotherMount_RefusedMountCrossing`: with `root/mnt` on another mount
+  (injected mount identifiers), reading, listing, querying the metadata of, rewriting, creating, and deleting below it
+  are refused with `MountCrossing` (and `ReadAllText` throws `PathAccessException`) in within and block mode with and
+  without reduced guarantees, and nothing below it changes. Before the fix (this pull request) every one of them
+  succeeded.
 - **FileScope-Policy-DecideOnHandle** - `PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased`: a file
   replaced by a link to the outside at the moment it is opened is refused with `OutsideRoots`, and no handle leaks.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk

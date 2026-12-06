@@ -50,8 +50,9 @@ contained scope, which never opens by path.
 1. With no segments, reopen the root handle so the caller owns what is returned.
 2. When `UseKernelFastPath` is set and the primitives report `KernelResolve`, call `TryKernelResolve`: `Opened` is
    decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path can never
-   widen access, and it never crosses a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers on a device change), so
-   every folder it passes is on the root's file system and a crossing is always walked.
+   widen access, and it never crosses a mount point (Linux `RESOLVE_NO_XDEV`, which also refuses a bind mount of the
+   same file system; macOS defers on a device change), so every folder it passes is on the root's mount and a crossing
+   is always walked. As defense in depth the opened entry is still compared with the root's mount (`Crosses`).
 3. Walk component by component. For each name, `.` and empty names are skipped; `..` pops the folder stack (and is
    refused with `OutsideRoots` when the stack is empty, which only a link target can produce); otherwise `OpenChild`
    opens the name without following it (`ReadFolder` for intermediate names, the caller's intent for the last).
@@ -62,7 +63,16 @@ contained scope, which never opens by path.
    only those whose device differs from their parent's: a comparison with a cached classification per device would trust
    a recycled anonymous device number after an unmount, and a check only at a device change would trust a bind mount of
    another file system with the same device numbering; one `fstatfs` per folder (three volume queries on Windows) is
-   the price.
+   the price. After its locality, every folder opened must be on the mount of the folder it was opened from: `Crosses`
+   compares their `GetMountId` and `CheckMount` refuses a crossing onto a known local file system with `MountCrossing`,
+   with or without reduced guarantees (threat model R3). The final entry's crossing is computed against its folder
+   here and decided in step 6.
+   - `Crosses(folder, entry)` reports a crossing when the scope is contained, the primitives claim `HandleMount`, and
+     the two mount identifiers differ (an identifier that cannot be read counts as different: fail closed), unless the
+     entry's identity is a held root's (`RootSet.IsRoot`): a walk may cross into a folder the caller made a root. By
+     induction every entry of a walk is on the mount of the root it started from or was mapped onto. Primitives
+     without `HandleMount` (the name-based fallback) report no crossing; such a scope exists only with the opt-in and
+     reports no race safety.
 4. On a link, ask `CheckLink` (block refuses with `LinkRefused`), read the target with `ReadLink`, and splice it into
    the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then
    refused with `Changed`. The 41st link is refused with `LinkRefused` and a hint to remove the loop.
@@ -73,7 +83,9 @@ contained scope, which never opens by path.
    refused with `OutsideRoots`: false refusals, never escapes.
 6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
    contained modes the facts' locality is decided first with `CheckLocality` (refused with `NetworkRefused` before any
-   settling, so a network entry is never reported as `Changed`), then `Confirm` settles the folder and reads both
+   settling, so a network entry is never reported as `Changed`), then the mount boundary with `CheckMount` (an entry
+   on another local mount than its folder, such as a single file bind-mounted over an inside name, is refused with
+   `MountCrossing`), then `Confirm` settles the folder and reads both
    again:
    - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
      `ReliesOnSingleLink` says the decision relies on a link count of one (a single-link file read, rewritten, or
@@ -81,7 +93,9 @@ contained scope, which never opens by path.
      the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and `ReadFolder`
      (no link followed), classifies every folder of that chain again with `GetLocality` and `CheckLocality` (a file
      system mounted over a folder after the walk passed it is refused with `NetworkRefused`, because the folder lock
-     serializes only local changes), and calls `SynchronizeFolder` on it. It then opens the final name of the real path
+     serializes only local changes) and checks its mount against the folder above it with `Crosses` and `CheckMount`
+     (a local mount placed over a folder of the chain after the walk passed it is refused with `MountCrossing`), and
+     calls `SynchronizeFolder` on it. It then opens the final name of the real path
      relative to that settled folder handle with `OpenChild` and `Facts` (no link followed) and reads its facts; the
      name must open and have the identity of the first facts, which is fixed for the handle. A name on the walk that is
      no longer a folder, or a final name that is missing, is a link, cannot be opened or read, or is another entry, is
@@ -112,8 +126,10 @@ contained scope, which never opens by path.
    model R15).
 
 **`OpenChild(folder, root, requested, name, intent, input)`** - opens one name relative to a held folder with the
-primitives' no-follow `OpenChild` and decides on the opened entry with the same `Decide` step as the end of a walk
-(step 6 above: locality, settled name confirmation, real path under a root, kind, hard links, and in the block mode the
+primitives' no-follow `OpenChild`, computes `Crosses` against the held folder, and decides on the opened entry with the
+same `Decide` step as the end of a walk
+(step 6 above: locality, mount boundary, settled name confirmation, real path under a root, kind, hard links, and in
+the block mode the
 spelling against `requested`), marked reduced when the root is not local or the primitives are the name-based
 fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result and is never opened; a missing name or a
 non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. In the
@@ -137,9 +153,9 @@ handle. Null arguments throw `ArgumentNullException`.
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
   conversion of `PathErrors`.
 - **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetLocality`,
-  `GetRealPath`, `OpenedNamesPinned`, and `SynchronizeFolder`. On Windows held folder handles are opened without delete
-  sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the `*at` calls never re-resolve a
-  path.
+  `GetMountId`, `GetRealPath`, `OpenedNamesPinned`, and `SynchronizeFolder`. On Windows held folder handles are opened
+  without delete sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the `*at` calls never
+  re-resolve a path.
 
 #### Callers
 

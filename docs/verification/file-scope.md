@@ -116,6 +116,22 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   scopes were created. `PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused` (Ubuntu) and
   `PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused` (macOS) refuse real procfs and devfs mounts
   inside the local root `/`.
+- **MountBoundaries**: with a folder of a real tree placed on another mount by injected mount identifiers (as a bind
+  mount of an outside folder would be), `FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing` refuses a
+  read below the folder and of a single file on another mount with `MountCrossing` (a `PathAccessException` from
+  `ReadAllText`) in within and block mode with and without reduced guarantees, while a read on the root's mount is
+  allowed and a trusted scope reads the file; `FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged`
+  refuses a rewrite, a creation in a new subfolder, and a deletion there and changes nothing;
+  `FileScope_ContainedGlob_FolderOnAnotherMount_RefusedNothingListed` matches only the files on the root's mount,
+  reports one `Refused` diagnostic with `MountCrossing`, and never lists the mounted folder, while the follow mode
+  matches below it; `FileScope_Contained_MountAddedAsRoot_Allowed` reads, lists, writes, and globs below the mounted
+  folder when it is a root too. `FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing` (Ubuntu and macOS)
+  refuses a real local mount directly below a local folder (`/run` or another mount below `/`; a volume below
+  `/System/Volumes`) for a listing and a glob, and `FileScope_ContainedGlob_VolumeMountPointJunction_Refused`
+  (Windows) shows that a junction to the volume GUID path of the test volume is refused as a link (`LinkRefused` in
+  block, `OutsideRoots` in within). Before the fix (this pull request) the reads, writes, and globs reached the
+  mounted folder; the manual unprivileged bind-mount check on WSL 2 in the PathWalker verification shows the escape
+  before and the refusal after the fix.
 - **ReducedGuarantees**: `FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees` reports `root/mnt`
   of a real tree on an unknown file system: without the opt-in the read of `mnt/f.txt` is refused with
   `NetworkRefused`; with reduced guarantees accepted it is allowed and marked `ReducedGuarantees` in its decision and
