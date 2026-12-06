@@ -65,7 +65,7 @@ public sealed record ScopeOptions
 {
     public required string BaseDirectory { get; init; }
     public LinkMode LinkMode { get; init; } = LinkMode.Follow;
-    public IReadOnlyList<string> Roots { get; init; } = [];
+    public IReadOnlyList<string> Roots { get; init; } = [];       // copied when set; compared by value
     public bool ReadOnly { get; init; }
     // planned: public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }

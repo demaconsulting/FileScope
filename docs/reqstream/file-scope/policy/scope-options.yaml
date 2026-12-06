@@ -13,14 +13,19 @@ sections:
             requirements:
               - id: FileScope-Policy-ScopeOptions-Defaults
                 title: >-
-                  The ScopeOptions unit shall describe a scope as an immutable record whose defaults are the follow
+                  The ScopeOptions unit shall describe a scope as an immutable record, keeping its own copy of the roots
+                  and comparing them by value, whose defaults are the follow
                   mode, no roots, writable, hard links refused in the contained modes, and no reduced guarantees.
                 justification: |
                   The defaults are the trusted scope of a command-line tool (decision C12); immutability lets one
-                  description be shared and copied with changes.
+                  description be shared and copied with changes. A record that kept the caller's roots collection
+                  changed when the caller changed it, and compared roots by reference (review of pull request 6).
                 tests:
                   - ScopeOptions_Defaults_TrustedScope
                   - ScopeOptions_With_CopiesWithoutChangingOriginal
+                  - ScopeOptions_Roots_SourceChangedAfterInit_OptionsUnchanged
+                  - ScopeOptions_Equality_EqualRootValues_EqualWithSameHashCode
+                  - ScopeOptions_Roots_Null_ThrowsArgumentNull
 
               - id: FileScope-Policy-ScopeOptions-LinkMode
                 title: >-

@@ -14,7 +14,8 @@ The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Li
 #### Acceptance Criteria
 
 The unit passes when every test below passes: the defaults describe the trusted scope, copies leave the original
-unchanged, and the public enumerations have exactly the documented values.
+unchanged, the roots are snapshotted and compared by value, and the public enumerations have exactly the documented
+values.
 
 #### Test Scenarios
 
@@ -26,6 +27,15 @@ Each requirement is followed by the tests that verify it.
   refusing hard links when contained, and without reduced guarantees.
 - `ScopeOptions_With_CopiesWithoutChangingOriginal` - a copy with one change leaves the original as it was, and equal
   values compare equal.
+- `ScopeOptions_Roots_SourceChangedAfterInit_OptionsUnchanged` - after the source array's first element is reassigned
+  and the source list gets another item, the options (and a copy made with `with`) still hold the original roots, and
+  setting an element through a cast to `IList<string>` throws `NotSupportedException`. Before the fix (review of pull
+  request 6) the options reported the changed element.
+- `ScopeOptions_Equality_EqualRootValues_EqualWithSameHashCode` - options whose equal roots come from an array and from
+  a list are equal with equal hash codes; roots in another order or differing only in case are unequal (boundary:
+  ordinal comparison). Before the fix they were unequal.
+- `ScopeOptions_Roots_Null_ThrowsArgumentNull` - setting `Roots` to null throws `ArgumentNullException` at once. Before
+  the fix nothing was thrown until a scope was created.
 
 **FileScope-Policy-ScopeOptions-LinkMode** - the public link modes and access kinds:
 
