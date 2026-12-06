@@ -324,7 +324,7 @@ internal static partial class LinkFactory
         /// <returns>Nonzero on success.</returns>
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-        public static partial int DeviceIoControl(nint handle, uint code, byte[] input, uint inputSize, byte[]? output, uint outputSize, out uint returned, nint overlapped);
+        public static partial int DeviceIoControl(nint handle, uint code, [In] byte[] input, uint inputSize, [Out] byte[]? output, uint outputSize, out uint returned, nint overlapped);
 
         /// <summary>Creates a hard link (link).</summary>
         /// <param name="existing">The existing file.</param>

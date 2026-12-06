@@ -1119,7 +1119,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         /// <returns>The NTSTATUS.</returns>
         [LibraryImport("ntdll.dll")]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-        public static partial int NtSetInformationFile(nint handle, out IoStatusBlock ioStatus, byte[] information, uint length, int informationClass);
+        public static partial int NtSetInformationFile(nint handle, out IoStatusBlock ioStatus, [In] byte[] information, uint length, int informationClass);
 
         /// <summary>Opens a path (CreateFileW).</summary>
         /// <param name="name">The path.</param>
@@ -1196,6 +1196,6 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         /// <returns>Nonzero on success.</returns>
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-        public static partial int DeviceIoControl(nint handle, uint code, byte[]? input, uint inputSize, [Out] byte[] output, uint outputSize, out uint returned, nint overlapped);
+        public static partial int DeviceIoControl(nint handle, uint code, [In] byte[]? input, uint inputSize, [Out] byte[] output, uint outputSize, out uint returned, nint overlapped);
     }
 }
