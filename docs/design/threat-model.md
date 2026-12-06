@@ -104,7 +104,13 @@ actually opened, never on path text alone.
   walk one folder at a time, opening each child relative to its parent handle without following links. In block mode a
   link in the chain is refused; in within mode its target is read and re-walked from a held handle (an absolute target
   from a root's handle), so the walk can only reach entries under a root. The final operation (exclusive create, rename,
-  delete) is performed relative to the last folder handle, so no name is ever resolved twice.
+  delete) is performed relative to the last folder handle, so no name is ever resolved twice. An output is written to
+  a new temporary file created exclusively in that folder, flushed to disk, and renamed over the destination name
+  relative to the same handle; the temporary file is owner-only when it replaces an existing file, and it is removed
+  when the write fails. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename
+  the destination is opened again relative to the folder handle and its identity must be the temporary file's, or the
+  write is reported as `Changed` (R17). Missing folders are created exclusively and then opened and checked like every
+  other folder of the walk. A deletion removes a link itself, never its target, and refuses a folder.
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
 - **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder
@@ -262,6 +268,7 @@ variants cannot avoid them.
   - Opening a named pipe blocks until a writer opens it, as `File.OpenRead` does, because the fallback cannot open
     without blocking.
   - Identity is derived from the real path, so a race between a check and an open is not detected.
+  - The replacement of an output is not confirmed by identity (R17), because identity is derived from the path.
   Agent hosts on such platforms should not accept reduced guarantees.
 - **R12 - macOS names are not permanent.** macOS gives no permanent signal that the name a handle was opened by was
   removed, so the refusal of the remove, re-create, and remove toggle rests on the inode change time advancing between
@@ -310,9 +317,16 @@ variants cannot avoid them.
   opened a folder, an entry, or a folder of the settled chain that is not local returns a decision with
   `PathDecision.ReducedGuarantees` set, and its result (`ScopedFile`, `ScopedListing`, `ScopedEntryInfo`) carries the
   same marker. A scope whose roots are all local therefore keeps reporting race safety, while a read through a FUSE or
-  network mount inside it is marked as reduced; hosts that accept reduced guarantees should use the Try forms or the
-  result objects, which carry the marker, rather than the convenience forms that return plain data. Without the opt-in
-  such an operation is refused with `NetworkRefused`, as before.
+  network mount inside it is marked as reduced. No operation runs reduced without a report: in a scope that reports
+  race safety the forms whose result cannot carry the marker (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`,
+  `WriteAllText`, `CreateNew`, and `Delete`) refuse such an operation with `NetworkRefused` and a hint naming the Try
+  form; a write, creation, or deletion is refused as soon as the reduced folder is reached, before any folder,
+  temporary file, or name is created, replaced, or removed. In a scope that reports no race safety the scope's report
+  covers every operation, so they proceed. Without the opt-in such an operation is refused with `NetworkRefused`, as
+  before. Two residuals remain: a plain read is refused only after the walk opened the file (no content is read,
+  because classifying the entry needs its handle in both modes), and `Exists` reports a missing entry behind a mount
+  as false without a mark (a refusal is never marked, and the guarantees below concern an opened entry, not an absent
+  one).
   Hosts should not accept reduced guarantees for untrusted content that relies on the guarantees that are lost:
   - the hard-link refusal and the removed-name refusal can be defeated by another client, which links or unlinks names
     without the local lock, and a cached attribute may report a stale link count;
@@ -332,6 +346,18 @@ variants cannot avoid them.
   claims NTFS (a Dokan or WinFsp driver that does) is not detected; it can only be reached as a root the caller chose,
   because a volume mounted inside a root is a mount-point reparse point (R3). Classification costs one `fstatfs` per
   opened folder and entry on Linux and macOS and three volume queries on Windows.
+- **R17 - The temporary name of an output on Linux and macOS.** Windows replaces the destination with the open handle
+  of the temporary file (`FileRenameInformationEx`), but POSIX `renameat` names the source by name. A process that can
+  write in the destination folder (which is inside a root) can replace the temporary file between the write and the
+  rename, for example with a link or with a file of its own. The rename then moves that entry, not FileScope's data,
+  onto the destination name - still inside the verified folder, so nothing outside the roots is read or changed - and
+  the identity confirmation after the rename reports the write as `Changed` rather than as written. The temporary name
+  is random (`.fs-{12 hex digits}.tmp`) and the file is owner-only when it replaces an existing file, which narrows but
+  does not close this window. Such a writer could equally replace the destination after a successful write, so the
+  exposure is limited to a false `Changed` and a destination whose content that writer chose. The confirmation needs
+  identities read from handles. On the name-based fallback (R11) identity is derived from the path, so the confirmation
+  is skipped and the write is reported as written. Every step there is name based anyway. A contained write is reported
+  reduced (`HasRaceSafety` false), and the follow mode claims no race safety.
 
 ## Platform Matrix
 
@@ -352,8 +378,8 @@ modes never read or listed a secret or changed the outside folder.
 | Identity, link count | Volume serial and file index | `fstat` | `fstat` |
 | List an open folder | `FileFullDirectoryInfo` | `fdopendir` | `fdopendir` |
 | Create exclusively | `NtCreateFile`, `FILE_CREATE` | `openat`, `O_CREAT`, `O_EXCL`, `O_NOFOLLOW` | Same as Linux |
-| Replace a name beneath | `FileRenameInformation`, bare name | `renameat` after `fsync` | Same as Linux |
-| Delete beneath | `FileDispositionInformation` | `unlinkat` | `unlinkat` |
+| Replace a name beneath | `FileRenameInformationEx` (note 6) | `renameat` after `fsync` | Same as Linux |
+| Delete beneath | `FileDispositionInformationEx` (note 6) | `unlinkat` | `unlinkat` |
 | Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
 | Local file system (note 5) | Name, device, remote checks | `fstatfs` type allowlist | `fstatfs` name, flags |
 
@@ -387,6 +413,10 @@ Notes:
    the CI temporary folders local (ext4, APFS, NTFS), procfs and devfs mounted inside `/` refused, and the mount
    crossings deferred; network file systems are proven by the pure classification tests and, where reachable, the
    Windows loopback administrative share and the WSL drives.
+6. `FileRenameInformationEx` with `FILE_RENAME_REPLACE_IF_EXISTS` and `FILE_RENAME_POSIX_SEMANTICS`, issued on the open
+   handle of the temporary file with the folder handle as root and a bare name, and
+   `FileDispositionInformationEx` with POSIX semantics; both fall back to `FileRenameInformation` and
+   `FileDispositionInformation` on file systems that reject the extended classes.
 
 ### Caveats Found by the Spike
 

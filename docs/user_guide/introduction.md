@@ -13,9 +13,11 @@ matches globs, applies the access policy, and reads and writes the file system t
 layer; tests also use the FileScope.Testing package](architecture.svg)
 
 > **Status: partially implemented.** This guide describes the behavior and API decided on 2026-12-04. The path API
-> (`FsPath`, `PathIdentity`, `PortableName`, `LinkMode`, and the error types `PathFault`, `PathException`,
-> `PathAccessException`, and `PathDecision`) is available; the code samples that use `Scope`, glob patterns, writing,
-> and the testing package are planned API.
+> (`FsPath`, `PathIdentity`, `PortableName`, and the error types `PathFault`, `PathException`, `PathAccessException`,
+> and `PathDecision`) and the scope API (`Scope`, `ScopeOptions`, `LinkMode`, and the results `ScopedFile`,
+> `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, writing, exclusive creation,
+> and deletion are available. The code samples that use glob patterns, in-place rewriting, recursive deletion, the
+> command-line helper, and the testing package are planned API and are marked as such.
 
 ## Purpose
 
@@ -35,8 +37,8 @@ This user guide covers:
 - The path forms FileScope accepts and refuses
 - The glob pattern language and the order and form of its results
 - The command-line options and messages a tool inherits
-- Planned API examples for tools, agent hosts, and tests
-- The companion `DemaConsulting.FileScope.Testing` package
+- API examples for tools, agent hosts, and tests (planned parts marked)
+- The companion `DemaConsulting.FileScope.Testing` package (planned)
 
 It does not cover the internal design, which is in the FileScope Software Design document, or the threat model, which is
 part of that document.
@@ -67,11 +69,11 @@ Install the library using the .NET CLI:
 dotnet add package DemaConsulting.FileScope
 ```
 
-Test projects also add the companion testing package:
+Test projects will also add the companion testing package (planned; not yet published):
 
 ```bash
 dotnet add package DemaConsulting.FileScope.Testing
 ```
 
-Both packages depend only on the .NET Base Class Library. The testing package depends on the core package and on no
-test framework, so it works with xUnit, MSTest, and NUnit alike.
+The library depends only on the .NET Base Class Library. The planned testing package will depend on the core package
+and on no test framework, so it will work with xUnit, MSTest, and NUnit alike.

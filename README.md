@@ -14,9 +14,9 @@ safe way to work with the file system: globbing with link- and loop-aware traver
 against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe output
 writing. A planned companion testing package will provide temporary workspaces, fixture location and link factories.
 
-FileScope is in early development: its design is approved, the path model is implemented, and the race-safe read
-core of the access policy is implemented internally; globbing, writing, and the public scope API follow. The diagram
-below shows the library in context:
+FileScope is in early development: its design is approved, and the path model, the public scope API with its
+race-safe reads, listings, metadata queries, writes, exclusive creation, and deletion are implemented; globbing,
+recursive traversal, and the testing package follow. The diagram below shows the library in context:
 command-line tools, agent hosts, and tests call it, and it reaches the file system through a handle-based operating
 system layer.
 
@@ -33,6 +33,16 @@ Available now:
 - **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
 - **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
 - **Multi-Runtime Support**: Targets .NET 10 and 11
+- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block); the
+  default scope is trusted and follows links, as tools do today
+- **Race-Safe Containment**: In the contained modes, decisions are made on the files and folders actually opened, not
+  on path text; writes, creations, and deletions change names only relative to a verified folder; and roots and the
+  entries below them are accepted only on known local file systems unless reduced guarantees are accepted, in which
+  case every operation reports whether its guarantee was reduced
+- **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links; new files created
+  exclusively
+- **Decisions Without Exceptions**: Every operation has a `Try` form that returns the decision with its fault code,
+  message, and reduced-guarantee report
 - **xUnit v3**: Modern unit testing with xUnit framework version 3
 - **Comprehensive CI/CD**: GitHub Actions workflows with quality checks and builds
 - **Linting Enforcement**: LintMark, TextLint, and YamlLint enforced on every CI run
@@ -43,17 +53,10 @@ Available now:
   requirements, justifications, and trace matrix
 - **Requirements Traceability**: Requirements linked to passing tests with auto-generated trace matrix
 
-Implemented internally, public with the scope API:
-
-- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
-- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text,
-  and roots and the entries below them are accepted only on known local file systems unless reduced guarantees are
-  accepted
-
 Planned:
 
-- **Globbing**: File matching with link- and loop-aware traversal
-- **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links
+- **Globbing**: File matching with link- and loop-aware traversal, deny patterns, and recursive deletion
+- **Command-Line Options**: The shared `--file-access` and `--allow-root` options
 - **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
 
 ## Installation
@@ -82,15 +85,24 @@ var input = FsPath.Resolve(configFolder, entry.Path);
 var target = FsPath.ResolveUnder(extractFolder, zipEntry.FullName);
 ```
 
-The scope API that applies the link modes (`follow`, `within`, `block`) and roots to every read and write is designed
-and its race-safe read core is implemented internally; the public `Scope` type comes next:
+A `Scope` applies the link mode (`follow`, `within`, `block`) and the roots to every read, listing, metadata query,
+write, creation, and deletion:
 
 ```csharp
-// Planned API: a tool's run is trusted by default, contained when its user passes --file-access within or block
-var scope = Scope.Trusted(Environment.CurrentDirectory);
-var result = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
-scope.WriteAllText("reports/summary.md", Summarize(result.Matches));
+// A tool's run is trusted by default: links are followed and no roots are enforced
+using var scope = Scope.Trusted(Environment.CurrentDirectory);
+var text = scope.ReadAllText("docs/input.md");
+scope.WriteAllText("reports/summary.md", Summarize(text));   // atomic replace, missing folders created
+
+// An agent host contains a workspace and turns refusals into tool results
+using var workspace = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
+if (!workspace.TryReadAllText(requestedPath, out var content, out var decision))
+{
+    return ToolResult.Refused(decision.Message);   // e.g. OutsideRoots, LinkRefused, HardLinkRefused
+}
 ```
+
+Globbing (`Scope.Glob` with `PatternList`) arrives with the next step.
 
 ## Documentation
 

@@ -161,12 +161,15 @@ The implementation of the Policy subsystem differs from the approved design prop
   not tell which operations relied on them (threat model R15).
 - **Results**: `List` returns a `ScopedListing` (a read-only list that also carries the paths and the reduced flag)
   instead of a bare list; `Exists`, `GetInfo`, and `ScopedEntryInfo` are added for metadata queries decided on handles.
-- **Single-entry delete**: `Delete` removes one file, link, or empty folder; `DeleteTree` arrives with the Traversal
-  subsystem, which it needs.
+- **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteTree` arrives with the
+  Traversal subsystem, which it needs.
 - **Not yet available**: `DenyPatterns` and `Glob` (Glob subsystem), `ReplaceInPlace` (planned `InPlaceRewriter`), and
   `FileAccessCommandLine` arrive in later steps.
-- **Throwing forms**: the forms that return plain data cannot carry the reduced flag; hosts that accept reduced
-  guarantees use the `Try` forms. `Exists` returns false only for `NotFound` and throws for every other refusal, so a
-  refusal is never mistaken for absence.
+- **Throwing forms**: no operation runs with reduced guarantees without a report. The forms whose result cannot carry
+  the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete`)
+  refuse such an operation with `NetworkRefused`, before any change, in a scope that reports race safety, and point
+  to the `Try` forms, which perform and mark it; in a scope that reports no race safety the scope's report covers them.
+  `Exists` returns false only for `NotFound` and throws for every other refusal, so a refusal is never mistaken for
+  absence.
 - **Links in the follow mode**: the trusted scope writes and deletes through links by design (decision C12); deleting a
   link removes the link, not its target, in every mode.
