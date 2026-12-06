@@ -133,8 +133,9 @@ entry is rooted (the prefix of a pattern is classified like a path), so it can r
 In a contained scope every folder the glob enters and every file it selects is decided on the opened entry, like a read:
 a hard-linked file is refused (with `HardLinkRefused` in its diagnostic) unless `AllowHardLinks` is set, a link to a
 folder outside the roots is never entered, and a folder on another mounted local file system (a bind mount inside a
-root) is refused with `MountCrossing` and never listed, even with reduced guarantees accepted (see *Concepts*, *Mount
-Boundaries*). With reduced guarantees accepted, the result reports whether any decision relied on them:
+root) is refused with `MountCrossing` and never listed where the platform reports mounts, even with reduced guarantees
+accepted (see *Concepts*, *Mount Boundaries*). With reduced guarantees accepted, the result reports whether any decision
+relied on them:
 
 ```csharp
 var result = workspace.Glob(PatternList.Of("**/*.cs"));
@@ -291,8 +292,9 @@ No operation runs with reduced guarantees without a report:
   refused before anything is changed.
 
 A host that accepts reduced guarantees therefore uses the `Try` forms or the result objects wherever a mount inside a
-root may be met. Reduced guarantees never cover a mount of a local file system inside a root (a bind mount): it is
-refused with `MountCrossing` in every form, with or without the option, unless the mounted folder is itself a root.
+root may be met. Where the platform reports mounts, reduced guarantees never cover a mount of a local file system inside
+a root (a bind mount): it is refused with `MountCrossing` in every form, with or without the option, unless the mounted
+folder is itself a root. The name-based fallback cannot compare mounts (see *Concepts*).
 
 ## Creating a File That Must Not Exist Yet
 

@@ -860,6 +860,76 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a mount identifier that cannot be read counts as a crossing (fail closed): an entry whose
+    ///     mount is unreadable is refused with MountCrossing in both contained modes, with and without reduced
+    ///     guarantees and the kernel fast path, and a held root whose own mount is unreadable is still entered while
+    ///     every entry below it is refused; nothing leaks.
+    /// </summary>
+    /// <param name="fast">True to use the kernel fast path where the platform offers one.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathWalker_TryOpen_MountIdUnreadable_RefusedMountCrossing(bool fast)
+    {
+        // Arrange: the mount of root/mnt (and, in the first case, of everything below it) cannot be read
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen((platform.Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
+        var unreadableBelow = new FaultInjectingPrimitives(platform) { MapMountId = NoMountAt(tree.R("mnt"), below: true) };
+        var unreadableRoot = new FaultInjectingPrimitives(platform) { MapMountId = NoMountAt(tree.R("mnt"), below: false) };
+        var scopes = new[]
+        {
+            tree.Open(LinkMode.Within, unreadableBelow, fast),
+            tree.Open(LinkMode.Block, unreadableBelow, fast),
+            tree.Open(LinkMode.Within, unreadableBelow, fast, acceptReducedGuarantees: true),
+            tree.Open(LinkMode.Block, unreadableBelow, fast, acceptReducedGuarantees: true),
+        };
+        var entryOutcomes = new List<string>();
+        var rootOutcomes = new List<string>();
+
+        try
+        {
+            // Act: an entry whose mount is unreadable, read by a path and opened as a folder
+            foreach (var scope in scopes)
+            {
+                entryOutcomes.Add(scope.Outcome("mnt/f.txt"));
+                var folder = scope.Walker.TryOpen("mnt", OpenIntent.ReadFolder);
+                folder.Handle?.Dispose();
+                entryOutcomes.Add($"folder:{folder.Decision.Fault}");
+            }
+
+            // Act: a held root whose own mount is unreadable, entered as a child and read below
+            foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
+            {
+                using var roots = RootSet.Open(unreadableRoot, tree.Root, [tree.Root, tree.R("mnt")], mode, accept);
+                var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: fast);
+                using (var rootFolder = walker.Open(".", OpenIntent.ReadFolder))
+                {
+                    var (_, child) = walker.OpenChild(rootFolder, roots.Roots[0], ["mnt"], "mnt", OpenIntent.ReadFolder, "mnt");
+                    child.Handle?.Dispose();
+                    rootOutcomes.Add($"child:{child.Decision.Fault}");
+                }
+
+                rootOutcomes.Add(new TestScope(roots, walker).Outcome("mnt/f.txt"));
+            }
+
+            // Assert
+            Assert.Equal(Enumerable.Repeat(new[] { "refused:MountCrossing", "folder:MountCrossing" }, 4).SelectMany(pair => pair), entryOutcomes);
+            Assert.Equal(Enumerable.Repeat(new[] { "child:None", "refused:MountCrossing" }, 4).SelectMany(pair => pair), rootOutcomes);
+            Assert.Empty(unreadableBelow.Leaked(scopes.Select(scope => scope.Roots.Roots[0].Handle).ToArray()));
+            Assert.Empty(unreadableRoot.Leaked());
+        }
+        finally
+        {
+            foreach (var scope in scopes)
+            {
+                scope.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a crossing onto a mount whose file system is not known to be local is decided by locality
     ///     first: refused with NetworkRefused without the opt-in, and allowed and marked reduced with it, in both
     ///     contained modes, with and without the kernel fast path.
@@ -953,6 +1023,20 @@ public class PathWalkerTests
              real.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 ? FileSystemLocality.Unknown
                 : locality;
+
+    /// <summary>
+    ///     Makes the mount identifier of a folder unreadable, as a mount query that fails.
+    /// </summary>
+    /// <param name="folder">The real path of the folder.</param>
+    /// <param name="below">True to make the mount of every entry below the folder unreadable too.</param>
+    /// <returns>A mount map for <see cref="FaultInjectingPrimitives.MapMountId"/>.</returns>
+    private static Func<string?, ulong?, ulong?> NoMountAt(string folder, bool below) =>
+        (real, mount) =>
+            real is not null &&
+            (string.Equals(real, folder, StringComparison.OrdinalIgnoreCase) ||
+             (below && real.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                ? null
+                : mount;
 
     /// <summary>
     ///     Expects a path below the root folder '/' that enters a real mount of a file system that is not local to be

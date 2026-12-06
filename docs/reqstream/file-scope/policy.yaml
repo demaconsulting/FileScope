@@ -93,7 +93,8 @@ sections:
 
           - id: FileScope-Policy-MountBoundaries
             title: >-
-              In the within and block modes the Policy subsystem shall refuse with MountCrossing, whether or not reduced
+              In the within and block modes, where the platform reports mounts, the Policy subsystem shall refuse with
+              MountCrossing, whether or not reduced
               guarantees were accepted, every read, listing, metadata query, write, creation, and deletion that would
               open an entry on another local mount than the folder it was opened from, unless that entry is a held root.
             justification: |

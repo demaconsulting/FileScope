@@ -250,34 +250,35 @@ variants cannot avoid them.
   entry, each child a listing or glob opens, an entry the kernel fast path opened, compared with the root, and each
   folder of the settled chain) must be on the same mount as the folder it was opened from, so by induction every entry
   is on the mount of the held root the walk started from. An entry on another mount is refused with `MountCrossing` (a
-  `PathAccessException`), whether or not reduced guarantees were accepted: a bind mount of an outside folder, or
-  another local volume mounted inside a root, shows outside files under names inside the root, and their real paths
-  are reported inside the root, so neither the walk nor the real-path check would notice. Accepting reduced guarantees
-  trades race guarantees on file systems FileScope cannot verify for availability; it never trades containment. The
-  exception is a folder that is itself a held root (by identity): the caller allowed it, and adding a mounted folder as
-  a root is the remedy for a legitimate mount (a container volume, a separate partition). Locality is decided first:
-  a mount of a file system that is not local (a network share, FUSE, macFUSE, overlayfs) is refused with
-  `NetworkRefused`, or used and marked reduced with the opt-in (R15), exactly as before; only a crossing onto a known
-  local file system is a `MountCrossing`. Mount identity is per platform: Linux compares mount IDs (`statx` with
-  `STATX_MNT_ID`, or `mnt_id` of `/proc/self/fdinfo`), not device numbers, because a bind mount of a folder of the same
-  file system keeps the device number (WSL 2: `st_dev` 63 for the root and the bind mount, `mnt_id` 546 and 574) and a
-  Btrfs subvolume changes it without a mount. A 32-bit mount ID can be reused only after its mount is freed, and the
-  walk holds both compared handles open, which pins their mounts. macOS compares device numbers, since every mount has
-  its own device and macOS has no unprivileged bind mounts; firmlinks between the sealed System volume and the Data
-  volume change the device, so a root that spans both (such as `/`) refuses the Data volume's folders below it (add
-  the Data volume folder as a root). Windows compares volume serial numbers as defense in depth: a volume mount point
-  is a name-surrogate reparse point (`IO_REPARSE_TAG_MOUNT_POINT`), which `OpenChild` reports as a link, block refuses
-  with `LinkRefused`, and within reads as a `\??\Volume{GUID}\` target that maps onto no root (`OutsideRoots`), so
-  another volume can be reached only as a root the caller chose. The kernel fast paths never cross a mount point
-  (Linux `RESOLVE_NO_XDEV`; macOS defers when the opened entry is on another device than the root). Every handle is
-  classified, not only one whose device differs from its parent's: a classification cached per device could be
-  inherited by a file system mounted later with a recycled anonymous device number. A listing on a file system that
-  does not record entry types (`DT_UNKNOWN`) classifies each entry from the metadata of its name, never by opening it,
-  and an entry on another device than the folder (a mount point) makes the listing refused with `NetworkRefused` in the
-  contained modes, or allowed and marked reduced with the opt-in (R18); a listing only names its entries, and an entry
-  on another mount is refused when it is opened. The follow mode trusts mounts as it trusts links (R1). Without
-  `HandleMount` (the name-based fallback) mounts cannot be compared; such a scope exists only with the opt-in and
-  reports no race safety (R11). The cost is two mount queries per opened entry (one `statx` each on Linux).
+  `PathAccessException`), whether or not reduced guarantees were accepted, wherever the primitives report mounts (see
+  the end of this item): a bind mount of an outside folder, or another local volume mounted inside a root, shows outside
+  files under names inside the root, and their real paths are reported inside the root, so neither the walk nor the
+  real-path check would notice. Accepting reduced guarantees trades race guarantees on file systems FileScope cannot
+  verify for availability; it never trades containment. The exception is a folder that is itself a held root (by
+  identity): the caller allowed it, and adding a mounted folder as a root is the remedy for a legitimate mount (a
+  container volume, a separate partition). Locality is decided first: a mount of a file system that is not local (a
+  network share, FUSE, macFUSE, overlayfs) is refused with `NetworkRefused`, or used and marked reduced with the opt-in
+  (R15), exactly as before; only a crossing onto a known local file system is a `MountCrossing`. Mount identity is per
+  platform: Linux compares mount IDs (`statx` with `STATX_MNT_ID`, or `mnt_id` of `/proc/self/fdinfo`), not device
+  numbers, because a bind mount of a folder of the same file system keeps the device number (WSL 2: `st_dev` 63 for the
+  root and the bind mount, `mnt_id` 546 and 574) and a Btrfs subvolume changes it without a mount. A 32-bit mount ID can
+  be reused only after its mount is freed, and the walk holds both compared handles open, which pins their mounts. macOS
+  compares device numbers, since every mount has its own device and macOS has no unprivileged bind mounts; firmlinks
+  between the sealed System volume and the Data volume change the device, so a root that spans both (such as `/`)
+  refuses the Data volume's folders below it (add the Data volume folder as a root). Windows compares volume serial
+  numbers as defense in depth: a volume mount point is a name-surrogate reparse point (`IO_REPARSE_TAG_MOUNT_POINT`),
+  which `OpenChild` reports as a link, block refuses with `LinkRefused`, and within reads as a `\??\Volume{GUID}\`
+  target that maps onto no root (`OutsideRoots`), so another volume can be reached only as a root the caller chose. The
+  kernel fast paths never cross a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers when the opened entry is on another
+  device than the root). Every handle is classified, not only one whose device differs from its parent's: a
+  classification cached per device could be inherited by a file system mounted later with a recycled anonymous device
+  number. A listing on a file system that does not record entry types (`DT_UNKNOWN`) classifies each entry from the
+  metadata of its name, never by opening it, and an entry on another device than the folder (a mount point) makes the
+  listing refused with `NetworkRefused` in the contained modes, or allowed and marked reduced with the opt-in (R18); a
+  listing only names its entries, and an entry on another mount is refused when it is opened. The follow mode trusts
+  mounts as it trusts links (R1). Without `HandleMount` (the name-based fallback) mounts cannot be compared; such a
+  scope exists only with the opt-in and reports no race safety (R11). The cost is two mount queries per opened entry
+  (one `statx` each on Linux).
 - **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read or
   metadata query checks the link count of the handle it opened, so a later one is refused too; a read of a single-link
   file is safe.
@@ -306,10 +307,11 @@ variants cannot avoid them.
 - **R10 - Absolute links with another spelling.** A within-mode link whose absolute target names a root by a different
   spelling is refused. Use relative links inside workspaces.
 - **R11 - Reduced guarantees.** A platform without native primitives (any operating system other than Windows, Linux,
-  and macOS, and Linux or macOS on an architecture other than x64 and Arm64) gets the managed `System.IO` fallback. A
-  contained scope uses it only after the explicit `AcceptReducedGuarantees` opt-in (R2), and then every check is name
-  based and these protections are not available, because no public .NET API reports the link count or the file type
-  of a path or handle:
+  and macOS, and Linux or macOS on an architecture other than x64 and Arm64), or a native platform that lacks a
+  race-safe operation, such as Linux without a mounted `/proc` (R2), gets the managed `System.IO` fallback. A contained
+  scope uses it only after the explicit `AcceptReducedGuarantees` opt-in (R2), and then every check is name based and
+  these protections are not available, because no public .NET API reports the link count or the file type of a path or
+  handle:
   - Hard links are not detected (the link count is reported as one), so `HardLinkRefused` never applies and a planted
     hard link to an outside file is read (T4).
   - Named pipes, sockets, and devices cannot be told apart from regular files, so `NotRegularFile` never applies.
@@ -317,6 +319,8 @@ variants cannot avoid them.
     without blocking.
   - Identity is derived from the real path, so a race between a check and an open is not detected.
   - The replacement of an output is not confirmed by identity (R17), because identity is derived from the path.
+  - Mounts are not compared (`HandleMount` is not claimed), so a bind mount of an outside folder, or another local
+    volume mounted inside a root, is entered and `MountCrossing` never applies (R3).
   Agent hosts on such platforms should not accept reduced guarantees.
 - **R12 - macOS names are not permanent.** macOS gives no permanent signal that the name a handle was opened by was
   removed, so the refusal of the remove, re-create, and remove toggle rests on the inode change time advancing between
@@ -410,15 +414,18 @@ variants cannot avoid them.
   reduced (`HasRaceSafety` false), and the follow mode claims no race safety.
 - **R18 - Classifying listed entries of unknown type.** A folder on a file system that does not fill `d_type` (for
   example XFS without `ftype`) reports `DT_UNKNOWN`, so each entry is classified with `fstatat` and
-  `AT_SYMLINK_NOFOLLOW`. No POSIX call learns the kind or device of a mount point without reaching the mounted root:
-  the lookup crosses the mount and the mounted file system's attribute operation runs (a FUSE daemon or an NFS server
-  may answer from a cache or receive a request). What is guaranteed: nothing at the name is opened (no open handler,
-  no FIFO, device, or autofs side effect of an open), Linux `AT_NO_AUTOMOUNT` keeps an automount point from being
-  mounted (macOS has no such flag), and a crossed entry is never trusted as local: the listing is refused with
-  `NetworkRefused` unless reduced guarantees are accepted, then marked reduced. The cost is a false refusal of a local
-  file system mounted under such a folder. Mount points listed with a real `d_type` are unaffected, because the kernel
-  reports the covered folder's type without crossing. Windows lists from the folder's own records and never opens or
-  looks up a child, and the name-based fallback is covered by the scope's report (R11).
+  `AT_SYMLINK_NOFOLLOW`. No POSIX call learns the kind or device of a mount point without reaching the mounted root: the
+  lookup crosses the mount and the mounted file system's attribute operation runs (a FUSE daemon or an NFS server may
+  answer from a cache or receive a request). What is guaranteed: nothing at the name is opened (no open handler, no
+  FIFO, device, or autofs side effect of an open), Linux `AT_NO_AUTOMOUNT` keeps an automount point from being mounted
+  (macOS has no such flag), and a crossed entry is never trusted as local: the listing is refused with `NetworkRefused`
+  unless reduced guarantees are accepted, then marked reduced. The cost is a false refusal of a local file system
+  mounted under such a folder. Mount points listed with a real `d_type` are unaffected, because the kernel reports the
+  covered folder's type without crossing. A bind mount of a folder of the same file system keeps the device number, so
+  in such a listing its mount point is classified from the metadata of the mounted folder (its kind and times, from
+  outside the roots) without a refusal. Nothing below it is reachable, because opening it is refused with
+  `MountCrossing` (R3). Windows lists from the folder's own records and never opens or looks up a child, and the
+  name-based fallback is covered by the scope's report (R11).
 - **R19 - A glob result is a snapshot.** A match was decided when the glob ran; a file read later through the scope is
   decided again when it is opened, but a caller that opens a matched path by other means gets no guarantee. In the
   contained modes each selected file costs one open and, where the decision relies on a single link, the settled name

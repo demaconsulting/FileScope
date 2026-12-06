@@ -13,8 +13,9 @@ literal bases, and turns what the walks found into a deterministic `GlobResult`.
 
 Stateless; each call creates its own anchored `ListMatcher`, `WalkReport`, `VisitedSet`, and `TreeWalker`. The result
 types are immutable: the `GlobResult` constructor copies the matches, missing literals, and diagnostics into private
-arrays behind `ReadOnlyCollection<T>` wrappers and the counts into a private ordinal `Dictionary` behind a
-`ReadOnlyDictionary`, which keeps the pattern order (a frozen dictionary would not), so no cast can change a result.
+arrays behind `ReadOnlyCollection<T>` wrappers and the counts into a private ordinal `OrderedDictionary<TKey, TValue>`
+behind a `ReadOnlyDictionary`, which guarantees the pattern order (a frozen dictionary would not keep it), so no cast
+can change a result.
 
 #### Key Methods
 

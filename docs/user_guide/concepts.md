@@ -96,6 +96,8 @@ platform:
 - Hard links are not detected, so a hard link to a file outside the roots is read.
 - Named pipes, sockets, and devices are treated as regular files, and reading a named pipe waits until another process
   writes to it.
+- Mounts are not compared, so a bind mount of a folder outside the roots is entered and `MountCrossing` never
+  applies.
 
 Do not set `AcceptReducedGuarantees` for an agent host or any other security boundary on such a platform. The
 `follow` mode is not affected: it never promises a boundary.
@@ -146,11 +148,13 @@ document, threat model R15 and R16).
 
 A bind mount of a folder outside the roots (on Linux any user can make one in a private namespace with
 `unshare -Urm`), or another local volume mounted inside a root, shows outside files under names inside the root. In
-the contained modes every folder and file FileScope opens must therefore be on the same mount as the folder it was
-opened from. An entry on another mount of a local file system is refused with `MountCrossing`, a
-`PathAccessException`; a glob reports it as a `Refused` diagnostic and lists nothing below it. The refusal applies
-**even when reduced guarantees are accepted**: that option accepts weaker race guarantees on file systems FileScope
-cannot verify, never less containment. A mount of a file system that is not local is decided by *Local File Systems*
+the contained modes, where the platform reports mounts (the native implementations for Windows, Linux, and macOS),
+every folder and file FileScope opens must therefore be on the same mount as the folder it was opened from. An entry on
+another mount of a local file system is refused with `MountCrossing`, a `PathAccessException`; a glob reports it as a
+`Refused` diagnostic and lists nothing below it. Where mounts are reported, the refusal applies **even when reduced
+guarantees are accepted**: that option accepts weaker race guarantees on file systems FileScope cannot verify, never
+less containment. The name-based fallback (see *Platforms and File Systems Without Race-Safe Operations*) cannot
+compare mounts. A mount of a file system that is not local is decided by *Local File Systems*
 first (`NetworkRefused`, or used and reported with `ReducedGuarantees` when reduced guarantees are accepted).
 
 To use a mounted folder inside a root (a container volume, a separate partition, a macOS volume under

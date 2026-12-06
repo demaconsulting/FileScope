@@ -201,10 +201,10 @@ system:
   (scratch CI evidence in the developer report).
 
 **FileScope-Policy-PathWalker-MountBoundary** - every entry of a contained walk must be on the mount of the folder it
-was opened from, unless it is a held root. The mount identifiers are injected with
-`FaultInjectingPrimitives.MapMountId` (`OtherMountAt` places a folder and everything below it on another mount, as a
-bind mount does), so these tests run on every operating system without privilege; real mounts are covered by the
-Linux and macOS test below and by the manual check that follows:
+was opened from, unless it is a held root. The mount identifiers are injected with `FaultInjectingPrimitives.MapMountId`
+(`OtherMountAt` places a folder and everything below it on another mount, as a bind mount does; a map that returns no
+identifier makes a mount unreadable), so these tests run on every operating system without privilege; real mounts are
+covered by the Linux and macOS test below and by the manual check that follows:
 
 - `PathWalker_TryOpen_FolderOnAnotherMount_RefusedMountCrossing` - with `root/mnt` on another mount, `mnt/f.txt` is
   refused with `MountCrossing` in within and block mode, with and without reduced guarantees, and with and without the
@@ -218,6 +218,12 @@ Linux and macOS test below and by the manual check that follows:
   block mode.
 - `PathWalker_OpenChild_MountThatIsAHeldRoot_Allowed` - with `root` and `root/mnt` both roots, `mnt` is opened as a
   child of `root` and `mnt/f.txt` is read in within and block mode (boundary: the held-root exception).
+- `PathWalker_TryOpen_MountIdUnreadable_RefusedMountCrossing` - an unreadable mount identifier counts as a crossing
+  (fail closed): with the mount of `root/mnt` and everything below it unreadable, `mnt/f.txt` and `mnt` itself are
+  refused with `MountCrossing` in within and block mode, with and without reduced guarantees, and with and without the
+  fast path; with `root` and `root/mnt` both roots and only the mount of `mnt` unreadable, `mnt` is still opened as a
+  child of `root` (a held root) while `mnt/f.txt` is refused with `MountCrossing`. No handle leaks. Skipped where the
+  platform reports no mounts.
 - `PathWalker_TryOpen_MountNotLocal_RefusedNetworkRefusedFirst` - `root/mnt` on another mount whose file system is not
   local is refused with `NetworkRefused` without the opt-in (locality is decided first) and read and marked reduced
   with it, in within and block mode, with and without the fast path.
@@ -231,19 +237,64 @@ Linux and macOS test below and by the manual check that follows:
   mount exists. On WSL 2 it ran on a local mount below `/`.
 
 Manual bind-mount check (WSL 2, Ubuntu 24.04, kernel 6.6.87.2, .NET SDK 10.0): an unprivileged bind mount of an outside
-folder inside a root, made in a user and mount namespace, with a small console application that references the library
-and, for each of within and block with and without reduced guarantees, globs `**/*.txt`, reads `bind/secret.txt`, and
-writes `bind/written.txt`:
+folder inside a root, made in a user and mount namespace, with the console application listed below. For each of
+within and block, with and without reduced guarantees, it globs `**/*.txt`, reads `bind/secret.txt`, and writes
+`bind/written.txt`. `Check/Check.csproj` (`{checkout}` is the repository folder):
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="{checkout}/src/DemaConsulting.FileScope/DemaConsulting.FileScope.csproj" />
+  </ItemGroup>
+</Project>
+```
+
+`Check/Program.cs`:
+
+```csharp
+using DemaConsulting.FileScope;
+
+var root = args[0];
+foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+{
+    foreach (var accept in new[] { false, true })
+    {
+        using var scope = Scope.Create(new ScopeOptions
+        {
+            BaseDirectory = root,
+            Roots = [root],
+            LinkMode = mode,
+            AcceptReducedGuarantees = accept,
+        });
+        var glob = scope.Glob(PatternList.Of("**/*.txt"));
+        var matches = string.Join(",", glob.Matches.Select(match => match.RelativePath));
+        var diag = string.Join(",", glob.Diagnostics.Select(d => $"{d.Path}:{d.Kind}:{d.Fault}"));
+        var text = scope.TryReadAllText("bind/secret.txt", out var content, out var read) ? $"({content.Trim()})" : "";
+        scope.TryWriteAllText("bind/written.txt", "WRITTEN", out var write);
+        var line = $"matches={matches} diag={diag} read={read.Fault}{text} write={write.Fault}";
+        Console.WriteLine($"{mode} accept={accept}: {line}");
+    }
+}
+```
+
+Built with `dotnet build Check -c Release` and run as:
 
 ```bash
 B=/dev/shm/fs-mnt; mkdir -p $B/root/bind $B/out
 echo SECRET > $B/out/secret.txt; echo INSIDE > $B/root/a.txt
-unshare --user --map-root-user --mount sh -c "mount --bind $B/out $B/root/bind && dotnet Check.dll $B/root"
+unshare --user --map-root-user --mount sh -c \
+  "mount --bind $B/out $B/root/bind && dotnet Check/bin/Release/net10.0/Check.dll $B/root"
 ```
 
 `stat -c %d` reported 63 for both `root` and `root/bind` (the bind mount keeps the device number). With this change
-every line was `matches=a.txt diag=bind:Refused:MountCrossing read=MountCrossing write=MountCrossing` and the outside
-folder held only `secret.txt`; with the previous commit (`9af5a60`) every line matched `bind/secret.txt`, read
+every line ended with `matches=a.txt diag=bind:Refused:MountCrossing read=MountCrossing write=MountCrossing` and the
+outside folder held only `secret.txt`; with the previous commit (`9af5a60`) every line matched `bind/secret.txt`, read
 `SECRET`, and the write created `written.txt` in the outside folder. An automated namespace test needs a helper process
 and, on GitHub runners, a change of the AppArmor restriction of unprivileged user namespaces, so it is not part of the
 suite.

@@ -36,8 +36,8 @@ public sealed class GlobResult
     /// <param name="reducedGuarantees">True when any decision ran with reduced guarantees.</param>
     /// <remarks>
     ///     The collections are copied into read-only wrappers over private storage, so a caller that casts them (to
-    ///     <see cref="IList{T}"/> or <see cref="IDictionary{TKey, TValue}"/>) cannot change the result. The copy of the
-    ///     counts keeps the order of the patterns.
+    ///     <see cref="IList{T}"/> or <see cref="IDictionary{TKey, TValue}"/>) cannot change the result. The counts are
+    ///     copied into an ordered dictionary, so they keep the order of the patterns as given.
     /// </remarks>
     internal GlobResult(
         IReadOnlyList<GlobMatch> matches,
@@ -47,7 +47,7 @@ public sealed class GlobResult
         bool reducedGuarantees)
     {
         Matches = new ReadOnlyCollection<GlobMatch>(matches.ToArray());
-        MatchCounts = new ReadOnlyDictionary<string, int>(new Dictionary<string, int>(matchCounts, StringComparer.Ordinal));
+        MatchCounts = new ReadOnlyDictionary<string, int>(new OrderedDictionary<string, int>(matchCounts, StringComparer.Ordinal));
         MissingLiterals = new ReadOnlyCollection<string>(missingLiterals.ToArray());
         Diagnostics = new ReadOnlyCollection<PathDiagnostic>(diagnostics.ToArray());
         ReducedGuarantees = reducedGuarantees;
@@ -65,6 +65,7 @@ public sealed class GlobResult
     ///     the files it selected; for an exclusion ('!'), the files it removed among the files visited.
     /// </summary>
     /// <remarks>
+    ///     Enumerates the keys in the order of the patterns as written (the first occurrence of a pattern written twice).
     ///     A pattern that appears twice has one key; a folder an exclusion removes as a whole is not listed, so its files
     ///     are not counted.
     /// </remarks>

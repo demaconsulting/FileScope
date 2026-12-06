@@ -56,11 +56,6 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public Dictionary<string, IReadOnlyList<DirectoryEntry>> Listings { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     Gets the scripted mount identifiers by opened path; a path without one is on mount 1.
-    /// </summary>
-    public Dictionary<string, ulong?> MountIds { get; } = new(StringComparer.Ordinal);
-
-    /// <summary>
     ///     Gets the facts of a local folder.
     /// </summary>
     public static EntryFacts Folder { get; } = new(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
@@ -95,7 +90,8 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public FileSystemLocality GetLocality(FsHandle handle) => GetInfo(handle).Locality;
 
     /// <inheritdoc/>
-    public ulong? GetMountId(FsHandle handle) => MountIds.TryGetValue(handle.Path!, out var mount) ? mount : 1;
+    /// <remarks>Every scripted entry is on one mount.</remarks>
+    public ulong? GetMountId(FsHandle handle) => 1;
 
     /// <inheritdoc/>
     public string? GetRealPath(FsHandle handle) => RealPaths.TryGetValue(handle.Path!, out var real) ? real : handle.Path;

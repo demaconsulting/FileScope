@@ -152,8 +152,8 @@ internal static class GlobEnumerator
     /// <returns>The result.</returns>
     private static GlobResult Build(ListMatcher matcher, WalkReport report, HashSet<string> reportedLiterals)
     {
-        // Count per pattern as written; a pattern written twice has one key
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Count per pattern as written, in the order of the patterns; a pattern written twice has one key
+        var counts = new OrderedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var entry in matcher.Entries)
         {
             counts[entry.Text] = 0;

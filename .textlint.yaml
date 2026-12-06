@@ -53,13 +53,13 @@ words:
   - autofs
   - automount
   - bcachefs
+  - bindfs
   - birthtimespec
   - Btrfs
   - CDFS
   - chattr
   - cifs
   - CLOEXEC
-  - bindfs
   - closedir
   - ctim
   - ctimespec
@@ -74,11 +74,11 @@ words:
   - fcntl
   - fdinfo
   - fdinfowithpath
-  - firmlink
-  - firmlinks
   - fdopendir
   - FILETIME
   - FILESCOPE
+  - firmlink
+  - firmlinks
   - FSKit
   - fstatat
   - fstatfs
