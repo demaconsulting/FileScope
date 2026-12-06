@@ -254,7 +254,9 @@ variants cannot avoid them.
   the destination's access-control list is not kept: the new file inherits its folder's. On Linux and macOS the
   destination's permission bits are kept, read from the name's metadata without opening it, so they are kept also for a
   destination the host cannot read (mode 0200 or 0000); an existing file never receives default permissions, and a
-  denial of its metadata fails the write. Ownership, access-control lists, and extended attributes are not kept.
+  denial of its metadata fails the write. The setuid, setgid, and sticky bits are not kept: they are cleared on the new
+  file, as the kernel clears the set-ID bits when a non-root process writes a file, so new content never runs with the
+  replaced file's owner or group privileges. Ownership, access-control lists, and extended attributes are not kept.
   Outputs are generated files; `ReplaceInPlace` keeps the permissions of a file that is fixed in place.
 - **R6 - Large trees.** A walk over a very large tree can take a long time or return many results. Hosts should bound
   result counts; patterns prune excluded folders before they are entered.

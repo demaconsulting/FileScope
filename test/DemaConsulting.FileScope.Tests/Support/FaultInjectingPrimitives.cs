@@ -113,9 +113,20 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public Func<IReadOnlyList<DirectoryEntry>, IReadOnlyList<DirectoryEntry>>? MapEntries { get; set; }
 
     /// <summary>
+    ///     Gets or sets a function that replaces the metadata the wrapped primitives report for a name in a folder, given
+    ///     the name and the real metadata, so a test can report permission bits the platform would not let it set.
+    /// </summary>
+    public Func<string, ChildMetadata?, ChildMetadata?>? MapStatChild { get; set; }
+
+    /// <summary>
     ///     Gets the real paths of every handle returned, in order.
     /// </summary>
     public ConcurrentQueue<string> OpenedRealPaths { get; } = new();
+
+    /// <summary>
+    ///     Gets the permission bits passed to <see cref="SetPermissions"/>, in order.
+    /// </summary>
+    public ConcurrentQueue<UnixFileMode> PermissionsSet { get; } = new();
 
     /// <inheritdoc/>
     public PrimitiveCapabilities Capabilities => _inner.Capabilities;
@@ -287,6 +298,7 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public void SetPermissions(FsHandle handle, UnixFileMode mode)
     {
         Before?.Invoke(PrimitiveOperation.SetPermissions, null);
+        PermissionsSet.Enqueue(mode);
         _inner.SetPermissions(handle, mode);
         After?.Invoke(PrimitiveOperation.SetPermissions, null);
     }
@@ -297,7 +309,7 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.StatChild, name);
         var metadata = _inner.StatChild(folder, name);
         After?.Invoke(PrimitiveOperation.StatChild, name);
-        return metadata;
+        return MapStatChild is null ? metadata : MapStatChild(name, metadata);
     }
 
     /// <summary>

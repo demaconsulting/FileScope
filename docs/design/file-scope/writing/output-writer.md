@@ -25,7 +25,8 @@ The unit holds no other state and is thread-safe while the scope's root set is o
    temporary file is created and no name is replaced.
 2. Inspect the destination name with `StatChild`, which reads the name's metadata without opening the entry for reading
    and never follows a link: a folder or special file is refused with `NotRegularFile`; a regular file's permission
-   bits are kept (Linux and macOS), also for a file the process cannot read (mode 0200 or 0000), which opening it would
+   bits are kept (Linux and macOS) with the setuid, setgid, and sticky bits cleared, also for a file the process cannot
+   read (mode 0200 or 0000), which opening it would
    have made look like a new name; a link or a missing name needs nothing. A denial of the metadata
    (`UnauthorizedAccessException`) throws `UnauthorizedAccessException` naming the path as written, with the primitive's
    exception inside, before anything is created; a regular file whose permission bits are not reported outside Windows
@@ -47,6 +48,17 @@ The unit holds no other state and is thread-safe while the scope's root set is o
    race safety.
 6. Return the allowed decision, marked reduced when reaching the folder was.
 
+The setuid, setgid, and sticky bits are cleared from the kept bits in step 2, in `OutputWriter` and not in the
+primitives, for these reasons:
+
+- **Kernel parity** - the kernel clears the set-ID bits when a process without the capability to keep them writes a
+  file, so new content never runs with the old file's owner or group privileges. The kept bits are applied after the
+  content is written (step 4), so that rule cannot help, and `OutputWriter` applies it instead; the sticky bit has no
+  meaning for new content either.
+- **One rule for every set of primitives** - `SetPermissions` and `StatChild` stay faithful get and set operations, and
+  the POSIX primitives and the managed fallback both receive the cleared bits. On Windows no bits are reported or
+  applied, so the rule has no effect there.
+
 **`CreateNew(string path, bool refuseReduced)`** - `Reach` with missing folders created (and `refuseReduced`), then one
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
 entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`.
@@ -65,7 +77,8 @@ The replacement is the primitives' `ReplaceName`, so a destination that another 
 read-only, behaves as the operating system's rename does:
 
 - **Linux and macOS** - a destination held open by another handle is replaced in one step, and its holders keep
-  reading the replaced file; a read-only destination is replaced and its permission bits are kept.
+  reading the replaced file; a read-only destination is replaced and its permission bits are kept (less the setuid,
+  setgid, and sticky bits).
 - **Windows on NTFS and ReFS** (the POSIX-semantics rename) - a destination whose holders all share deletion is
   replaced, and they keep reading the replaced file; a holder without delete sharing makes the write fail with
   `IOException` (a sharing violation, error 32) and the destination is unchanged. A read-only destination is refused

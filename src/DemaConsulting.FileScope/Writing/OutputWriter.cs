@@ -21,6 +21,11 @@ internal sealed class OutputWriter
     private const int MaxTemporaryAttempts = 8;
 
     /// <summary>
+    ///     The setuid, setgid, and sticky bits, which a replaced file's permissions never carry to the new file.
+    /// </summary>
+    private const UnixFileMode SpecialBits = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
+
+    /// <summary>
     ///     Initializes a new instance of the <see cref="OutputWriter"/> class.
     /// </summary>
     /// <param name="parents">The unit that reaches the verified folder of a target.</param>
@@ -57,7 +62,8 @@ internal sealed class OutputWriter
     /// <remarks>
     ///     In order: reach the destination folder with missing folders created; refuse a folder or a special file at the
     ///     destination (<see cref="PathFault.NotRegularFile"/>), keeping the permissions of a regular file there on Linux
-    ///     and macOS, read from the name's metadata without opening it, so they are kept even for a file the process may
+    ///     and macOS, except the setuid, setgid, and sticky bits, which are cleared, read from the name's metadata without
+    ///     opening it, so they are kept even for a file the process may
     ///     not read; create a temporary file <c>.fs-{random}.tmp</c> exclusively in the folder (owner-only when it will
     ///     receive the destination's permissions); write and flush the content through its handle; apply the kept
     ///     permissions; replace the destination name with the temporary name in one step; and, where opened names are not
@@ -99,7 +105,8 @@ internal sealed class OutputWriter
 
         var folder = parent.Folder!;
 
-        // A regular file at the destination is replaced keeping its permissions; a folder or special file is refused
+        // A regular file at the destination is replaced keeping its permissions (less the setuid, setgid, and sticky
+        // bits); a folder or special file is refused
         var (destination, permissions) = InspectDestination(folder, parent.Name, path);
         if (!destination.IsAllowed)
         {
@@ -260,8 +267,8 @@ internal sealed class OutputWriter
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Refused with <see cref="PathFault.NotRegularFile"/> for a folder or a special file; otherwise allowed, with the
-    ///     permission bits of a regular file to keep (Linux and macOS), or <see langword="null"/> for a new name, a link,
-    ///     or on Windows.
+    ///     permission bits of a regular file to keep (Linux and macOS) less the setuid, setgid, and sticky bits, or
+    ///     <see langword="null"/> for a new name, a link, or on Windows.
     /// </returns>
     /// <exception cref="UnauthorizedAccessException">
     ///     Thrown, naming the path as written, when the operating system denies reading the destination's metadata.
@@ -300,7 +307,10 @@ internal sealed class OutputWriter
             throw new IOException($"The permissions of '{input}' were not reported.");
         }
 
-        return (PathDecision.Allow(input), existing.Permissions);
+        // The setuid, setgid, and sticky bits are not kept: the kernel clears set-ID bits when a non-root process writes
+        // a file, and new content must never run with the replaced file's owner or group, or keep its sticky bit. The
+        // bits are applied after the content is written, so they are cleared here, for every set of primitives
+        return (PathDecision.Allow(input), existing.Permissions is { } bits ? bits & ~SpecialBits : null);
     }
 
     /// <summary>

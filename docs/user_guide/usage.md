@@ -123,14 +123,16 @@ scope.WriteFile("reports/summary.bin", bytes);
 Missing parent folders are created, and the report is written to a new temporary file in the destination folder that
 then replaces the destination in one step: a reader sees the old or the new content, a killed run leaves the old
 content, and a link or hard link at the destination is replaced, never written through. On Linux and macOS the
-replaced output keeps the permission bits of the file it replaces, even one the program cannot read (for example a
+replaced output keeps the permission bits of the file it replaces, except the setuid, setgid, and sticky bits, which are
+cleared, even one the program cannot read (for example a
 write-only file); if the operating system denies reading even those, the write throws `UnauthorizedAccessException`
 and changes nothing.
 
 Another program may have the output open while it is replaced. On Linux and macOS the output is replaced and that
 program keeps reading the old content. Windows does the same when the program shares deletion; otherwise the write
 fails with `IOException` (a sharing violation) and the old content stays. A read-only output is refused on Windows
-with `UnauthorizedAccessException`; on Linux and macOS it is replaced and keeps its permissions.
+with `UnauthorizedAccessException`; on Linux and macOS it is replaced and keeps its permissions (less the setuid,
+setgid, and sticky bits).
 
 ## Fixing a File in Place (planned)
 

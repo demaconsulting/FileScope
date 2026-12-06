@@ -600,7 +600,8 @@ public sealed class Scope : IDisposable
     /// <remarks>
     ///     The content is written to a temporary file in the destination folder, flushed, and renamed over the
     ///     destination name in one step, so a link or hard link at the destination is replaced and never written through,
-    ///     and a killed run never leaves a partial file. On Linux and macOS the permissions of a replaced file are kept.
+    ///     and a killed run never leaves a partial file. On Linux and macOS the permissions of a replaced file are kept,
+    ///     except the setuid, setgid, and sticky bits, which are cleared.
     /// </remarks>
     /// <param name="path">The destination as written.</param>
     /// <param name="content">The complete content.</param>

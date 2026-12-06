@@ -10,7 +10,8 @@ destination folder for a link before the temporary file is created (deterministi
 
 #### Test Environment
 
-The standard test runner on Windows, Linux, and macOS. The permission test runs on Linux and macOS; the symbolic-link
+The standard test runner on Windows, Linux, and macOS. The permission tests run on Linux and macOS, except the injected
+special-bit test, which runs everywhere; the symbolic-link
 test calls `Capability.RequireSymbolicLinks`.
 
 #### Acceptance Criteria
@@ -46,6 +47,15 @@ no temporary file remains after success or failure, and every refusal carries th
     and the metadata of the destination denied (injected), the write throws `UnauthorizedAccessException` naming
     `'f.txt'`, the file keeps its content, and no temporary file is created. Before the fix the denial was treated as a
     missing name and the file was replaced on Windows and WSL 2.
+- `FileScope-Writing-OutputWriter-SpecialBitsCleared`:
+  - `OutputWriter_WriteFile_SpecialBitsReported_ClearedBeforeApplied` (every operating system) - with the destination's
+    metadata reporting mode 07755 (injected), the write is allowed with the new content, no temporary file remains, and
+    exactly 0755 is passed to `SetPermissions`. Before the fix (review of pull request 6) 07755 was applied, on Windows
+    and WSL 2.
+  - `OutputWriter_WriteFile_SetIdDestination_SpecialBitsCleared` (Linux and macOS) - a real file with mode 04755, then
+    one with mode 02755, is replaced with the new content and mode 0755. A case is skipped, with the reason stated,
+    where the platform does not let a non-root user set the bit on its own file, detected by reading the mode back.
+    Before the fix both files kept their set-ID bit on WSL 2.
 - `FileScope-Writing-OutputWriter-Confirm`:
   - `OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned` - the temporary name re-created as
     another file just before the replacement is refused with `Changed` on Linux and macOS; on Windows the swap fails

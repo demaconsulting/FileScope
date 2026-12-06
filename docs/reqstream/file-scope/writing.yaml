@@ -21,6 +21,7 @@ sections:
               - FileScope-Writing-OutputWriter-AtomicReplace
               - FileScope-Writing-OutputWriter-Cleanup
               - FileScope-Writing-OutputWriter-Permissions
+              - FileScope-Writing-OutputWriter-SpecialBitsCleared
               - FileScope-Writing-OutputWriter-NameBasedFallback
             tests:
               - WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole

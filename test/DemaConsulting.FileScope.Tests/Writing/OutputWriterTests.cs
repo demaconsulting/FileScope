@@ -202,6 +202,84 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that the setuid, setgid, and sticky bits of a replaced file are cleared before its permission bits
+    ///     are applied to the new file, whatever the platform lets a test set, by reporting mode 07755 for the
+    ///     destination and recording the bits applied (every operating system; Windows applies none).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_SpecialBitsReported_ClearedBeforeApplied()
+    {
+        // Arrange: an existing file whose metadata reports mode 07755
+        const UnixFileMode kept =
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+        const UnixFileMode reported = kept | UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapStatChild = (name, metadata) =>
+                name == "f.txt" && metadata is { Kind: EntryKind.File } ? metadata with { Permissions = reported } : metadata,
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var decision = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+
+        // Assert: only the ordinary bits (0755) are applied to the new file
+        Assert.True(decision.IsAllowed, decision.Fault.ToString());
+        Assert.Equal([kept], primitives.PermissionsSet);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+        Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates that replacing a real setuid (04755) or setgid (02755) file gives the new file mode 0755, so new
+    ///     content never runs with the replaced file's owner or group (Linux and macOS; a case is skipped where the
+    ///     platform does not let a non-root user set the bit on its own file, detected by reading the mode back).
+    /// </summary>
+    /// <param name="octal">The destination's mode in octal.</param>
+    [Theory]
+    [InlineData("4755")]
+    [InlineData("2755")]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_WriteFile_SetIdDestination_SpecialBitsCleared(string octal)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: an existing file with the set-ID mode, read back to prove the platform kept the bit
+        var mode = (UnixFileMode)Convert.ToInt32(octal, 8);
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        UnixFileMode? applied;
+        try
+        {
+            File.SetUnixFileMode(tree.R("f.txt"), mode);
+            applied = File.GetUnixFileMode(tree.R("f.txt"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            applied = null;
+        }
+
+        Assert.SkipWhen(applied != mode, $"this platform does not let a non-root user set mode {octal} on its own file");
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var decision = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+
+        // Assert: the ordinary bits are kept and the set-ID bit is cleared
+        Assert.True(decision.IsAllowed, decision.Fault.ToString());
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherExecute,
+            File.GetUnixFileMode(tree.R("f.txt")));
+        Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+    }
+
+    /// <summary>
     ///     Validates that when the operating system denies reading the metadata of the destination (and opening it), the
     ///     write fails with an access denial naming the path as written, and nothing is created or replaced: an existing
     ///     file is never treated as a new name that would receive default permissions.

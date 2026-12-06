@@ -146,8 +146,9 @@ document, threat model R15 and R16).
 A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
 moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
 file, never written through, in every mode. On Linux and macOS a replaced output keeps the permission bits of the file
-it replaces, even when the program cannot read that file. A tool that fixes a file in place (a `--fix` option) instead
-rewrites the file the link points to, after checking that the file has not changed since it was read.
+it replaces, even when the program cannot read that file, except the setuid, setgid, and sticky bits, which are cleared
+so new content never runs with the old file's owner or group. A tool that fixes a file in place (a `--fix` option)
+instead rewrites the file the link points to, after checking that the file has not changed since it was read.
 
 ## Path Forms
 

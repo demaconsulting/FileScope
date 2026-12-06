@@ -49,12 +49,13 @@ change that `OutputWriter` would make next is not made. See *ParentWalker* below
    name with `ReservedName`, because Windows would otherwise write a different file or a device. Then reach the
    parent with `createMissing`.
 2. If the destination exists and is a regular file, read its permissions (on Linux and macOS) from the name's metadata,
-   without opening it, to apply to the new file; this works for a file the process cannot read, and a denial of the
+   without opening it, to apply to the new file with the setuid, setgid, and sticky bits cleared; this works for a file
+   the process cannot read, and a denial of the
    metadata fails the write before anything is created, so an existing file never receives default permissions.
 3. Create `.fs-{random}.tmp` exclusively beneath the parent, owner-only when it will receive the destination's
    permissions.
 4. Write the content and flush it to storage (`FlushFileBuffers` or `fsync`).
-5. Apply the saved permissions, or the default permissions for a new file.
+5. Apply the saved permissions (less the setuid, setgid, and sticky bits), or the default permissions for a new file.
 6. Replace the destination name with the temporary name beneath the parent, in one step.
 7. On any failure, delete the temporary name beneath the parent and rethrow.
 8. Where opened names are not pinned and identities come from handles (Linux and macOS rename by name), confirm from the

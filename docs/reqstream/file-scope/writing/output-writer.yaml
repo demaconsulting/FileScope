@@ -38,7 +38,8 @@ sections:
               - id: FileScope-Writing-OutputWriter-Permissions
                 title: >-
                   On Linux and macOS the OutputWriter unit shall give a replaced output the permission bits of the file
-                  it replaces, including a file the process cannot read, read from the name's metadata, keeping the
+                  it replaces, apart from the setuid, setgid, and sticky bits, including a file the process cannot read,
+                  read from the name's metadata, keeping the
                   temporary file owner-only until they are applied; it shall fail rather than give an existing file
                   default permissions when they cannot be read, and shall surface an operating-system denial of the
                   destination's metadata as an access denial naming the path, never treating the name as missing.
@@ -56,6 +57,19 @@ sections:
                   - "macos@OutputWriter_WriteFile_DestinationOpenDenied_PermissionsStillKept"
                   - OutputWriter_WriteFile_DestinationMetadataDenied_ThrowsNothingReplaced
 
+              - id: FileScope-Writing-OutputWriter-SpecialBitsCleared
+                title: >-
+                  On Linux and macOS the OutputWriter unit shall clear the setuid, setgid, and sticky bits from the
+                  permission bits it keeps for a replaced output.
+                justification: |
+                  The kernel clears the set-ID bits when a process without the capability to keep them writes a file,
+                  but the kept bits are applied after the content is written, so a replaced setuid or setgid file
+                  would run its new content with the old file's owner or group privileges (review of pull request 6).
+                  The sticky bit has no meaning for new content either.
+                tests:
+                  - OutputWriter_WriteFile_SpecialBitsReported_ClearedBeforeApplied
+                  - "ubuntu@OutputWriter_WriteFile_SetIdDestination_SpecialBitsCleared"
+                  - "macos@OutputWriter_WriteFile_SetIdDestination_SpecialBitsCleared"
               - id: FileScope-Writing-OutputWriter-Confirm
                 title: >-
                   Where opened names are not pinned and the primitives read identity from a handle, the OutputWriter
