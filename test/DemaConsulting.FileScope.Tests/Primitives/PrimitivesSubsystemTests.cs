@@ -244,7 +244,7 @@ public class PrimitivesSubsystemTests
         // Assert: race-safe reads and writes everywhere; the fast path is probed on Linux and macOS and absent on Windows
         Assert.Equal(PrimitiveCapabilities.RaceSafeRead, capabilities & PrimitiveCapabilities.RaceSafeRead);
         Assert.Equal(PrimitiveCapabilities.RaceSafe, capabilities & PrimitiveCapabilities.RaceSafe);
-        Assert.True((capabilities & PrimitiveCapabilities.HandleRealPath) != 0);
+        Assert.True(capabilities.HasFlag(PrimitiveCapabilities.HandleRealPath));
         if (OperatingSystem.IsWindows())
         {
             Assert.Equal(PrimitiveCapabilities.None, capabilities & PrimitiveCapabilities.KernelResolve);

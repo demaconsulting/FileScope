@@ -15,7 +15,7 @@ public class PathErrorsTests
         var ex = new PathException(PathFault.DriveRelative, "C:docs");
 
         // Assert: type and facts
-        Assert.IsAssignableFrom<ArgumentException>(ex);
+        Assert.IsType<ArgumentException>(ex, exactMatch: false);
         Assert.Equal(PathFault.DriveRelative, ex.Fault);
         Assert.Equal("C:docs", ex.Input);
         Assert.Equal("write 'C:/docs' or a relative path", ex.Hint);
@@ -31,7 +31,7 @@ public class PathErrorsTests
         var ex = new PathAccessException(PathFault.OutsideRoots, "../secret.txt");
 
         // Assert: type and facts
-        Assert.IsAssignableFrom<UnauthorizedAccessException>(ex);
+        Assert.IsType<UnauthorizedAccessException>(ex, exactMatch: false);
         Assert.Equal(PathFault.OutsideRoots, ex.Fault);
         Assert.Equal("../secret.txt", ex.Input);
     }

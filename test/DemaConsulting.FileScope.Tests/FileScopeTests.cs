@@ -694,7 +694,7 @@ public class FileScopeTests
         // Assert
         Assert.Equal(PathFault.NetworkRefused, unknownError.Fault);
         Assert.Equal(PathFault.NetworkRefused, networkError.Fault);
-        Assert.IsAssignableFrom<UnauthorizedAccessException>(unknownError);
+        Assert.IsType<UnauthorizedAccessException>(unknownError, exactMatch: false);
         Assert.Empty(unknown.Leaked(accepted.RootSet.Roots[0].Handle));
         Assert.Empty(network.Leaked());
         Assert.False(accepted.HasRaceSafety);
@@ -1264,7 +1264,7 @@ public class FileScopeTests
 
         // Assert
         Assert.IsType<PathException>(error);
-        Assert.IsAssignableFrom<ArgumentException>(error);
+        Assert.IsType<ArgumentException>(error, exactMatch: false);
     }
 
     /// <summary>
@@ -1282,7 +1282,7 @@ public class FileScopeTests
 
         // Assert
         Assert.IsType<PathAccessException>(error);
-        Assert.IsAssignableFrom<UnauthorizedAccessException>(error);
+        Assert.IsType<UnauthorizedAccessException>(error, exactMatch: false);
     }
 
     /// <summary>

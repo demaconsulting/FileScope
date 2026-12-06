@@ -51,9 +51,9 @@ public class RootSetTests
         // Arrange
         using var tree = new TestTree();
         var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var follow = RootSet.Open(primitives, tree.Base, [], LinkMode.Follow, false);
         var roots = RootSet.Open(primitives, tree.Base, ["root"], LinkMode.Within, false);
         var handle = roots.Roots[0].Handle;
-        using var follow = RootSet.Open(primitives, tree.Base, [], LinkMode.Follow, false);
 
         // Act
         var heldBefore = !handle.IsDisposed;
