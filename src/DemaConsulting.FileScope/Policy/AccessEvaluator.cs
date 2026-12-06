@@ -249,7 +249,9 @@ internal sealed class AccessEvaluator
     ///     facts (metadata and existence) unless allowed; and in block mode the real path must spell the requested
     ///     segments, which
     ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
-    ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. Every fact
+    ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. The
+    ///     exception applies to hard-linked files only: a folder's link count counts its entries or subfolders, never
+    ///     other names, so the real path of a folder is always checked. Every fact
     ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
@@ -301,8 +303,10 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.Changed, input);
         }
 
-        // The real path is checked only when it names this entry unambiguously
-        var hardLinked = facts.LinkCount > 1;
+        // The real path is checked only when it names this entry unambiguously. Folders cannot be hard-linked on the
+        // supported file systems (APFS, NTFS, and Linux count subfolders or entries in a folder's link count), so a
+        // folder's real path is always checked
+        var hardLinked = facts.LinkCount > 1 && facts.Kind != EntryKind.Folder;
         var realKnown = !(hardLinked && Roots.Primitives.HardLinkPathsAmbiguous);
         var realRoot = realKnown ? Roots.RootForRealPath(realPath) : null;
         if (realKnown && realRoot is null)

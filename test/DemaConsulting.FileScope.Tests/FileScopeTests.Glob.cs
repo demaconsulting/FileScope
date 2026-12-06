@@ -738,13 +738,14 @@ public partial class FileScopeTests
 
     /// <summary>
     ///     Validates on a real mount that a contained glob of devfs, mounted inside the local root '/', is refused with
-    ///     NetworkRefused without the opt-in and, with it, matches and reports reduced guarantees (macOS only).
+    ///     NetworkRefused without the opt-in and, with it, is walked and reports reduced guarantees (macOS only). devfs
+    ///     holds devices, which a glob never selects, so the walk with the opt-in matches nothing.
     /// </summary>
     [Fact]
     public void FileScope_ContainedGlob_DevMountedUnderLocalRoot_RefusedOrMarked()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
-        AssertRealMountGlobMarked("dev/nul*", "dev/null");
+        AssertRealMountGlobMarked("dev/nul*", null);
     }
 
     /// <summary>
@@ -919,11 +920,15 @@ public partial class FileScopeTests
 
     /// <summary>
     ///     Asserts on a real mount below the local root '/' that a glob is refused with NetworkRefused without the opt-in
-    ///     and, with it, matches the expected file and reports reduced guarantees while the scope reports race safety.
+    ///     and, with it, is not refused, matches the expected file (or nothing), and reports reduced guarantees while the
+    ///     scope reports race safety.
     /// </summary>
     /// <param name="pattern">The pattern below '/'.</param>
-    /// <param name="expected">The path, relative to '/', the pattern must match with the opt-in.</param>
-    private static void AssertRealMountGlobMarked(string pattern, string expected)
+    /// <param name="expected">
+    ///     The path, relative to '/', the pattern must match with the opt-in, or <see langword="null"/> when the mount
+    ///     holds no regular file the pattern can match (devfs holds devices only).
+    /// </param>
+    private static void AssertRealMountGlobMarked(string pattern, string? expected)
     {
         // Arrange: '/' as the root, which must itself be local (not inside an overlay container)
         var platform = FileSystemPrimitives.ForCurrentPlatform();
@@ -944,7 +949,16 @@ public partial class FileScopeTests
         Assert.Empty(refused.Matches);
         Assert.Contains(refused.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.NetworkRefused);
         Assert.False(refused.ReducedGuarantees);
-        Assert.Contains(crossed.Matches, m => m.FullPath == "/" + expected);
+        Assert.DoesNotContain(crossed.Diagnostics, d => d.Fault == PathFault.NetworkRefused);
+        if (expected is null)
+        {
+            Assert.Empty(crossed.Matches);
+        }
+        else
+        {
+            Assert.Contains(crossed.Matches, m => m.FullPath == "/" + expected);
+        }
+
         Assert.True(crossed.ReducedGuarantees);
         Assert.True(accepting.HasRaceSafety);
     }

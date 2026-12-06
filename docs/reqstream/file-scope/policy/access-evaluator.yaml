@@ -95,9 +95,12 @@ sections:
                   another link of a hard-linked file.
                 justification: |
                   On macOS the real path of a hard-linked file may name any of its links; for such a file the handle
-                  walk is the guarantee. Every other real path is checked.
+                  walk is the guarantee. Every other real path is checked, including the real path of a folder whose
+                  link count is above one: folders are never hard-linked on the supported file systems (the link count
+                  of a folder counts its entries on APFS and its subfolders on Linux).
                 tests:
                   - AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly
+                  - AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked
 
               - id: FileScope-Policy-AccessEvaluator-Unverified
                 title: >-

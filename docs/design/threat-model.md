@@ -443,7 +443,9 @@ Notes:
 3. Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`; the walker reclassifies
    without `O_DIRECTORY`.
 4. For a file with more than one hard link, macOS may report any of its names, so path verification of such a file is
-   walk-only on macOS. Linux and Windows report the name used to open the file. A reported name is used only when it
+   walk-only on macOS. Folders are never hard-linked (a folder's link count counts its entries or subfolders), so
+   the real path of a folder is always checked, on macOS too. Linux and Windows report the name used to open the
+   file. A reported name is used only when it
    still names the handle's file: Linux refuses a name marked ` (deleted)`, and macOS confirms the name with `fstatat`
    and `AT_SYMLINK_NOFOLLOW_ANY`. Where a decision relies on a single link, the walker also confirms the name in its
    settled folder relative to a held handle.

@@ -81,9 +81,11 @@ intent, string input)`** - decides on the facts of an open handle, in this order
 4. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
    `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
    after the open would otherwise pass as a single-link file inside a root.
-5. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
-   as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one the check
-   is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
+5. The real path is *known* unless the entry is a file with more than one hard link and the primitives report hard-link
+   real paths as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one
+   the check is walk-only, because the handle walk is the guarantee and the real path is defense in depth. The
+   exception is for hard-linked files only: a folder's link count counts its entries (APFS) or subfolders (Linux), and
+   folders are never hard-linked on the supported file systems, so a folder's real path is always known.
 6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, or `Facts` is refused with
    `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are those of
    a file that may lie outside every root.

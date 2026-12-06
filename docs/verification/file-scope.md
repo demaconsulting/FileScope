@@ -210,7 +210,8 @@ safety only, and report their outcome counts.
   `AllowHardLinks`), `FileScope_ContainedGlob_HardLinkFlip_NeverMatchesOutside` (real race).
 - **ReducedGuarantees** and **LocalFileSystems** (matching):
   `FileScope_ContainedGlob_ProcMountedUnderLocalRoot_RefusedOrMarked` (Linux) and
-  `FileScope_ContainedGlob_DevMountedUnderLocalRoot_RefusedOrMarked` (macOS) on real mounts below `/`;
+  `FileScope_ContainedGlob_DevMountedUnderLocalRoot_RefusedOrMarked` (macOS) on real mounts below `/` (devfs holds
+  devices only, which a glob never selects, so with the opt-in the macOS test expects no match and no refusal);
   `FileScope_ContainedGlob_AcceptReducedGuarantees_ResultMarked` (the name-based fallback marks the result reduced).
 
 ### Writing

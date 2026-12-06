@@ -278,6 +278,35 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a folder whose link count is above one (it counts its entries on APFS and its subfolders on
+    ///     Linux) still gets the real-path checks where hard-link paths are ambiguous (macOS): a real path outside every
+    ///     root is refused with OutsideRoots and, in block mode, a real path not spelled as requested is refused with
+    ///     ShortName, because folders are never hard-linked.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked()
+    {
+        // Arrange: primitives whose hard-link paths are ambiguous, a within and a block scope, and a folder with 5 links
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix, HardLinkPathsAmbiguous = true };
+        primitives.Existing.Add("/root");
+        using var withinRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, false);
+        using var blockRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Block, false);
+        var within = new AccessEvaluator(withinRoots);
+        var block = new AccessEvaluator(blockRoots);
+        var folder = new EntryFacts(EntryKind.Folder, 5, new FileIdentity(1, 7), FileSystemLocality.Local);
+
+        // Act
+        var outside = within.CheckOpened(folder, "/outside/d", withinRoots.Roots[0], ["d"], OpenIntent.ReadFolder, "d");
+        var misspelled = block.CheckOpened(folder, "/root/Other", blockRoots.Roots[0], ["d"], OpenIntent.ReadFolder, "d");
+        var inside = block.CheckOpened(folder, "/root/d", blockRoots.Roots[0], ["d"], OpenIntent.ReadFolder, "d");
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal(PathFault.ShortName, misspelled.Fault);
+        Assert.True(inside.IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates that an opened entry on a file system not known to be local (unknown, such as FUSE, or network) is
     ///     refused with NetworkRefused under a local root in the contained modes, before the hard-link check, and allowed
     ///     when the scope accepted reduced guarantees or in the follow mode.

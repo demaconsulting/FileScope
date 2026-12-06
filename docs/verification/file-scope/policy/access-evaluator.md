@@ -88,6 +88,10 @@ as local:
 
 - `AccessEvaluator_CheckOpened_AmbiguousHardLinkPath_WalkOnly` - with primitives that report ambiguous hard-link real
   paths and hard links allowed, a two-link file whose reported real path is outside the root is allowed.
+- `AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked` - with the same primitives, a folder with five
+  links is still checked: a real path outside the root is refused with `OutsideRoots` (within), a real path not spelled
+  as requested is refused with `ShortName` (block), and one spelled as requested is allowed. Before the fix every macOS
+  folder skipped both checks, which made `PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged` fail on macOS CI.
 
 **FileScope-Policy-AccessEvaluator-Unverified** - what cannot be confirmed is refused in the contained modes:
 
