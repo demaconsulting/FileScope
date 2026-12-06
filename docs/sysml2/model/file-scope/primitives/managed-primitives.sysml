@@ -4,7 +4,7 @@ package FileScope_ManagedPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def ManagedPrimitives {
-        doc /* Name-based implementation on System.IO for platforms without a native implementation and for contained scopes that explicitly accept reduced guarantees; reports no race-safe capability and never classifies a file system as local. */
+        doc /* Name-based implementation on System.IO for platforms without a native implementation and for contained scopes that explicitly accept reduced guarantees; reports no race-safe capability and never classifies a file system as local. Write side: name-based CreateNew, CreateDirectory, Move, and Delete through System.IO. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Primitives/ManagedPrimitives.cs");

@@ -10,7 +10,9 @@ namespace DemaConsulting.FileScope;
 ///     without following links. A link is refused (block) or followed only by walking its target from a held handle
 ///     (within), so every entry it opens was reached from inside a root, and every folder it opens is classified by
 ///     file-system locality, so a network or userspace file system mounted inside a root is refused unless the scope
-///     accepted reduced guarantees. A kernel fast path is used where the primitives offer one; it may open, refuse, or
+///     accepted reduced guarantees, in which case the opened entry's decision is marked
+///     <see cref="PathDecision.ReducedGuarantees"/> so the caller learns that this operation crossed such a file system.
+///     A kernel fast path is used where the primitives offer one; it may open, refuse, or
 ///     defer to the walk, but never widen access. After the walk the
 ///     opened handle's facts are decided by <see cref="AccessEvaluator"/> as defense in depth, from observations on
 ///     the handle only: facts, real path, and facts again, so a name removed after the open is never trusted. Each
@@ -80,6 +82,38 @@ internal sealed class PathWalker
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     public WalkResult TryOpen(string path, OpenIntent intent)
     {
+        var (resolved, written) = CheckPath(path);
+        if (!written.IsAllowed)
+        {
+            return WalkResult.Refused(written);
+        }
+
+        // The follow mode trusts links and opens by path; the contained modes walk from a held root
+        if (!Roots.IsContained)
+        {
+            return OpenFollowing(resolved!, intent, path);
+        }
+
+        var (root, relative) = Roots.RootFor(resolved!)!.Value;
+        return Resolve(root, relative, intent, path);
+    }
+
+    /// <summary>
+    ///     Resolves a path as written against the scope's base folder and makes the lexical decision on it, before any
+    ///     I/O.
+    /// </summary>
+    /// <remarks>
+    ///     Shared by every operation of the scope, so reads, listings, metadata queries, and changes refuse the same
+    ///     written forms with the same faults.
+    /// </remarks>
+    /// <param name="path">The path as the caller wrote it. Must not be null.</param>
+    /// <returns>
+    ///     The resolved path and the allowed decision; or the refusal (a parse fault or a <see cref="AccessEvaluator.CheckWritten"/>
+    ///     refusal), with the resolved path when it could be resolved. An allowed path in a contained mode is under a root.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    public (ResolvedPath? Resolved, PathDecision Decision) CheckPath(string path)
+    {
         ArgumentNullException.ThrowIfNull(path);
 
         // Lexical decisions come first: invalid forms are refused before any I/O
@@ -95,23 +129,10 @@ internal sealed class PathWalker
         }
         catch (PathException ex)
         {
-            return WalkResult.Refused(ex.ToDecision());
+            return (null, ex.ToDecision());
         }
 
-        var written = Evaluator.CheckWritten(parsed, resolved, path);
-        if (!written.IsAllowed)
-        {
-            return WalkResult.Refused(written);
-        }
-
-        // The follow mode trusts links and opens by path; the contained modes walk from a held root
-        if (!Roots.IsContained)
-        {
-            return OpenFollowing(resolved!, intent, path);
-        }
-
-        var (root, relative) = Roots.RootFor(resolved!)!.Value;
-        return Resolve(root, relative, intent, path);
+        return (resolved, Evaluator.CheckWritten(parsed, resolved, path));
     }
 
     /// <summary>
@@ -147,10 +168,14 @@ internal sealed class PathWalker
         ArgumentNullException.ThrowIfNull(relative);
         ArgumentNullException.ThrowIfNull(input);
 
+        // A walk from a root that is not local, or on the name-based fallback, runs with reduced guarantees whatever
+        // it opens
+        var reduced = StartsReduced(root);
+
         // The root itself is reopened, so the caller always owns the returned handle
         if (relative.Count == 0)
         {
-            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input);
+            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced);
         }
 
         // The kernel fast path may open, refuse, or defer; it never widens access
@@ -160,7 +185,7 @@ internal sealed class PathWalker
             switch (fast.Status)
             {
                 case KernelStatus.Opened:
-                    return Decide(fast.Handle!, root, relative, intent, input);
+                    return Decide(fast.Handle!, root, relative, intent, input, reduced);
                 case KernelStatus.Refused:
                     return WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input));
                 default:
@@ -169,18 +194,45 @@ internal sealed class PathWalker
         }
 
         var walk = Walk(root, relative, intent, input);
-        return walk.Handle is null ? WalkResult.Refused(walk.Decision) : Decide(walk.Handle, walk.Root!, relative, intent, input);
+        return walk.Handle is null
+            ? WalkResult.Refused(walk.Decision)
+            : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees);
     }
 
     /// <summary>
-    ///     Opens a path in the follow mode (trusted: links are followed by the operating system).
+    ///     Decides whether a contained walk from a root runs with reduced guarantees before it opens anything.
     /// </summary>
+    /// <param name="root">The root the walk starts from or was mapped onto.</param>
+    /// <returns>
+    ///     True in the contained modes when the root is not on a known local file system or the primitives are the
+    ///     name-based fallback without race-safe reads; false otherwise.
+    /// </returns>
+    private bool StartsReduced(HeldRoot root) =>
+        Roots.IsContained &&
+        (!root.IsLocal ||
+         (Primitives.Capabilities & PrimitiveCapabilities.RaceSafeRead) != PrimitiveCapabilities.RaceSafeRead);
+
+    /// <summary>
+    ///     Opens a resolved path in the follow mode (trusted: links are followed by the operating system).
+    /// </summary>
+    /// <remarks>
+    ///     Used by <see cref="TryOpen"/> and by the Writing subsystem to reach the folders of an output in the follow mode.
+    ///     It never applies roots, so it refuses to run for a contained scope.
+    /// </remarks>
     /// <param name="resolved">The resolved path.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>The open handle when allowed; otherwise the refusal.</returns>
-    private WalkResult OpenFollowing(ResolvedPath resolved, OpenIntent intent, string input)
+    /// <exception cref="InvalidOperationException">Thrown when the scope is contained.</exception>
+    public WalkResult OpenFollowing(ResolvedPath resolved, OpenIntent intent, string input)
     {
+        ArgumentNullException.ThrowIfNull(resolved);
+        ArgumentNullException.ThrowIfNull(input);
+        if (Roots.IsContained)
+        {
+            throw new InvalidOperationException("A contained scope never opens by path.");
+        }
+
         FsHandle handle;
         try
         {
@@ -191,7 +243,7 @@ internal sealed class PathWalker
             return WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input));
         }
 
-        return Decide(handle, null, null, intent, input);
+        return Decide(handle, null, null, intent, input, reduced: false);
     }
 
     /// <summary>
@@ -205,15 +257,24 @@ internal sealed class PathWalker
     ///     path are read again. The two fact readings must agree, and so must the two real paths of a decision that
     ///     relies on one link; a link added or a name removed between the open and the decision is then seen by the
     ///     real path, the name lookup, or the second facts, or refused as changed. The decision uses the last
-    ///     observation. The follow mode reads the facts and the real path once.
+    ///     observation. The follow mode reads the facts and the real path once. An allowed decision is marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when the walk, the opened entry, or a folder of the settled
+    ///     chain ran with reduced guarantees.
     /// </remarks>
     /// <param name="handle">The opened handle.</param>
     /// <param name="root">The root the walk ended under, or <see langword="null"/> in the follow mode.</param>
     /// <param name="requested">The requested segments below the root, or <see langword="null"/>.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="reduced">True when the walk that opened the handle already ran with reduced guarantees.</param>
     /// <returns>The result.</returns>
-    private WalkResult Decide(FsHandle handle, HeldRoot? root, IReadOnlyList<string>? requested, OpenIntent intent, string input)
+    private WalkResult Decide(
+        FsHandle handle,
+        HeldRoot? root,
+        IReadOnlyList<string>? requested,
+        OpenIntent intent,
+        string input,
+        bool reduced)
     {
         try
         {
@@ -225,9 +286,11 @@ internal sealed class PathWalker
             if (Roots.IsContained)
             {
                 decision = Evaluator.CheckLocality(facts.Locality, input);
+                reduced |= decision.ReducedGuarantees;
                 if (decision.IsAllowed)
                 {
                     (decision, facts, realPath) = Confirm(handle, facts, realPath, intent, input);
+                    reduced |= decision.ReducedGuarantees;
                 }
             }
 
@@ -242,7 +305,7 @@ internal sealed class PathWalker
                 return WalkResult.Refused(decision);
             }
 
-            return new WalkResult(handle, decision, facts, realPath);
+            return new WalkResult(handle, decision.WithReducedGuarantees(reduced), facts, realPath);
         }
         catch
         {
@@ -286,7 +349,9 @@ internal sealed class PathWalker
         // the same live name; a file with several links may report any of them on macOS, so its name may differ
         var again = Primitives.GetInfo(handle);
         var realAgain = Primitives.GetRealPath(handle);
-        var decision = settled.IsAllowed ? Evaluator.CheckUnchanged(facts, again, input) : settled;
+        var decision = settled.IsAllowed
+            ? Evaluator.CheckUnchanged(facts, again, input).WithReducedGuarantees(settled.ReducedGuarantees)
+            : settled;
         if (decision.IsAllowed && relies && !string.Equals(realPath, realAgain, StringComparison.Ordinal))
         {
             decision = PathDecision.Refuse(PathFault.Changed, input);
@@ -309,14 +374,16 @@ internal sealed class PathWalker
     ///     fails the confirmation, which is refused as changed. The folder lock serializes only changes made through the
     ///     local kernel, so every folder of the chain must be on a known local file system (a file system mounted over a
     ///     folder of the chain after the walk passed it is caught here), unless the scope accepted reduced guarantees,
-    ///     in which case the confirmation is a best effort.
+    ///     in which case the confirmation is a best effort and the result is marked as reduced.
     /// </remarks>
     /// <param name="realPath">The real path of an opened entry.</param>
     /// <param name="identity">The identity of the opened entry, fixed for its handle.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Allowed when the folder was synchronized and its entry of the final name is the held file, or when the real
-    ///     path is under no root (the decision then refuses it anyway); refused with
+    ///     path is under no root (the decision then refuses it anyway), marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when a folder of the chain is not local and reduced guarantees
+    ///     were accepted; refused with
     ///     <see cref="PathFault.NetworkRefused"/> when a folder of the chain is not on a known local file system; refused
     ///     with <see cref="PathFault.Changed"/> otherwise.
     /// </returns>
@@ -339,6 +406,7 @@ internal sealed class PathWalker
 
         var between = segments.Skip(root.RealSegments.Count).Take(segments.Count - root.RealSegments.Count - 1).ToList();
         var held = new List<FsHandle>();
+        var reduced = false;
         try
         {
             var folder = root.Handle;
@@ -357,12 +425,13 @@ internal sealed class PathWalker
                     return locality;
                 }
 
+                reduced |= locality.ReducedGuarantees;
                 folder = child.Handle!;
             }
 
             Primitives.SynchronizeFolder(folder);
             return NameIsHeldFile(folder, segments[segments.Count - 1], identity)
-                ? PathDecision.Allow(input)
+                ? PathDecision.Allow(input).WithReducedGuarantees(reduced)
                 : PathDecision.Refuse(PathFault.Changed, input);
         }
         finally
@@ -411,7 +480,11 @@ internal sealed class PathWalker
     /// <param name="relative">The segments below the root.</param>
     /// <param name="intent">What the caller will do with the final entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
-    /// <returns>The final handle and the root it was reached under, or a refusal.</returns>
+    /// <returns>
+    ///     The final handle and the root it was reached under, or a refusal; an allowed decision is marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when a folder passed is not local, or a link target was mapped
+    ///     onto a root that is not local, and reduced guarantees were accepted.
+    /// </returns>
     private (FsHandle? Handle, HeldRoot? Root, PathDecision Decision) Walk(
         HeldRoot start,
         IReadOnlyList<string> relative,
@@ -423,6 +496,7 @@ internal sealed class PathWalker
         var queue = new LinkedList<string>(relative);
         var links = 0;
         var retries = 0;
+        var reduced = false;
         try
         {
             while (queue.Count > 0)
@@ -454,7 +528,7 @@ internal sealed class PathWalker
                 switch (child.Status)
                 {
                     case ChildStatus.Opened when last:
-                        return (child.Handle, root, PathDecision.Allow(input));
+                        return (child.Handle, root, PathDecision.Allow(input).WithReducedGuarantees(reduced));
 
                     case ChildStatus.Opened:
                         {
@@ -467,6 +541,7 @@ internal sealed class PathWalker
                                 return (null, null, locality);
                             }
 
+                            reduced |= locality.ReducedGuarantees;
                             continue;
                         }
 
@@ -516,17 +591,18 @@ internal sealed class PathWalker
                 }
 
                 root = mappedRoot ?? root;
+                reduced |= mappedRoot is not null && StartsReduced(mappedRoot);
             }
 
             // The walk ended on a folder reached through '.' or '..' segments of a link target
             if (stack.Count == 0)
             {
-                return (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input));
+                return (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input).WithReducedGuarantees(reduced));
             }
 
             var final = stack[^1];
             stack.RemoveAt(stack.Count - 1);
-            return (final, root, PathDecision.Allow(input));
+            return (final, root, PathDecision.Allow(input).WithReducedGuarantees(reduced));
         }
         finally
         {
@@ -656,7 +732,10 @@ internal sealed class PathWalker
 ///     The outcome of a walk: an open handle with its facts and real path, or a refusal.
 /// </summary>
 /// <param name="Handle">The open handle when allowed, owned by the caller; otherwise <see langword="null"/>.</param>
-/// <param name="Decision">The decision.</param>
+/// <param name="Decision">
+///     The decision; an allowed decision of a contained walk is marked <see cref="PathDecision.ReducedGuarantees"/>
+///     when any step of the walk ran with reduced guarantees.
+/// </param>
 /// <param name="Facts">The facts of the handle when allowed.</param>
 /// <param name="RealPath">The real path of the handle when allowed and available.</param>
 internal sealed record WalkResult(FsHandle? Handle, PathDecision Decision, EntryFacts? Facts, string? RealPath)

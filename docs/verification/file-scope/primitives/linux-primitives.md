@@ -10,16 +10,18 @@ flags, and `/proc/self/fd` can only be verified against a real kernel. The share
 
 #### Test Environment
 
-Every test skips itself on any operating system but Linux (`Assert.SkipUnless`), and every requirement links its test
+Every test except the pure `ParseStat` layout tests skips itself on any operating system but Linux
+(`Assert.SkipUnless`), and every requirement links its test
 with the `ubuntu@` source filter, so the evidence comes from the Ubuntu CI test results. The probe test needs a kernel
 of 5.6 or later without a seccomp filter blocking `openat2`, which the CI runners and WSL provide. Symbolic links are
 created through `TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing).
 
 #### Acceptance Criteria
 
-All three tests pass on Ubuntu: the probe reports kernel resolution and the disabled instance does not; a plain path is
-opened, a link in block mode is refused, and a link in within mode is deferred; and the real path of an opened file is
-reported.
+All tests pass on Ubuntu, and the pure layout tests on every platform: the probe reports kernel resolution and the
+disabled instance does not; a plain path is opened, a link in block mode is refused, and a link in within mode is
+deferred; and the real path of an opened file is reported; and both `struct stat` layouts are read at the offsets of the
+kernel headers.
 
 #### Test Scenarios
 
@@ -49,6 +51,19 @@ reported.
   - `LinuxPrimitives_GetLocality_TempFolder_Local` - the test tree root and a file in it are `Local` (ext4 on the CI
     runner, tmpfs for the WSL runs).
   - `LinuxPrimitives_GetLocality_ProcFileSystem_NotLocal` - `/proc` is `Unknown`.
+- `FileScope-Primitives-LinuxPrimitives-StatLayout` (pure tests on every platform, linked with `ubuntu@`; real test on
+  Ubuntu):
+  - `LinuxPrimitives_ParseStat_X64Layout_ReadsX64Offsets` - a 144-byte x64 `struct stat` whose every 8-byte slot holds
+    its own sentinel, with the mode at 24, a 64-bit link count of 3 at 16, a length longer than 32 bits at 48, and
+    times with nanoseconds at 88 and 104, is read as exactly those values.
+  - `LinuxPrimitives_ParseStat_Arm64Layout_ReadsGenericOffsets` - the same values in the 128-byte generic layout (mode
+    at 16, 32-bit link count at 20) are read as the same values, while offsets 40, 80, and 96 (`__pad1`,
+    `st_atim.tv_nsec`, `st_mtim.tv_nsec`) hold other values. With the Arm64 offsets of the review comment on pull
+    request 6 (size at 40, `st_mtim` at 80, `st_ctim` at 96) applied temporarily, the test failed (length 16,448 and
+    wrong times); the code's offsets pass.
+  - `PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata` - see *PosixPrimitives*; it verifies the x64 layout end to
+    end on the Ubuntu runner and under WSL.
+  - CI has no Linux Arm64 runner, so the Arm64 layout is verified by the pure test only.
 - Supplementary, not linked to a requirement (WSL only):
   - `LinuxPrimitives_GetLocality_WslWindowsDrive_Network` - `/mnt/c`, a Windows drive served over 9P, is `Network`;
     skipped outside WSL.

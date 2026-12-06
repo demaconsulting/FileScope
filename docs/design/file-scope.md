@@ -48,9 +48,11 @@ The subsystems collaborate as follows:
 
 The public API lives in the namespace `DemaConsulting.FileScope`. The sketch below shows the key types and signatures;
 it is a design sketch, not the final declaration. The Paths types (`PathForm`, `FsPath`, `PathIdentity`,
-`PortableName`), the error types (`PathFault`, `PathException`, `PathAccessException`, `PathDecision`), and `LinkMode`
-are implemented as sketched; `ConfigLocator`, `VariableExpander`, `PathDiagnostic`, `EntryKind`, and every other type
-are planned.
+`PortableName`), the error types (`PathFault`, `PathException`, `PathAccessException`, `PathDecision`), and the scope
+types (`LinkMode`, `ScopeAccess`, `ScopeOptions`, `Scope`, `ScopedFile`, `ScopedListing`, `ScopedEntry`,
+`ScopedEntryInfo`, and `EntryKind`) are implemented as sketched, with the deviations listed after the sketch; members
+marked *planned* in the sketch, `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, `PathDiagnostic`, and
+the Glob and Writing types below are planned.
 
 ### Scope and Policy
 
@@ -63,9 +65,9 @@ public sealed record ScopeOptions
 {
     public required string BaseDirectory { get; init; }
     public LinkMode LinkMode { get; init; } = LinkMode.Follow;
-    public IReadOnlyList<string> Roots { get; init; } = [];
+    public IReadOnlyList<string> Roots { get; init; } = [];       // copied when set; compared by value
     public bool ReadOnly { get; init; }
-    public IReadOnlyList<string> DenyPatterns { get; init; } = [];
+    // planned: public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }
     public bool AcceptReducedGuarantees { get; init; }
 }
@@ -79,6 +81,7 @@ public sealed class Scope : IDisposable
     public string BaseDirectory { get; }
     public LinkMode LinkMode { get; }
     public bool IsContained { get; }
+    public bool IsReadOnly { get; }
     public bool HasRaceSafety { get; }                       // false only with AcceptReducedGuarantees (platform or roots)
     public IReadOnlyList<string> Roots { get; }              // real paths captured at creation
 
@@ -89,16 +92,19 @@ public sealed class Scope : IDisposable
     public bool TryOpenRead(string path, [NotNullWhen(true)] out ScopedFile? file, out PathDecision decision);
     public byte[] ReadAllBytes(string path);
     public string ReadAllText(string path);
-    public IReadOnlyList<ScopedEntry> List(string folder);
+    public ScopedListing List(string folder);                // not recursive; sorted by ordinal name
+    public bool Exists(string path);                         // false only for NotFound; other refusals throw
+    public ScopedEntryInfo GetInfo(string path);             // contained: a hard-linked file throws HardLinkRefused
 
-    public GlobResult Glob(PatternList patterns, GlobOptions? options = null);
+    public GlobResult Glob(PatternList patterns, GlobOptions? options = null);   // planned
 
     public void WriteFile(string path, ReadOnlySpan<byte> content);
     public void WriteAllText(string path, string text);
     public Stream CreateNew(string path);
-    public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
-    public void DeleteTree(string path);
-    // Each throwing operation also has a Try... form returning PathDecision.
+    public void Delete(string path);                         // one file or link
+    public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);  // planned
+    public void DeleteTree(string path);                     // planned
+    // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).
 }
 
 public sealed class ScopedFile : IDisposable
@@ -107,9 +113,23 @@ public sealed class ScopedFile : IDisposable
     public string RequestedPath { get; }                     // as the caller wrote it
     public string FinalPath { get; }                         // real path of the open handle
     public long Length { get; }
+    public bool ReducedGuarantees { get; }
+}
+
+public sealed class ScopedListing : IReadOnlyList<ScopedEntry>
+{
+    public string RequestedPath { get; }
+    public string FinalPath { get; }
+    public bool ReducedGuarantees { get; }
 }
 
 public sealed record ScopedEntry(string FullPath, string Name, EntryKind Kind);
+
+public sealed record ScopedEntryInfo(
+    string RequestedPath, string FinalPath, EntryKind Kind, long Length, DateTime LastWriteTimeUtc, long LinkCount)
+{
+    public bool ReducedGuarantees { get; init; }
+}
 
 public enum EntryKind { File, Folder, Link, Other }
 
@@ -124,6 +144,12 @@ public sealed class FileAccessCommandLine
     public Scope CreateScope(string workingDirectory, string? configurationFolder);
 }
 ```
+
+The implemented scope API deviates from the approved sketch in these points (see the Policy subsystem design for the
+reasons): `PathDecision`, `ScopedFile`, `ScopedListing`, and `ScopedEntryInfo` carry `ReducedGuarantees`; `List` returns
+a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`, and `IsReadOnly` are added; `Delete`
+removes one entry while `DeleteTree` waits for the Traversal subsystem; and `DenyPatterns`, `Glob`, `ReplaceInPlace`,
+and `FileAccessCommandLine` arrive with later steps.
 
 ### Paths
 
@@ -292,10 +318,12 @@ and the following segregation controls the security risks identified in the *Thr
   reach the file system except through it and the Primitives subsystem.
 - **Single platform boundary** - only the Primitives subsystem calls the operating system, so every native call is
   reviewed and tested in one place, and every implementation is tested against the same race suite.
-- **Fail closed** - a contained root set (and so a contained scope) refuses to be created when the platform reports a
-  missing race-safe operation, or a root is not on a positively identified local file system, unless the caller
-  explicitly accepts reduced guarantees; every folder and entry a contained walk opens must be on a local file system
-  too; and every decision that cannot be completed (for example a link target that maps onto no root) is a refusal.
+- **Fail closed** - `Scope.Create` refuses a contained scope when the platform reports a missing race-safe operation
+  (reading, creating, replacing, or deleting relative to a folder handle), or a root is not on a positively identified
+  local file system, unless the caller explicitly accepts reduced guarantees; every folder and entry a contained walk
+  opens must be on a local file system too; every decision that cannot be completed (for example a link target that
+  maps onto no root) is a refusal; and with the opt-in every operation that relied on a reduced guarantee reports it,
+  or is refused when its form cannot carry the report in a scope that reports race safety.
 - **Decide on handles** - in the contained modes no decision is made from path text alone after the lexical
   pre-check; the final decision uses the facts of the open handle.
 
@@ -305,12 +333,14 @@ and the following segregation controls the security risks identified in the *Thr
 
 1. **Input**: the path as the caller wrote it.
 2. **Lexical check**: Paths classifies and normalizes it; forms refused in the mode end here with a fault.
-3. **Pre-check**: `AccessEvaluator` checks the written path against the roots and deny patterns.
+3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (and, once the Glob subsystem lands, the
+   deny patterns).
 4. **Open**: `PathWalker` walks from the held root handle, using a kernel fast path where available, and opens the
    final name without following it (in within mode a link target is re-walked from a held handle).
 5. **Decision**: `AccessEvaluator` checks the handle's file-system locality (and that of every folder walked), real
    path, kind, and link count.
-6. **Output**: a `ScopedFile` wrapping the handle, or a refusal after the handle is closed.
+6. **Output**: a `ScopedFile` wrapping the handle and marked `ReducedGuarantees` when the walk relied on a reduced
+   guarantee, or a refusal after the handle is closed.
 
 **Glob** (`Scope.Glob`):
 
@@ -323,11 +353,18 @@ and the following segregation controls the security risks identified in the *Thr
 **Output write** (`Scope.WriteFile`):
 
 1. **Input**: the destination path and content.
-2. **Decision**: lexical and pre-checks as for a read, with write access.
-3. **Reach**: Writing walks to the destination folder, creating missing folders, holding each folder handle.
-4. **Write**: a temporary file is created exclusively in that folder, written, and flushed.
-5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle.
-6. **Output**: the destination is a regular file with the new content; on failure the temporary file is removed.
+2. **Decision**: lexical and pre-checks as for a read, and the read-only rule (`Denied`).
+3. **Reach**: `ParentWalker` walks to the destination folder through `PathWalker`, creating missing folders
+   exclusively and holding each folder handle.
+4. **Write**: `OutputWriter` creates a temporary file exclusively in that folder, writes it, and flushes it to disk.
+5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle; on Linux and
+   macOS the destination's identity is then confirmed, because the rename is by name.
+6. **Output**: the destination is a regular file with the new content, and the decision reports whether the walk
+   relied on a reduced guarantee; on failure the temporary file is removed.
+
+**Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
+the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
+handle (a link is removed itself, never its target).
 
 ## Design Constraints
 

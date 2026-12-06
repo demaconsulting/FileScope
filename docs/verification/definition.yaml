@@ -17,6 +17,8 @@ input-files:
   - docs/verification/file-scope/policy/root-set.md
   - docs/verification/file-scope/policy/access-evaluator.md
   - docs/verification/file-scope/policy/path-walker.md
+  - docs/verification/file-scope/policy/scope-options.md
+  - docs/verification/file-scope/policy/scope.md
   - docs/verification/file-scope/primitives.md
   - docs/verification/file-scope/primitives/file-system-primitives.md
   - docs/verification/file-scope/primitives/posix-primitives.md
@@ -27,6 +29,8 @@ input-files:
   - docs/verification/file-scope/glob.md
   - docs/verification/file-scope/traversal.md
   - docs/verification/file-scope/writing.md
+  - docs/verification/file-scope/writing/parent-walker.md
+  - docs/verification/file-scope/writing/output-writer.md
   - docs/verification/file-scope-testing.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/buildmark.md

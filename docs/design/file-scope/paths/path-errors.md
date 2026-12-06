@@ -18,7 +18,7 @@ walk findings) is not part of this unit yet; it arrives with the Traversal subsy
 | `PathFault` | public enum | `None` and one stable code per refusal, from `Rooted` to `Unsupported` |
 | `PathException` | public class : `ArgumentException` | An invalid input: `Fault`, `Input`, `Hint` |
 | `PathAccessException` | public class : `UnauthorizedAccessException` | An access refusal: `Fault`, `Input`, `Hint` |
-| `PathDecision` | public readonly record struct | `IsAllowed`, `Fault`, `Input`, `Message`, `Hint` |
+| `PathDecision` | public readonly record struct | `IsAllowed`, `Fault`, `Input`, `Message`, `Hint`, reduced marker |
 | `PathMessages` | internal static class | The message catalog |
 
 `PathFault` values are part of the public contract: values may be added, existing values are never renumbered or
@@ -47,6 +47,23 @@ way to obtain a `PathDecision`. A caller that catches the exception already has 
 
 `Allow` builds the allowed decision. `Refuse` resolves the hint and formats the message exactly as the exception
 constructors do, so a refused decision equals `ToDecision()` of the matching exception.
+
+##### PathDecision.ReducedGuarantees and WithReducedGuarantees(reduced)
+
+`ReducedGuarantees` is an `init` property outside the positional parameters, so the deconstruction and the
+constructor of the sketch are unchanged. It is true only on an allowed decision of a contained scope that accepted
+reduced guarantees when the operation used a root, folder, or entry that is not on a known local file system, or the
+name-based fallback (threat model R11 and R15). The internal `WithReducedGuarantees(reduced)` returns the decision
+marked when it is allowed and `reduced` is true, and unchanged otherwise, so a refusal is never marked and a marker,
+once set, is kept while the steps of one operation are combined. `Allow` and `Refuse` never set it.
+
+##### PathDecision.RefuseUnreported(input)
+
+Returns `Refuse(NetworkRefused, input, hint)` with a hint that names the `Try` form of the operation. A form whose
+result cannot carry the marker (a plain `byte[]`, `string`, `bool`, `Stream`, or no result) refuses with it an
+operation that ran with reduced guarantees in a scope that reports race safety, so no operation runs reduced without
+a report. In such a scope only a folder or entry that is not local can reduce an operation, which is what
+`NetworkRefused` names. The factory is the single source of the message, shared by `ParentWalker` and `Scope`.
 
 ##### PathDecision.ToException()
 

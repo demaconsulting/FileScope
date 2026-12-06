@@ -27,6 +27,11 @@ includes:
   - docs/reqstream/file-scope/policy/root-set.yaml
   - docs/reqstream/file-scope/policy/access-evaluator.yaml
   - docs/reqstream/file-scope/policy/path-walker.yaml
+  - docs/reqstream/file-scope/policy/scope-options.yaml
+  - docs/reqstream/file-scope/policy/scope.yaml
+  - docs/reqstream/file-scope/writing.yaml
+  - docs/reqstream/file-scope/writing/parent-walker.yaml
+  - docs/reqstream/file-scope/writing/output-writer.yaml
   - docs/reqstream/file-scope/platform-requirements.yaml
   - docs/reqstream/ots/tools/xunit.yaml
   - docs/reqstream/ots/tools/reqstream.yaml

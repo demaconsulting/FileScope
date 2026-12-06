@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace DemaConsulting.FileScope.Tests.Primitives;
 
 /// <summary>
@@ -131,6 +133,71 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that listing a folder that records no entry types classifies each entry from the metadata of its
+    ///     name, never by opening it, so a file and a folder the process may not open (mode 0000) keep their kinds
+    ///     (Linux and macOS, with the entry types ignored).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PrimitivesSubsystem_ListNames_UnknownEntryTypes_KindsWithoutOpening()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file and an empty folder nobody may open, and a link
+        using var tree = new TestTree();
+        tree.Write("locked.txt");
+        Directory.CreateDirectory(tree.R("locked"));
+        tree.SymbolicLink("link", tree.Outside, folder: true);
+        File.SetUnixFileMode(tree.R("locked.txt"), UnixFileMode.None);
+        File.SetUnixFileMode(tree.R("locked"), UnixFileMode.None);
+        IFileSystemPrimitives primitives = OperatingSystem.IsLinux()
+            ? new LinuxPrimitives { IgnoreEntryTypes = true }
+            : new MacPrimitives { IgnoreEntryTypes = true };
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+        File.SetUnixFileMode(tree.R("locked"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        // Assert
+        Assert.Equal(
+            [
+                new DirectoryEntry("link", EntryKind.Link), new DirectoryEntry("locked", EntryKind.Folder),
+                new DirectoryEntry("locked.txt", EntryKind.File),
+            ],
+            entries);
+    }
+
+    /// <summary>
+    ///     Validates that the metadata of a name is read without following a link: a file reports the identity of its
+    ///     opened handle and a folder link is reported as a link, relative to an open folder.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_StatChild_FileAndLink_MetadataWithoutFollowing()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("file.txt");
+        tree.FolderLink("link", tree.Outside);
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        FileIdentity identity;
+        using (var file = primitives.OpenChild(root, "file.txt", OpenIntent.Facts).Handle!)
+        {
+            identity = primitives.GetInfo(file).Identity;
+        }
+
+        // Act
+        var file1 = primitives.StatChild(root, "file.txt");
+        var link = primitives.StatChild(root, "link");
+
+        // Assert
+        Assert.Equal(EntryKind.File, file1?.Kind);
+        Assert.Equal(identity, file1?.Identity);
+        Assert.Equal(EntryKind.Link, link?.Kind);
+    }
+
+    /// <summary>
     ///     Validates that the name a held file was opened by is either pinned against removal or, once removed and its
     ///     folder synchronized, reported as removed with no real path.
     /// </summary>
@@ -174,8 +241,9 @@ public class PrimitivesSubsystemTests
         // Act
         var capabilities = FileSystemPrimitives.ForCurrentPlatform().Capabilities;
 
-        // Assert: race-safe reads everywhere; the fast path is probed on Linux and macOS and absent on Windows
+        // Assert: race-safe reads and writes everywhere; the fast path is probed on Linux and macOS and absent on Windows
         Assert.Equal(PrimitiveCapabilities.RaceSafeRead, capabilities & PrimitiveCapabilities.RaceSafeRead);
+        Assert.Equal(PrimitiveCapabilities.RaceSafe, capabilities & PrimitiveCapabilities.RaceSafe);
         Assert.True((capabilities & PrimitiveCapabilities.HandleRealPath) != 0);
         if (OperatingSystem.IsWindows())
         {
@@ -205,4 +273,181 @@ public class PrimitivesSubsystemTests
         // Assert
         Assert.All(localities, locality => Assert.Equal(FileSystemLocality.Local, locality));
     }
+
+    /// <summary>
+    ///     Validates that a file is created exclusively relative to an open folder: a new name is created and opened for
+    ///     writing, and an existing file or a link at the name is reported as existing and never followed, for the platform
+    ///     and the managed implementations.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange: root/f.txt exists and root/link points at the outside folder
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.FolderLink("link", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var root = primitives.OpenRoot(tree.Root);
+
+            // Act
+            var created = primitives.CreateFile(root, "new.txt", CreatePermissions.Default);
+            using (var handle = created.Handle)
+            {
+                handle?.WriteAndFlush("NEW"u8);
+            }
+
+            var existing = primitives.CreateFile(root, "f.txt", CreatePermissions.Default);
+            var link = primitives.CreateFile(root, "link", CreatePermissions.Default);
+
+            // Assert
+            Assert.Equal(ChangeStatus.Done, created.Status);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("new.txt")));
+            Assert.Equal(ChangeStatus.Exists, existing.Status);
+            Assert.Null(existing.Handle);
+            Assert.Equal(ChangeStatus.Exists, link.Status);
+            Assert.Equal(TestTree.Inside, File.ReadAllText(tree.R("f.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.True(Directory.Exists(tree.R("link")), name);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a folder is created relative to an open folder, can then be opened as a folder without following
+    ///     a link, and that creating an existing name is reported as existing.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_CreateFolder_NewAndExisting_CreatedOrExists()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.FolderLink("link", tree.Outside);
+            using var root = primitives.OpenRoot(tree.Root);
+
+            // Act
+            var created = primitives.CreateFolder(root, "d");
+            var again = primitives.CreateFolder(root, "d");
+            var link = primitives.CreateFolder(root, "link");
+            var opened = primitives.OpenChild(root, "d", OpenIntent.ReadFolder);
+            opened.Handle?.Dispose();
+
+            // Assert
+            Assert.Equal(ChangeStatus.Done, created);
+            Assert.Equal(ChangeStatus.Exists, again);
+            Assert.Equal(ChangeStatus.Exists, link);
+            Assert.Equal(ChildStatus.Opened, opened.Status);
+            Assert.True(Directory.Exists(tree.R("d")), name);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that replacing a name with an entry of the same folder replaces a hard link (and, where available,
+    ///     a symbolic link) at the destination as a name, so the outside file it named is never written.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange: root/hl.txt is a second name of outside/secret.txt; root/sl.txt a symbolic link to it where possible
+            using var tree = new TestTree();
+            tree.HardLink("hl.txt", tree.O("secret.txt"));
+            var symbolic = LinkFactory.TryCreateSymbolicLink(tree.R("sl.txt"), tree.O("f.txt"), folder: false);
+            var before = tree.OutsideSnapshot();
+            using var root = primitives.OpenRoot(tree.Root);
+
+            // Act: write a temporary file and let it replace each destination name
+            foreach (var destination in symbolic ? new[] { "hl.txt", "sl.txt" } : ["hl.txt"])
+            {
+                var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default);
+                using var handle = temporary.Handle!;
+                handle.WriteAndFlush("NEW"u8);
+                primitives.ReplaceName(root, handle, "tmp", destination);
+            }
+
+            // Assert: the names now hold the new content as regular files; the outside is unchanged
+            Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
+            Assert.Null(new FileInfo(tree.R("hl.txt")).LinkTarget);
+            if (symbolic)
+            {
+                Assert.Null(new FileInfo(tree.R("sl.txt")).LinkTarget);
+            }
+
+            Assert.False(File.Exists(tree.R("tmp")), name);
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that removing a name relative to an open folder removes a file, removes a link to a folder as the
+    ///     link (its target and the target's files are kept), refuses a folder, and reports a missing name.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.Write("d/inner.txt");
+            tree.FolderLink("link", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var root = primitives.OpenRoot(tree.Root);
+
+            // Act
+            var file = primitives.DeleteChild(root, "f.txt");
+            var link = primitives.DeleteChild(root, "link");
+            var folder = primitives.DeleteChild(root, "d");
+            var missing = primitives.DeleteChild(root, "missing.txt");
+
+            // Assert
+            Assert.Equal(ChangeStatus.Done, file);
+            Assert.Equal(ChangeStatus.Done, link);
+            Assert.Equal(ChangeStatus.IsFolder, folder);
+            Assert.Equal(ChangeStatus.NotFound, missing);
+            Assert.False(File.Exists(tree.R("f.txt")));
+            Assert.False(Directory.Exists(tree.R("link")));
+            Assert.True(File.Exists(tree.R("d/inner.txt")), name);
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the facts of an opened file report its length and last write time.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange: a file with a known length and a last write time set in the past
+            using var tree = new TestTree();
+            tree.Write("f.txt", "12345");
+            var written = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(tree.R("f.txt"), written);
+            using var root = primitives.OpenRoot(tree.Root);
+            using var file = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+
+            // Act
+            var facts = primitives.GetInfo(file);
+
+            // Assert
+            Assert.Equal(5, facts.Length);
+            Assert.Equal(written, facts.LastWriteTimeUtc);
+            Assert.Equal(DateTimeKind.Utc, facts.LastWriteTimeUtc.Kind);
+            Assert.Equal(EntryKind.File, facts.Kind);
+            Assert.NotNull(name);
+        }
+    }
+
+    /// <summary>
+    ///     Gets the distinct implementations a write contract test runs against: the platform and the managed ones.
+    /// </summary>
+    /// <returns>The implementations with their names.</returns>
+    private static IEnumerable<(string Name, IFileSystemPrimitives Primitives)> Implementations() =>
+        PrimitiveMatrix.All.Where(row => row.UseKernelFastPath).Select(row => (row.Name, row.Primitives)).DistinctBy(row => row.Primitives);
 }

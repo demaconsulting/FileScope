@@ -6,12 +6,12 @@ This section describes the verification of the Policy subsystem.
 
 The Policy subsystem is verified at two levels:
 
-- **Unit level** - `RootSet`, `AccessEvaluator`, and `PathWalker` each have their own tests, described in the unit
-  verification designs that follow.
+- **Unit level** - `RootSet`, `AccessEvaluator`, `PathWalker`, `ScopeOptions`, and `Scope` each have their own tests,
+  described in the unit verification designs that follow.
 - **Subsystem level** - `test/DemaConsulting.FileScope.Tests/Policy/PolicySubsystemTests.cs` (prefix
-  `PolicySubsystem`) exercises the units together. Until the planned `Scope` facade lands, these tests drive the
-  contained-read core directly: they open a `RootSet`, build an `AccessEvaluator` over it, and read through a
-  `PathWalker`, which is the path every future `Scope` read will take. Most tests run over the platform primitives on
+  `PolicySubsystem`) exercises the units together, through the `Scope` facade or, for the walk decisions, through a
+  `RootSet`, an `AccessEvaluator`, and a `PathWalker` built over the same roots, which is the path every `Scope`
+  operation takes. Most tests run over the platform primitives on
   real temporary trees with real junctions, symbolic links, and hard links; the network and Windows name-hazard
   scenarios use scripted primitives under Windows path rules, because network shares and short names cannot be created
   portably in a test; and the decide-on-handle scenario uses fault-injecting primitives to swap an entry at the exact
@@ -54,10 +54,14 @@ Each requirement is followed by the test that verifies it.
   escape and an absolute outside path are refused by the written check, and a path whose written form is inside but
   whose entry is outside (through a link) is refused by the walk, all with `OutsideRoots`.
 - **FileScope-Policy-LocalFileSystems** -
-  `PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted`: a root written as a network path is
-  refused with `NetworkRefused` and accepted only with reduced guarantees (then the root set reports no race safety); a
-  network path is refused without such a root and allowed under it; and a local path whose entry is on a network or an
-  unknown file system is refused with `NetworkRefused`.
+  `PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted`: creating a scope on a root written
+  as a network path is refused with `NetworkRefused` and accepted only with reduced guarantees (then the scope reports
+  no race safety); a network path is refused without such a root and allowed under it; and a local path whose entry is
+  on a network or an unknown file system is refused with `NetworkRefused`.
+  `PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted` (also for *Listing*): a listing whose entry
+  the primitives classified on another file system than the folder (injected) is refused with `NetworkRefused` in
+  block mode and allowed only marked reduced with reduced guarantees accepted. Before the fix (review of pull request
+  6) it was listed without a decision or marker.
 - **FileScope-Policy-DecideOnHandle** - `PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased`: a file
   replaced by a link to the outside at the moment it is opened is refused with `OutsideRoots`, and no handle leaks.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk
@@ -66,17 +70,37 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadAndRewriteRefused`: a file hard-linked to an outside
   file is refused with `HardLinkRefused` for reading and for rewriting in place. The refusal of a file whose opened
   name was removed after the open is verified by the unit tests of *AccessEvaluator* and *PathWalker*.
+  `PolicySubsystem_HardLinks_MetadataRefused`: the metadata of the same file is refused with `HardLinkRefused` by
+  `TryGetInfo` (within) and `Exists` (block, throwing `PathAccessException`), and reported with a link count of 2 when
+  hard links are allowed. Before the fix both modes reported it.
 - **FileScope-Policy-NameHazards** - `PolicySubsystem_NameHazards_StreamAndShortNameRefused`: under Windows rules an
   alternate data stream name and a short-name alias are refused in block mode, while the long name is allowed.
 - **FileScope-Policy-RegularFiles** - `PolicySubsystem_RegularFiles_FolderAsFileRefused`: a folder opened for reading
   or rewriting as a file is refused with `NotRegularFile`.
-- **FileScope-Policy-FailClosed** - `PolicySubsystem_FailClosed_NoRaceSafetyRefusedUnlessAccepted`: a within scope on
-  primitives without race-safe reads is refused with `Unsupported`, and accepted without race safety when reduced
-  guarantees are accepted.
+- **FileScope-Policy-FailClosed** - `PolicySubsystem_FailClosed_NoRaceSafetyRefusedUnlessAccepted`: creating a within
+  scope on primitives without race-safe operations is refused with `Unsupported`, and accepted on the managed
+  primitives without race safety when reduced guarantees are accepted.
 - **FileScope-Policy-Denials** - `PolicySubsystem_Denials_ReportFaultInputMessageAndHint`: a refused open throws
   `PathAccessException` with the fault, the path as written, a one-line message quoting it, and a fix hint contained in
   the message.
+- **FileScope-Policy-TrustedDefault** - `PolicySubsystem_TrustedDefault_FollowsLinksWithoutRoots`: a scope created
+  with only a base folder is in the follow mode with no roots and reads through a folder link to the outside.
+- **FileScope-Policy-AccessRules** - `PolicySubsystem_AccessRules_ReadOnlyRefusesChanges`: a read-only scope refuses a
+  write and a deletion with `Denied` and still reads, while a writable scope writes.
+- **FileScope-Policy-TryForms** - `PolicySubsystem_TryForms_SameDecisionAsException`: the decision of a refused
+  `TryReadAllText` has the same fault, message, and hint as the exception of `ReadAllText`.
+- **FileScope-Policy-Listing** - `PolicySubsystem_Listing_OpenedFolderListedWithoutFollowing`: a block scope lists a
+  folder sorted by name with its folder link reported as `Link`, and refuses to list through that link with
+  `LinkRefused`; and `PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted` (see *LocalFileSystems*).
+- **FileScope-Policy-Metadata** - `PolicySubsystem_Metadata_DecidedOnOpenedHandle`: the length, kind, and link count of
+  a file are reported from the opened entry, and a missing entry does not exist.
+- **FileScope-Policy-ReducedGuarantees** - `PolicySubsystem_ReducedGuarantees_ReportedPerOperation`: with reduced
+  guarantees accepted and a folder inside the root classified as not local, a read and a write in that folder report
+  reduced guarantees, and a read of a local file does not.
+- **FileScope-Policy-UnreportedReductions** - `PolicySubsystem_UnreportedReductions_PlainFormsRefusedTryFormsMarked`:
+  in a scope that reports race safety, with reduced guarantees accepted and a folder inside the root classified as not
+  local, `ReadAllText` and `WriteAllText` in that folder are refused with `NetworkRefused` and the file is unchanged,
+  while `TryReadAllText` and `TryWriteAllText` perform the same operations and mark them reduced.
 
-Further scenarios arrive with the planned `Scope` facade and its requirements: the access rules (deny patterns and
-read-only scopes), the shared command-line options and their default roots, the try forms of every operation, and the
-trusted default scope.
+Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
+roots.

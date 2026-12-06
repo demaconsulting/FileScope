@@ -38,6 +38,13 @@ the caller) with its `EntryFacts` and real path, or a refusal `PathDecision` wit
 (`PathException` for an input fault, `FileNotFoundException` for `NotFound`, and `PathAccessException` for an access
 refusal).
 
+**`CheckPath(string path)`** - steps 1 and 2 of `TryOpen` on their own: returns the resolved path and the lexical
+decision, so `Scope.Check`, `ParentWalker`, and every operation refuse the same written forms with the same faults.
+
+**`OpenFollowing(ResolvedPath resolved, OpenIntent intent, string input)`** - step 3 of `TryOpen`, exposed so that the
+Writing subsystem reaches the folders of an output in the follow mode; it throws `InvalidOperationException` for a
+contained scope, which never opens by path.
+
 **`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input)`**:
 
 1. With no segments, reopen the root handle so the caller owns what is returned.
@@ -69,7 +76,8 @@ refusal).
    settling, so a network entry is never reported as `Changed`), then `Confirm` settles the folder and reads both
    again:
    - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
-     `ReliesOnSingleLink` says the decision relies on a link count of one, `SettleAndConfirmName` opens the folder that
+     `ReliesOnSingleLink` says the decision relies on a link count of one (a single-link file read, rewritten, or
+     queried for its facts), `SettleAndConfirmName` opens the folder that
      the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and `ReadFolder`
      (no link followed), classifies every folder of that chain again with `GetLocality` and `CheckLocality` (a file
      system mounted over a folder after the walk passed it is refused with `NetworkRefused`, because the folder lock
@@ -94,6 +102,14 @@ refusal).
    root without following links is live there and is the held file only when the file truly had that inside name
    (threat model, *Between the Open and the Decision*). Windows skips both steps, because the opened name is pinned
    and its real path is built from the handle's current name.
+7. Report reduced guarantees: an allowed decision of a contained walk is marked `PathDecision.ReducedGuarantees` when
+   the walk started from a root that is not local (`HeldRoot.IsLocal` false), the primitives lack `RaceSafeRead` (the
+   managed fallback), a link target was mapped onto a root that is not local, or `CheckLocality` allowed a folder the
+   walk passed, the opened entry, or a folder of the settled chain only because reduced guarantees were accepted. The
+   marker accumulates across the steps and is carried by `WalkResult.Decision`; a refusal is never marked, and the
+   follow mode is never marked. The scope's `HasRaceSafety` describes only the platform and the roots at creation, so
+   this marker is the only report that a given operation crossed a file system mounted inside a local root (threat
+   model R15).
 
 #### Error Handling
 
@@ -114,5 +130,5 @@ Null arguments throw `ArgumentNullException`.
 
 #### Callers
 
-In this release the Policy subsystem tests drive the walker directly. Later steps call it from the planned `Scope`
-facade, the Traversal subsystem, and the Writing subsystem.
+The `Scope` facade (reads, listings, metadata, and `Check`) and the Writing subsystem's `ParentWalker` (the folders of
+every change) call it; the planned Traversal subsystem will too.

@@ -24,11 +24,11 @@ fails it in CI. On Linux and macOS symbolic links are always available.
 
 #### Acceptance Criteria
 
-The seven platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system:
-links are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is
-not found, link targets are read as written, a named pipe opens without blocking and is reported as another kind,
-hard-link counts and removed names are reported, listings report every kind without following links, and a failed
-directory read is an error instead of a short listing.
+The platform tests pass on Ubuntu and on macOS, and the two `ReadEntries` tests pass on every operating system: links
+are reported as links for every intent, a file opened with the folder intent is not a folder, a missing name is not
+found, link targets are read as written, a named pipe opens without blocking and is reported as another kind, hard-link
+counts, removed names, and the metadata .NET reports are reported, listings report every kind without following links,
+and a failed directory read is an error instead of a short listing.
 
 #### Test Scenarios
 
@@ -51,6 +51,11 @@ directory read is an error instead of a short listing.
     and a larger one after a second name is added once the kernel's coarse clock has ticked.
   - `MacPrimitives_GetInfo_LinkAddedAndRemoved_ChangeStampAdvances` (macOS) - a second name added and removed again
     leaves the link count unchanged and advances the change stamp, with no wait.
+  - `PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata` - a 70,000-byte file with mode 0640, a last write time
+    with sub-second ticks, and a second hard link reports the length, last write time, and permissions that .NET
+    reports for it, the kind `File`, a link count of 2, the identity of its second name, and an identity other than
+    a sibling's. It verifies the `struct stat` layout of the running platform end to end (x64 on Ubuntu and WSL, Arm64
+    on macOS); the other architectures are verified by the pure layout tests of *LinuxPrimitives* and *MacPrimitives*.
 - `FileScope-Primitives-PosixPrimitives-List` (Ubuntu and macOS):
   - `PosixPrimitives_ListNames_ReportsKinds` - a file, a folder, a symbolic link, and a named pipe are listed as
     `File`, `Folder`, `Link`, and `Other`.
@@ -63,9 +68,42 @@ directory read is an error instead of a short listing.
     whose `readdir` fails with error 5 (EIO), injected through the protected `ReadDirectoryEntry` seam; the call throws
     `IOException` with `HResult` 5 naming `readdir` instead of returning a short listing. On the code before the fix
     (commit `3bc941f^`) it returned an empty listing and the test failed.
+  - `PosixPrimitives_ClassifyUnknown_DeviceDiffers_MarkedOtherFileSystem` (every operating system, pure) - an entry of
+    unknown type takes its kind from the mode of its metadata (folder, file, link), is marked as on another file
+    system only when its device differs from the folder's (a mount root on device 9 under a folder on device 7), and
+    is `Other` when it has no metadata (vanished or denied).
+  - `PosixPrimitives_ListNames_UnknownTypes_ClassifiedWithoutOpening` - with the entry types ignored, a file, a folder,
+    a symbolic link, and a named pipe keep their kinds and a file with mode 0000 is still a `File`, none marked. Before
+    the fix (review of pull request 6) the 0000 file was `Other` on WSL 2, because classifying it opened it.
+  - `PosixPrimitives_ListNames_UnknownTypeMountRoot_MarkedOtherFileSystem` - with the entry types ignored, listing `/`
+    reports `proc` (Ubuntu) or `dev` (macOS) as a `Folder` marked as on another file system, and other entries
+    unmarked. Before the fix `proc` was not marked on WSL 2.
 - `FileScope-Primitives-PosixPrimitives-Synchronize` (Ubuntu and macOS):
   - `PosixPrimitives_SynchronizeFolder_Folder_KeepsHandleOpen` - synchronizing a real folder returns, the primitives
     report opened names as not pinned, and the caller's handle stays open and lists the folder (normal operation).
   - `PosixPrimitives_SynchronizeFolder_ReadFails_ThrowsIOException` - a synchronization whose `readdir` fails with error
     5 (`EIO`), injected through the `ReadDirectoryEntry` seam, reads once and throws `IOException` with `HResult` 5
     (error path).
+- `FileScope-Primitives-PosixPrimitives-Create`:
+  - `PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip` (Ubuntu and macOS) - an owner-only file is
+    created with mode 0600; a default file has no bit beyond 0666 and is readable and writable by its owner.
+  - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - creating a file at
+    a dangling symbolic link's name is `Exists` and creates nothing at the link's target.
+- `FileScope-Primitives-PosixPrimitives-Rename`:
+  - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` (Ubuntu and macOS) - `renameat`
+    replaces a hard link and a symbolic link at the destination as names.
+  - `PosixPrimitives_ReplaceName_DestinationHeldOpen_ReplacedHolderKeepsOld` (Ubuntu and macOS) - a destination held
+    open for reading by another stream is replaced: the name holds the new content, the holder still reads the old
+    content, and the source name is gone.
+- `FileScope-Primitives-PosixPrimitives-Delete`:
+  - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - a symbolic link to
+    an outside file is removed and the file keeps its content; a folder is reported as `IsFolder` and kept.
+- `FileScope-Primitives-PosixPrimitives-Permissions`:
+  - `PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip` (Ubuntu and macOS) - permissions set with
+    `fchmod` are read back with `fstat`.
+  - `PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime` (Ubuntu and macOS) - `st_size` and `st_mtime` are
+    reported as the length and the last write time.
+- `FileScope-Primitives-PosixPrimitives-NameMetadata`:
+  - `PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening` (Ubuntu and macOS) - a file with mode
+    0000 is reported as `File` with mode 0000 and the identity of its opened handle, without being opened; a symbolic
+    link is `Link` and is not followed; a missing name is `null`.

@@ -177,10 +177,12 @@ reviews:
       - "docs/design/threat-model.md"
       - "docs/reqstream/file-scope.yaml"
     paths:
+      - "docs/reqstream/file-scope/writing.yaml"                      # subsystem requirements
       - "docs/design/file-scope/writing.md"                           # subsystem design
       - "docs/verification/file-scope/writing.md"                     # subsystem verification
       - "docs/sysml2/model/file-scope/writing.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/writing/*.sysml"                # unit models
+      - "test/DemaConsulting.FileScope.Tests/Writing/WritingSubsystemTests.cs"  # subsystem tests
   # FileScopeTesting-Architecture Review (one per system)
   - id: FileScopeTesting-Architecture
     title: Review that FileScopeTesting Architecture Satisfies Requirements
@@ -389,14 +391,62 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/Policy/PathWalkerTests.cs"  # unit tests
       - "test/DemaConsulting.FileScope.Tests/Policy/PathWalkerRaceTests.cs"  # unit tests
 
-  # FileScope-Policy-ScopeOptions Review (one per unit; only LinkMode is implemented so far)
+  # FileScope-Writing-ParentWalker Review (one per unit)
+  - id: FileScope-Writing-ParentWalker
+    title: Review that FileScope ParentWalker Implementation is Correct
+    context:
+      - "docs/design/file-scope/writing.md"
+      - "docs/reqstream/file-scope/writing.yaml"
+    paths:
+      - "docs/reqstream/file-scope/writing/parent-walker.yaml"  # unit requirements
+      - "docs/design/file-scope/writing/parent-walker.md"  # unit design
+      - "docs/verification/file-scope/writing/parent-walker.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Writing/ParentWalker.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Writing/ParentWalkerTests.cs"  # unit tests
+
+  # FileScope-Writing-OutputWriter Review (one per unit)
+  - id: FileScope-Writing-OutputWriter
+    title: Review that FileScope OutputWriter Implementation is Correct
+    context:
+      - "docs/design/file-scope/writing.md"
+      - "docs/reqstream/file-scope/writing.yaml"
+    paths:
+      - "docs/reqstream/file-scope/writing/output-writer.yaml"  # unit requirements
+      - "docs/design/file-scope/writing/output-writer.md"  # unit design
+      - "docs/verification/file-scope/writing/output-writer.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Writing/OutputWriter.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Writing/OutputWriterTests.cs"  # unit tests
+
+  # FileScope-Policy-ScopeOptions Review (one per unit)
   - id: FileScope-Policy-ScopeOptions
     title: Review that FileScope ScopeOptions Implementation is Correct
     context:
       - "docs/design/file-scope/policy.md"
       - "docs/reqstream/file-scope/policy.yaml"
     paths:
+      - "docs/reqstream/file-scope/policy/scope-options.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/scope-options.md"  # unit design
+      - "docs/verification/file-scope/policy/scope-options.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/ScopeOptions.cs"  # unit source
       - "src/DemaConsulting.FileScope/Policy/LinkMode.cs"  # unit source (LinkMode)
+      - "test/DemaConsulting.FileScope.Tests/Policy/ScopeOptionsTests.cs"  # unit tests
+
+  # FileScope-Policy-Scope Review (one per unit)
+  - id: FileScope-Policy-Scope
+    title: Review that FileScope Scope Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+      - "docs/design/threat-model.md"
+    paths:
+      - "docs/reqstream/file-scope/policy/scope.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/scope.md"  # unit design
+      - "docs/verification/file-scope/policy/scope.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/Scope.cs"  # unit source
+      - "src/DemaConsulting.FileScope/Policy/ScopedFile.cs"  # unit source (result)
+      - "src/DemaConsulting.FileScope/Policy/ScopedEntry.cs"  # unit source (results)
+      - "test/DemaConsulting.FileScope.Tests/Policy/ScopeTests.cs"  # unit tests
+      - "test/DemaConsulting.FileScope.Tests/Policy/ScopeRaceTests.cs"  # unit race tests
 
   # FileScope-TestSupport Review (local test support until the FileScope.Testing package exists)
   - id: FileScope-TestSupport

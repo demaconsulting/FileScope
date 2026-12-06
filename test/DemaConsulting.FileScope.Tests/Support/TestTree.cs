@@ -153,6 +153,39 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>
+    ///     Opens a public scope over this tree's root (or a trusted scope with the root as base in the follow mode).
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    /// <param name="primitives">The primitives, or <see langword="null"/> for the platform primitives.</param>
+    /// <param name="useKernelFastPath">False to force the component walk.</param>
+    /// <param name="allowHardLinks">True to allow hard-linked files.</param>
+    /// <param name="acceptReducedGuarantees">
+    ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
+    /// </param>
+    /// <param name="readOnly">True for a read-only scope.</param>
+    /// <returns>The scope; dispose it before the tree.</returns>
+    public Scope OpenScope(
+        LinkMode mode,
+        IFileSystemPrimitives? primitives = null,
+        bool useKernelFastPath = true,
+        bool allowHardLinks = false,
+        bool acceptReducedGuarantees = false,
+        bool readOnly = false)
+    {
+        primitives ??= FileSystemPrimitives.ForCurrentPlatform();
+        var options = new ScopeOptions
+        {
+            BaseDirectory = Root,
+            LinkMode = mode,
+            Roots = mode == LinkMode.Follow ? [] : [Root],
+            AllowHardLinks = allowHardLinks,
+            AcceptReducedGuarantees = acceptReducedGuarantees || primitives is ManagedPrimitives,
+            ReadOnly = readOnly,
+        };
+        return Scope.Create(options, primitives, useKernelFastPath);
+    }
+
+    /// <summary>
     ///     Lists every outside file with its content, to prove the outside folder was not changed.
     /// </summary>
     /// <returns>The snapshot.</returns>
@@ -217,6 +250,16 @@ internal sealed class TestTree : IDisposable
 /// <param name="Walker">The walker over the roots.</param>
 internal sealed record TestScope(RootSet Roots, PathWalker Walker) : IDisposable
 {
+    /// <summary>
+    ///     Gets a parent walker over the walker.
+    /// </summary>
+    public ParentWalker Parents => new(Walker);
+
+    /// <summary>
+    ///     Gets an output writer over the walker.
+    /// </summary>
+    public OutputWriter Writer => new(Parents);
+
     /// <summary>
     ///     Reads a file through the walker, returning its text, or the refusal fault.
     /// </summary>

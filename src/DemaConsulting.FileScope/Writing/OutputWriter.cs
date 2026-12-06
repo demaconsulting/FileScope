@@ -1,0 +1,391 @@
+using System.Security.Cryptography;
+
+namespace DemaConsulting.FileScope;
+
+/// <summary>
+///     Writes outputs atomically, creates files exclusively, and deletes single entries, every change relative to the
+///     verified folder handle of the target.
+/// </summary>
+/// <remarks>
+///     Writing a file in place writes through a symbolic link or a hard link at its name into whatever file that link
+///     names, and a run killed midway leaves a truncated output. An output is therefore written to a new temporary file
+///     created exclusively in the destination folder, flushed to storage, and then renamed over the destination name in
+///     one step, so a link or hard link at the destination is replaced as a name and its target is never written. Every
+///     step is relative to the folder handle that <see cref="ParentWalker"/> verified, so no name is resolved by path
+///     after the decision. Decisions are returned, not thrown; operating-system errors that are not decisions propagate.
+///     Thread-safe while the scope's root set is open; concurrent writes of one destination each replace it whole.
+/// </remarks>
+internal sealed class OutputWriter
+{
+    /// <summary>How many temporary names are tried when a randomly chosen one already exists.</summary>
+    private const int MaxTemporaryAttempts = 8;
+
+    /// <summary>
+    ///     The setuid, setgid, and sticky bits, which a replaced file's permissions never carry to the new file.
+    /// </summary>
+    private const UnixFileMode SpecialBits = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="OutputWriter"/> class.
+    /// </summary>
+    /// <param name="parents">The unit that reaches the verified folder of a target.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="parents"/> is null.</exception>
+    public OutputWriter(ParentWalker parents)
+    {
+        ArgumentNullException.ThrowIfNull(parents);
+        Parents = parents;
+    }
+
+    /// <summary>
+    ///     Gets the unit that reaches the verified folder of a target.
+    /// </summary>
+    public ParentWalker Parents { get; }
+
+    /// <summary>
+    ///     Gets the primitives of the scope.
+    /// </summary>
+    private IFileSystemPrimitives Primitives => Parents.Walker.Roots.Primitives;
+
+    /// <summary>
+    ///     Gets a value indicating whether a replacement is confirmed by identity: where opened names are not pinned
+    ///     (POSIX renames by name) and the primitives read identity from a handle. The name-based fallback derives
+    ///     identity from the path, so a renamed file never keeps its identity and nothing could be confirmed; its
+    ///     contained writes are already reported as reduced.
+    /// </summary>
+    private bool ConfirmsReplacement =>
+        !Primitives.OpenedNamesPinned &&
+        (Primitives.Capabilities & PrimitiveCapabilities.HandleIdentity) != 0;
+
+    /// <summary>
+    ///     Writes an output file atomically, creating its missing folders.
+    /// </summary>
+    /// <remarks>
+    ///     In order: reach the destination folder with missing folders created; refuse a folder or a special file at the
+    ///     destination (<see cref="PathFault.NotRegularFile"/>), keeping the permissions of a regular file there on Linux
+    ///     and macOS, except the setuid, setgid, and sticky bits, which are cleared, read from the name's metadata without
+    ///     opening it, so they are kept even for a file the process may
+    ///     not read; create a temporary file <c>.fs-{random}.tmp</c> exclusively in the folder (owner-only when it will
+    ///     receive the destination's permissions); write and flush the content through its handle; apply the kept
+    ///     permissions; replace the destination name with the temporary name in one step; and, where opened names are not
+    ///     pinned and identities come from handles, confirm from the destination name's metadata, without following a
+    ///     link, that it now holds the written file. On any
+    ///     failure before the replacement the temporary name is removed. A link or hard link at the destination is
+    ///     replaced as a name; its target is never written.
+    /// </remarks>
+    /// <param name="path">The destination as the caller wrote it. Must not be null.</param>
+    /// <param name="content">The complete new content.</param>
+    /// <param name="refuseReduced">True to refuse a write whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The allowed decision, marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
+    ///     reduced guarantees; or the refusal. <see cref="PathFault.Changed"/> when the folder vanished during the write or
+    ///     the destination, after the replacement, is not the written file (another writer of the folder replaced it) where
+    ///     the replacement is confirmed;
+    ///     <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set and reaching the folder ran
+    ///     with reduced guarantees, in which case no change is made.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">
+    ///     Thrown when the operating system denies a step, including reading the metadata of an existing destination, in
+    ///     which case nothing is created or replaced, and, on Windows, replacing a read-only destination or, on a file
+    ///     system without the POSIX-semantics rename, a destination held open by another process.
+    /// </exception>
+    /// <exception cref="IOException">
+    ///     Thrown for operating-system errors that are not decisions, for example a full disk or, on Windows, a destination
+    ///     that another process holds open without sharing deletion (a sharing violation, error 32); the destination is
+    ///     then unchanged. A destination held by a process that shares deletion, and any held destination on Linux and
+    ///     macOS, is replaced, and its holders keep the replaced file.
+    /// </exception>
+    public PathDecision WriteFile(string path, ReadOnlySpan<byte> content, bool refuseReduced)
+    {
+        using var parent = Parents.Reach(path, createMissing: true, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return parent.Decision;
+        }
+
+        var folder = parent.Folder!;
+
+        // A regular file at the destination is replaced keeping its permissions (less the setuid, setgid, and sticky
+        // bits); a folder or special file is refused
+        var (destination, permissions) = InspectDestination(folder, parent.Name, path);
+        if (!destination.IsAllowed)
+        {
+            return destination;
+        }
+
+        var (temporary, temporaryName, created) = CreateTemporary(folder, permissions is null ? CreatePermissions.Default : CreatePermissions.OwnerOnly, path);
+        if (temporary is null)
+        {
+            return created;
+        }
+
+        using (temporary)
+        {
+            var confirm = ConfirmsReplacement;
+            FileIdentity identity = default;
+            try
+            {
+                // Write and flush before publishing, so the destination never names a partial file
+                temporary.WriteAndFlush(content);
+                if (permissions is { } mode)
+                {
+                    Primitives.SetPermissions(temporary, mode);
+                }
+
+                if (confirm)
+                {
+                    identity = Primitives.GetInfo(temporary).Identity;
+                }
+
+                Primitives.ReplaceName(folder, temporary, temporaryName, parent.Name);
+            }
+            catch
+            {
+                // Close the temporary file first: Windows cannot remove a name that is still held without delete sharing
+                temporary.Dispose();
+                RemoveTemporary(folder, temporaryName);
+                throw;
+            }
+
+            // POSIX renames by name: confirm that the destination is the file written, not an entry swapped in for the
+            // temporary name by another writer of the same folder. The name-based fallback derives identity from the
+            // path, so a renamed file cannot keep it; there the confirmation is skipped, and contained writes are
+            // already reported as reduced
+            if (confirm && !NameIs(folder, parent.Name, identity))
+            {
+                return PathDecision.Refuse(PathFault.Changed, path);
+            }
+        }
+
+        return PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Creates a new file exclusively, creating its missing folders, and returns a stream that writes it.
+    /// </summary>
+    /// <remarks>
+    ///     The creation is one operation relative to the verified folder, without a separate existence check: any entry
+    ///     that already has the name, including a symbolic link or junction (even a dangling one), is refused with
+    ///     <see cref="PathFault.Exists"/>, so another process cannot win a race between a check and the creation and a
+    ///     link can never redirect it.
+    /// </remarks>
+    /// <param name="path">The new file as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse a creation whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     A write stream that owns the new file's handle with the allowed decision (marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with reduced guarantees); or no stream
+    ///     with the refusal, <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set and
+    ///     reaching the folder ran with reduced guarantees, in which case no change is made.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public (Stream? Stream, PathDecision Decision) CreateNew(string path, bool refuseReduced)
+    {
+        using var parent = Parents.Reach(path, createMissing: true, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return (null, parent.Decision);
+        }
+
+        var created = Primitives.CreateFile(parent.Folder!, parent.Name, CreatePermissions.Default);
+        return created.Status switch
+        {
+            ChangeStatus.Done => (created.Handle!.OpenWriteStream(), PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees)),
+            ChangeStatus.Exists => (null, PathDecision.Refuse(PathFault.Exists, path)),
+            ChangeStatus.AccessDenied => throw Denied(path),
+            _ => (null, PathDecision.Refuse(PathFault.Changed, path)),
+        };
+    }
+
+    /// <summary>
+    ///     Deletes one file or link relative to its verified folder.
+    /// </summary>
+    /// <remarks>
+    ///     The name is removed without following it: a symbolic link or junction is removed as the link and its target is
+    ///     kept, and a hard link removes only that name. A folder that is not a link is refused, because recursive deletion
+    ///     belongs to the planned tree deleter.
+    /// </remarks>
+    /// <param name="path">The entry as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
+    ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
+    ///     <see cref="PathFault.NotRegularFile"/> for a folder, and <see cref="PathFault.NetworkRefused"/> when
+    ///     <paramref name="refuseReduced"/> is set and reaching the folder ran with reduced guarantees, in which case
+    ///     nothing is removed.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the deletion.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions, such as a sharing violation.</exception>
+    public PathDecision Delete(string path, bool refuseReduced)
+    {
+        using var parent = Parents.Reach(path, createMissing: false, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return parent.Decision;
+        }
+
+        return Primitives.DeleteChild(parent.Folder!, parent.Name) switch
+        {
+            ChangeStatus.Done => PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees),
+            ChangeStatus.IsFolder => PathDecision.Refuse(PathFault.NotRegularFile, path),
+            ChangeStatus.AccessDenied => throw Denied(path),
+            _ => PathDecision.Refuse(PathFault.NotFound, path),
+        };
+    }
+
+    /// <summary>
+    ///     Builds the exception for an operating-system denial of a change.
+    /// </summary>
+    /// <param name="path">The path as the caller wrote it.</param>
+    /// <returns>The exception, as the walker reports a denied open.</returns>
+    private static UnauthorizedAccessException Denied(string path) =>
+        new($"Access to '{path}' is denied by the operating system.");
+
+    /// <summary>
+    ///     Builds the exception for an operating-system denial of a step, keeping the primitive's exception.
+    /// </summary>
+    /// <param name="path">The path as the caller wrote it.</param>
+    /// <param name="inner">The exception of the denied primitive operation.</param>
+    /// <returns>The exception, naming the path as written, as the walker reports a denied open.</returns>
+    private static UnauthorizedAccessException Denied(string path, Exception inner) =>
+        new($"Access to '{path}' is denied by the operating system.", inner);
+
+    /// <summary>
+    ///     Inspects the entry at a destination name from the name's metadata, without opening it and without following
+    ///     a link.
+    /// </summary>
+    /// <remarks>
+    ///     Opening the destination for reading would fail for a file the process may not read (mode 0200 or 0000, or an
+    ///     access-control list), which must not make an existing file look like a new name: it would be replaced with
+    ///     default permissions. The metadata needs only search permission on the folder. A denial of the metadata itself
+    ///     fails the write before anything is created; it never falls back to default permissions for an existing file.
+    /// </remarks>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="name">The destination name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.NotRegularFile"/> for a folder or a special file; otherwise allowed, with the
+    ///     permission bits of a regular file to keep (Linux and macOS) less the setuid, setgid, and sticky bits, or
+    ///     <see langword="null"/> for a new name, a link, or on Windows.
+    /// </returns>
+    /// <exception cref="UnauthorizedAccessException">
+    ///     Thrown, naming the path as written, when the operating system denies reading the destination's metadata.
+    /// </exception>
+    /// <exception cref="IOException">
+    ///     Thrown for other operating-system errors, and when a regular file's permission bits are not reported outside
+    ///     Windows.
+    /// </exception>
+    private (PathDecision Decision, UnixFileMode? Permissions) InspectDestination(FsHandle folder, string name, string input)
+    {
+        ChildMetadata? existing;
+        try
+        {
+            existing = Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw Denied(input, ex);
+        }
+
+        // A new name or a link is replaced as a name: the new file gets default permissions
+        if (existing is null || existing.Kind == EntryKind.Link)
+        {
+            return (PathDecision.Allow(input), null);
+        }
+
+        if (existing.Kind != EntryKind.File)
+        {
+            return (PathDecision.Refuse(PathFault.NotRegularFile, input), null);
+        }
+
+        // An existing file keeps its permissions; outside Windows they are always reported, so a missing value is an
+        // error rather than a reason to apply default permissions
+        if (existing.Permissions is null && !OperatingSystem.IsWindows())
+        {
+            throw new IOException($"The permissions of '{input}' were not reported.");
+        }
+
+        // The setuid, setgid, and sticky bits are not kept: the kernel clears set-ID bits when a non-root process writes
+        // a file, and new content must never run with the replaced file's owner or group, or keep its sticky bit. The
+        // bits are applied after the content is written, so they are cleared here, for every set of primitives
+        return (PathDecision.Allow(input), existing.Permissions is { } bits ? bits & ~SpecialBits : null);
+    }
+
+    /// <summary>
+    ///     Creates a temporary file with a random name exclusively in the verified folder.
+    /// </summary>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="permissions">The permissions of the new file on Linux and macOS.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The open temporary file and its name; or no handle with the refusal.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the creation.</exception>
+    private (FsHandle? Handle, string Name, PathDecision Decision) CreateTemporary(FsHandle folder, CreatePermissions permissions, string input)
+    {
+        // A short fixed name keeps a destination name of 255 characters creatable; a collision draws another name
+        for (var attempt = 0; attempt < MaxTemporaryAttempts; attempt++)
+        {
+            var name = ".fs-" + RandomNumberGenerator.GetHexString(12, lowercase: true) + ".tmp";
+            var created = Primitives.CreateFile(folder, name, permissions);
+            switch (created.Status)
+            {
+                case ChangeStatus.Done:
+                    return (created.Handle, name, PathDecision.Allow(input));
+                case ChangeStatus.Exists:
+                    continue;
+                case ChangeStatus.AccessDenied:
+                    throw Denied(input);
+                default:
+                    return (null, string.Empty, PathDecision.Refuse(PathFault.Changed, input));
+            }
+        }
+
+        return (null, string.Empty, PathDecision.Refuse(PathFault.Changed, input));
+    }
+
+    /// <summary>
+    ///     Removes a temporary name after a failed write, keeping the original failure.
+    /// </summary>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="name">The temporary name.</param>
+    private void RemoveTemporary(FsHandle folder, string name)
+    {
+        try
+        {
+            Primitives.DeleteChild(folder, name);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort: the write's own failure is what the caller must see
+        }
+    }
+
+    /// <summary>
+    ///     Decides whether a name in a folder holds, without following a link, the entry of an identity, from the name's
+    ///     metadata.
+    /// </summary>
+    /// <remarks>
+    ///     The metadata is read without opening the entry, so an output whose kept permissions forbid reading it (mode
+    ///     0200 or 0000) is still confirmed. A denial of the metadata is not a confirmation: it returns false, which the
+    ///     caller reports as <see cref="PathFault.Changed"/> (fail closed).
+    /// </remarks>
+    /// <param name="folder">The folder.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="identity">The expected identity.</param>
+    /// <returns>True when the name is that entry and not a link.</returns>
+    private bool NameIs(FsHandle folder, string name, FileIdentity identity)
+    {
+        ChildMetadata? current;
+        try
+        {
+            current = Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        return current is not null && current.Kind != EntryKind.Link && current.Identity == identity;
+    }
+}

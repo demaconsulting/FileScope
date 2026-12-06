@@ -21,8 +21,9 @@ It contains these units:
 - **ManagedPrimitives** - `System.IO` implementation for platforms without a native implementation and for scopes
   that explicitly accept reduced guarantees
 
-This step implements the read side of every unit. The creation, rename, and delete operations are **planned** and
-arrive with the Writing subsystem (see *Implementation Plan* in the design introduction).
+Every unit implements the read side and the write side: exclusive creation of files and folders, replacement of a
+name in one step, deletion of one name, and permission bits, each relative to an open folder handle. The Writing
+subsystem builds its operations on them.
 
 ### Interfaces
 
@@ -48,15 +49,16 @@ internal interface IFileSystemPrimitives
     EntryFacts GetInfo(FsHandle handle);                                            // kind, identity, link count
     FileSystemLocality GetLocality(FsHandle handle);                                // local only when allowlisted
     string? GetRealPath(FsHandle handle);                                           // null when unavailable or gone
-    IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);
+    IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder);                       // DT_UNKNOWN: metadata, never opened
     void SynchronizeFolder(FsHandle folder);                                        // waits out removals in progress
 
-    // Planned with the Writing subsystem:
-    // FsHandle CreateNew(FsHandle folder, string name, CreateOptions options);     // exclusive, no follow
-    // FsHandle CreateFolder(FsHandle folder, string name);
-    // void RenameReplace(FsHandle folder, string sourceName, string destinationName); // one step, same folder
-    // void Delete(FsHandle folder, string name, EntryKind kind);                   // a link is removed as a link
-    // void SetPermissionsFrom(FsHandle target, EntryFacts source);
+    CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions); // exclusive, no follow
+    ChangeStatus CreateFolder(FsHandle folder, string name);                        // exclusive, no follow
+    void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName); // one step
+    ChangeStatus DeleteChild(FsHandle folder, string name);                         // a link is removed as a link
+    UnixFileMode? GetPermissions(FsHandle handle);                                  // null on Windows
+    void SetPermissions(FsHandle handle, UnixFileMode mode);                        // no-op on Windows
+    ChildMetadata? StatChild(FsHandle folder, string name);                         // metadata of a name, never opened
 }
 
 internal sealed class FsHandle : IDisposable    // owns a SafeFileHandle and records the raw value at creation
@@ -66,7 +68,15 @@ internal sealed class FsHandle : IDisposable    // owns a SafeFileHandle and rec
     public bool IsDisposed { get; }
     public T Use<T>(Func<nint, T> call);        // calls with the raw value while holding a reference
     public Stream OpenReadStream();             // transfers ownership to the stream
+    public Stream OpenWriteStream();            // transfers ownership to the stream
+    public void WriteAndFlush(ReadOnlySpan<byte> content); // writes at offset 0 and flushes to storage
 }
+
+internal readonly record struct CreateResult(FsHandle? Handle, ChangeStatus Status);
+
+internal enum ChangeStatus { Done, Exists, NotFound, IsFolder, AccessDenied }
+
+internal enum CreatePermissions { Default, OwnerOnly }   // 0666 reduced by the umask, or 0600 (Linux, macOS)
 
 internal readonly record struct ChildResult(FsHandle? Handle, ChildStatus Status);
 
@@ -86,9 +96,18 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
 {
     public bool NameRemoved { get; init; }   // link count zero, or a deletion pending (Windows)
     public long ChangeStamp { get; init; }   // inode change time in nanoseconds (Linux, macOS), else zero
+    public long Length { get; init; }        // size in bytes
+    public DateTime LastWriteTimeUtc { get; init; }
 }
 
-internal sealed record DirectoryEntry(string Name, EntryKind Kind);
+internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions); // null on Windows
+
+internal sealed record DirectoryEntry(string Name, EntryKind Kind)
+{
+    public bool OtherFileSystem { get; init; }   // classified from metadata on another device than the folder (a mount)
+}
+
+public enum EntryKind { File, Folder, Link, Other }   // public: reported by scope listings and metadata
 
 [Flags]
 internal enum PrimitiveCapabilities
@@ -98,9 +117,9 @@ internal enum PrimitiveCapabilities
     HandleRealPath = 2,        // real path of a handle (may still be ambiguous for hard links)
     HandleIdentity = 4,        // volume and file id of a handle
     HandleEnumeration = 8,     // list an open folder
-    RelativeCreate = 16,       // exclusive create beneath a folder handle (planned)
-    RelativeReplace = 32,      // replace a name beneath a folder handle (planned)
-    RelativeDelete = 64,       // delete beneath a folder handle (planned)
+    RelativeCreate = 16,       // exclusive create of a file or folder beneath a folder handle
+    RelativeReplace = 32,      // replace a name beneath a folder handle in one step
+    RelativeDelete = 64,       // delete one name beneath a folder handle without following it
     KernelResolve = 128,       // openat2 (Linux) or O_NOFOLLOW_ANY (macOS) passed its probe; performance only
     RaceSafeRead = NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration,
     RaceSafe = RaceSafeRead | RelativeCreate | RelativeReplace | RelativeDelete
@@ -108,7 +127,8 @@ internal enum PrimitiveCapabilities
 ```
 
 `FileSystemPrimitives.ForCurrentPlatform()` returns the singleton implementation for the current platform. The Policy
-subsystem requires `RaceSafeRead` for a contained scope in this step (`RaceSafe` once writing is implemented).
+subsystem requires `RaceSafe` (race-safe reads plus the three relative change operations) when a contained scope is
+created.
 `RaceSafeRead` includes `HandleRealPath`: without the real path of a handle containment of an opened entry cannot be
 verified, so a platform that cannot report it fails closed when the scope is created. `GetRealPath` returns `null` when
 the name the handle was opened by is gone or the reported path cannot be confirmed, which the policy refuses as changed.
@@ -122,6 +142,25 @@ removed name as deleted, holding the folder's lock for both steps, and reading t
 `OpenedNamesPinned` is true (Windows) the name a handle was opened by cannot be removed while it is held, and the call
 does nothing (see the threat model, *Between the Open and the Decision*).
 
+The write side changes one name relative to an open folder handle and never follows a link at that name:
+
+| Operation | Windows | Linux and macOS | Managed |
+| --- | --- | --- | --- |
+| `CreateFile` | `NtCreateFile`, `FILE_CREATE` | `openat`, `O_CREAT`, `O_EXCL`, `O_NOFOLLOW` | `FileMode.CreateNew` |
+| `CreateFolder` | `NtCreateFile`, `FILE_CREATE` | `mkdirat` | `Directory.CreateDirectory` |
+| `ReplaceName` | `NtSetInformationFile` rename of the handle | `renameat` in one folder | `File.Move` |
+| `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |
+| Permissions | none (inherited access-control list) | `fstat`, `fchmod` | `File.SetUnixFileMode` |
+| Name metadata | `NtCreateFile`, `FILE_READ_ATTRIBUTES` | `fstatat`, `AT_SYMLINK_NOFOLLOW` | `FileSystemInfo` |
+
+An existing name, including a symbolic link (even a dangling one) or a junction, makes a creation report `Exists`. A
+replacement replaces the destination as a name, so a link or hard link there is unlinked and its target is never
+written. Windows renames and deletes the open handle itself, so the decision and the change use one object; Linux and
+macOS rename the source by name relative to the folder descriptor, so the Writing subsystem confirms afterwards that
+the destination is the file it wrote. A POSIX creation clears any permission bit beyond the requested mode with
+`fchmod` before returning the handle, which also guards against a mode lost by the variadic `openat` calling
+convention (macOS Arm64 passes its mode on the stack; `MacPrimitives` uses a dedicated import).
+
 ### Design
 
 The calls below are the ones the TOCTOU spike proved in CI on Windows Server 2025 (x64, administrator), Ubuntu with
@@ -130,7 +169,7 @@ source-generated `LibraryImport` interop (decision D3). Each unit is described i
 
 #### Implementation Matrix
 
-| Platform | Implementation | Race-safe reads | Kernel fast path |
+| Platform | Implementation | Race-safe reads and writes | Kernel fast path |
 | --- | --- | --- | --- |
 | Windows | WindowsPrimitives | Yes | None; every resolution walks |
 | Linux x64 and Arm64 | LinuxPrimitives (on PosixPrimitives) | Yes | `openat2`, when the run-time probe passes |
@@ -178,7 +217,17 @@ relies on:
   holds a reference on the safe handle for the duration of the call.
 - **The interface gained `Rules`**, the lexical path rules of the file system, which the walker needs to interpret
   link targets. `ReopenDirectory`, already in the approved sketch, is used by the walker and by the Windows listing.
-- **`EntryFacts` has no `Length`**: no decision in this step needs the size.
+- **`EntryFacts` gained `Length` and `LastWriteTimeUtc`** (`init` properties) for the metadata queries of `Scope`; they
+  come from the same handle query as the other facts (`BY_HANDLE_FILE_INFORMATION`, `fstat`).
+- **The write side differs from the approved sketch**: `CreateFile` returns a `CreateResult` with a `ChangeStatus`
+  instead of throwing for an existing name, `ReplaceName` also takes the open source handle (Windows renames the handle
+  itself), `DeleteChild` classifies the entry itself instead of taking its kind, and `GetPermissions`/`SetPermissions`
+  replace `SetPermissionsFrom`. Writing and flushing go through `FsHandle.WriteAndFlush` and `OpenWriteStream`, so
+  only the Primitives subsystem touches the file content.
+- **Owner-only temporary files only when needed**: `CreatePermissions.OwnerOnly` (0600) is used for a temporary file
+  that will receive an existing file's permissions; a temporary file for a new output is created with the default
+  mode, because there is no race-free way to read the umask on macOS and the default is what the output gets anyway.
+- **`EntryKind` is public**, because scope listings and metadata report it; it stays in this unit's source file.
 - **Native calls use source-generated `LibraryImport`** instead of `DllImport`, following decision D3.
 - **The Linux and macOS implementations share the PosixPrimitives base class**, a new unit.
 - **Network detection became a local allowlist** after the second independent security review of pull request 4:
@@ -189,9 +238,9 @@ relies on:
 - **The Windows identity** is the 128-bit `FileIdInfo`, falling back to the volume serial number and file index.
 - **Non-surrogate Windows reparse points** (cloud placeholders, deduplicated files) are read through the handle
   opened with `FILE_OPEN_REPARSE_POINT`; the entry is not opened a second time.
-- **Contained scopes check `RaceSafeRead`**, because the write operations (`RelativeCreate`, `RelativeReplace`, and
-  `RelativeDelete`) are planned with the Writing subsystem. `RaceSafeRead` includes `HandleRealPath` since the
-  cross-vendor review of pull request 4: a contained decision without a real path is refused.
+- **Contained scopes check `RaceSafe`** when they are created (in `Scope`), now that the write operations exist.
+  `RaceSafeRead` includes `HandleRealPath` since the cross-vendor review of pull request 4: a contained decision
+  without a real path is refused.
 
 #### TOCTOU Spike Findings
 

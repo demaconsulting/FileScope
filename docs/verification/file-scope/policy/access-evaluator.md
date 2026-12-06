@@ -55,11 +55,28 @@ Each requirement is followed by the tests that verify it.
   system under a local root is refused with `NetworkRefused`, not `HardLinkRefused` (boundary: locality is decided
   first); it is allowed in a scope that accepted reduced guarantees (with hard links allowed) and in the follow mode,
   and a local file system passes `CheckLocality`.
+- `AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced` - with reduced guarantees accepted, a
+  network file system is allowed and marked `ReducedGuarantees`, a local one is allowed unmarked, and `CheckOpened` of
+  an entry on an unknown file system keeps the marker; without the opt-in it is refused with `NetworkRefused` and not
+  marked, and the follow mode is never marked. Before the fix (this pull request) the opt-in returned an unmarked
+  allowed decision.
+
+**FileScope-Policy-AccessEvaluator-ListedEntries** - a listing that crossed onto another file system is never trusted
+as local:
+
+- `AccessEvaluator_CheckListing_EntryOnOtherFileSystem_RefusedUnlessAccepted` - a listing whose entry was classified
+  on another file system is refused with `NetworkRefused` in within mode, allowed and marked reduced with reduced
+  guarantees accepted, and allowed unmarked in the follow mode; a listing that stayed on the folder's file system is
+  allowed unmarked (boundary). Before the fix (review of pull request 6) no listing decision existed; a stub that always
+  allowed failed the test.
 
 **FileScope-Policy-AccessEvaluator-HardLinks** - hard-linked files are refused unless allowed:
 
 - `AccessEvaluator_CheckOpened_HardLink_RefusedUnlessAllowed` - a file with two links is refused with
   `HardLinkRefused` for `ReadFile` and `WriteFile` in block mode, and allowed with `AllowHardLinks`.
+- `AccessEvaluator_CheckOpened_HardLinkFacts_RefusedUnlessAllowed` - the same file opened for `Facts` (metadata and
+  existence) is refused with `HardLinkRefused` in within and block mode, and allowed with `AllowHardLinks` and in the
+  follow mode; a folder with several links is allowed. Before the fix (review of pull request 6) `Facts` was allowed.
 
 **FileScope-Policy-AccessEvaluator-RegularFile** - the kind must match the intent:
 
@@ -89,10 +106,16 @@ Each requirement is followed by the tests that verify it.
 
 **FileScope-Policy-AccessEvaluator-SingleLink** - only a decision that relies on one link settles the folder:
 
-- `AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True` - true for a single-link file read or
-  rewritten in within mode; false for the facts intent, a folder, two links, the follow mode, and hard links allowed.
+- `AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True` - true for a single-link file read,
+  rewritten, or queried for its facts in within mode; false for a folder, two links, the follow mode, and hard links
+  allowed.
 
 **FileScope-Policy-AccessEvaluator-Links** - the link mode decides a met link:
 
 - `AccessEvaluator_CheckLink_BlockRefusesWithinAllows` - block mode refuses a link with `LinkRefused`; within mode
   allows it to be walked.
+
+**FileScope-Policy-AccessEvaluator-ReadOnly** - a read-only scope refuses changes:
+
+- `AccessEvaluator_CheckChange_ReadOnly_Denied` - a read-only evaluator refuses a change with `Denied` and a message
+  quoting the path as written, in the follow and the block mode, and a writable evaluator allows it.

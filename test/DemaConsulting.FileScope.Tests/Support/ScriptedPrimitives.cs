@@ -13,7 +13,7 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     /// <summary>
     ///     Gets or sets the capabilities reported.
     /// </summary>
-    public PrimitiveCapabilities Capabilities { get; set; } = PrimitiveCapabilities.RaceSafeRead | PrimitiveCapabilities.HandleRealPath;
+    public PrimitiveCapabilities Capabilities { get; set; } = PrimitiveCapabilities.RaceSafe;
 
     /// <summary>
     ///     Gets or sets a value indicating whether hard-link real paths are ambiguous.
@@ -98,4 +98,31 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
 
     /// <inheritdoc/>
     public void SynchronizeFolder(FsHandle folder) => Synchronizations++;
+
+    /// <inheritdoc/>
+    /// <remarks>The pure fake creates nothing: every name reports a missing folder.</remarks>
+    public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions) => new(null, ChangeStatus.NotFound);
+
+    /// <inheritdoc/>
+    public ChangeStatus CreateFolder(FsHandle folder, string name) => ChangeStatus.NotFound;
+
+    /// <inheritdoc/>
+    public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName) =>
+        throw new IOException("The scripted primitives replace nothing.");
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteChild(FsHandle folder, string name) => ChangeStatus.NotFound;
+
+    /// <inheritdoc/>
+    public UnixFileMode? GetPermissions(FsHandle handle) => null;
+
+    /// <inheritdoc/>
+    public void SetPermissions(FsHandle handle, UnixFileMode mode)
+    {
+        // The pure fake has no permissions to set
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The pure fake holds no entries: every name is missing.</remarks>
+    public ChildMetadata? StatChild(FsHandle folder, string name) => null;
 }

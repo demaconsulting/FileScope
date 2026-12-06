@@ -44,3 +44,12 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
     UNC path is `Network` on Windows (`Unknown` elsewhere).
   - `ManagedPrimitives_ListNames_NamedPipe_ReportedAsFile` (Ubuntu and macOS) - a named pipe is listed as `File`,
     not `Other`; the pipe is never opened.
+- `FileScope-Primitives-ManagedPrimitives-WriteSide`:
+  - `ManagedPrimitives_WriteSide_ByJoinedPath_CreatesReplacesDeletes` - an owner-only temporary file is created,
+    written, and renamed over an existing file; creating the destination again is `Exists`; a folder is created, a
+    folder under a missing parent is `NotFound`, the file is deleted, permissions are `null` only on Windows, and the
+    capabilities stay `None`.
+- `FileScope-Primitives-ManagedPrimitives-NameMetadata`:
+  - `ManagedPrimitives_StatChild_FileLinkMissing_Kinds` - a file is `File` with the identity the managed facts report
+    and permission bits outside Windows only, a folder is `Folder`, a symbolic link (where one can be created) is
+    `Link`, and a missing name is `null`.

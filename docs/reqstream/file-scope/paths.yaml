@@ -198,5 +198,6 @@ sections:
               - FileScope-Paths-PathErrors-ExceptionTypes
               - FileScope-Paths-PathErrors-Message
               - FileScope-Paths-PathErrors-Decision
+              - FileScope-Paths-PathErrors-ReducedGuarantees
             tests:
               - PathsSubsystem_Faults_ExceptionCarriesFaultInputMessageHint

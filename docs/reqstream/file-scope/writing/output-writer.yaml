@@ -1,0 +1,133 @@
+---
+# Software Unit Requirements for OutputWriter
+#
+# These requirements describe the design-level behavior of the OutputWriter unit of the Writing
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Writing Requirements
+        sections:
+          - title: OutputWriter Requirements
+            requirements:
+              - id: FileScope-Writing-OutputWriter-AtomicReplace
+                title: >-
+                  The OutputWriter unit shall write an output to a temporary file created exclusively in the verified
+                  destination folder, write and flush it through its handle, and replace the destination name with it in
+                  one step, replacing a file, a symbolic link, or a hard link there as a name and refusing a folder or
+                  special file with the NotRegularFile fault.
+                justification: |
+                  Replacing the name never writes through a link or a hard link, and a killed run never leaves a
+                  partial output.
+                tests:
+                  - OutputWriter_WriteFile_NewThenExisting_ReplacedWholeWithoutTemporaries
+                  - OutputWriter_WriteFile_HardLinkAtDestination_ReplacedNeverWrittenThrough
+                  - OutputWriter_WriteFile_SymbolicLinkAtDestination_ReplacedAsName
+                  - OutputWriter_WriteFile_FolderAtDestination_RefusedNotRegularFile
+
+              - id: FileScope-Writing-OutputWriter-Cleanup
+                title: >-
+                  The OutputWriter unit shall remove the temporary file and keep the destination unchanged when a step
+                  before the replacement fails, and let the failure propagate.
+                justification: |
+                  A failed write leaves the folder as it was.
+                tests:
+                  - OutputWriter_WriteFile_ReplaceFails_TemporaryRemovedDestinationKept
+
+              - id: FileScope-Writing-OutputWriter-Permissions
+                title: >-
+                  On Linux and macOS the OutputWriter unit shall give a replaced output the permission bits of the file
+                  it replaces, apart from the setuid, setgid, and sticky bits, including a file the process cannot read,
+                  read from the name's metadata, keeping the
+                  temporary file owner-only until they are applied; it shall fail rather than give an existing file
+                  default permissions when they cannot be read, and shall surface an operating-system denial of the
+                  destination's metadata as an access denial naming the path, never treating the name as missing.
+                justification: |
+                  An output that replaces a file must not become readable to more users than before, even for a moment.
+                  Opening the destination for reading fails for a file its owner made write-only (mode 0200) or
+                  unreadable (0000), which made such a file look like a new name and replaced it with default
+                  permissions, for example 0644 (review of pull request 6).
+                tests:
+                  - "ubuntu@OutputWriter_WriteFile_ExistingFile_PermissionsKept"
+                  - "macos@OutputWriter_WriteFile_ExistingFile_PermissionsKept"
+                  - "ubuntu@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
+                  - "macos@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
+                  - "ubuntu@OutputWriter_WriteFile_DestinationOpenDenied_PermissionsStillKept"
+                  - "macos@OutputWriter_WriteFile_DestinationOpenDenied_PermissionsStillKept"
+                  - OutputWriter_WriteFile_DestinationMetadataDenied_ThrowsNothingReplaced
+
+              - id: FileScope-Writing-OutputWriter-SpecialBitsCleared
+                title: >-
+                  On Linux and macOS the OutputWriter unit shall clear the setuid, setgid, and sticky bits from the
+                  permission bits it keeps for a replaced output.
+                justification: |
+                  The kernel clears the set-ID bits when a process without the capability to keep them writes a file,
+                  but the kept bits are applied after the content is written, so a replaced setuid or setgid file
+                  would run its new content with the old file's owner or group privileges (review of pull request 6).
+                  The sticky bit has no meaning for new content either.
+                tests:
+                  - OutputWriter_WriteFile_SpecialBitsReported_ClearedBeforeApplied
+                  - "ubuntu@OutputWriter_WriteFile_SetIdDestination_SpecialBitsCleared"
+                  - "macos@OutputWriter_WriteFile_SetIdDestination_SpecialBitsCleared"
+              - id: FileScope-Writing-OutputWriter-Confirm
+                title: >-
+                  Where opened names are not pinned and the primitives read identity from a handle, the OutputWriter
+                  unit shall confirm after the replacement, by the destination name's metadata and without following a
+                  link, that the name holds the written file, so an output the process cannot read is confirmed, and
+                  refuse with the Changed fault otherwise; every step of a write shall stay in the
+                  verified folder even when that folder is renamed or replaced by a link during the write.
+                justification: |
+                  POSIX renames by name, so another writer of the same folder can swap the temporary name; the write
+                  never leaves the folder, and the caller learns that the destination is not what it wrote. The
+                  name-based fallback derives identity from the path, so it cannot confirm a rename
+                  (FileScope-Writing-OutputWriter-NameBasedFallback).
+                tests:
+                  - OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned
+                  - OutputWriter_WriteFile_FolderSwappedAfterReach_NeverWritesOutside
+                  - "ubuntu@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
+                  - "macos@OutputWriter_WriteFile_UnreadableDestination_PermissionsKept"
+
+              - id: FileScope-Writing-OutputWriter-NameBasedFallback
+                title: >-
+                  On primitives that do not read identity from a handle (the name-based fallback), the OutputWriter unit
+                  shall write, create, and delete without the post-rename identity confirmation and report each
+                  completed change as allowed, marked with reduced guarantees when reaching its folder ran with reduced
+                  guarantees.
+                justification: |
+                  A path-derived identity changes with the name, so the confirmation would refuse every write that
+                  succeeded. The fallback serves platforms without native primitives, including for the trusted default
+                  scope. A contained scope on it already reports every change as reduced (threat model R11, R17).
+                tests:
+                  - OutputWriter_WriteFile_NameBasedFallback_WrittenAndReducedWhenContained
+                  - OutputWriter_CreateNewAndDelete_NameBasedFallback_AllowedAndReducedWhenContained
+
+              - id: FileScope-Writing-OutputWriter-CreateNew
+                title: >-
+                  The OutputWriter unit shall create a new file exclusively in its verified folder, creating missing
+                  folders, return a stream that owns the new file's handle, and refuse with the Exists fault when any
+                  entry, including a link, has the name.
+                justification: |
+                  One exclusive creation without a separate existence check cannot lose a race to another process.
+                tests:
+                  - OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists
+
+              - id: FileScope-Writing-OutputWriter-Delete
+                title: >-
+                  The OutputWriter unit shall delete one name in its verified folder without following it, removing a
+                  link itself, and refuse a folder with the NotRegularFile fault and a missing entry with the NotFound
+                  fault.
+                justification: |
+                  Deleting a link never touches its target; recursive deletion is the planned tree deleter's.
+                tests:
+                  - OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept
+
+              - id: FileScope-Writing-OutputWriter-RefuseReduced
+                title: >-
+                  When asked, the OutputWriter unit shall refuse a write, creation, or deletion whose folder was reached
+                  with reduced guarantees without creating a temporary file, replacing, creating, or removing any name.
+                justification: |
+                  A caller whose result cannot report a reduced guarantee must not change anything through a folder
+                  that is not on a known local file system (FileScope-System-UnreportedReductions).
+                tests:
+                  - OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved

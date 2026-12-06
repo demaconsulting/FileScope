@@ -109,64 +109,28 @@ public class RootSetTests
     }
 
     /// <summary>
-    ///     Validates that a contained root set is refused on primitives without race-safe reads.
+    ///     Validates that the root set opens a contained root set on primitives without race-safe operations, keeping
+    ///     them and reporting no race safety: the fail-closed decision belongs to the scope, not the root set.
     /// </summary>
     [Fact]
-    public void RootSet_Open_NoRaceSafety_ThrowsUnsupported()
+    public void RootSet_Open_PrimitivesWithoutRaceSafety_KeptWithoutRaceSafety()
     {
-        // Arrange
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix, Capabilities = PrimitiveCapabilities.None };
-        primitives.Existing.Add("/r");
+        // Arrange: primitives without any capability, and primitives without the write operations
+        var none = new ScriptedPrimitives { Rules = PathRules.Posix, Capabilities = PrimitiveCapabilities.None };
+        none.Existing.Add("/r");
+        var readOnly = new ScriptedPrimitives { Rules = PathRules.Posix, Capabilities = PrimitiveCapabilities.RaceSafeRead };
+        readOnly.Existing.Add("/r");
 
-        // Act / Assert: refused in both contained modes; the follow mode needs no race safety
-        Assert.Equal(PathFault.Unsupported, Assert.Throws<PathException>(() => RootSet.Open(primitives, "/", ["/r"], LinkMode.Block, false)).Fault);
-        Assert.Equal(PathFault.Unsupported, Assert.Throws<PathException>(() => RootSet.Open(primitives, "/", ["/r"], LinkMode.Within, false)).Fault);
-        using var follow = RootSet.Open(primitives, "/", [], LinkMode.Follow, false);
+        // Act
+        using var block = RootSet.Open(none, "/", ["/r"], LinkMode.Block, false);
+        using var within = RootSet.Open(readOnly, "/", ["/r"], LinkMode.Within, false);
+        using var follow = RootSet.Open(none, "/", [], LinkMode.Follow, false);
+
+        // Assert
+        Assert.Same(none, block.Primitives);
+        Assert.False(block.HasRaceSafety);
+        Assert.False(within.HasRaceSafety);
         Assert.True(follow.HasRaceSafety);
-    }
-
-    /// <summary>
-    ///     Validates that a contained root set is refused on primitives that cannot report the real path of a handle,
-    ///     because containment of an opened entry could not be verified, unless reduced guarantees are accepted.
-    /// </summary>
-    [Fact]
-    public void RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced()
-    {
-        // Arrange: every other race-safe read operation is available
-        using var tree = new TestTree();
-        var primitives = new ScriptedPrimitives
-        {
-            Capabilities = PrimitiveCapabilities.NoFollowOpen | PrimitiveCapabilities.HandleIdentity |
-                           PrimitiveCapabilities.HandleEnumeration,
-        };
-
-        // Act
-        var error = Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Base, [tree.Root], LinkMode.Within, false));
-        using var accepted = RootSet.Open(primitives, tree.Base, [tree.Root], LinkMode.Within, acceptReducedGuarantees: true);
-
-        // Assert
-        Assert.Equal(PathFault.Unsupported, error.Fault);
-        Assert.False(accepted.HasRaceSafety);
-        Assert.Same(ManagedPrimitives.Instance, accepted.Primitives);
-    }
-
-    /// <summary>
-    ///     Validates that the explicit opt-in accepts reduced guarantees by switching to the managed primitives.
-    /// </summary>
-    [Fact]
-    public void RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        var primitives = new ScriptedPrimitives { Capabilities = PrimitiveCapabilities.None };
-
-        // Act
-        using var roots = RootSet.Open(primitives, tree.Base, ["root"], LinkMode.Block, acceptReducedGuarantees: true);
-
-        // Assert
-        Assert.Same(ManagedPrimitives.Instance, roots.Primitives);
-        Assert.False(roots.HasRaceSafety);
-        Assert.True(roots.IsContained);
     }
 
     /// <summary>
@@ -186,75 +150,33 @@ public class RootSetTests
     }
 
     /// <summary>
-    ///     Validates that a contained root on a file system that is not identified as local (for example FUSE or a
-    ///     failed query) is refused with NetworkRefused in both contained modes, and accepted only with reduced
-    ///     guarantees.
+    ///     Validates that a root on an unknown or a network file system, and a root written as a network path whatever its
+    ///     server reports, are opened and classified as not local, which makes the set report no race safety, while a set
+    ///     whose roots are all local reports race safety.
     /// </summary>
     [Fact]
-    public void RootSet_Open_RootOnUnknownFileSystem_ThrowsNetworkRefusedUnlessAccepted()
+    public void RootSet_Open_RootsNotLocal_ClassifiedWithoutRaceSafety()
     {
-        // Arrange: race-safe scripted primitives whose root /r is on an unknown file system
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
-        primitives.Facts["/r"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Unknown };
-
-        // Act
-        var within = Assert.Throws<PathAccessException>(() => RootSet.Open(primitives, "/", ["/r"], LinkMode.Within, false));
-        var block = Assert.Throws<PathAccessException>(() => RootSet.Open(primitives, "/", ["/r"], LinkMode.Block, false));
-        using var accepted = RootSet.Open(primitives, "/", ["/r"], LinkMode.Within, acceptReducedGuarantees: true);
-
-        // Assert
-        Assert.Equal(PathFault.NetworkRefused, within.Fault);
-        Assert.Equal(PathFault.NetworkRefused, block.Fault);
-        Assert.Equal("/r", within.Input);
-        Assert.False(accepted.Roots[0].IsLocal);
-        Assert.True(accepted.AcceptsReducedGuarantees);
-    }
-
-    /// <summary>
-    ///     Validates that a root on a network file system, and a root written as a network path whatever its server
-    ///     reports, are refused with NetworkRefused unless reduced guarantees are accepted.
-    /// </summary>
-    [Fact]
-    public void RootSet_Open_NetworkRoot_ThrowsNetworkRefusedUnlessAccepted()
-    {
-        // Arrange: /share reports a network file system; \\server\share reports a local one, as an SMB server may
+        // Arrange: /a local, /b unknown, /share network; \\server\share reports a local file system, as an SMB server may
         var posix = new ScriptedPrimitives { Rules = PathRules.Posix };
+        posix.Existing.Add("/a");
+        posix.Facts["/b"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Unknown };
         posix.Facts["/share"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Network };
         var windows = new ScriptedPrimitives { Rules = PathRules.Windows };
         windows.Existing.UnionWith([@"C:\root", @"\\server\share", @"\\server\share\"]);
 
         // Act
-        var network = Assert.Throws<PathAccessException>(() => RootSet.Open(posix, "/", ["/share"], LinkMode.Within, false));
-        var unc = Assert.Throws<PathAccessException>(() => RootSet.Open(windows, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, false));
-        using var accepted = RootSet.Open(windows, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, acceptReducedGuarantees: true);
+        using var mixed = RootSet.Open(posix, "/", ["/a", "/b", "/share"], LinkMode.Within, false);
+        using var local = RootSet.Open(posix, "/", ["/a"], LinkMode.Block, false);
+        using var unc = RootSet.Open(windows, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, acceptReducedGuarantees: true);
 
         // Assert
-        Assert.Equal(PathFault.NetworkRefused, network.Fault);
-        Assert.Equal(PathFault.NetworkRefused, unc.Fault);
-        Assert.True(accepted.Roots[0].IsLocal);
-        Assert.False(accepted.Roots[1].IsLocal);
-    }
-
-    /// <summary>
-    ///     Validates that accepting reduced guarantees for a root that is not local keeps the race-safe native
-    ///     primitives (their handle-relative walk still defeats local link swaps) but reports no race safety, while a
-    ///     scope whose roots are all local reports race safety.
-    /// </summary>
-    [Fact]
-    public void RootSet_Open_NonLocalRootAccepted_KeepsNativePrimitivesWithoutRaceSafety()
-    {
-        // Arrange: race-safe scripted primitives with a local root /a and a root /b on an unknown file system
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
-        primitives.Existing.Add("/a");
-        primitives.Facts["/b"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Unknown };
-
-        // Act
-        using var mixed = RootSet.Open(primitives, "/", ["/a", "/b"], LinkMode.Within, acceptReducedGuarantees: true);
-        using var local = RootSet.Open(primitives, "/", ["/a"], LinkMode.Within, acceptReducedGuarantees: true);
-
-        // Assert
-        Assert.Same(primitives, mixed.Primitives);
+        Assert.Equal([true, false, false], mixed.Roots.Select(root => root.IsLocal));
         Assert.False(mixed.HasRaceSafety);
+        Assert.Same(posix, mixed.Primitives);
         Assert.True(local.HasRaceSafety);
+        Assert.True(unc.Roots[0].IsLocal);
+        Assert.False(unc.Roots[1].IsLocal);
+        Assert.True(unc.AcceptsReducedGuarantees);
     }
 }

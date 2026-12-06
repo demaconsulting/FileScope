@@ -63,6 +63,8 @@ operation opens an entry outside the folder it was given.
   - `PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity` - a hard link inside the root to an outside
     file reports kind `File`, a link count of two, the identity of the outside file, and a local file system; the root
     reports kind `Folder`.
+  - `PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime` - a five-byte file whose last write time was set
+    in the past reports length five and that time in UTC, on the platform and the managed implementations.
 - `FileScope-Primitives-FileSystemLocality`:
   - `PrimitivesSubsystem_GetLocality_TempFolder_Local` - the platform primitives classify the temporary folder the
     tests use (ext4 on Ubuntu, APFS on macOS, NTFS on Windows, tmpfs for the local WSL runs), a folder in it, and a file
@@ -76,10 +78,33 @@ operation opens an entry outside the folder it was given.
 - `FileScope-Primitives-Enumerate`:
   - `PrimitivesSubsystem_ListNames_FolderWithLink_KindsWithoutFollowing` - a file, a folder, and a folder link are
     listed exactly once each as `File`, `Folder`, and `Link`; the link's target is not listed.
+  - `PrimitivesSubsystem_ListNames_UnknownEntryTypes_KindsWithoutOpening` (Ubuntu and macOS) - with the entry types
+    ignored (`IgnoreEntryTypes`, as on a file system that reports `DT_UNKNOWN`), a file and an empty folder with mode
+    0000 are listed as `File` and `Folder` and a link as `Link`, because each kind comes from the name's metadata, not
+    from opening it. Before the fix (review of pull request 6) both 0000 entries were reported as `Other` on WSL 2,
+    because opening them failed with `EACCES`.
 - `FileScope-Primitives-SettleRemovals`:
   - `PrimitivesSubsystem_SynchronizeFolder_HeldFileRemoved_PinnedOrSettled` - removing the name a held file was opened
     by fails where opened names are pinned (Windows only); elsewhere it succeeds, and after the folder is synchronized
     the handle reports a removed name and no real path.
 - `FileScope-Primitives-Capabilities`:
   - `PrimitivesSubsystem_Capabilities_Platform_RaceSafeReadAndProbe` - the platform implementation reports
-    `RaceSafeRead` and `HandleRealPath`, and Windows reports no `KernelResolve`.
+    `RaceSafeRead`, `RaceSafe`, and `HandleRealPath`, and Windows reports no `KernelResolve`.
+- `FileScope-Primitives-CreateBeneath` (each test runs on the platform and the managed implementations):
+  - `PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed` - a new name is created and written
+    through its handle; an existing file and a folder link at the name are reported as `Exists` with no handle; the
+    existing file and the outside folder are unchanged.
+  - `PrimitivesSubsystem_CreateFolder_NewAndExisting_CreatedOrExists` - a new folder is created and then opens as a
+    folder; creating it again, or at a folder link's name, is `Exists`.
+- `FileScope-Primitives-RenameBeneath`:
+  - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` - a written temporary file replaces a
+    hard link to an outside file (and a symbolic link where one can be created) as a name: the destination holds the
+    new content as a regular file, the temporary name is gone, and the outside files are unchanged.
+- `FileScope-Primitives-NameMetadata`:
+  - `PrimitivesSubsystem_StatChild_FileAndLink_MetadataWithoutFollowing` - on the platform primitives, the metadata of
+    a file name reports `File` and the identity of the file's opened handle, and a folder link is reported as `Link`
+    without being followed.
+- `FileScope-Primitives-DeleteBeneath`:
+  - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` - a file and a folder link are
+    removed (the link's target and its files are kept), a folder is reported as `IsFolder` and kept, and a missing
+    name is `NotFound`.

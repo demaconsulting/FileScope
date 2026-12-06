@@ -2,7 +2,7 @@ package FileScope_FileSystemPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def FileSystemPrimitives {
-        doc /* The internal primitive interface, the handle and fact types, the capability flags, and the selection of the platform implementation. */
+        doc /* The internal primitive interface, the handle and fact types, the capability flags, and the selection of the platform implementation. Defines the write side too: exclusive creation, one-step replacement, single deletion, permissions, the metadata of a name without opening it, and writing through an owned handle. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Primitives/FileSystemPrimitives.cs");

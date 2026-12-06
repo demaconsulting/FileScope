@@ -48,9 +48,18 @@ x64.
   closed and the call defers, so the walk classifies every folder it passes. Returning to the root's device after
   leaving it would need a second mount of the root's volume inside another file system, which needs privilege. Any
   other opened descriptor is `Opened`, `ELOOP` is `Refused`, and every other error defers.
-- **`Stat(fd)`**: `fstat` (or `fstat$INODE64` on x64) into a 256-byte buffer: `st_dev` (32 bits) at 0, `st_mode`
-  (16 bits) at 4, `st_nlink` (16 bits) at 6, `st_ino` (64 bits) at 8, and `st_ctimespec` (seconds and nanoseconds, 64
-  bits each) at 64, which APFS keeps in nanoseconds.
+- **`Stat(fd)`**: `fstat` (or `fstat$INODE64` on x64) into a 256-byte buffer, parsed by `ParseStat`.
+- **`StatAt(folder, name)`**: `fstatat` (or `fstatat$INODE64` on x64) of the name relative to the folder descriptor
+  with `AT_SYMLINK_NOFOLLOW` (0x20, `sys/fcntl.h`), parsed by `ParseStat`, without opening the entry. macOS has no flag
+  that keeps the lookup from triggering an automount; autofs is not local, so whatever it reaches is marked as another
+  file system. A missing name is `null` and `EACCES` throws `UnauthorizedAccessException`.
+- **`ParseStat(buffer)`** (internal, static, pure): reads the 64-bit-inode `struct stat` (xnu `bsd/sys/stat.h`,
+  `__DARWIN_STRUCT_STAT64`), the native layout on Arm64 and the one the `$INODE64` entry points return on x64: `st_dev`
+  (32 bits) at 0, `st_mode` (16 bits) at 4, `st_nlink` (16 bits) at 6, `st_ino` (64 bits) at 8, `st_uid` at 16,
+  `st_gid` at 20, `st_rdev` at 24, then the timespecs (seconds and nanoseconds, 64 bits each) `st_atimespec` at 32,
+  `st_mtimespec` at 48, `st_ctimespec` at 64 (which APFS keeps in nanoseconds), and `st_birthtimespec` at 80, then
+  `st_size` at 96, `st_blocks` at 104, and `st_blksize` at 112 (144 bytes). Being pure, the layout is verified by a
+  table test on every runner, including for x64, which CI has no macOS runner for.
 - **`ClassifyFileSystem(fd)`**: `fstatfs` (or `fstatfs$INODE64`) into a 4,096-byte buffer, then
   `ClassifyFileSystem(typeName, flags, extendedFlags)` of the type name, `f_flags`, and `f_flags_ext`. A failed
   `fstatfs` is `Unknown`.
@@ -69,6 +78,13 @@ x64.
   a held folder handle before relying on it. macOS still has no permanent removed-name signal, so the policy also
   compares the change stamp (threat model R12).
 - **`OpenDirectoryStream` and `ReadDirectoryEntry`**: the `$INODE64` forms on x64, the shared forms on Arm64.
+
+**Write side** - the shared POSIX calls with the macOS flag values `O_CREAT` 0x200 and `O_EXCL` 0x800. On Apple Arm64
+the variadic arguments of `openat` are passed on the stack, so `OpenCreate` uses an import whose five unused arguments
+fill the remaining argument registers and whose mode, passed as a 64-bit value, lands in the first stack slot, where
+`va_arg` reads it; x64 uses the fixed-arity import. The shared creation still clears any bit beyond the requested mode.
+`ParseStat` reads `st_mtimespec` at offset 48 and `st_size` at offset 96. The capabilities include `RelativeCreate`,
+`RelativeReplace`, and `RelativeDelete`.
 
 #### Error Handling
 

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace DemaConsulting.FileScope.Tests.Primitives;
 
@@ -94,6 +95,110 @@ public class PosixPrimitivesTests
         Assert.Equal(EntryKind.Other, primitives.GetInfo(pipe).Kind);
         Assert.Equal(2, primitives.GetInfo(hardLink).LinkCount);
         Assert.Equal(FileSystemLocality.Local, primitives.GetInfo(hardLink).Locality);
+    }
+
+    /// <summary>
+    ///     Validates the struct stat layout of the running platform end to end: the length (longer than 16 bits),
+    ///     last write time (with sub-second ticks), kind, permissions, link count, and identity that the native
+    ///     primitives read from a real file equal what .NET reports for it.
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a 70,000-byte file with mode 0640, a sub-second write time, and a second hard link, and a sibling
+        using var tree = new TestTree();
+        File.WriteAllBytes(tree.R("big.bin"), new byte[70_000]);
+        tree.HardLink("second.bin", tree.R("big.bin"));
+        tree.Write("sibling.txt");
+        File.SetUnixFileMode(tree.R("big.bin"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
+        File.SetLastWriteTimeUtc(tree.R("big.bin"), new DateTime(2021, 3, 4, 5, 6, 7, DateTimeKind.Utc).AddTicks(1_234_567));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var file = primitives.OpenChild(root, "big.bin", OpenIntent.Facts).Handle!;
+        using var second = primitives.OpenChild(root, "second.bin", OpenIntent.Facts).Handle!;
+        using var sibling = primitives.OpenChild(root, "sibling.txt", OpenIntent.Facts).Handle!;
+
+        // Act
+        var facts = primitives.GetInfo(file);
+        var permissions = primitives.GetPermissions(file);
+
+        // Assert
+        Assert.Equal(new FileInfo(tree.R("big.bin")).Length, facts.Length);
+        Assert.Equal(File.GetLastWriteTimeUtc(tree.R("big.bin")), facts.LastWriteTimeUtc);
+        Assert.Equal(EntryKind.File, facts.Kind);
+        Assert.Equal(File.GetUnixFileMode(tree.R("big.bin")), permissions);
+        Assert.Equal(2, facts.LinkCount);
+        Assert.Equal(facts.Identity, primitives.GetInfo(second).Identity);
+        Assert.NotEqual(facts.Identity, primitives.GetInfo(sibling).Identity);
+    }
+
+    /// <summary>
+    ///     Validates that the metadata of a name is read without opening the entry: a file the process may not read
+    ///     (mode 0000) reports its kind, its permissions, and the identity a handle of it reports; a symbolic link is a
+    ///     link and is not followed; a missing name is null (Linux and macOS).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file nobody may read, its identity taken while it was still readable, and a link to the outside
+        using var tree = new TestTree();
+        tree.Write("locked.txt");
+        tree.SymbolicLink("l", tree.O("secret.txt"));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        FileIdentity identity;
+        using (var file = primitives.OpenChild(root, "locked.txt", OpenIntent.Facts).Handle!)
+        {
+            identity = primitives.GetInfo(file).Identity;
+        }
+
+        File.SetUnixFileMode(tree.R("locked.txt"), UnixFileMode.None);
+
+        // Act
+        var locked = primitives.StatChild(root, "locked.txt");
+        var link = primitives.StatChild(root, "l");
+        var missing = primitives.StatChild(root, "missing.txt");
+
+        // Assert
+        Assert.Equal(new ChildMetadata(EntryKind.File, identity, UnixFileMode.None), locked);
+        Assert.Equal(EntryKind.Link, link?.Kind);
+        Assert.Null(missing);
+    }
+
+    /// <summary>
+    ///     Validates that renameat replaces a destination that another handle holds open: the name then holds the new
+    ///     content, the holder keeps reading the replaced file, and the source name is gone (Linux and macOS).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReplaceName_DestinationHeldOpen_ReplacedHolderKeepsOld()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: root/held.txt open for reading by another handle, and a written temporary file
+        using var tree = new TestTree();
+        tree.Write("held.txt", "OLD");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
+        temporary.WriteAndFlush("NEW"u8);
+        using var holder = new FileStream(tree.R("held.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+        // Act: replace, then close the written file as the output writer does
+        primitives.ReplaceName(root, temporary, "tmp", "held.txt");
+        temporary.Dispose();
+        using var reader = new StreamReader(holder);
+        var held = reader.ReadToEnd();
+
+        // Assert
+        Assert.Equal("NEW", File.ReadAllText(tree.R("held.txt")));
+        Assert.Equal("OLD", held);
+        Assert.False(File.Exists(tree.R("tmp")));
     }
 
     /// <summary>
@@ -198,6 +303,96 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the classification of an entry whose folder does not record its type, from the metadata read
+    ///     without opening it: the kind comes from the mode, an entry on another device than the folder is marked as on
+    ///     another file system, and an entry that vanished or cannot be read is reported as another kind. Pure; runs on
+    ///     every operating system.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ClassifyUnknown_DeviceDiffers_MarkedOtherFileSystem()
+    {
+        // Arrange: a folder on device 7; a folder, a file, and a link on it; a mount root on device 9
+        static PosixPrimitives.StatResult Entry(int mode, ulong device) => new(mode, device, 42, 1, 0, 0, 0);
+
+        // Act
+        var folder = PosixPrimitives.ClassifyUnknown("d", Entry(0x41ED, 7), 7);
+        var file = PosixPrimitives.ClassifyUnknown("f", Entry(0x8000, 7), 7);
+        var link = PosixPrimitives.ClassifyUnknown("l", Entry(0xA1FF, 7), 7);
+        var mount = PosixPrimitives.ClassifyUnknown("mnt", Entry(0x416D, 9), 7);
+        var vanished = PosixPrimitives.ClassifyUnknown("gone", null, 7);
+
+        // Assert
+        Assert.Equal(new DirectoryEntry("d", EntryKind.Folder), folder);
+        Assert.Equal(new DirectoryEntry("f", EntryKind.File), file);
+        Assert.Equal(new DirectoryEntry("l", EntryKind.Link), link);
+        Assert.Equal(new DirectoryEntry("mnt", EntryKind.Folder) { OtherFileSystem = true }, mount);
+        Assert.Equal(new DirectoryEntry("gone", EntryKind.Other), vanished);
+    }
+
+    /// <summary>
+    ///     Validates that entries whose folder records no type are classified from their metadata without being opened:
+    ///     a file the process cannot open (mode 0000) is still a file, and a folder, a link, and a named pipe keep their
+    ///     kinds, none marked as on another file system (Linux and macOS, with the entry types ignored).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_ListNames_UnknownTypes_ClassifiedWithoutOpening()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file, a folder, a symbolic link, a named pipe, and a file nobody may open
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("d/x.txt");
+        tree.SymbolicLink("l", tree.Outside, folder: true);
+        LinkFactory.CreateNamedPipe(tree.R("p"));
+        tree.Write("locked.txt");
+        File.SetUnixFileMode(tree.R("locked.txt"), UnixFileMode.None);
+        PosixPrimitives primitives = OperatingSystem.IsLinux()
+            ? new LinuxPrimitives { IgnoreEntryTypes = true }
+            : new MacPrimitives { IgnoreEntryTypes = true };
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root).OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+
+        // Assert
+        Assert.Equal(
+            [
+                new DirectoryEntry("d", EntryKind.Folder), new DirectoryEntry("f.txt", EntryKind.File),
+                new DirectoryEntry("l", EntryKind.Link), new DirectoryEntry("locked.txt", EntryKind.File),
+                new DirectoryEntry("p", EntryKind.Other),
+            ],
+            entries);
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that an entry whose folder records no type and that is the root of another file
+    ///     system is marked as on another file system: procfs at '/proc' on Linux, devfs at '/dev' on macOS.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ListNames_UnknownTypeMountRoot_MarkedOtherFileSystem()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: '/' listed with the entry types ignored; the mount below it differs by platform
+        PosixPrimitives primitives = OperatingSystem.IsLinux()
+            ? new LinuxPrimitives { IgnoreEntryTypes = true }
+            : new MacPrimitives { IgnoreEntryTypes = true };
+        var mountName = OperatingSystem.IsLinux() ? "proc" : "dev";
+        using var root = primitives.OpenRoot("/");
+
+        // Act
+        var entries = primitives.ListNames(root);
+
+        // Assert: the mount root is a folder on another file system; not every entry is
+        var mount = Assert.Single(entries, entry => entry.Name == mountName);
+        Assert.Equal(EntryKind.Folder, mount.Kind);
+        Assert.True(mount.OtherFileSystem, mountName);
+        Assert.Contains(entries, entry => !entry.OtherFileSystem);
+    }
+
+    /// <summary>
     ///     Validates that listing a folder whose read fails reports the failure through <c>ListNames</c> itself instead
     ///     of returning a short (here empty) listing.
     /// </summary>
@@ -282,6 +477,71 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the permissions of created files: an owner-only file is created with mode 0600, a default file with
+    ///     no permission beyond 0666 (the umask may remove some), and permissions read and set through a handle round-trip.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        const UnixFileMode everyoneReadWrite = ownerOnly | UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+                                              UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+
+        // Act
+        using var owner = primitives.CreateFile(root, "owner.txt", CreatePermissions.OwnerOnly).Handle!;
+        using var plain = primitives.CreateFile(root, "plain.txt", CreatePermissions.Default).Handle!;
+        var ownerMode = primitives.GetPermissions(owner);
+        var plainMode = primitives.GetPermissions(plain);
+        primitives.SetPermissions(owner, ownerOnly | UnixFileMode.GroupRead);
+        var changed = primitives.GetPermissions(owner);
+
+        // Assert
+        Assert.Equal(ownerOnly, ownerMode);
+        Assert.Equal(UnixFileMode.None, plainMode!.Value & ~everyoneReadWrite);
+        Assert.Equal(ownerOnly, plainMode.Value & ownerOnly);
+        Assert.Equal(ownerOnly | UnixFileMode.GroupRead, changed);
+    }
+
+    /// <summary>
+    ///     Validates that deleting a name never follows a symbolic link (the link is removed and its target kept), and that a
+    ///     folder is reported as a folder and kept.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: root/file-link points at outside/secret.txt; root/d is a folder
+        using var tree = new TestTree();
+        tree.SymbolicLink("file-link", tree.O("secret.txt"));
+        tree.Write("d/f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var link = primitives.DeleteChild(root, "file-link");
+        var folder = primitives.DeleteChild(root, "d");
+        var dangling = primitives.CreateFile(root, "dangling", CreatePermissions.Default);
+        File.CreateSymbolicLink(tree.R("dangling-link"), tree.R("nowhere"));
+        var throughDangling = primitives.CreateFile(root, "dangling-link", CreatePermissions.Default);
+        dangling.Handle?.Dispose();
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, link);
+        Assert.Equal(ChangeStatus.IsFolder, folder);
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+        Assert.True(File.Exists(tree.R("d/f.txt")));
+        Assert.Equal(ChangeStatus.Exists, throughDangling.Status);
+        Assert.False(File.Exists(tree.R("nowhere")));
+    }
+
+    /// <summary>
     ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
     ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
     /// </summary>
@@ -328,6 +588,12 @@ public class PosixPrimitivesTests
         protected override int ONonBlock => MacOS ? 0x4 : 0x800;
 
         /// <inheritdoc/>
+        protected override int OCreat => MacOS ? 0x200 : 0x40;
+
+        /// <inheritdoc/>
+        protected override int OExcl => MacOS ? 0x800 : 0x80;
+
+        /// <inheritdoc/>
         protected override int ELoop => MacOS ? 62 : 40;
 
         /// <inheritdoc/>
@@ -350,7 +616,11 @@ public class PosixPrimitivesTests
         }
 
         /// <inheritdoc/>
-        protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd) =>
+        protected override StatResult Stat(nint fd) =>
+            throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override StatResult? StatAt(FsHandle folder, string name) =>
             throw new NotSupportedException("not reached by the listing");
 
         /// <inheritdoc/>

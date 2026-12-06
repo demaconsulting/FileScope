@@ -1,0 +1,91 @@
+---
+# Subsystem Requirements for Writing
+#
+# The Writing subsystem owns every operation that changes the file system. This release implements
+# atomic outputs, exclusive creation, and single deletion relative to a verified folder handle; in-place
+# rewriting, tree deletion, and scratch folders are added with the pull requests that implement them.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Writing Requirements
+        requirements:
+          - id: FileScope-Writing-AtomicReplace
+            title: >-
+              The Writing subsystem shall write an output to a new temporary file in the destination folder, flush it
+              to storage, and replace the destination name with it in one step, removing the temporary file when
+              any step fails.
+            justification: |
+              Decomposes FileScope-System-AtomicOutputs (decision C10).
+            children:
+              - FileScope-Writing-OutputWriter-AtomicReplace
+              - FileScope-Writing-OutputWriter-Cleanup
+              - FileScope-Writing-OutputWriter-Permissions
+              - FileScope-Writing-OutputWriter-SpecialBitsCleared
+              - FileScope-Writing-OutputWriter-NameBasedFallback
+            tests:
+              - WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole
+              - "ubuntu@WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept"
+              - "macos@WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept"
+
+          - id: FileScope-Writing-CreateParents
+            title: >-
+              The Writing subsystem shall create every missing parent folder of an output before writing it.
+            justification: |
+              Decomposes FileScope-System-AtomicOutputs; 21 copies of CreateParentDirectory exist, and
+              SpdxTool lacks one (B9).
+            children:
+              - FileScope-Writing-ParentWalker-CreateMissing
+            tests:
+              - WritingSubsystem_CreateParents_MissingFolders_Created
+
+          - id: FileScope-Writing-ContainedWrites
+            title: >-
+              In the within and block modes the Writing subsystem shall reach the destination folder by a no-follow
+              walk from the root that contains it, creating missing folders on the walk, and perform every change
+              relative to the open destination folder.
+            justification: |
+              Decomposes FileScope-System-RaceSafeWrites.
+            children:
+              - FileScope-Writing-ParentWalker-Reach
+              - FileScope-Writing-ParentWalker-CreateMissing
+              - FileScope-Writing-ParentWalker-FinalName
+              - FileScope-Writing-OutputWriter-Confirm
+            tests:
+              - WritingSubsystem_ContainedWrites_LinkToOutsideInChain_NothingOutside
+
+          - id: FileScope-Writing-CreateNew
+            title: >-
+              The Writing subsystem shall create a new file with exclusive creation and refuse with the Exists fault
+              when any entry, including a link, already has the name.
+            justification: |
+              Decomposes FileScope-System-CreateNew (AgentKit B2).
+            children:
+              - FileScope-Writing-OutputWriter-CreateNew
+            tests:
+              - WritingSubsystem_CreateNew_ExistingNameOrLink_Exists
+
+          - id: FileScope-Writing-DeleteEntry
+            title: >-
+              The Writing subsystem shall delete one file or link by name relative to its verified folder, removing a
+              link itself and never its target, and refuse a folder with the NotRegularFile fault.
+            justification: |
+              Decomposes FileScope-System-DeleteEntry. Recursive deletion is the planned tree deleter's.
+            children:
+              - FileScope-Writing-OutputWriter-Delete
+            tests:
+              - WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept
+
+          - id: FileScope-Writing-RefuseReduced
+            title: >-
+              When asked, the Writing subsystem shall refuse with the NetworkRefused fault a write, creation, or
+              deletion whose folder was reached with reduced guarantees, before creating, replacing, or removing any
+              name.
+            justification: |
+              Decomposes FileScope-System-UnreportedReductions: the throwing forms of the scope cannot report a reduced
+              guarantee, so they ask for the refusal, which must come before any change.
+            children:
+              - FileScope-Writing-ParentWalker-RefuseReduced
+              - FileScope-Writing-OutputWriter-RefuseReduced
+            tests:
+              - WritingSubsystem_RefuseReduced_NoChangeInReducedFolder

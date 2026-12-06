@@ -1,35 +1,55 @@
 ## Writing Subsystem Verification Design
 
-This section describes the verification of the Writing subsystem.
+This section describes the verification of the implemented units of the Writing subsystem, `ParentWalker` and
+`OutputWriter`; the planned units are verified when they are implemented.
 
 ### Verification Approach
 
-The Writing subsystem is verified by subsystem tests on temporary trees, with failure injection through the primitive
-decorator at every step of each operation (after the temporary file is created, after it is written, before and after
-the replace), so cleanup and atomicity are proven at each point. Tests reside in `Writing/`; subsystem tests use the
-prefix `WritingSubsystem`.
+The Writing subsystem is verified by the subsystem tests in `Writing/WritingSubsystemTests.cs` of the test project,
+which drive `ParentWalker` and `OutputWriter` together over the Policy walk
+(`TestTree.Open`, which builds the root set, evaluator, and walker) on real temporary trees, and by the unit tests of
+each unit. Failure injection and deterministic races use the `FaultInjectingPrimitives` decorator: a hook before the
+replacement throws (cleanup), swaps the temporary name (post-rename confirmation, where identities come from handles),
+or swaps the destination folder for a link (contained writes), and a hook after a folder creation replaces the new
+folder with a link. Subsystem tests use the prefix `WritingSubsystem`.
 
 ### Test Environment
 
-Temporary workspaces; Windows runners with Developer Mode; a canary file outside the roots.
+The standard test runner on Windows, Linux, and macOS. Temporary trees with a `root` folder and an `outside` folder
+whose files hold a secret; folder links are junctions on Windows and symbolic links elsewhere; hard links need no
+privilege. Tests that need a symbolic link call `Capability.RequireSymbolicLinks`, which skips locally without the
+privilege and fails in CI.
 
 ### Acceptance Criteria
 
-After every injected failure the destination holds either the complete old content or the complete new content, no
-temporary file remains, no canary is changed, and permissions are kept where required.
+Every test passes on every CI platform: the destination holds the complete new content after a write, or the complete
+old content after a failure; no temporary file remains; no file outside the roots is created or changed; and every
+refusal carries the expected `PathFault`.
 
 ### Test Scenarios
 
-Each item is a planned test name and what it checks:
-
-- `WritingSubsystem_AtomicReplace_FailureAtEachStep_OldContentAndNoTemporary`.
-- `WritingSubsystem_AtomicReplace_SymbolicLinkJunctionHardLinkAtDestination_Replaced`.
-- `WritingSubsystem_CreateParents_DeepMissingFolders_Created`.
-- `WritingSubsystem_ContainedWrites_LinkInParentChain_RefusedInBlockCheckedInWithin`.
-- `WritingSubsystem_ContainedWrites_CreatedFolderSwapped_Refused`.
-- `WritingSubsystem_CreateNew_LinkWithSameName_ThrowsExists`.
-- `WritingSubsystem_ReplaceInPlace_TargetSwappedAfterRead_ThrowsChanged`.
-- `WritingSubsystem_ReplaceInPlace_ExistingMode_Kept` (Linux and macOS).
-- `WritingSubsystem_DeleteTree_ReadOnlyFilesAndLinks_RemovedWithoutFollowing`.
-- `WritingSubsystem_DeleteTree_SharingViolation_Retried` (Windows).
-- `WritingSubsystem_Scratch_OwnerOnlyAndRemoved`.
+- `FileScope-Writing-AtomicReplace`:
+  - `WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole` - in block mode an existing file
+    and a hard link to an outside file are replaced with the new content, no `.fs-*.tmp` file remains, and the outside
+    file is unchanged.
+  - `WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept` (Linux and macOS) - in within mode an output
+    with mode 0200 in a subfolder is replaced with the new content, keeps mode 0200, is confirmed as written, and leaves
+    no `.fs-*.tmp` file.
+- `FileScope-Writing-CreateParents`:
+  - `WritingSubsystem_CreateParents_MissingFolders_Created` - writing `a/b/c/report.txt` creates the three folders and
+    the file in the follow, within, and block modes.
+- `FileScope-Writing-ContainedWrites`:
+  - `WritingSubsystem_ContainedWrites_LinkToOutsideInChain_NothingOutside` - with `root/out` a folder link to the
+    outside, a write through it is refused with `OutsideRoots` (within) and `LinkRefused` (block), an exclusive creation
+    through it with `LinkRefused`, and nothing is created or changed outside.
+- `FileScope-Writing-CreateNew`:
+  - `WritingSubsystem_CreateNew_ExistingNameOrLink_Exists` - an existing file and a folder link at the name are refused
+    with `Exists`; a new name is created.
+- `FileScope-Writing-DeleteEntry`:
+  - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept` - a folder link and a file are deleted; the
+    folder is empty afterwards and the outside folder is unchanged.
+- `FileScope-Writing-RefuseReduced`:
+  - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - with `root/mnt` reported on an unknown file system and
+    reduced guarantees accepted, a write into a missing folder below it and a deletion in it are refused with
+    `NetworkRefused` when the refusal is asked for, and `root/mnt` still holds only its file; without the request the
+    same write proceeds and is marked reduced.

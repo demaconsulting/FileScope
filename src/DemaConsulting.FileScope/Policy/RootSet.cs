@@ -7,10 +7,11 @@ namespace DemaConsulting.FileScope;
 /// <remarks>
 ///     A boundary checked only by path text moves when a folder above a root is renamed or replaced by a link.
 ///     Capturing each root's real path from its open handle, and starting every contained walk from that held handle,
-///     keeps the boundary where it was when the scope was created. This is also where a contained scope fails closed:
-///     a platform without race-safe read operations, and a root that is not on a known local file system, are refused
-///     unless the caller explicitly accepts reduced guarantees. Immutable after creation and safe for concurrent use;
-///     <see cref="Dispose"/> closes the held handles and must not race with walks that use them.
+///     keeps the boundary where it was when the scope was created. The root set only opens and classifies the roots:
+///     the fail-closed decisions (primitives without race-safe operations, roots not on a known local file system) are
+///     made by <see cref="Scope"/> when a scope is created, which is the only constructor of a root set outside the
+///     tests, so a caller must apply them before relying on a contained root set. Immutable after creation and safe for
+///     concurrent use; <see cref="Dispose"/> closes the held handles and must not race with walks that use them.
 /// </remarks>
 internal sealed class RootSet : IDisposable
 {
@@ -40,8 +41,8 @@ internal sealed class RootSet : IDisposable
     }
 
     /// <summary>
-    ///     Gets the primitives every walk of this scope uses (the managed primitives when reduced guarantees were accepted
-    ///     on a platform without race-safe reads).
+    ///     Gets the primitives every walk of this scope uses (the managed primitives when the scope accepted reduced
+    ///     guarantees on a platform without race-safe operations).
     /// </summary>
     public IFileSystemPrimitives Primitives { get; }
 
@@ -61,9 +62,15 @@ internal sealed class RootSet : IDisposable
     public bool IsContained => Mode != LinkMode.Follow;
 
     /// <summary>
-    ///     Gets a value indicating whether every operation is race-safe: false when the platform lacks race-safe reads or
-    ///     a root is not on a known local file system, both of which are accepted only with reduced guarantees.
+    ///     Gets a value indicating whether every operation is race-safe: false when the primitives lack a race-safe
+    ///     operation or a root is not on a known local file system, both of which a scope accepts only with reduced
+    ///     guarantees.
     /// </summary>
+    /// <remarks>
+    ///     Describes the scope as created. A file system that is not local can be mounted inside a local root at any
+    ///     time, so only the <see cref="PathDecision.ReducedGuarantees"/> marker of each operation tells whether that
+    ///     operation crossed one.
+    /// </remarks>
     public bool HasRaceSafety { get; }
 
     /// <summary>
@@ -88,33 +95,28 @@ internal sealed class RootSet : IDisposable
     /// <remarks>
     ///     Each root is resolved against the base folder, opened through the primitives (following links, because
     ///     folders above and at a root are trusted), and replaced by the real path of the open handle. Duplicate and
-    ///     nested roots are kept. In the contained modes the root handles stay open until <see cref="Dispose"/>, and a
-    ///     root is accepted only when its file system is positively identified as local and it is not written as a
-    ///     network path, because the policy's hard-link and removed-name refusals rely on the local kernel serializing
-    ///     name changes; with reduced guarantees accepted, other roots are kept with the native primitives (whose
-    ///     handle-relative walk still defeats local link swaps) and the scope reports no race safety.
+    ///     nested roots are kept. In the contained modes the root handles stay open until <see cref="Dispose"/>. A root is
+    ///     classified as local (<see cref="HeldRoot.IsLocal"/>) only when its file system is positively identified as
+    ///     local and it is not written as a network path, because the policy's hard-link and removed-name refusals rely
+    ///     on the local kernel serializing name changes. Nothing is refused for that classification or for the
+    ///     primitives' capabilities here: <see cref="Scope"/> refuses them when it creates a contained scope, unless the
+    ///     caller accepted reduced guarantees, and <see cref="HasRaceSafety"/> reports them.
     /// </remarks>
-    /// <param name="primitives">The platform primitives.</param>
+    /// <param name="primitives">The primitives every walk will use.</param>
     /// <param name="baseDirectory">The fully qualified base folder.</param>
     /// <param name="roots">The roots, relative to the base or fully qualified; required in the contained modes.</param>
     /// <param name="mode">The link mode.</param>
     /// <param name="acceptReducedGuarantees">
-    ///     True to accept a contained scope on primitives that lack race-safe reads (the scope then uses the managed
-    ///     primitives) or with roots, folders, and entries not on a known local file system. The scope reports
-    ///     <see cref="HasRaceSafety"/> as false when the primitives lack race-safe reads or a root is not local; a
-    ///     folder or entry that is not local met during a walk is allowed without changing it.
+    ///     True when the caller accepted reduced guarantees, so that folders and entries not on a known local file system
+    ///     are allowed during walks (and mark their operations as reduced) instead of refused.
     /// </param>
     /// <returns>The open root set.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
-    /// <exception cref="PathAccessException">
-    ///     Thrown with <see cref="PathFault.NetworkRefused"/> in a contained mode when a root is not on a known local file
-    ///     system and reduced guarantees were not accepted.
-    /// </exception>
+    /// <exception cref="ArgumentNullException">Thrown when an argument or a root is null.</exception>
     /// <exception cref="PathException">
-    ///     Thrown with <see cref="PathFault.Unsupported"/> when the base is not fully qualified or the platform lacks
-    ///     race-safe reads without the opt-in; with <see cref="PathFault.InvalidOption"/> when roots are given in the
-    ///     follow mode or missing in a contained mode; with <see cref="PathFault.NotFound"/> when a root does not exist
-    ///     or is not a folder; and with a form fault for a root that cannot be resolved.
+    ///     Thrown with <see cref="PathFault.Unsupported"/> when the base is not fully qualified; with
+    ///     <see cref="PathFault.InvalidOption"/> when roots are given in the follow mode or missing in a contained mode;
+    ///     with <see cref="PathFault.NotFound"/> when a root does not exist or is not a folder; and with a form fault for
+    ///     a root that cannot be resolved.
     /// </exception>
     public static RootSet Open(
         IFileSystemPrimitives primitives,
@@ -155,35 +157,13 @@ internal sealed class RootSet : IDisposable
             throw new PathException(PathFault.InvalidOption, string.Empty, "give at least one root for the within and block modes");
         }
 
-        // Fail closed: a contained scope needs race-safe reads unless the caller explicitly accepts less
-        var hasRaceSafety = (primitives.Capabilities & PrimitiveCapabilities.RaceSafeRead) == PrimitiveCapabilities.RaceSafeRead;
-        if (!hasRaceSafety)
-        {
-            if (!acceptReducedGuarantees)
-            {
-                throw new PathException(
-                    PathFault.Unsupported,
-                    normalizedBase,
-                    "this platform lacks race-safe file operations; accept reduced guarantees explicitly to use name-based checks");
-            }
-
-            primitives = ManagedPrimitives.Instance;
-            rules = primitives.Rules;
-        }
-
-        // Open every root and capture its real path; close what was opened if any root fails or, without the opt-in, is
-        // not on a known local file system (the settle step and the link-count checks need the local kernel's locking)
+        // Open every root and capture its real path; close what was opened if any root fails
         var held = new List<HeldRoot>();
         try
         {
             foreach (var root in rootList)
             {
-                var opened = OpenRoot(primitives, normalizedBase, root, rules);
-                held.Add(opened);
-                if (!opened.IsLocal && !acceptReducedGuarantees)
-                {
-                    throw PathDecision.Refuse(PathFault.NetworkRefused, root).ToException();
-                }
+                held.Add(OpenRoot(primitives, normalizedBase, root, rules));
             }
         }
         catch
@@ -196,9 +176,11 @@ internal sealed class RootSet : IDisposable
             throw;
         }
 
-        return new RootSet(primitives, normalizedBase, mode, hasRaceSafety && held.All(root => root.IsLocal), acceptReducedGuarantees, held);
+        // Race safety needs every race-safe operation and every root on a known local file system
+        var raceSafe = (primitives.Capabilities & PrimitiveCapabilities.RaceSafe) == PrimitiveCapabilities.RaceSafe &&
+                       held.All(root => root.IsLocal);
+        return new RootSet(primitives, normalizedBase, mode, raceSafe, acceptReducedGuarantees, held);
     }
-
     /// <summary>
     ///     Finds the deepest root that contains a resolved path, matching the root's requested or real spelling.
     /// </summary>
@@ -352,7 +334,7 @@ internal sealed class HeldRoot : IDisposable
 
     /// <summary>
     ///     Gets a value indicating whether the root is on a known local file system and not written as a network path;
-    ///     a root that is not local is held only when the scope accepted reduced guarantees.
+    ///     a scope keeps a root that is not local only when it accepted reduced guarantees.
     /// </summary>
     public bool IsLocal { get; }
 

@@ -155,6 +155,18 @@ sections:
         tests:
           - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
 
+      - id: FileScope-System-TrustedDefault
+        title: >-
+          The library shall default to a trusted scope that follows links and does not enforce roots.
+        tags: [system]
+        justification: |
+          Command-line tools act with the permissions of the person who runs them; adopting the library
+          must not change what a tool can read or write unless its user asks for containment.
+        children:
+          - FileScope-Policy-TrustedDefault
+        tests:
+          - FileScope_TrustedDefault_BaseOnly_FollowsLinksWithoutRoots
+
       - id: FileScope-System-Roots
         title: >-
           In the contained link modes the library shall refuse any path, as written or as actually opened, that is not
@@ -189,11 +201,33 @@ sections:
           - FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal
           - FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside
 
+      - id: FileScope-System-RaceSafeWrites
+        title: >-
+          In the contained link modes the library shall create, write, and delete files by walking from an allowed root
+          one folder at a time on open handles and changing names only relative to the verified folder, so that a
+          folder replaced by a link during the walk is refused.
+        tags: [system, security]
+        justification: |
+          A link planted in the parent chain of an output redirects the write outside the boundary
+          (AgentKit diagram save_as). Handle-relative creation, replacement, and deletion remove the window
+          between check and use; deletion is included because a redirected deletion is as harmful as a
+          redirected write.
+        children:
+          - FileScope-Policy-LinkResolution
+          - FileScope-Primitives-BeneathWalk
+          - FileScope-Primitives-CreateBeneath
+          - FileScope-Primitives-RenameBeneath
+          - FileScope-Primitives-DeleteBeneath
+          - FileScope-Writing-ContainedWrites
+        tests:
+          - FileScope_ContainedWrite_FolderLinkToOutside_RefusedNothingChanged
+          - FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside
+
       - id: FileScope-System-HardLinks
         title: >-
           In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
-          refuse to read or rewrite in place an existing file that has more than one hard link, or whose name inside
-          the roots was removed after it was opened.
+          refuse to read, rewrite in place, or report the metadata or existence of an existing file that has more
+          than one hard link, or whose name inside the roots was removed after it was opened.
         tags: [system, security]
         justification: |
           A hard link inside a root can name a file outside every root, and no path check can see it;
@@ -202,7 +236,9 @@ sections:
           reduced-guarantee fallback has no link count to check, because System.IO exposes none (threat model
           residual risk R11), so the refusal is required only on the native, race-safe primitives. The refusal
           relies on the local kernel's folder lock and link counts, so it holds only on the local file systems that
-          FileScope-System-LocalFileSystems admits (threat model residual risk R15).
+          FileScope-System-LocalFileSystems admits (threat model residual risk R15). The metadata of such a file
+          (size, times, link count) and its existence are those of the outside file too, so they leak through the
+          inside link as well and are refused like its content (owner decision on the review of pull request 6).
         children:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts
@@ -211,6 +247,7 @@ sections:
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside
+          - FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused
 
       - id: FileScope-System-LocalFileSystems
         title: >-
@@ -226,16 +263,64 @@ sections:
           allowlist of local file systems (second independent security review of pull request 4). A file system
           can be mounted inside a local root, so every handle a contained walk opens is classified, and the kernel
           fast paths never cross a mount point. With the opt-in the native walk is kept, such roots, folders, and
-          entries are classified and then allowed, and the scope reports no race safety only when a root is not
-          local (a folder or entry met during a walk does not change it); the guarantees lost are listed in the
-          threat model (residual risk R15).
+          entries are classified and then allowed, the scope reports no race safety when a root is not local, and
+          every operation that used a root, folder, or entry that is not local reports its guarantee as reduced
+          (FileScope-System-ReducedGuarantees), because a mount met during a walk cannot change the scope's report;
+          the guarantees lost are listed in the threat model (residual risk R15).
         children:
           - FileScope-Policy-LocalFileSystems
+          - FileScope-Policy-ReducedGuarantees
           - FileScope-Primitives-FileSystemLocality
         tests:
           - FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused
           - "ubuntu@PathWalker_TryOpen_MountedProcFileSystemUnderRoot_RefusedNetworkRefused"
           - "macos@PathWalker_TryOpen_MountedDevFileSystemUnderRoot_RefusedNetworkRefused"
+          - "ubuntu@FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked"
+          - "macos@FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked"
+
+      - id: FileScope-System-ReducedGuarantees
+        title: >-
+          With reduced guarantees accepted, the library shall report every operation that ran with reduced guarantees
+          (one that used a root, folder, or entry not on a known local file system, or the name-based fallback) in the
+          scope's race-safety report or in the operation's decision or result.
+        tags: [system, security]
+        justification: |
+          Under the opt-in a local root can contain a mount of a network or userspace file system, and a read
+          through it loses the hard-link and removed-name refusals (threat model residual risk R15) while the
+          scope, whose roots are local, still reports race safety. The scope's report describes the platform and
+          the roots at creation and cannot change when a mount is met, so each operation reports its own reduced
+          guarantee; without the opt-in such an operation stays refused (FileScope-System-LocalFileSystems). A
+          reduction that was performed silently while the scope reported race safety was the defect this
+          requirement corrects; a form whose result cannot carry the report refuses such an operation instead
+          (FileScope-System-UnreportedReductions).
+        children:
+          - FileScope-Policy-ReducedGuarantees
+        tests:
+          - FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees
+          - FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety
+          - "ubuntu@FileScope_Contained_ProcMountedUnderLocalRoot_ReadMarkedReduced"
+          - "macos@FileScope_Contained_DevMountedUnderLocalRoot_InfoMarkedReduced"
+
+      - id: FileScope-System-UnreportedReductions
+        title: >-
+          In a contained scope that reports race safety, the library shall refuse with the NetworkRefused fault, before
+          any change, an operation that would run with reduced guarantees through a form whose result cannot report it.
+        tags: [system, security]
+        justification: |
+          Every operation must report whether its guarantee was reduced. The forms that return plain data or
+          nothing (reading whole files, the existence test, writing, exclusive creation, and deletion) cannot carry
+          the report, and in a scope that reports race safety nothing else would tell the caller, so they refuse,
+          as the operation is refused without the opt-in, and the message names the Try form, which performs and
+          reports it. In a scope that reports no race safety the scope's report covers every operation, so they
+          proceed.
+        children:
+          - FileScope-Policy-UnreportedReductions
+          - FileScope-Writing-RefuseReduced
+        tests:
+          - FileScope_Contained_MountNotLocalUnderLocalRoot_PlainFormsRefusedNothingChanged
+          - FileScope_Contained_RootNotLocalAccepted_PlainFormsProceed
+          - "ubuntu@FileScope_Contained_ProcMountedUnderLocalRoot_ReadAllTextRefused"
+          - "macos@FileScope_Contained_DevMountedUnderLocalRoot_ExistsRefused"
 
       - id: FileScope-System-NameHazards
         title: >-
@@ -259,7 +344,8 @@ sections:
       - id: FileScope-System-FailClosed
         title: >-
           The library shall refuse to create a contained scope on a platform that cannot provide the race-safe
-          operations, unless the caller explicitly accepts reduced guarantees.
+          operations (reading, creating, replacing, and deleting relative to an open folder), unless the caller
+          explicitly accepts reduced guarantees.
         tags: [system, security]
         justification: |
           A boundary that silently degrades to name-based checks gives a false sense of safety; the caller
@@ -270,6 +356,111 @@ sections:
         tests:
           - FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported
           - FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety
+
+      - id: FileScope-System-AccessRules
+        title: >-
+          The library shall distinguish read access from write access and shall refuse every write, creation, and
+          deletion in a scope that allows only reading.
+        tags: [system]
+        justification: |
+          Agent hosts grant read-only folders (AgentKit PathRule). The deny patterns that exclude subtrees
+          such as '.git' and secret stores from otherwise allowed roots need the Glob subsystem's pattern
+          lists and arrive with it.
+        children:
+          - FileScope-Policy-AccessRules
+        tests:
+          - FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied
+
+      - id: FileScope-System-ContainedListing
+        title: >-
+          In the contained link modes the library shall list a folder only after deciding on the folder actually
+          opened, and shall report the links it contains as links without following them.
+        tags: [system, security]
+        justification: |
+          A listing that follows a junction reveals file names outside the grant (AgentKit B1, probe P4).
+          Matching and recursive listing arrive with the Glob and Traversal subsystems. A folder that does not record
+          the types of its entries is classified from the metadata of each name, never by opening it, and a mount
+          point met that way is a file system no locality decision classified, so the listing is refused or marked
+          reduced (review of pull request 6).
+        children:
+          - FileScope-Policy-Listing
+          - FileScope-Primitives-Enumerate
+        tests:
+          - FileScope_ContainedList_LinkToOutside_ReportedNotFollowed
+          - "ubuntu@FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked"
+          - "macos@FileScope_ContainedList_UnknownEntryTypesDevUnderRoot_RefusedOrMarked"
+
+      - id: FileScope-System-EntryMetadata
+        title: >-
+          The library shall report whether a path exists and the kind, length, link count, and last write time of the
+          entry it names, deciding in the contained modes on the opened handle.
+        tags: [system]
+        justification: |
+          Tools test for existence and read sizes and times before they act; a query decided on the name
+          would reveal facts about an entry outside the grant through a link, and a refusal reported as
+          absence would hide the reason. A file with more than one hard link is refused in the contained modes
+          (FileScope-System-HardLinks), because its metadata may be that of a file outside every root.
+        children:
+          - FileScope-Policy-Metadata
+          - FileScope-Primitives-FileFacts
+        tests:
+          - FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal
+
+      - id: FileScope-System-AtomicOutputs
+        title: >-
+          The library shall write an output file by creating missing parent folders, writing a new temporary file
+          in the destination folder, and replacing the destination in one step, so that a link or hard link at
+          the destination is replaced and never written through.
+        tags: [system]
+        justification: |
+          Report writers in every tool overwrite in place and so write through links and hard links, and a
+          killed run leaves half-written files (decision C10; SpdxTool B9).
+        children:
+          - FileScope-Writing-AtomicReplace
+          - FileScope-Writing-CreateParents
+          - FileScope-Primitives-RenameBeneath
+          - FileScope-Primitives-NameMetadata
+        tests:
+          - FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough
+          - FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged
+
+      - id: FileScope-System-CreateNew
+        title: >-
+          The library shall create a new file only if no entry with that name exists, as one operation without a
+          separate existence check.
+        tags: [system]
+        justification: |
+          A check followed by a write lets another process create the file in between (AgentKit B2).
+        children:
+          - FileScope-Writing-CreateNew
+        tests:
+          - FileScope_CreateNew_NewAndExistingName_CreatedOrExists
+
+      - id: FileScope-System-DeleteEntry
+        title: >-
+          The library shall delete one file or link by name relative to its verified folder, removing a link itself
+          and never its target.
+        tags: [system]
+        justification: |
+          Tools remove stale outputs; a deletion that follows a link removes content the user never
+          granted. Deleting a folder tree needs the Traversal subsystem and arrives with it.
+        children:
+          - FileScope-Writing-DeleteEntry
+        tests:
+          - FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept
+
+      - id: FileScope-System-TryForms
+        title: >-
+          The library shall offer a non-throwing form of every operation that can be refused, returning the
+          decision with its fault code and message.
+        tags: [system]
+        justification: |
+          Agent hosts turn refusals into tool results rather than exceptions (AgentKit PathPolicy), and the
+          decision carries the reduced-guarantee report that a plain return value cannot.
+        children:
+          - FileScope-Policy-TryForms
+        tests:
+          - FileScope_TryForms_RefusedOperations_ReturnDecision
 
       - id: FileScope-System-ErrorTypes
         title: >-

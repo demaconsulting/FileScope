@@ -1,0 +1,37 @@
+---
+# Software Unit Requirements for ScopeOptions
+#
+# These requirements describe the design-level behavior of the ScopeOptions unit of the Policy
+# subsystem (the ScopeOptions record, the ScopeAccess enumeration, and the LinkMode enumeration).
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: ScopeOptions Requirements
+            requirements:
+              - id: FileScope-Policy-ScopeOptions-Defaults
+                title: >-
+                  The ScopeOptions unit shall describe a scope as an immutable record, keeping its own copy of the roots
+                  and comparing them by value, whose defaults are the follow
+                  mode, no roots, writable, hard links refused in the contained modes, and no reduced guarantees.
+                justification: |
+                  The defaults are the trusted scope of a command-line tool (decision C12); immutability lets one
+                  description be shared and copied with changes. A record that kept the caller's roots collection
+                  changed when the caller changed it, and compared roots by reference (review of pull request 6).
+                tests:
+                  - ScopeOptions_Defaults_TrustedScope
+                  - ScopeOptions_With_CopiesWithoutChangingOriginal
+                  - ScopeOptions_Roots_SourceChangedAfterInit_OptionsUnchanged
+                  - ScopeOptions_Equality_EqualRootValues_EqualWithSameHashCode
+                  - ScopeOptions_Roots_Null_ThrowsArgumentNull
+
+              - id: FileScope-Policy-ScopeOptions-LinkMode
+                title: >-
+                  The ScopeOptions unit shall define the link modes follow, within, and block and the access kinds read
+                  and write.
+                justification: |
+                  The values are the public contract callers select and check with.
+                tests:
+                  - ScopeOptions_LinkModeAndAccess_PublicValues

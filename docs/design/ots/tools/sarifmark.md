@@ -11,13 +11,23 @@ data, rather than requiring reviewers to open the SARIF file separately.
 
 - SARIF-file reading of CodeQL code-scanning output
 - Markdown report generation summarizing SARIF findings
+- Path exclusion (`--exclude`), which drops findings whose location matches a glob pattern
 - Enforcement mode, which returns a non-zero exit code when the SARIF input contains reported
   issues
 
 ### Integration Pattern
 
 SarifMark is invoked as a `dotnet tool` (`dotnet sarifmark`) from `.github/workflows/build.yaml`
-after the CodeQL scanning step, both to generate `docs/code_quality/generated/codeql-quality.md`
-and to enforce a clean result. It is a stateless CLI invocation — each run reads a SARIF file,
+after the CodeQL scanning step to generate `docs/code_quality/generated/codeql-quality.md`:
+
+```bash
+dotnet sarifmark --sarif artifacts/csharp.sarif --exclude "**/obj/**" --exclude "**/bin/**" \
+  --report docs/code_quality/generated/codeql-quality.md --heading "FileScope CodeQL Analysis" --depth 1
+```
+
+The two `--exclude` patterns leave out findings in build outputs (source-generator code under
+`obj/` and anything under `bin/`), which are not authored code. The report run does not enforce a
+clean result; enforcement mode is exercised by the self-validation run
+(`dotnet sarifmark --validate`). It is a stateless CLI invocation — each run reads a SARIF file,
 writes its markdown report or returns an exit code, and exits; there is no initialization,
 configuration object, or disposal step.

@@ -5,8 +5,8 @@
 `AccessEvaluator` (internal, `src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs`) is the single place where
 FileScope decides whether a written path, a link met during a walk, or an opened entry is allowed. In the contained
 modes it decides twice: once on the written path before any I/O, and again on the facts of the open handle, which makes
-reads safe against links created or swapped after the first check. Deny patterns and read-only scopes arrive with the
-planned `Scope` facade.
+reads safe against links created or swapped after the first check. It also makes the read-only decision of a scope;
+deny patterns are planned with the Glob subsystem.
 
 #### Data Model
 
@@ -14,6 +14,7 @@ planned `Scope` facade.
 | --- | --- | --- |
 | `Roots` | `RootSet` | The scope's roots, link mode, base folder, and primitives. |
 | `AllowHardLinks` | `bool` | True to allow files with more than one hard link in the contained modes (decision D2). |
+| `ReadOnly` | `bool` | True when the scope allows only reading. |
 
 The evaluator is immutable and thread-safe. Every method returns a `PathDecision` (allowed, or refused with a
 `PathFault` and the path as the caller wrote it); none throws for a refusal.
@@ -31,13 +32,26 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
 5. Refuse a path that resolves under no root (by either spelling, see `RootSet.RootFor`) with `OutsideRoots`; a
    `null` resolved path is under no root.
 
+**`CheckChange(string input)`** - the access rule for a write, a creation, or a deletion: refused with `Denied` (and the
+hint to use a scope that allows writing) when `ReadOnly` is set, in every link mode; allowed otherwise. `Scope` asks it
+before any I/O of a change and for `Check(path, ScopeAccess.Write)`.
+
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
-allowed in the follow mode, for a `Local` file system, and when the root set accepted reduced guarantees; otherwise
+allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
+contained modes when the file system is not local and the root set accepted reduced guarantees; otherwise
 refused with `NetworkRefused`. `Network` and `Unknown` are treated alike. `PathWalker` calls it for every folder it
 opens (in the walk and in the settled chain) and for the opened entry before its confirmation; `CheckOpened` repeats
 it. The hard-link refusal, the removed-name refusal, and the settled name confirmation rely on the local kernel
 serializing name changes under the folder lock and reporting identities and link counts itself, which no other client
 of a network file system and no userspace file system guarantees (threat model R15).
+
+**`CheckListing(bool crossesFileSystem, string input)`** - decides on a listing after the primitives classified its
+entries: when classifying an entry whose type the folder does not record reached another file system than the
+folder's (`DirectoryEntry.OtherFileSystem`, a mount point), the listing is decided as `CheckLocality` of
+`FileSystemLocality.Unknown`: refused with `NetworkRefused` in the contained modes, allowed and marked reduced with
+reduced guarantees accepted, and allowed in the follow mode. No POSIX call classifies a mount point without reaching
+the mounted root, so such an entry is never trusted as local, and the locality rule keeps its single decision point.
+Otherwise the listing is allowed.
 
 **`CheckLink(string input)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in block mode, allowed
 (to be walked) in within mode. The follow mode never reaches it, because it opens by path.
@@ -50,9 +64,9 @@ on; the change stamp (inode change time) advances on every link and unlink, so i
 re-created between the two readings (see the threat model, *Between the Open and the Decision*).
 
 **`ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)`** - true exactly when a decision on these facts relies on a
-link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile` or
-`WriteFile`. `PathWalker` settles the folder of the opened name only for such a decision, because only it would be
-changed by a second link hidden by a removal in progress.
+link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile`,
+`WriteFile`, or `Facts`. `PathWalker` settles the folder of the opened name only for such a decision, because only it
+would be changed by a second link hidden by a removal in progress.
 
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
 intent, string input)`** - decides on the facts of an open handle, in this order:
@@ -63,15 +77,16 @@ intent, string input)`** - decides on the facts of an open handle, in this order
 2. In the follow mode, allow.
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
    unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never
-   reported as changed or hard-linked instead.
+   reported as changed or hard-linked instead. An allowed decision keeps the reduced marker of this step.
 4. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
    `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
    after the open would otherwise pass as a single-link file inside a root.
 5. The real path is *known* unless the file has more than one hard link and the primitives report hard-link real paths
    as ambiguous (macOS). A known real path under no root is refused with `OutsideRoots`; for an ambiguous one the check
    is walk-only, because the handle walk is the guarantee and the real path is defense in depth.
-6. A regular file with more than one hard link opened as `ReadFile` or `WriteFile` is refused with `HardLinkRefused`
-   unless `AllowHardLinks` is set.
+6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, or `Facts` is refused with
+   `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are those of
+   a file that may lie outside every root.
 7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
    requested segments ignoring case and Unicode normalization; otherwise `ShortName` (an alias reached the entry).
 
@@ -91,5 +106,5 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 
 #### Callers
 
-`PathWalker` calls all five methods. Later steps add `GlobEnumerator`, `TreeWalker`, the Writing units, and the `Scope`
-facade, which reach entries through `PathWalker` and so through the same decisions.
+`PathWalker` calls the walk decisions; `Scope` calls `CheckChange`. `ParentWalker` and `OutputWriter` reach entries
+through `PathWalker` and so through the same decisions; later steps add `GlobEnumerator` and `TreeWalker` the same way.

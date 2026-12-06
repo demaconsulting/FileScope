@@ -94,3 +94,57 @@ sections:
                 tests:
                   - "windows@WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed"
                   - "windows@WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Create
+                title: >-
+                  On Windows the WindowsPrimitives unit shall create a file or a folder with NtCreateFile relative to
+                  the open folder with FILE_CREATE and FILE_OPEN_REPARSE_POINT, reporting any existing entry, including
+                  a junction or symbolic link, as existing.
+                justification: |
+                  Exclusive creation relative to the verified folder never follows a link at the name; NTFS reports a
+                  folder where a file is created by its kind, which is still an existing entry.
+                tests:
+                  - "windows@WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly"
+                  - "windows@PrimitivesSubsystem_CreateFile_NewExistingAndLink_ExclusiveNeverFollowed"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Rename
+                title: >-
+                  On Windows the WindowsPrimitives unit shall rename the open source handle over a name of the open
+                  folder with NtSetInformationFile (FileRenameInformationEx with replace and POSIX semantics, falling
+                  back to FileRenameInformation), report a destination held without delete sharing as an I/O error
+                  (sharing violation) leaving it in place, and replace a destination whose holders share deletion,
+                  which keep the replaced file.
+                justification: |
+                  Renaming the open handle never resolves the source name again, and the destination is replaced as a
+                  name; a destination another process holds without delete sharing is left in place (threat model R9).
+                  POSIX semantics match renameat on Linux and macOS as closely as Windows allows (review of pull request
+                  6: the held destination is still refused, so the flag is kept on purpose).
+                tests:
+                  - "windows@WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused"
+                  - "windows@WindowsPrimitives_ReplaceName_DestinationHeldSharingDelete_ReplacedHolderKeepsOld"
+                  - "windows@PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Delete
+                title: >-
+                  On Windows the WindowsPrimitives unit shall delete a name by opening it with DELETE and
+                  FILE_OPEN_REPARSE_POINT relative to the open folder and marking that handle for deletion, removing a
+                  junction or symbolic link itself, reporting a folder as a folder, and reporting a read-only file as
+                  denied.
+                justification: |
+                  The decision and the deletion use one handle, so the name cannot be swapped between them.
+                tests:
+                  - "windows@WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly"
+                  - "windows@WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused"
+                  - "windows@PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept"
+
+              - id: FileScope-Primitives-WindowsPrimitives-NameMetadata
+                title: >-
+                  On Windows the WindowsPrimitives unit shall report the kind and identity of a name relative to an open
+                  folder by opening it with FILE_READ_ATTRIBUTES and FILE_OPEN_REPARSE_POINT only, reporting a junction
+                  or symbolic link as a link, a missing name as absent, an access denial as such, and no permission
+                  bits.
+                justification: |
+                  An attribute-only open is refused by no sharing mode and needs no read access, so a destination that
+                  denies reading or is held without sharing is still inspected as the existing file it is.
+                tests:
+                  - "windows@WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity"

@@ -73,8 +73,33 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
   classified by its attributes and by the reparse tag reported in its `EaSize` field: MS-FSCC section 2.4.17
   (FileFullDirectoryInformation) specifies that `EaSize` holds the reparse tag when `FILE_ATTRIBUTE_REPARSE_POINT`
   is set and the extended-attribute length otherwise, so the tag is read only for reparse points. The listing never
-  decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle.
+  decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle. Listing never
+  opens or looks up a child, so a volume mounted inside the folder is a mount-point reparse point reported as `Link`
+  and never crossed, and `OtherFileSystem` is never set.
 - **`IsLink` and `KindOf`**: internal static helpers that implement the name-surrogate rule on attributes and tags.
+
+**Write side** - `CreateFile` calls `NtCreateFile` relative to the folder with `GENERIC_READ | GENERIC_WRITE | DELETE`,
+`FILE_CREATE`, `FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT`; `STATUS_OBJECT_NAME_COLLISION`, and
+`STATUS_FILE_IS_A_DIRECTORY` for a folder or junction at the name, are `Exists`. `CreateFolder` does the same with
+`FILE_DIRECTORY_FILE` (`STATUS_NOT_A_DIRECTORY` for a file at the name is `Exists`) and closes the new handle.
+`ReplaceName` calls `NtSetInformationFile` on the open source handle with `FileRenameInformationEx`
+(`REPLACE_IF_EXISTS | POSIX_SEMANTICS`) and the folder handle as the root directory of the new name, falling back to
+`FileRenameInformation` with `ReplaceIfExists` when the class or the flags are not supported. With POSIX semantics a
+destination held open by another process is replaced only when every holder shares deletion (the holders keep reading
+the replaced file); a holder without delete sharing makes NTFS fail the rename with `STATUS_SHARING_VIOLATION`, an
+`IOException` with error 32, and the destination stays. The fallback class reports any held destination as
+`STATUS_ACCESS_DENIED` (`UnauthorizedAccessException`), also leaving it in place. The
+`FILE_RENAME_INFORMATION` layout is computed from the pointer size: flags at 0, `RootDirectory` at one pointer,
+`FileNameLength` at two pointers, and the name after it. `DeleteChild` opens the name with `DELETE |
+FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, refuses a folder that is not a name surrogate (`IsFolder`), and
+marks that handle for deletion with `FileDispositionInformationEx` (`DELETE | POSIX_SEMANTICS`, falling back to
+`FileDispositionInformation`); `STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`. `GetPermissions` returns `null`
+and `SetPermissions` does nothing: a new file inherits its folder's access-control list (threat model R5). `GetInfo`
+reports the size and the last write time from `BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens the name
+relative to the folder with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT` only, an access that no
+sharing mode refuses and that needs no read access, and reports the kind from `FILE_ATTRIBUTE_TAG_INFO` (`KindOf`), the
+identity as `GetInfo` reports it, and no permission bits; a gone name is `null` and `STATUS_ACCESS_DENIED` throws
+`UnauthorizedAccessException`.
 
 #### Error Handling
 

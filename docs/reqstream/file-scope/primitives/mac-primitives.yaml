@@ -71,3 +71,26 @@ sections:
                   - MacPrimitives_ClassifyFileSystem_UntrustedMount_Unknown
                   - MacPrimitives_ClassifyFileSystem_NetworkType_Network
                   - "macos@MacPrimitives_GetLocality_TempFolder_Local"
+
+              - id: FileScope-Primitives-MacPrimitives-CreateMode
+                title: >-
+                  On macOS the MacPrimitives unit shall pass the mode of a created file to the variadic openat as its
+                  first stack argument on Arm64, so a file is created with exactly the requested mode.
+                justification: |
+                  Apple Arm64 passes variadic arguments on the stack, so a fixed-arity import would lose the mode; the
+                  created mode is verified on macOS CI.
+                tests:
+                  - "macos@MacPrimitives_CreateFile_VariadicMode_CreatedWithRequestedMode"
+
+              - id: FileScope-Primitives-MacPrimitives-StatLayout
+                title: >-
+                  On macOS the MacPrimitives unit shall read struct stat with the 64-bit-inode layout on Arm64 and,
+                  through the $INODE64 entry points, on x64 (st_dev at 0, st_mode at 4, st_nlink at 6, st_ino at 8,
+                  st_mtimespec at 48, st_ctimespec at 64, st_size at 96).
+                justification: |
+                  xnu bsd/sys/stat.h defines the layout (__DARWIN_STRUCT_STAT64); the $INODE64 entry points return it
+                  on x64, so one layout serves both. A wrong offset would misreport the link count, the identity, and
+                  the change stamp. CI has no macOS x64 runner, so the pure layout test verifies it on every runner.
+                tests:
+                  - "macos@MacPrimitives_ParseStat_Inode64Layout_ReadsDarwinOffsets"
+                  - "macos@PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata"

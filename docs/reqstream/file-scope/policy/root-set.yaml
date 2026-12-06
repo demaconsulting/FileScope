@@ -56,30 +56,15 @@ sections:
                   - RootSet_RootFor_NestedRootsAndSpellings_DeepestWins
                   - RootSet_RootForRealPath_OutsideAndInside_Resolved
 
-              - id: FileScope-Policy-RootSet-FailClosed
+              - id: FileScope-Policy-RootSet-Locality
                 title: >-
-                  The RootSet unit shall refuse a contained root set with the Unsupported fault when the primitives
-                  lack race-safe reads (including the real path of a handle), and with an explicit opt-in use the
-                  managed primitives and report no race safety.
+                  In the contained modes the RootSet unit shall classify each root as local only when its file system is
+                  classified as local and it is not written as a network path, and report race safety only when the
+                  primitives provide every race-safe operation and every root is local, without refusing either.
                 justification: |
-                  Fail closed: a contained scope never silently degrades to name-based checks, and a platform that
-                  cannot report the real path of a handle cannot verify containment of what it opened.
+                  A network server may report any file-system name, so a written network path never counts as local.
+                  The fail-closed refusals belong to scope creation (FileScope-Policy-Scope-FailClosed,
+                  FileScope-Policy-Scope-LocalRoots), as the approved design places them.
                 tests:
-                  - RootSet_Open_NoRaceSafety_ThrowsUnsupported
-                  - RootSet_Open_NoHandleRealPath_FailsClosedUnlessReduced
-                  - RootSet_Open_AcceptReducedGuarantees_UsesManagedWithoutRaceSafety
-
-              - id: FileScope-Policy-RootSet-LocalRoots
-                title: >-
-                  In the contained modes the RootSet unit shall refuse with NetworkRefused a root whose file system is
-                  not classified as local or that is written as a network path, closing every root already opened,
-                  unless reduced guarantees were accepted; with the opt-in it shall keep the given primitives and
-                  report no race safety when any root is not local.
-                justification: |
-                  A network or userspace root cannot honor the hard-link and removed-name refusals, and a network
-                  server may report any file-system name, so a written network path never counts as local. Keeping
-                  the native primitives with the opt-in still defeats local link swaps by the handle-relative walk.
-                tests:
-                  - RootSet_Open_RootOnUnknownFileSystem_ThrowsNetworkRefusedUnlessAccepted
-                  - RootSet_Open_NetworkRoot_ThrowsNetworkRefusedUnlessAccepted
-                  - RootSet_Open_NonLocalRootAccepted_KeepsNativePrimitivesWithoutRaceSafety
+                  - RootSet_Open_PrimitivesWithoutRaceSafety_KeptWithoutRaceSafety
+                  - RootSet_Open_RootsNotLocal_ClassifiedWithoutRaceSafety

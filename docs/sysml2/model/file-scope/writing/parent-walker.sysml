@@ -1,23 +1,31 @@
 package FileScope_ParentWalker {
-    private import FileScope_AccessEvaluator::AccessEvaluator;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_PathErrors::PathErrors;
     private import FileScope_PathWalker::PathWalker;
+    private import FileScope_PortableName::PortableName;
     private import SoftwareItemMetadata::*;
 
     part def ParentWalker {
-        doc /* Reaches and creates the parent folder of a target from a root by a no-follow, handle-relative walk. (Planned; documented in the Writing subsystem design until it is implemented.) */
+        doc /* Reaches, and when asked creates, the folder that holds a change's target through the PathWalker from the held root, and returns it as a verified open handle with the final name. */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/writing.md");
-            verificationFiles = ("docs/verification/file-scope/writing.md");
-            requirementFiles = ("docs/reqstream/file-scope/writing.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Writing/ParentWalker.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Writing/ParentWalkerTests.cs");
+            designFiles = ("docs/design/file-scope/writing/parent-walker.md");
+            verificationFiles = ("docs/verification/file-scope/writing/parent-walker.md");
+            requirementFiles = ("docs/reqstream/file-scope/writing/parent-walker.yaml");
         }
     }
 
-    // Collaborators used to reach folders safely and change them.
-    dependency ParentWalker to AccessEvaluator;
-    dependency ParentWalker to FileSystemPrimitives;
-    dependency ParentWalker to PathErrors;
+    // The walk that applies the link mode to every folder, and through it the roots and the decision unit.
     dependency ParentWalker to PathWalker;
+
+    // Relative folder creation.
+    dependency ParentWalker to FileSystemPrimitives;
+
+    // Faults and decisions.
+    dependency ParentWalker to PathErrors;
+
+    // The reserved device names refused as final names under Windows rules.
+    dependency ParentWalker to PortableName;
 }

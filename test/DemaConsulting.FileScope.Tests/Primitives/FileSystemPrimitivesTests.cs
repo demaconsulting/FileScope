@@ -47,6 +47,53 @@ public class FileSystemPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the race-safe composite a contained scope needs is the race-safe reads plus relative creation,
+    ///     replacement, and deletion.
+    /// </summary>
+    [Fact]
+    public void FileSystemPrimitives_Capabilities_RaceSafe_IsCompositeOfReadAndWriteOperations()
+    {
+        // Act / Assert
+        Assert.Equal(
+            PrimitiveCapabilities.RaceSafeRead | PrimitiveCapabilities.RelativeCreate | PrimitiveCapabilities.RelativeReplace |
+            PrimitiveCapabilities.RelativeDelete,
+            PrimitiveCapabilities.RaceSafe);
+    }
+
+    /// <summary>
+    ///     Validates that writing through a created file's handle writes the content of the entry the handle refers to,
+    ///     and that a write stream takes ownership of the handle.
+    /// </summary>
+    [Fact]
+    public void FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry()
+    {
+        // Arrange: two new files created relative to the root
+        using var tree = new TestTree();
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        var first = primitives.CreateFile(root, "a.txt", CreatePermissions.Default).Handle!;
+        var second = primitives.CreateFile(root, "b.txt", CreatePermissions.Default).Handle!;
+
+        // Act
+        using (first)
+        {
+            first.WriteAndFlush("FIRST"u8);
+        }
+
+        using (var stream = second.OpenWriteStream())
+        {
+            stream.Write("SECOND"u8);
+        }
+
+        // Assert
+        Assert.Equal("FIRST", File.ReadAllText(tree.R("a.txt")));
+        Assert.Equal("SECOND", File.ReadAllText(tree.R("b.txt")));
+        Assert.True(second.IsDisposed);
+        Assert.Throws<InvalidOperationException>(() => new FsHandle(tree.Root, null).WriteAndFlush("X"u8));
+        Assert.Throws<InvalidOperationException>(() => new FsHandle(tree.Root, null).OpenWriteStream());
+    }
+
+    /// <summary>
     ///     Validates that a read stream reads the entry the handle refers to, even after its name was moved.
     /// </summary>
     [Fact]

@@ -40,3 +40,10 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
     path: a classification query failing after the open).
   - `FileSystemPrimitives_FsHandle_CloseOnFailure_StepSucceeds_KeepsHandleOpen` - a step that succeeds returns its
     result and the handle stays open (normal operation).
+- `FileScope-Primitives-FileSystemPrimitives-RaceSafe`:
+  - `FileSystemPrimitives_Capabilities_RaceSafe_IsCompositeOfReadAndWriteOperations` - `RaceSafe` equals
+    `RaceSafeRead` with `RelativeCreate`, `RelativeReplace`, and `RelativeDelete`.
+- `FileScope-Primitives-FileSystemPrimitives-WriteHandle`:
+  - `FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry` - content written with `WriteAndFlush`
+    and through `OpenWriteStream` reaches the created files, the stream takes ownership of its handle, and both fail
+    with `InvalidOperationException` on a handle without a native handle.

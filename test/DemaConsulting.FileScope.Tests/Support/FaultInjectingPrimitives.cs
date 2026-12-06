@@ -36,6 +36,27 @@ internal enum PrimitiveOperation
 
     /// <summary>Waiting for name changes in progress in a folder.</summary>
     SynchronizeFolder,
+
+    /// <summary>Creating a file exclusively in a folder.</summary>
+    CreateFile,
+
+    /// <summary>Creating a folder in a folder.</summary>
+    CreateFolder,
+
+    /// <summary>Replacing a name with another entry of the same folder.</summary>
+    ReplaceName,
+
+    /// <summary>Removing a name from a folder.</summary>
+    DeleteChild,
+
+    /// <summary>Reading the permission bits of a handle.</summary>
+    GetPermissions,
+
+    /// <summary>Setting the permission bits of a handle.</summary>
+    SetPermissions,
+
+    /// <summary>Reading the metadata of a name in a folder without opening it.</summary>
+    StatChild,
 }
 
 /// <summary>
@@ -80,9 +101,32 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public Func<string?, FileSystemLocality, FileSystemLocality>? MapLocality { get; set; }
 
     /// <summary>
+    ///     Gets or sets a function that replaces the result of opening a child, given its name and the real result, so a
+    ///     test can make the operating system deny an open; a replaced handle must be closed by the function.
+    /// </summary>
+    public Func<string, ChildResult, ChildResult>? MapOpenChild { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that replaces the entries the wrapped primitives list for a folder, so a test can
+    ///     mark an entry as classified on another file system.
+    /// </summary>
+    public Func<IReadOnlyList<DirectoryEntry>, IReadOnlyList<DirectoryEntry>>? MapEntries { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that replaces the metadata the wrapped primitives report for a name in a folder, given
+    ///     the name and the real metadata, so a test can report permission bits the platform would not let it set.
+    /// </summary>
+    public Func<string, ChildMetadata?, ChildMetadata?>? MapStatChild { get; set; }
+
+    /// <summary>
     ///     Gets the real paths of every handle returned, in order.
     /// </summary>
     public ConcurrentQueue<string> OpenedRealPaths { get; } = new();
+
+    /// <summary>
+    ///     Gets the permission bits passed to <see cref="SetPermissions"/>, in order.
+    /// </summary>
+    public ConcurrentQueue<UnixFileMode> PermissionsSet { get; } = new();
 
     /// <inheritdoc/>
     public PrimitiveCapabilities Capabilities => _inner.Capabilities;
@@ -117,6 +161,11 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     {
         Before?.Invoke(PrimitiveOperation.OpenChild, name);
         var result = _inner.OpenChild(folder, name, intent);
+        if (MapOpenChild is not null)
+        {
+            result = MapOpenChild(name, result);
+        }
+
         Log(result.Handle);
         After?.Invoke(PrimitiveOperation.OpenChild, name);
         return result;
@@ -183,6 +232,11 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     {
         Before?.Invoke(PrimitiveOperation.ListNames, null);
         var entries = _inner.ListNames(folder);
+        if (MapEntries is not null)
+        {
+            entries = MapEntries(entries);
+        }
+
         After?.Invoke(PrimitiveOperation.ListNames, null);
         return entries;
     }
@@ -193,6 +247,69 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.SynchronizeFolder, null);
         _inner.SynchronizeFolder(folder);
         After?.Invoke(PrimitiveOperation.SynchronizeFolder, null);
+    }
+
+    /// <inheritdoc/>
+    public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
+    {
+        Before?.Invoke(PrimitiveOperation.CreateFile, name);
+        var result = _inner.CreateFile(folder, name, permissions);
+        Log(result.Handle);
+        After?.Invoke(PrimitiveOperation.CreateFile, name);
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus CreateFolder(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.CreateFolder, name);
+        var status = _inner.CreateFolder(folder, name);
+        After?.Invoke(PrimitiveOperation.CreateFolder, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName)
+    {
+        Before?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
+        _inner.ReplaceName(folder, source, sourceName, destinationName);
+        After?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteChild(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.DeleteChild, name);
+        var status = _inner.DeleteChild(folder, name);
+        After?.Invoke(PrimitiveOperation.DeleteChild, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    public UnixFileMode? GetPermissions(FsHandle handle)
+    {
+        Before?.Invoke(PrimitiveOperation.GetPermissions, null);
+        var mode = _inner.GetPermissions(handle);
+        After?.Invoke(PrimitiveOperation.GetPermissions, null);
+        return mode;
+    }
+
+    /// <inheritdoc/>
+    public void SetPermissions(FsHandle handle, UnixFileMode mode)
+    {
+        Before?.Invoke(PrimitiveOperation.SetPermissions, null);
+        PermissionsSet.Enqueue(mode);
+        _inner.SetPermissions(handle, mode);
+        After?.Invoke(PrimitiveOperation.SetPermissions, null);
+    }
+
+    /// <inheritdoc/>
+    public ChildMetadata? StatChild(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.StatChild, name);
+        var metadata = _inner.StatChild(folder, name);
+        After?.Invoke(PrimitiveOperation.StatChild, name);
+        return MapStatChild is null ? metadata : MapStatChild(name, metadata);
     }
 
     /// <summary>

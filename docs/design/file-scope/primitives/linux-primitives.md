@@ -35,7 +35,7 @@ the only architectures it is selected on.
   common file system (procfs, sysfs, bcachefs, NILFS2, read-only images). They are classified unknown and are refused
   in the contained modes unless reduced guarantees are accepted (threat model R16).
 - **`_useFxStat`**: a volatile flag set when the C library exports no `fstat` symbol (glibc before 2.33), after which
-  the older versioned stat entry point of glibc is used.
+  the older versioned stat entry point of glibc is used. `_useFxStatAt` does the same for `fstatat` and `__fxstatat`.
 
 #### Key Methods
 
@@ -54,11 +54,32 @@ the only architectures it is selected on.
   Every other error, including `EXDEV` for an absolute link in within (`RESOLVE_BENEATH` rejects every absolute link,
   even one into the root), `ENOENT`, `ENOTDIR`, and `ELOOP` in within, defers to the component walk, which can only
   be stricter.
-- **`Stat(fd)`**: `fstat` into a 256-byte buffer. On Arm64 the generic layout is read (`st_dev` at 0, `st_ino` at 8,
-  `st_mode` at 16, 32-bit `st_nlink` at 20); on x64 `st_nlink` is 64 bits at 16 and `st_mode` is at 24. On both,
-  `st_ctim` (seconds and nanoseconds, 64 bits each) is at 104; its granularity is the kernel's coarse clock tick, so
-  the change stamp only supplements the folder settling on Linux (threat model R14). On glibc
-  before 2.33 the older versioned stat entry point is called with `_STAT_VER` 1 on x64 and 0 on Arm64.
+- **`Stat(fd)`**: `fstat` into a 256-byte buffer, parsed by `ParseStat`. On glibc before 2.33 the older versioned stat
+  entry point is called with `_STAT_VER` 1 on x64 and 0 on Arm64.
+- **`StatAt(folder, name)`**: `fstatat(dirfd, name, buffer, AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT)` (0x100 and 0x800,
+  `include/uapi/linux/fcntl.h`) into a 256-byte buffer, parsed by `ParseStat`; on glibc before 2.33 `__fxstatat` with
+  the same `_STAT_VER`. The entry is never opened, and `AT_NO_AUTOMOUNT` keeps an automount point from being mounted
+  by the lookup. A missing name is `null` and `EACCES` throws `UnauthorizedAccessException`.
+- **`ParseStat(buffer, arm64)`** (internal, static, pure): reads `struct stat` with the layout of the kernel headers,
+  which glibc (`sysdeps/unix/sysv/linux/bits/struct_stat.h`) and musl pass through. Being pure, both layouts are
+  verified by table tests on every runner, including the Linux Arm64 layout that CI has no runner for:
+
+  | Field | x64 (`arch/x86/include/uapi/asm/stat.h`) | Arm64 (`include/uapi/asm-generic/stat.h`) |
+  | --- | --- | --- |
+  | `st_dev` | u64 at 0 | u64 at 0 |
+  | `st_ino` | u64 at 8 | u64 at 8 |
+  | `st_nlink` | u64 at 16 | u32 at 20 |
+  | `st_mode` | u32 at 24 | u32 at 16 |
+  | `st_uid`, `st_gid` | 28, 32 (`__pad0` at 36) | 24, 28 |
+  | `st_rdev` | 40 | 32 (`__pad1` at 40) |
+  | `st_size` | i64 at 48 | i64 at 48 |
+  | `st_blksize`, `st_blocks` | 56, 64 | 56 (`__pad2` at 60), 64 |
+  | `st_atim`, `st_mtim`, `st_ctim` | 72, 88, 104 | 72, 88, 104 |
+  | size | 144 | 128 |
+
+  Every timespec is a 64-bit `tv_sec` followed by a 64-bit `tv_nsec`. The `__pad1` after `st_rdev` on Arm64 is what
+  places `st_size` at 48 rather than 40. `st_ctim` granularity is the kernel's coarse clock tick, so the change stamp
+  only supplements the folder settling on Linux (threat model R14).
 - **`ClassifyFileSystem(fd)`**: `fstatfs` into a 256-byte buffer and `ClassifyFileSystemType` of the full 64-bit
   `f_type` at offset 0 (a `long` on x64 and Arm64). The whole value is compared, so a value with high bits set never
   aliases an allowlisted magic number. A failed `fstatfs` is `Unknown`.
@@ -69,6 +90,11 @@ the only architectures it is selected on.
   buffer, which may be truncated, and a text ending with ` (deleted)`, the marker the kernel appends once the opened
   name was removed. The marker is permanent for the descriptor, so a removed name can never pass for a live name under
   a root; a live file whose name really ends with ` (deleted)` is refused too (threat model R13).
+
+**Write side** - the shared POSIX calls with the Linux flag values `O_CREAT` 0x40 and `O_EXCL` 0x80 (x64 and Arm64);
+the fixed-arity `openat` import passes the mode correctly, because Linux passes variadic arguments like fixed ones.
+`ParseStat` reads `st_size` at offset 48 and `st_mtim` at offset 88 on both architectures. The capabilities include
+`RelativeCreate`, `RelativeReplace`, and `RelativeDelete`.
 
 #### Error Handling
 
@@ -83,8 +109,8 @@ created.
 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
-- The Linux C library through source-generated `LibraryImport`: `syscall`, `fstat` and its older
-  versioned form, `fstatfs`, and the shared POSIX entry points
+- The Linux C library through source-generated `LibraryImport`: `syscall`, `fstat` and `fstatat` and their older
+  versioned forms, `fstatfs`, and the shared POSIX entry points
 - The `/proc` file system for real paths
 
 #### Callers

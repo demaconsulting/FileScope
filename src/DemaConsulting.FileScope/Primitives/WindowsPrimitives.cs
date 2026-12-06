@@ -7,8 +7,10 @@ namespace DemaConsulting.FileScope;
 ///     The Windows primitives: <c>NtCreateFile</c> relative to a held folder handle (the Windows equivalent of
 ///     <c>openat</c>) with <c>FILE_OPEN_REPARSE_POINT</c>, classification and link targets read from the same handle,
 ///     identity and link count from the handle, the real path from <c>GetFinalPathNameByHandleW</c>, listing with
-///     <c>GetFileInformationByHandleEx</c>, and file-system classification from the volume's file-system name, device
-///     type and characteristics, and <c>FileRemoteProtocolInfo</c>.
+///     <c>GetFileInformationByHandleEx</c>, file-system classification from the volume's file-system name, device
+///     type and characteristics, and <c>FileRemoteProtocolInfo</c>, and the write side relative to held handles:
+///     exclusive creation with <c>NtCreateFile</c> and <c>FILE_CREATE</c>, rename and deletion of an open handle with
+///     <c>NtSetInformationFile</c>.
 /// </summary>
 /// <remarks>
 ///     Every handle is opened with <c>FILE_SHARE_READ | FILE_SHARE_WRITE</c> and without <c>FILE_SHARE_DELETE</c>, so a
@@ -21,6 +23,76 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 {
     /// <summary>Read access (GENERIC_READ).</summary>
     private const uint GenericRead = 0x80000000;
+
+    /// <summary>Write access (GENERIC_WRITE).</summary>
+    private const uint GenericWrite = 0x40000000;
+
+    /// <summary>Delete or rename access (DELETE).</summary>
+    private const uint DeleteAccess = 0x00010000;
+
+    /// <summary>Read the attributes of an entry (FILE_READ_ATTRIBUTES).</summary>
+    private const uint FileReadAttributes = 0x80;
+
+    /// <summary>List a folder (FILE_LIST_DIRECTORY).</summary>
+    private const uint FileListDirectory = 0x1;
+
+    /// <summary>Create a new entry and fail when the name exists (FILE_CREATE).</summary>
+    private const uint FileCreate = 2;
+
+    /// <summary>Require a non-folder (FILE_NON_DIRECTORY_FILE).</summary>
+    private const uint FileNonDirectoryFile = 0x40;
+
+    /// <summary>The attributes of a new entry (FILE_ATTRIBUTE_NORMAL).</summary>
+    private const uint FileAttributeNormal = 0x80;
+
+    /// <summary>The FILE_RENAME_INFORMATION class of NtSetInformationFile (FileRenameInformation).</summary>
+    private const int FileRenameInformation = 10;
+
+    /// <summary>The FILE_DISPOSITION_INFORMATION class of NtSetInformationFile (FileDispositionInformation).</summary>
+    private const int FileDispositionInformation = 13;
+
+    /// <summary>The FILE_DISPOSITION_INFORMATION_EX class of NtSetInformationFile (FileDispositionInformationEx).</summary>
+    private const int FileDispositionInformationEx = 64;
+
+    /// <summary>The FILE_RENAME_INFORMATION_EX class of NtSetInformationFile (FileRenameInformationEx).</summary>
+    private const int FileRenameInformationEx = 65;
+
+    /// <summary>Replace an existing destination (FILE_RENAME_REPLACE_IF_EXISTS).</summary>
+    private const uint FileRenameReplaceIfExists = 0x1;
+
+    /// <summary>
+    ///     Rename with POSIX semantics (FILE_RENAME_POSIX_SEMANTICS): a destination whose holders share deletion is
+    ///     replaced, and they keep the replaced file; a holder without delete sharing still fails the rename with a
+    ///     sharing violation.
+    /// </summary>
+    private const uint FileRenamePosixSemantics = 0x2;
+
+    /// <summary>Delete the entry when the handle closes (FILE_DISPOSITION_DELETE).</summary>
+    private const uint FileDispositionDelete = 0x1;
+
+    /// <summary>Remove the name at once, even while others hold the entry open (FILE_DISPOSITION_POSIX_SEMANTICS).</summary>
+    private const uint FileDispositionPosixSemantics = 0x2;
+
+    /// <summary>A folder exists where a file was to be created (STATUS_FILE_IS_A_DIRECTORY).</summary>
+    private const int StatusFileIsADirectory = unchecked((int)0xC00000BA);
+
+    /// <summary>A file exists where a folder was to be created (STATUS_NOT_A_DIRECTORY).</summary>
+    private const int StatusNotADirectory = unchecked((int)0xC0000103);
+
+    /// <summary>The name already exists (STATUS_OBJECT_NAME_COLLISION).</summary>
+    private const int StatusObjectNameCollision = unchecked((int)0xC0000035);
+
+    /// <summary>The information class is not known to this system (STATUS_INVALID_INFO_CLASS).</summary>
+    private const int StatusInvalidInfoClass = unchecked((int)0xC0000003);
+
+    /// <summary>A parameter is not valid, for example a flag this file system does not support (STATUS_INVALID_PARAMETER).</summary>
+    private const int StatusInvalidParameter = unchecked((int)0xC000000D);
+
+    /// <summary>The request is not supported by this file system (STATUS_NOT_SUPPORTED).</summary>
+    private const int StatusNotSupported = unchecked((int)0xC00000BB);
+
+    /// <summary>The entry cannot be deleted, for example because it is read-only (STATUS_CANNOT_DELETE).</summary>
+    private const int StatusCannotDelete = unchecked((int)0xC0000121);
 
     /// <summary>Wait on the handle for synchronous I/O (SYNCHRONIZE).</summary>
     private const uint Synchronize = 0x00100000;
@@ -149,7 +221,10 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public PrimitiveCapabilities Capabilities => PrimitiveCapabilities.NoFollowOpen |
                                                  PrimitiveCapabilities.HandleRealPath |
                                                  PrimitiveCapabilities.HandleIdentity |
-                                                 PrimitiveCapabilities.HandleEnumeration;
+                                                 PrimitiveCapabilities.HandleEnumeration |
+                                                 PrimitiveCapabilities.RelativeCreate |
+                                                 PrimitiveCapabilities.RelativeReplace |
+                                                 PrimitiveCapabilities.RelativeDelete;
 
     /// <inheritdoc/>
     public bool HardLinkPathsAmbiguous => false;
@@ -266,7 +341,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     {
         ArgumentNullException.ThrowIfNull(handle);
 
-        // BY_HANDLE_FILE_INFORMATION: attributes @0, volume serial @28, links @40, index high @44, index low @48
+        // BY_HANDLE_FILE_INFORMATION: attributes @0, last write time @20, volume serial @28, size high @32, size low
+        // @36, links @40, index high @44, index low @48
         var info = new byte[52];
         if (handle.Use(h => WindowsNative.GetFileInformationByHandle(h, info)) == 0)
         {
@@ -282,9 +358,14 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             kind = EntryKind.Link;
         }
 
+        // FILETIME is the low then the high 32 bits of 100-nanosecond intervals since 1601
+        var lastWrite = ((long)BitConverter.ToUInt32(info, 24) << 32) | BitConverter.ToUInt32(info, 20);
+        var length = ((long)BitConverter.ToUInt32(info, 32) << 32) | BitConverter.ToUInt32(info, 36);
         return new EntryFacts(kind, links, GetIdentity(handle, info), GetLocality(handle))
         {
             NameRemoved = links == 0 || IsDeletePending(handle),
+            Length = length,
+            LastWriteTimeUtc = DateTime.FromFileTimeUtc(lastWrite),
         };
     }
 
@@ -408,6 +489,271 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         }
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>NtCreateFile</c> relative to the held folder with <c>FILE_CREATE</c> and <c>FILE_OPEN_REPARSE_POINT</c>, so an
+    ///     existing name, including a symbolic link or junction, is a collision and never followed. The new file inherits
+    ///     the folder's access-control list (threat model R5); <paramref name="permissions"/> applies to Linux and macOS
+    ///     only.
+    /// </remarks>
+    public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var status = OpenRelative(
+            folder,
+            name,
+            GenericRead | GenericWrite | DeleteAccess | Synchronize,
+            FileNonDirectoryFile | FileOpenReparsePoint | FileSynchronousIoNonAlert,
+            out var raw,
+            FileCreate,
+            FileAttributeNormal);
+        var outcome = CreateOutcome(status, name);
+        return outcome == ChangeStatus.Done ? new CreateResult(new FsHandle(raw), outcome) : new CreateResult(null, outcome);
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus CreateFolder(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var status = OpenRelative(
+            folder,
+            name,
+            FileListDirectory | Synchronize,
+            FileDirectoryFile | FileOpenReparsePoint | FileSynchronousIoNonAlert,
+            out var raw,
+            FileCreate,
+            FileAttributeNormal);
+        var outcome = CreateOutcome(status, name);
+        if (outcome == ChangeStatus.Done)
+        {
+            // The new folder is reopened by the caller without following a link; this handle is not needed
+            new FsHandle(raw).Dispose();
+        }
+
+        return outcome;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>NtSetInformationFile</c> on the open source handle with <c>FileRenameInformationEx</c>
+    ///     (<c>REPLACE_IF_EXISTS | POSIX_SEMANTICS</c>) and the held folder as the root directory of the new name, so the
+    ///     source is renamed as the object it is, never by resolving its name again. A file system that does not know the
+    ///     extended class or flags (an older Windows or a third-party file system) falls back to
+    ///     <c>FileRenameInformation</c> with <c>ReplaceIfExists</c>. A read-only destination is not overridden. With the
+    ///     extended class a destination held open by another process is replaced when every holder shares deletion (the
+    ///     holders keep reading the replaced file, as on Linux and macOS), and otherwise the rename fails with
+    ///     <c>STATUS_SHARING_VIOLATION</c> (an <see cref="IOException"/> with error 32) and the destination is unchanged;
+    ///     with the fallback class any holder makes it fail with <c>STATUS_ACCESS_DENIED</c>
+    ///     (<see cref="UnauthorizedAccessException"/>), the destination unchanged.
+    /// </remarks>
+    public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(sourceName);
+        ArgumentNullException.ThrowIfNull(destinationName);
+
+        var status = SetRenameInformation(folder, source, destinationName, FileRenameInformationEx, FileRenameReplaceIfExists | FileRenamePosixSemantics);
+        if (status is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported)
+        {
+            status = SetRenameInformation(folder, source, destinationName, FileRenameInformation, 1);
+        }
+
+        ThrowIfFailed(status, destinationName, "Replacing");
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Opens the name relative to the held folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c>, classifies the
+    ///     opened entry (a symbolic link or junction is removed as the link; any other folder is not removed), and marks
+    ///     that same handle for deletion with <c>FileDispositionInformationEx</c> (<c>DELETE | POSIX_SEMANTICS</c>), falling
+    ///     back to <c>FileDispositionInformation</c>, so the decision and the deletion use one handle. A read-only file is
+    ///     not overridden.
+    /// </remarks>
+    public ChangeStatus DeleteChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var status = OpenRelative(
+            folder,
+            name,
+            DeleteAccess | FileReadAttributes | Synchronize,
+            FileOpenReparsePoint | FileSynchronousIoNonAlert,
+            out var raw);
+        if (IsGone(status))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (status == StatusAccessDenied)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(status, name);
+        using var handle = new FsHandle(raw);
+
+        // A folder that is not a link is not removed: only files and links are deleted one name at a time
+        var (attributes, tag) = QueryTag(handle);
+        if ((attributes & FileAttributeDirectory) != 0 && !IsLink(attributes, tag))
+        {
+            return ChangeStatus.IsFolder;
+        }
+
+        var disposition = SetDisposition(handle, FileDispositionInformationEx, FileDispositionDelete | FileDispositionPosixSemantics);
+        if (disposition is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported)
+        {
+            disposition = SetDisposition(handle, FileDispositionInformation, 1);
+        }
+
+        if (disposition is StatusAccessDenied or StatusCannotDelete)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(disposition, name, "Deleting");
+        return ChangeStatus.Done;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Windows uses access-control lists, so there are no permission bits to report.</remarks>
+    public UnixFileMode? GetPermissions(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        return null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Does nothing: a new file inherits its folder's access-control list (threat model R5).</remarks>
+    public void SetPermissions(FsHandle handle, UnixFileMode mode) => ArgumentNullException.ThrowIfNull(handle);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Opens the name relative to the held folder with <c>FILE_READ_ATTRIBUTES</c> only and
+    ///     <c>FILE_OPEN_REPARSE_POINT</c>, so a destination that denies reading, or that another process holds without
+    ///     sharing, is still inspected; the kind comes from the attributes and reparse tag, and the identity is the one
+    ///     <see cref="GetInfo"/> reports. Windows keeps no permission bits (threat model R5).
+    /// </remarks>
+    public ChildMetadata? StatChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var status = OpenRelative(folder, name, FileReadAttributes | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
+        if (IsGone(status))
+        {
+            return null;
+        }
+
+        // STATUS_ACCESS_DENIED throws UnauthorizedAccessException: the name exists and is never reported as missing
+        ThrowIfFailed(status, name);
+        using var handle = new FsHandle(raw);
+
+        // BY_HANDLE_FILE_INFORMATION feeds the identity fallback of GetIdentity, as in GetInfo
+        var info = new byte[52];
+        if (handle.Use(h => WindowsNative.GetFileInformationByHandle(h, info)) == 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            throw new IOException($"GetFileInformationByHandle failed with error {error}.", error);
+        }
+
+        var (attributes, tag) = QueryTag(handle);
+        return new ChildMetadata(KindOf(attributes, tag), GetIdentity(handle, info), null);
+    }
+
+    /// <summary>
+    ///     Maps the NTSTATUS of an exclusive create to its outcome.
+    /// </summary>
+    /// <param name="status">The NTSTATUS of NtCreateFile with FILE_CREATE.</param>
+    /// <param name="name">The name, for the error message.</param>
+    /// <returns>Done, Exists, NotFound, or AccessDenied.</returns>
+    /// <exception cref="IOException">Thrown for every other failure.</exception>
+    private static ChangeStatus CreateOutcome(int status, string name)
+    {
+        // A folder or junction where a file is created, or a file where a folder is created, is reported by its kind;
+        // either way an entry has the name
+        if (status is StatusObjectNameCollision or StatusFileIsADirectory or StatusNotADirectory)
+        {
+            return ChangeStatus.Exists;
+        }
+
+        if (IsGone(status))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (status == StatusAccessDenied)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(status, name, "Creating");
+        return ChangeStatus.Done;
+    }
+
+    /// <summary>
+    ///     Renames an open entry with a FILE_RENAME_INFORMATION class relative to a held folder.
+    /// </summary>
+    /// <param name="folder">The held folder, the root directory of the new name.</param>
+    /// <param name="source">The open entry to rename (opened with DELETE access).</param>
+    /// <param name="destinationName">The new name.</param>
+    /// <param name="informationClass">FileRenameInformationEx or FileRenameInformation.</param>
+    /// <param name="flags">The flags (Ex) or the ReplaceIfExists value (classic).</param>
+    /// <returns>The NTSTATUS.</returns>
+    private static int SetRenameInformation(FsHandle folder, FsHandle source, string destinationName, int informationClass, uint flags)
+    {
+        // FILE_RENAME_INFORMATION: Flags or ReplaceIfExists u32 @0, RootDirectory (pointer-aligned) @ptr,
+        // FileNameLength u32 @2*ptr, FileName @2*ptr+4; the buffer is at least the structure's size
+        var pointer = IntPtr.Size;
+        var name = Encoding.Unicode.GetBytes(destinationName);
+        var nameOffset = (2 * pointer) + 4;
+        var buffer = new byte[Math.Max(nameOffset + name.Length, (2 * pointer) + 8)];
+        BitConverter.TryWriteBytes(buffer.AsSpan(0, 4), flags);
+        BitConverter.TryWriteBytes(buffer.AsSpan(2 * pointer, 4), (uint)name.Length);
+        name.CopyTo(buffer, nameOffset);
+        return folder.Use(directory => source.Use(file =>
+        {
+            if (pointer == 8)
+            {
+                BitConverter.TryWriteBytes(buffer.AsSpan(8, 8), (long)directory);
+            }
+            else
+            {
+                BitConverter.TryWriteBytes(buffer.AsSpan(4, 4), (int)directory);
+            }
+
+            return WindowsNative.NtSetInformationFile(file, out _, buffer, (uint)buffer.Length, informationClass);
+        }));
+    }
+
+    /// <summary>
+    ///     Marks an open entry for deletion with a FILE_DISPOSITION_INFORMATION class.
+    /// </summary>
+    /// <param name="handle">The open entry (opened with DELETE access).</param>
+    /// <param name="informationClass">FileDispositionInformationEx or FileDispositionInformation.</param>
+    /// <param name="flags">The flags (Ex) or the DeleteFile value (classic).</param>
+    /// <returns>The NTSTATUS.</returns>
+    private static int SetDisposition(FsHandle handle, int informationClass, uint flags)
+    {
+        // FILE_DISPOSITION_INFORMATION_EX: Flags u32 @0; FILE_DISPOSITION_INFORMATION: DeleteFile BOOLEAN @0
+        var buffer = new byte[informationClass == FileDispositionInformationEx ? 4 : 1];
+        if (buffer.Length == 4)
+        {
+            BitConverter.TryWriteBytes(buffer.AsSpan(), flags);
+        }
+        else
+        {
+            buffer[0] = (byte)flags;
+        }
+
+        return handle.Use(h => WindowsNative.NtSetInformationFile(h, out _, buffer, (uint)buffer.Length, informationClass));
+    }
+
     /// <summary>
     ///     Decides whether attributes and a reparse tag describe a link (a name-surrogate reparse point).
     /// </summary>
@@ -473,8 +819,17 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <param name="access">The requested access.</param>
     /// <param name="options">The create options.</param>
     /// <param name="raw">The opened handle when the status is a success.</param>
+    /// <param name="disposition">The create disposition: FILE_OPEN (the default) or FILE_CREATE.</param>
+    /// <param name="fileAttributes">The attributes of a created entry (zero when opening).</param>
     /// <returns>The NTSTATUS of the call.</returns>
-    private static int OpenRelative(FsHandle folder, string name, uint access, uint options, out nint raw)
+    private static int OpenRelative(
+        FsHandle folder,
+        string name,
+        uint access,
+        uint options,
+        out nint raw,
+        uint disposition = FileOpen,
+        uint fileAttributes = 0)
     {
         // UNICODE_STRING naming one component, in unmanaged memory so its address is stable during the call
         var characters = Marshal.StringToHGlobalUni(name);
@@ -503,7 +858,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
                     Attributes = ObjCaseInsensitive,
                 };
                 return WindowsNative.NtCreateFile(
-                    out opened, access, ref attributes, out _, 0, 0, HoldShare, FileOpen, options, 0, 0);
+                    out opened, access, ref attributes, out _, 0, fileAttributes, HoldShare, disposition, options, 0, 0);
             });
             raw = opened;
             return status;
@@ -528,9 +883,10 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// </summary>
     /// <param name="status">The NTSTATUS.</param>
     /// <param name="name">The name the call was made for.</param>
+    /// <param name="operation">The operation, for the error message.</param>
     /// <exception cref="UnauthorizedAccessException">Thrown for STATUS_ACCESS_DENIED.</exception>
     /// <exception cref="IOException">Thrown for every other failure.</exception>
-    private static void ThrowIfFailed(int status, string name)
+    private static void ThrowIfFailed(int status, string name, string operation = "Opening")
     {
         if (status >= 0)
         {
@@ -540,7 +896,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         var error = (int)WindowsNative.RtlNtStatusToDosError(status);
         throw status == StatusAccessDenied
             ? new UnauthorizedAccessException($"Access to '{name}' is denied.")
-            : new IOException($"Opening '{name}' failed with status 0x{status:X8}.", error);
+            : new IOException($"{operation} '{name}' failed with status 0x{status:X8}.", error);
     }
 
     /// <summary>
@@ -753,6 +1109,17 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         [LibraryImport("ntdll.dll")]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static partial uint RtlNtStatusToDosError(int status);
+
+        /// <summary>Sets information of an open handle, such as its name or deletion (NtSetInformationFile).</summary>
+        /// <param name="handle">The handle.</param>
+        /// <param name="ioStatus">The I/O status block.</param>
+        /// <param name="information">The information buffer.</param>
+        /// <param name="length">The buffer length.</param>
+        /// <param name="informationClass">The FILE_INFORMATION_CLASS value.</param>
+        /// <returns>The NTSTATUS.</returns>
+        [LibraryImport("ntdll.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static partial int NtSetInformationFile(nint handle, out IoStatusBlock ioStatus, byte[] information, uint length, int informationClass);
 
         /// <summary>Opens a path (CreateFileW).</summary>
         /// <param name="name">The path.</param>

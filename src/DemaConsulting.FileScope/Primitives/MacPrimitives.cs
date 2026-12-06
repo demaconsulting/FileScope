@@ -31,6 +31,9 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <summary>Refuse a link in any component of the path in the *at calls (AT_SYMLINK_NOFOLLOW_ANY, sys/fcntl.h).</summary>
     private const int AtSymlinkNoFollowAny = 0x0800;
 
+    /// <summary>Do not follow a link at the final name in the *at calls (AT_SYMLINK_NOFOLLOW, sys/fcntl.h).</summary>
+    private const int AtSymlinkNoFollow = 0x0020;
+
     /// <summary>The proc_pidfdinfo flavor that reports a descriptor's vnode path (PROC_PIDFDVNODEPATHINFO).</summary>
     private const int VnodePathInfo = 2;
 
@@ -93,7 +96,8 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     public MacPrimitives(bool useKernelResolve = true)
     {
         var capabilities = PrimitiveCapabilities.NoFollowOpen | PrimitiveCapabilities.HandleIdentity |
-                           PrimitiveCapabilities.HandleEnumeration;
+                           PrimitiveCapabilities.HandleEnumeration | PrimitiveCapabilities.RelativeCreate |
+                           PrimitiveCapabilities.RelativeReplace | PrimitiveCapabilities.RelativeDelete;
         if (useKernelResolve && ProbeNoFollowAny())
         {
             capabilities |= PrimitiveCapabilities.KernelResolve;
@@ -124,6 +128,12 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
     /// <inheritdoc/>
     protected override int ONonBlock => 0x4;
+
+    /// <inheritdoc/>
+    protected override int OCreat => 0x200;
+
+    /// <inheritdoc/>
+    protected override int OExcl => 0x800;
 
     /// <inheritdoc/>
     protected override int ELoop => 62;
@@ -171,7 +181,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     }
 
     /// <inheritdoc/>
-    protected override (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd)
+    protected override StatResult Stat(nint fd)
     {
         var buffer = new byte[256];
         var result = _x64 ? MacNative.FStatInode64((int)fd, buffer) : MacNative.FStat((int)fd, buffer);
@@ -180,11 +190,54 @@ internal sealed partial class MacPrimitives : PosixPrimitives
             throw Error(Marshal.GetLastPInvokeError(), "fstat", fd.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        // struct stat (64-bit inode): st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8,
-        // st_ctimespec (tv_sec i64, tv_nsec i64) @64
-        return (BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8),
-            BitConverter.ToUInt16(buffer, 6), ReadTimespec(buffer, 64));
+        return ParseStat(buffer);
     }
+
+    /// <summary>
+    ///     Reads the fields the primitives use from a macOS struct stat buffer (64-bit inode) filled by fstat or fstatat.
+    /// </summary>
+    /// <remarks>
+    ///     A pure function of the buffer, so the layout is verified on every platform. The 64-bit-inode layout
+    ///     (xnu bsd/sys/stat.h, __DARWIN_STRUCT_STAT64) is the only one used: on Arm64 it is the native layout, and on
+    ///     x64 the $INODE64 entry points return it. st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8,
+    ///     st_uid @16, st_gid @20, st_rdev @24, st_atimespec @32, st_mtimespec @48, st_ctimespec @64,
+    ///     st_birthtimespec @80, st_size i64 @96, st_blocks @104, st_blksize @112, st_flags @116, st_gen @120 (144
+    ///     bytes); every timespec is a tv_sec i64 followed by a tv_nsec i64.
+    /// </remarks>
+    /// <param name="buffer">The struct stat buffer; at least 144 bytes.</param>
+    /// <returns>The fields of struct stat the primitives use.</returns>
+    internal static StatResult ParseStat(byte[] buffer) =>
+        new(BitConverter.ToUInt16(buffer, 4), BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, 8),
+            BitConverter.ToUInt16(buffer, 6), ReadTimespec(buffer, 64), BitConverter.ToInt64(buffer, 96), ReadTimespec(buffer, 48));
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     macOS has no flag that keeps an automount point from being triggered by the lookup; autofs mounts are not
+    ///     local, so whatever the lookup reaches is marked as another file system.
+    /// </remarks>
+    protected override StatResult? StatAt(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        var buffer = new byte[256];
+        var result = folder.Use(dir => _x64
+            ? MacNative.FStatAtInode64((int)dir, name, buffer, AtSymlinkNoFollow)
+            : MacNative.FStatAt((int)dir, name, buffer, AtSymlinkNoFollow));
+        return result == 0 ? ParseStat(buffer) : StatAtFailure(Marshal.GetLastPInvokeError(), name);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     On Apple Arm64 the variadic arguments of <c>openat(int, const char *, int, ...)</c> are passed on the stack,
+    ///     while a fixed-arity import passes the mode in a register that <c>openat</c> never reads. The Arm64 import
+    ///     therefore fills the eight argument registers (the three named arguments and five unused ones) so that the mode
+    ///     is passed in the first stack slot, where <c>va_arg</c> reads it. <see cref="PosixPrimitives.CreateFile"/>
+    ///     checks the created mode afterwards in any case.
+    /// </remarks>
+    protected override int OpenCreate(FsHandle folder, string name, int flags, int mode) =>
+        _x64
+            ? base.OpenCreate(folder, name, flags, mode)
+            : folder.Use(dir => MacNative.OpenAtVariadicArm64((int)dir, name, flags, 0, 0, 0, 0, 0, mode));
 
     /// <inheritdoc/>
     protected override FileSystemLocality ClassifyFileSystem(nint fd)
@@ -274,8 +327,8 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
         try
         {
-            var (_, device, inode, _, _) = Stat(fd);
-            return device == BitConverter.ToUInt32(buffer, 0) && inode == BitConverter.ToUInt64(buffer, 8);
+            var stat = Stat(fd);
+            return stat.Device == BitConverter.ToUInt32(buffer, 0) && stat.Inode == BitConverter.ToUInt64(buffer, 8);
         }
         catch (IOException)
         {
@@ -356,6 +409,36 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// </summary>
     private static partial class MacNative
     {
+        /// <summary>
+        ///     Creates a name relative to a folder descriptor with a mode on Apple Arm64 (openat, whose mode is variadic).
+        /// </summary>
+        /// <remarks>
+        ///     The five unused arguments fill the remaining argument registers (x3 to x7), so the mode, passed as a full
+        ///     64-bit value, lands in the first stack slot where Apple Arm64 places the first variadic argument.
+        /// </remarks>
+        /// <param name="directory">The folder descriptor.</param>
+        /// <param name="path">The name.</param>
+        /// <param name="flags">The open flags.</param>
+        /// <param name="unused3">Unused register filler (x3).</param>
+        /// <param name="unused4">Unused register filler (x4).</param>
+        /// <param name="unused5">Unused register filler (x5).</param>
+        /// <param name="unused6">Unused register filler (x6).</param>
+        /// <param name="unused7">Unused register filler (x7).</param>
+        /// <param name="mode">The mode of a new file, the first variadic argument.</param>
+        /// <returns>The descriptor, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "openat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int OpenAtVariadicArm64(
+            int directory,
+            string path,
+            int flags,
+            nint unused3,
+            nint unused4,
+            nint unused5,
+            nint unused6,
+            nint unused7,
+            nint mode);
+
         /// <summary>Reads the status of a descriptor (fstat, Arm64).</summary>
         /// <param name="fd">The descriptor.</param>
         /// <param name="buffer">The struct stat buffer.</param>

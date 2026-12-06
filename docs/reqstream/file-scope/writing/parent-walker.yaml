@@ -1,0 +1,58 @@
+---
+# Software Unit Requirements for ParentWalker
+#
+# These requirements describe the design-level behavior of the ParentWalker unit of the Writing
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Writing Requirements
+        sections:
+          - title: ParentWalker Requirements
+            requirements:
+              - id: FileScope-Writing-ParentWalker-Reach
+                title: >-
+                  The ParentWalker unit shall return the folder that holds a target as an open handle, reached with the
+                  PathWalker unit from the held root in the contained modes and by path in the follow mode, with the
+                  target's final name, and mark the result as reduced when any walk ran with reduced guarantees.
+                justification: |
+                  Every change is made relative to a folder handle decided under the link mode, so no name is resolved
+                  by path after the decision.
+                tests:
+                  - ParentWalker_Reach_ExistingFolder_ReturnsVerifiedFolderAndName
+                  - ParentWalker_Reach_LinkToOutsideInChain_AppliedPerMode
+                  - ParentWalker_Reach_FolderNotLocal_RefusedOrMarkedReduced
+
+              - id: FileScope-Writing-ParentWalker-CreateMissing
+                title: >-
+                  When asked, the ParentWalker unit shall create each missing folder relative to the verified handle of
+                  its parent and reach it again through the PathWalker unit, and otherwise refuse a missing folder with
+                  the NotFound fault.
+                justification: |
+                  Reaching a created folder again under the link mode refuses a link swapped in after the creation.
+                tests:
+                  - ParentWalker_Reach_MissingFolders_CreatedOnlyWhenAsked
+                  - ParentWalker_Reach_CreatedFolderSwappedForLink_Refused
+
+              - id: FileScope-Writing-ParentWalker-FinalName
+                title: >-
+                  The ParentWalker unit shall refuse a target that is a root or a volume root with the NotRegularFile
+                  fault and, under Windows rules, a final name that ends with a dot or a space with the InvalidName
+                  fault and a reserved device name with the ReservedName fault.
+                justification: |
+                  Windows strips a trailing dot or space and opens a device for a reserved name, so the change would
+                  reach another entry than the one decided on.
+                tests:
+                  - ParentWalker_Reach_RootOutsideAndFinalNameHazards_Refused
+
+              - id: FileScope-Writing-ParentWalker-RefuseReduced
+                title: >-
+                  When asked, the ParentWalker unit shall refuse with the NetworkRefused fault a reach that ran with
+                  reduced guarantees, closing every handle, before creating any folder inside a folder reached with
+                  reduced guarantees.
+                justification: |
+                  The reduced folder is checked as soon as it is reached, before it becomes the folder that the next
+                  missing folder is created in, so a refused change leaves no folder behind.
+                tests:
+                  - ParentWalker_Reach_RefuseReduced_RefusedBeforeAnyFolderCreated

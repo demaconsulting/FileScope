@@ -1,0 +1,206 @@
+using System.Runtime.Versioning;
+
+namespace DemaConsulting.FileScope.Tests.Writing;
+
+/// <summary>
+///     Subsystem tests of the Writing subsystem: the parent walker and the output writer together over the Policy walk,
+///     on real folders.
+/// </summary>
+public class WritingSubsystemTests
+{
+    /// <summary>
+    ///     Validates that an output replaces its destination whole in one step, including a destination that is a hard
+    ///     link to an outside file, leaving no temporary file and never writing the outside file.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole()
+    {
+        // Arrange: root/f.txt exists; root/hl.txt is a second name of outside/secret.txt
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD-AND-LONGER");
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var existing = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+        var hardLinked = scope.Writer.WriteFile("hl.txt", "NEW"u8, refuseReduced: false);
+
+        // Assert
+        Assert.True(existing.IsAllowed);
+        Assert.True(hardLinked.IsAllowed);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+        Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+    }
+
+    /// <summary>
+    ///     Validates that replacing an output the process may not read (mode 0200) through the parent walker and the
+    ///     output writer keeps its permissions and is confirmed as written (Linux and macOS).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: out/f.txt is writable but not readable by its owner
+        using var tree = new TestTree();
+        tree.Write("out/f.txt", "OLD");
+        File.SetUnixFileMode(tree.R("out/f.txt"), UnixFileMode.UserWrite);
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var decision = scope.Writer.WriteFile("out/f.txt", "NEW"u8, refuseReduced: false);
+        var mode = File.GetUnixFileMode(tree.R("out/f.txt"));
+        File.SetUnixFileMode(tree.R("out/f.txt"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        // Assert
+        Assert.True(decision.IsAllowed, decision.Fault.ToString());
+        Assert.Equal(UnixFileMode.UserWrite, mode);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/f.txt")));
+        Assert.Empty(Directory.GetFiles(tree.R("out"), ".fs-*.tmp"));
+    }
+
+    /// <summary>
+    ///     Validates that writing an output creates every missing parent folder first, in the follow and the contained
+    ///     modes.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_CreateParents_MissingFolders_Created()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var decision = scope.Writer.WriteFile("a/b/c/report.txt", "REPORT"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal("REPORT", File.ReadAllText(tree.R("a/b/c/report.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that in the contained modes the destination folder is reached by a no-follow walk from the root: a
+    ///     link to the outside in the parent chain is refused (block) or found outside the roots (within), and nothing is
+    ///     created or written outside.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_ContainedWrites_LinkToOutsideInChain_NothingOutside()
+    {
+        // Arrange: root/out is a folder link to the outside folder
+        using var tree = new TestTree();
+        tree.FolderLink("out", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var within = tree.Open(LinkMode.Within);
+        using var block = tree.Open(LinkMode.Block);
+
+        // Act
+        var outsideRoots = within.Writer.WriteFile("out/new/f.txt", "NEW"u8, refuseReduced: false);
+        var linkRefused = block.Writer.WriteFile("out/f.txt", "NEW"u8, refuseReduced: false);
+        var (stream, created) = block.Writer.CreateNew("out/g.txt", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, outsideRoots.Fault);
+        Assert.Equal(PathFault.LinkRefused, linkRefused.Fault);
+        Assert.Null(stream);
+        Assert.Equal(PathFault.LinkRefused, created.Fault);
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.False(Directory.Exists(tree.O("new")));
+    }
+
+    /// <summary>
+    ///     Validates exclusive creation: an existing name, including a link, is refused with Exists, and a new name is
+    ///     created.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_CreateNew_ExistingNameOrLink_Exists()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.FolderLink("link", tree.Outside);
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var (existingStream, existing) = scope.Writer.CreateNew("f.txt", refuseReduced: false);
+        var (linkStream, link) = scope.Writer.CreateNew("link", refuseReduced: false);
+        var (stream, created) = scope.Writer.CreateNew("new.txt", refuseReduced: false);
+        stream?.Dispose();
+
+        // Assert
+        Assert.Null(existingStream);
+        Assert.Equal(PathFault.Exists, existing.Fault);
+        Assert.Null(linkStream);
+        Assert.Equal(PathFault.Exists, link.Fault);
+        Assert.True(created.IsAllowed);
+        Assert.True(File.Exists(tree.R("new.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that deleting a link removes the link itself and never its target, and that a file is deleted by name
+    ///     relative to its verified folder.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        tree.FolderLink("a/link", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var link = scope.Writer.Delete("a/link", refuseReduced: false);
+        var file = scope.Writer.Delete("a/f.txt", refuseReduced: false);
+
+        // Assert
+        Assert.True(link.IsAllowed);
+        Assert.True(file.IsAllowed);
+        Assert.Empty(Directory.GetFileSystemEntries(tree.R("a")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that, when asked, the subsystem refuses with NetworkRefused every change whose folder is reached with
+    ///     reduced guarantees and leaves that folder unchanged, while the same changes proceed marked reduced when not
+    ///     asked.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_RefuseReduced_NoChangeInReducedFolder()
+    {
+        // Arrange: root/mnt and everything below it is reported on an unknown file system, with the opt-in
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                real is not null && real.StartsWith(mnt, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Unknown : locality,
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives, acceptReducedGuarantees: true);
+        var writer = scope.Writer;
+
+        // Act
+        var refusedWrite = writer.WriteFile("mnt/sub/f.txt", "NEW"u8, refuseReduced: true);
+        var refusedDelete = writer.Delete("mnt/f.txt", refuseReduced: true);
+        var unchanged = Directory.GetFileSystemEntries(mnt).Select(entry => Path.GetFileName(entry)).ToList();
+        var markedWrite = writer.WriteFile("mnt/f.txt", "NEW"u8, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, refusedWrite.Fault);
+        Assert.Equal(PathFault.NetworkRefused, refusedDelete.Fault);
+        Assert.Equal(["f.txt"], unchanged);
+        Assert.True(markedWrite.IsAllowed);
+        Assert.True(markedWrite.ReducedGuarantees);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/f.txt")));
+    }
+}

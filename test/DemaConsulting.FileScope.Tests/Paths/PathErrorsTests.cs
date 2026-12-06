@@ -123,5 +123,53 @@ public class PathErrorsTests
         Assert.Equal(PathFault.None, decision.Fault);
         Assert.Empty(decision.Message);
         Assert.Null(decision.Hint);
+        Assert.False(decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates that the reduced marker is set only on an allowed decision, stays set once set, and never marks a
+    ///     refusal.
+    /// </summary>
+    [Fact]
+    public void PathErrors_WithReducedGuarantees_MarksOnlyAllowedDecisions()
+    {
+        // Arrange
+        var allowed = PathDecision.Allow("a.txt");
+        var refused = PathDecision.Refuse(PathFault.NetworkRefused, "a.txt");
+
+        // Act
+        var marked = allowed.WithReducedGuarantees(true);
+        var kept = marked.WithReducedGuarantees(false);
+        var unmarked = allowed.WithReducedGuarantees(false);
+        var refusal = refused.WithReducedGuarantees(true);
+
+        // Assert
+        Assert.True(marked.IsAllowed);
+        Assert.True(marked.ReducedGuarantees);
+        Assert.True(kept.ReducedGuarantees);
+        Assert.False(unmarked.ReducedGuarantees);
+        Assert.False(refusal.ReducedGuarantees);
+        Assert.Equal(refused, refusal);
+    }
+
+    /// <summary>
+    ///     Validates that the refusal of an unreported reduced operation is an unmarked NetworkRefused access refusal whose
+    ///     fix names the Try form.
+    /// </summary>
+    [Fact]
+    public void PathErrors_RefuseUnreported_NetworkRefusedNamingTryForm()
+    {
+        // Act
+        var decision = PathDecision.RefuseUnreported("mnt/f.txt");
+        var error = decision.ToException();
+
+        // Assert
+        Assert.False(decision.IsAllowed);
+        Assert.False(decision.ReducedGuarantees);
+        Assert.Equal(PathFault.NetworkRefused, decision.Fault);
+        Assert.Contains("Try form", decision.Hint, StringComparison.Ordinal);
+        Assert.Contains("'mnt/f.txt'", decision.Message, StringComparison.Ordinal);
+        var access = Assert.IsType<PathAccessException>(error);
+        Assert.Equal(decision.Message, access.Message);
     }
 }

@@ -34,6 +34,9 @@ no operating-system calls of its own; the platform units implement the interface
   `ChangeStamp` (default zero): a value that advances on every metadata change of the entry, including every link added
   or removed through any of its names (the inode change time in nanoseconds on Linux and macOS; Windows reports zero).
 - **`DirectoryEntry(string Name, EntryKind Kind)`** - one listed entry; a link is reported as `Link`, never followed.
+  The init-only `OtherFileSystem` (default false) is true when the folder recorded no type for the entry and its
+  metadata, read without opening it, reports another device than the folder: a mount point, which the policy decides
+  on before reporting the listing.
 - **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
   `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing
   subsystem), `KernelResolve` (performance only), and the composites `RaceSafeRead` (`NoFollowOpen | HandleRealPath |
@@ -66,6 +69,20 @@ only for a positively identified local file system.
   now. The buffer size is 0, which since .NET 6 selects the unbuffered strategy (only a negative size is rejected), so
   every read goes straight to the opened handle.
 - **`FsHandle.Dispose()`** closes the native handle once; later calls do nothing.
+
+**Write side** - `CreateFile(folder, name, permissions)` creates a regular file exclusively and returns its handle in a
+`CreateResult` (`ChangeStatus.Done`), or reports `Exists` (any entry, including a link, has the name), `NotFound` (the
+folder was removed), or `AccessDenied`. `CreateFolder` does the same for a folder without opening it, so the caller
+reaches it again without following a link. `ReplaceName(folder, source, sourceName, destinationName)` replaces the
+destination name with the source entry of the same folder in one step, as a name. `DeleteChild(folder, name)` removes
+one name without following it and reports `IsFolder` for a folder that is not a link. `GetPermissions` and
+`SetPermissions` read and set the permission bits (Linux and macOS). `StatChild(folder, name)` reports the
+`ChildMetadata(Kind, Identity, Permissions)` of a name without opening the entry for reading and without following a
+link (`null` for a missing name, `UnauthorizedAccessException` when the metadata is denied), so an output's destination
+is inspected and confirmed even when the process may not read it. `FsHandle.WriteAndFlush` writes content at the
+start of the entry with `RandomAccess.Write` and flushes it with `RandomAccess.FlushToDisk`; `FsHandle.OpenWriteStream`
+returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite adds `RelativeCreate`,
+`RelativeReplace`, and `RelativeDelete` to `RaceSafeRead`.
 
 #### Error Handling
 

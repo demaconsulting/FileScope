@@ -185,8 +185,8 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that only a contained decision on a single-link regular file read or rewritten, with hard links not
-    ///     allowed, relies on its link count of one.
+    ///     Validates that only a contained decision on a single-link regular file read, rewritten, or queried for its
+    ///     facts, with hard links not allowed, relies on its link count of one.
     /// </summary>
     [Fact]
     public void AccessEvaluator_ReliesOnSingleLink_SingleLinkFileInContainedMode_True()
@@ -197,13 +197,14 @@ public class AccessEvaluatorTests
         var allowing = new AccessEvaluator(within.Roots, allowHardLinks: true);
         var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
 
-        // Act / Assert: relied on for reading and rewriting a single-link file in a contained mode
+        // Act / Assert: relied on for reading, rewriting, and querying a single-link file in a contained mode
         Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
         Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.WriteFile));
+        Assert.True(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.Facts));
 
         // Not relied on for other kinds, intents, link counts, modes, or when hard links are allowed
-        Assert.False(within.Evaluator.ReliesOnSingleLink(File1, OpenIntent.Facts));
         Assert.False(within.Evaluator.ReliesOnSingleLink(folder, OpenIntent.ReadFolder));
+        Assert.False(within.Evaluator.ReliesOnSingleLink(folder, OpenIntent.Facts));
         Assert.False(within.Evaluator.ReliesOnSingleLink(File1 with { LinkCount = 2 }, OpenIntent.ReadFile));
         Assert.False(follow.Evaluator.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
         Assert.False(allowing.ReliesOnSingleLink(File1, OpenIntent.ReadFile));
@@ -224,6 +225,37 @@ public class AccessEvaluatorTests
         Assert.Equal(PathFault.HardLinkRefused, block.CheckOpened(linked, "/root/f", null, null, OpenIntent.ReadFile, "f").Fault);
         Assert.Equal(PathFault.HardLinkRefused, block.CheckOpened(linked, "/root/f", null, null, OpenIntent.WriteFile, "f").Fault);
         Assert.True(allowing.CheckOpened(linked, "/root/f", null, null, OpenIntent.ReadFile, "f").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a file with more than one hard link is refused for a query of its facts (metadata and
+    ///     existence) in the contained modes unless allowed, because its metadata is that of a file that may lie outside
+    ///     every root, and that the follow mode and a hard-linked folder entry are not affected.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_HardLinkFacts_RefusedUnlessAllowed()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var allowing = new AccessEvaluator(block.Roots, allowHardLinks: true);
+        var linked = File1 with { LinkCount = 2 };
+        var folder = new EntryFacts(EntryKind.Folder, 3, new FileIdentity(1, 1), FileSystemLocality.Local);
+
+        // Act
+        var withinDecision = within.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var blockDecision = block.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var allowedDecision = allowing.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var followDecision = follow.CheckOpened(linked, "/root/f", null, null, OpenIntent.Facts, "f");
+        var folderDecision = block.CheckOpened(folder, "/root/d", null, null, OpenIntent.Facts, "d");
+
+        // Assert
+        Assert.Equal(PathFault.HardLinkRefused, withinDecision.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, blockDecision.Fault);
+        Assert.True(allowedDecision.IsAllowed);
+        Assert.True(followDecision.IsAllowed);
+        Assert.True(folderDecision.IsAllowed);
     }
 
     /// <summary>
@@ -274,6 +306,100 @@ public class AccessEvaluatorTests
         Assert.True(allowed.IsAllowed);
         Assert.True(follow.CheckOpened(facts, null, null, null, OpenIntent.ReadFile, "f").IsAllowed);
         Assert.True(within.Evaluator.CheckLocality(FileSystemLocality.Local, "f").IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a listing whose classification reached an entry on another file system than the folder's is
+    ///     decided as on a file system not known to be local: refused with NetworkRefused in a contained mode, allowed and
+    ///     marked reduced with reduced guarantees accepted, and allowed unmarked in the follow mode; a listing that stayed
+    ///     on the folder's file system is allowed unmarked.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckListing_EntryOnOtherFileSystem_RefusedUnlessAccepted()
+    {
+        // Arrange: an opted-in contained scope, a contained scope without the opt-in, and a follow scope
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var acceptedRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Within, acceptReducedGuarantees: true);
+        var accepted = new AccessEvaluator(acceptedRoots);
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+
+        // Act
+        var refused = within.Evaluator.CheckListing(crossesFileSystem: true, "d");
+        var marked = accepted.CheckListing(crossesFileSystem: true, "d");
+        var trusted = follow.Evaluator.CheckListing(crossesFileSystem: true, "d");
+        var local = within.Evaluator.CheckListing(crossesFileSystem: false, "d");
+
+        // Assert: an entry on an unclassified file system is never trusted as local
+        Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+        Assert.True(marked.IsAllowed);
+        Assert.True(marked.ReducedGuarantees);
+        Assert.True(trusted.IsAllowed);
+        Assert.False(trusted.ReducedGuarantees);
+        Assert.True(local.IsAllowed);
+        Assert.False(local.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates that a file system that is not local is allowed under reduced guarantees only with the reduced
+    ///     marker, that a local one is never marked, and that the follow mode is never marked.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced()
+    {
+        // Arrange: an opted-in contained scope, a contained scope without the opt-in, and a follow scope
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var acceptedRoots = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Block, acceptReducedGuarantees: true);
+        var accepted = new AccessEvaluator(acceptedRoots);
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+
+        // Act
+        var marked = accepted.CheckLocality(FileSystemLocality.Network, "mnt/f");
+        var local = accepted.CheckLocality(FileSystemLocality.Local, "f");
+        var refused = within.Evaluator.CheckLocality(FileSystemLocality.Unknown, "mnt/f");
+        var trusted = follow.Evaluator.CheckLocality(FileSystemLocality.Unknown, "mnt/f");
+        var opened = accepted.CheckOpened(
+            File1 with { Locality = FileSystemLocality.Unknown }, "/root/mnt/f", acceptedRoots.Roots[0], ["mnt", "f"], OpenIntent.ReadFile, "mnt/f");
+
+        // Assert
+        Assert.True(marked.IsAllowed);
+        Assert.True(marked.ReducedGuarantees);
+        Assert.True(local.IsAllowed);
+        Assert.False(local.ReducedGuarantees);
+        Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+        Assert.False(refused.ReducedGuarantees);
+        Assert.True(trusted.IsAllowed);
+        Assert.False(trusted.ReducedGuarantees);
+        Assert.True(opened.IsAllowed);
+        Assert.True(opened.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates that a read-only scope refuses every change with Denied in every link mode, and that a writable scope
+    ///     allows it.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckChange_ReadOnly_Denied()
+    {
+        // Arrange
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        primitives.Existing.Add("/root");
+        using var follow = RootSet.Open(primitives, "/root", [], LinkMode.Follow, false);
+        using var block = RootSet.Open(primitives, "/root", ["/root"], LinkMode.Block, false);
+
+        // Act
+        var readOnlyFollow = new AccessEvaluator(follow, readOnly: true).CheckChange("f.txt");
+        var readOnlyBlock = new AccessEvaluator(block, readOnly: true).CheckChange("f.txt");
+        var writable = new AccessEvaluator(block).CheckChange("f.txt");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, readOnlyFollow.Fault);
+        Assert.Equal(PathFault.Denied, readOnlyBlock.Fault);
+        Assert.Contains("'f.txt'", readOnlyBlock.Message, StringComparison.Ordinal);
+        Assert.True(writable.IsAllowed);
     }
 
     /// <summary>

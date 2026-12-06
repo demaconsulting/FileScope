@@ -13,7 +13,7 @@ FileScope runs through a scope. A scope has four parts:
 | Base folder | The folder that relative paths are resolved against. It is always explicit. |
 | Roots | The folders that the program may use. Roots are enforced only in the contained link modes. |
 | Link mode | How symbolic links and junctions are treated: `follow`, `within`, or `block`. |
-| Access rules | Whether writing is allowed, and deny patterns that exclude parts of the roots. |
+| Access rules | Whether writing is allowed (`ReadOnly`); deny patterns that exclude parts of the roots are planned. |
 
 A scope captures its roots as real paths (with every link resolved) when it is created, so a later change to a link
 above a root cannot move the root. A root that does not exist is an error when the scope is created, not later.
@@ -62,10 +62,15 @@ In the contained modes FileScope makes every decision on the file or folder it a
 
 - Reading opens the file first and then checks the real location of the open handle, so a link swapped in between a
   check and the open cannot redirect the read.
-- Creating and writing walks the folders one at a time from the root, holding each folder open, so a folder replaced by
-  a link during the walk is detected instead of followed.
-- A file that has more than one hard link is refused for reading and for in-place rewriting, because a hard link can
-  make a file outside the roots appear inside them (except with reduced guarantees; see below).
+- Creating, writing, and deleting walk the folders one at a time from the root, holding each folder open, and then
+  create, replace, or remove the final name relative to the open folder, so a folder replaced by a link during the
+  walk is detected instead of followed.
+- Listing and metadata queries open the folder or entry first and report what was opened; a link in a listing is
+  reported as a link and not followed.
+- A file that has more than one hard link is refused for reading, for in-place rewriting, and for metadata queries
+  (`GetInfo` and `Exists`), because a hard link can make a file outside the roots, and its size and times, appear
+  inside them (except with reduced guarantees; see below). A listing still names it, as a file, from the folder's own
+  entries. Set `AllowHardLinks` to allow such files.
 - A root, folder, or file on a network share or a file system FileScope cannot identify as local is refused with
   `NetworkRefused` (see *Local File Systems*).
 - A file whose name was removed, or whose location could not be confirmed, after it was opened is refused with
@@ -113,14 +118,20 @@ Everything else is refused with `NetworkRefused`: network shares (NFS, SMB, AFS,
 exFAT, the WSL drives under `/mnt` (served over 9P), and any file system whose type cannot be read. A root on such a
 file system is refused when the scope is created, and a folder or file met during a walk (for example a share mounted
 inside a root) is refused when it is opened. A root written as a network path (`\\server\share`) is never local,
-whatever its server reports. In a container, place the roots on a bind-mounted volume or a tmpfs, which are classified
-by their real file system.
+whatever its server reports. A listing of a folder whose file system does not record the types of its entries (for
+example XFS created without `ftype`) learns each type from the entry's metadata without opening it; when an entry is the
+mount point of another file system, the listing is refused with `NetworkRefused`, or reported with `ReducedGuarantees`
+when reduced guarantees are accepted. In a container, place the roots on a bind-mounted volume or a tmpfs, which are
+classified by their real file system.
 
 The same `AcceptReducedGuarantees` option accepts such roots, folders, and files. The native operations are kept, so a
 link swapped in by a local process is still detected. `HasRaceSafety` is false when a root is not on a local file
 system. When every root is local it stays true, but a folder or file met during a walk on a file system that is not
 local (for example a share mounted inside a root) is still classified and then allowed, so `HasRaceSafety` alone does
-not show that every file used was local. For every root, folder, or file that is not local, these protections are lost:
+not show that every file used was local. Each operation therefore reports its own guarantee: `ReducedGuarantees` is
+set on its decision (from the `Try` forms) and on its result (`ScopedFile`, `ScopedListing`, `ScopedEntryInfo`) when it
+used a root, folder, or file that is not local, or the name-based fallback (see *Usage*). For every root, folder, or
+file that is not local, these protections are lost:
 
 - Another computer can add or remove a hard link without FileScope seeing it, so the hard-link and removed-name
   refusals can be defeated, and a cached link count may be stale.
@@ -134,8 +145,10 @@ document, threat model R15 and R16).
 
 A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
 moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
-file, never written through, in every mode. A tool that fixes a file in place (a `--fix` option) instead
-rewrites the file the link points to, after checking that the file has not changed since it was read.
+file, never written through, in every mode. On Linux and macOS a replaced output keeps the permission bits of the file
+it replaces, even when the program cannot read that file, except the setuid, setgid, and sticky bits, which are cleared
+so new content never runs with the old file's owner or group. A tool that fixes a file in place (a `--fix` option)
+instead rewrites the file the link points to, after checking that the file has not changed since it was read.
 
 ## Path Forms
 
@@ -245,5 +258,9 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 
 A refused input throws `PathException`, which derives from `ArgumentException`; a refused access throws
 `PathAccessException`, which derives from `UnauthorizedAccessException`. Existing `catch` blocks for those two exception
-types keep working. Every throwing method also has a `Try...` form that returns the decision instead, for hosts that
-turn a refusal into a message for a language model.
+types keep working. Each read, listing, metadata query, write, creation, and deletion also has a `Try...` form that
+returns the decision instead, for hosts that turn a refusal into a message for a language model (`TryGetInfo` also
+answers what `Exists` asks). An allowed decision also reports whether the operation's guarantee was reduced
+(`ReducedGuarantees`). The throwing forms that return plain data cannot carry that report, so in a scope that reports
+race safety they refuse a reduced operation with `NetworkRefused` instead; this is the only case in which a decision
+differs from what its throwing form does.

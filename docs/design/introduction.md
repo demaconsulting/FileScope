@@ -4,10 +4,11 @@ This document provides the design for FileScope, a dependency-free .NET library 
 their tests one consistent, safe way to work with the file system, and for its companion testing package.
 
 > **Status: design approved, partially implemented.** The owner decided the design's decisions on 2026-12-04 (see
-> *Decisions*). The first implementation step delivers the Paths subsystem (without `ConfigLocator` and
-> `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem
-> (`LinkMode`, `RootSet`, `AccessEvaluator`, and `PathWalker`). Every other API in this document is planned (see
-> *Implementation Plan*).
+> *Decisions*). The first implementation step delivered the Paths subsystem (without `ConfigLocator` and
+> `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem.
+> The second step delivers the public `Scope` facade with `ScopeOptions` (the Policy subsystem except
+> `FileAccessCommandLine`), the write side of the Primitives subsystem, and the `ParentWalker` and `OutputWriter` units
+> of the Writing subsystem. Every other API in this document is planned (see *Implementation Plan*).
 
 ## Purpose
 
@@ -77,13 +78,13 @@ The source folder structure mirrors the software structure; entries marked *(pla
 src/DemaConsulting.FileScope/
 ├── Paths/            — PathSyntax.cs, PathNormalizer.cs, PathIdentity.cs, PathErrors.cs, FsPath.cs,
 │                       PortableName.cs; ConfigLocator.cs, VariableExpander.cs (planned)
-├── Policy/           — LinkMode.cs (part of ScopeOptions), RootSet.cs, AccessEvaluator.cs, PathWalker.cs;
-│                       ScopeOptions.cs, Scope.cs, FileAccessCommandLine.cs (planned)
+├── Policy/           — ScopeOptions.cs and LinkMode.cs, RootSet.cs, AccessEvaluator.cs, PathWalker.cs, Scope.cs
+│                       with ScopedFile.cs and ScopedEntry.cs; FileAccessCommandLine.cs (planned)
 ├── Primitives/       — FileSystemPrimitives.cs, PosixPrimitives.cs, WindowsPrimitives.cs, LinuxPrimitives.cs,
 │                       MacPrimitives.cs, ManagedPrimitives.cs
 ├── Glob/             — GlobPattern, PatternList, PatternSplitter (planned)
 ├── Traversal/        — VisitedSet, TreeWalker, GlobEnumerator (planned)
-└── Writing/          — ParentWalker, OutputWriter, InPlaceRewriter, TreeDeleter, ScratchDirectory (planned)
+└── Writing/          — ParentWalker.cs, OutputWriter.cs; InPlaceRewriter, TreeDeleter, ScratchDirectory (planned)
 
 src/DemaConsulting.FileScope.Testing/
 └── TempWorkspace.cs, TempFile.cs, TestPaths.cs, Fixtures.cs, LinkFactory.cs, Permissions.cs, CliRunner.cs,
@@ -136,7 +137,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
   refused for paths in contained modes.
 - **C12 - Shared link-policy option**: `--file-access follow|within|block` with repeatable `--allow-root`; see below.
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
-- **D2 - Hard links in contained modes**: Reading or rewriting in place a file with more than one hard link is refused.
+- **D2 - Hard links in contained modes**: Reading, rewriting in place, or reporting the metadata or existence of a file
+  with more than one hard link is refused.
 - **D3 - Target frameworks**: `net10.0;net11.0` only; see below.
 - **D4 to D7**: CodeQL `cs/path-combine`, fail closed, internal primitives, and requirements with their
   implementation; see below.
@@ -159,8 +161,11 @@ qualified.
 
 ### D2 - Hard Links in the Contained Modes
 
-In the within and block modes a file with more than one hard link is refused for reading and for in-place rewriting; a
-scope option (`AllowHardLinks`) lets a host that knowingly uses hard-linked trees allow it. The TOCTOU spike confirmed
+In the within and block modes a file with more than one hard link is refused for reading, for in-place rewriting, and
+for reporting its metadata or existence (`GetInfo` and `Exists`), because its size, times, and link count are those of a
+file that may lie outside every root; a scope option (`AllowHardLinks`) lets a host that knowingly uses hard-linked
+trees allow it. A listing reports only the names and kinds the folder records, so a hard link is listed as a file and
+no metadata of the linked file is read. The TOCTOU spike confirmed
 that a hard link inside a root reads outside data on all three operating systems and that only the link count reveals
 it; refusal by link count held in every race. Generated outputs are unaffected: atomic replacement replaces the name and
 never writes through a hard link.
@@ -197,14 +202,17 @@ The owner decided the remaining open items on 2026-12-04:
 
 The implementation is planned in four right-sized steps, each one pull request with its tests and documents:
 
-1. **Paths and the contained-read core** (this step) - the Paths subsystem without `ConfigLocator` and
-   `VariableExpander`, the fault model, the read side of the Primitives subsystem for Windows, Linux, and macOS (built
-   on the TOCTOU spike), the contained-read core of the Policy subsystem (`LinkMode`, `RootSet`, `AccessEvaluator`,
-   and `PathWalker`) with deterministic and real race tests, the target frameworks, and removal of the `Demo` unit.
-2. **Glob and traversal** - the Glob subsystem, the Traversal subsystem, `ConfigLocator`, `VariableExpander`, and the
-   ReviewMark-derived conformance suite.
-3. **Scope and writing** - the `Scope` facade and `ScopeOptions`, deny patterns and read-only scopes, the try forms,
-   the Writing subsystem with the write side of the Primitives subsystem, and the shared command-line options.
+1. **Paths and the contained-read core** (done) - the Paths subsystem without `ConfigLocator` and `VariableExpander`,
+   the fault model, the read side of the Primitives subsystem for Windows, Linux, and macOS (built on the TOCTOU
+   spike), the contained-read core of the Policy subsystem (`LinkMode`, `RootSet`, `AccessEvaluator`, and
+   `PathWalker`) with deterministic and real race tests, the target frameworks, and removal of the `Demo` unit.
+2. **Scope and writing** (this step, moved ahead of globbing so that tools can adopt the scope first) - the `Scope`
+   facade and `ScopeOptions` with read-only scopes and the try forms, the fail-closed decision at scope creation,
+   per-operation reporting of reduced guarantees, the write side of the Primitives subsystem, and the `ParentWalker`
+   and `OutputWriter` units of the Writing subsystem (atomic outputs, exclusive creation, and single-entry deletion).
+3. **Glob and traversal** - the Glob subsystem with deny patterns, the Traversal subsystem with `Scope.Glob`,
+   `ConfigLocator`, `VariableExpander`, the ReviewMark-derived conformance suite, the remaining Writing units
+   (`InPlaceRewriter`, `TreeDeleter`, and `ScratchDirectory`), and the shared command-line options.
 4. **Testing package** - the FileScope.Testing system, then adoption in TemplateDotNetTool and
    TemplateDotNetLibrary.
 

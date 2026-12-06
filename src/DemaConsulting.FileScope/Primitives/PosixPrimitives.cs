@@ -5,7 +5,9 @@ namespace DemaConsulting.FileScope;
 
 /// <summary>
 ///     The POSIX operations shared by the Linux and macOS implementations: the <c>openat</c> family with
-///     <c>O_NOFOLLOW</c>, <c>readlinkat</c>, <c>fstat</c>, <c>fstatfs</c>, and <c>fdopendir</c>/<c>readdir</c>.
+///     <c>O_NOFOLLOW</c>, <c>readlinkat</c>, <c>fstat</c>, <c>fstatat</c>, <c>fstatfs</c>, and <c>fdopendir</c>/<c>readdir</c>, and the
+///     write side relative to a folder descriptor: <c>openat</c> with <c>O_CREAT | O_EXCL</c>, <c>mkdirat</c>,
+///     <c>renameat</c>, <c>unlinkat</c>, and <c>fchmod</c>.
 /// </summary>
 /// <remarks>
 ///     Linux and macOS differ only in flag values, error numbers, structure layouts, the real-path query, and the
@@ -18,17 +20,41 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>The read-only access mode (O_RDONLY).</summary>
     protected const int ORdOnly = 0;
 
+    /// <summary>The read-write access mode (O_RDWR).</summary>
+    protected const int ORdWr = 2;
+
+    /// <summary>Operation not permitted (EPERM), which macOS returns for unlink of a folder.</summary>
+    protected const int EPerm = 1;
+
     /// <summary>No such file or folder (ENOENT).</summary>
     protected const int ENoEnt = 2;
 
     /// <summary>Permission denied (EACCES).</summary>
     protected const int EAcces = 13;
 
+    /// <summary>The name exists (EEXIST), also for a link when creating exclusively.</summary>
+    protected const int EExist = 17;
+
     /// <summary>Cross-device or beneath-violation error (EXDEV).</summary>
     protected const int EXDev = 18;
 
     /// <summary>Not a folder (ENOTDIR).</summary>
     protected const int ENotDir = 20;
+
+    /// <summary>Is a folder (EISDIR), which Linux returns for unlink of a folder.</summary>
+    protected const int EIsDir = 21;
+
+    /// <summary>The permission bits of st_mode (07777).</summary>
+    private const int PermissionMask = 0xFFF;
+
+    /// <summary>The mode of a new file before the umask (0666).</summary>
+    private const int DefaultFileMode = 0x1B6;
+
+    /// <summary>The mode of a new owner-only file (0600).</summary>
+    private const int OwnerOnlyFileMode = 0x180;
+
+    /// <summary>The mode of a new folder before the umask (0777).</summary>
+    private const int DefaultFolderMode = 0x1FF;
 
     /// <summary>Invalid argument (EINVAL), returned by readlinkat for a name that is not a link.</summary>
     protected const int EInval = 22;
@@ -57,7 +83,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>The symbolic-link type of d_type (DT_LNK).</summary>
     private const byte DirentLink = 10;
 
-    /// <summary>The unknown type of d_type (DT_UNKNOWN), which requires classifying the entry by opening it.</summary>
+    /// <summary>The unknown type of d_type (DT_UNKNOWN), which requires classifying the entry from its name's metadata.</summary>
     private const byte DirentUnknown = 0;
 
     /// <inheritdoc/>
@@ -84,6 +110,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>Gets the O_NONBLOCK flag value, used so that opening a pipe or device never blocks.</summary>
     protected abstract int ONonBlock { get; }
 
+    /// <summary>Gets the O_CREAT flag value.</summary>
+    protected abstract int OCreat { get; }
+
+    /// <summary>Gets the O_EXCL flag value.</summary>
+    protected abstract int OExcl { get; }
+
     /// <summary>Gets the ELOOP error number, which marks a link met with O_NOFOLLOW.</summary>
     protected abstract int ELoop { get; }
 
@@ -92,6 +124,13 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
 
     /// <summary>Gets the offset of d_name in struct dirent.</summary>
     protected abstract int DirentNameOffset { get; }
+
+    /// <summary>
+    ///     Gets a value indicating whether every listed entry is treated as if its folder did not record its type
+    ///     (<c>DT_UNKNOWN</c>), a test seam that drives the classification of such entries on file systems that do
+    ///     record types (ext4, tmpfs, APFS).
+    /// </summary>
+    internal bool IgnoreEntryTypes { get; init; }
 
     /// <inheritdoc/>
     public FsHandle OpenRoot(string fullyQualifiedPath)
@@ -199,20 +238,15 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public EntryFacts GetInfo(FsHandle handle)
     {
         ArgumentNullException.ThrowIfNull(handle);
-        var (mode, device, inode, links, changeStamp) = handle.Use(Stat);
-        var kind = (mode & TypeMask) switch
-        {
-            TypeDirectory => EntryKind.Folder,
-            TypeRegular => EntryKind.File,
-            TypeLink => EntryKind.Link,
-            _ => EntryKind.Other,
-        };
+        var stat = handle.Use(Stat);
 
         // A link count of zero means every name of the entry was removed after it was opened
-        return new EntryFacts(kind, links, new FileIdentity(device, inode), GetLocality(handle))
+        return new EntryFacts(KindOf(stat.Mode), stat.Links, new FileIdentity(stat.Device, stat.Inode), GetLocality(handle))
         {
-            NameRemoved = links == 0,
-            ChangeStamp = changeStamp,
+            NameRemoved = stat.Links == 0,
+            ChangeStamp = stat.ChangeStamp,
+            Length = stat.Size,
+            LastWriteTimeUtc = DateTime.UnixEpoch.AddTicks(stat.ModifyStamp / 100),
         };
     }
 
@@ -246,10 +280,22 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     The kind of each entry comes from its d_type. A file system that does not fill d_type (<c>DT_UNKNOWN</c>) has
+    ///     each such entry classified from the metadata of its name, read with <c>fstatat</c> and
+    ///     <c>AT_SYMLINK_NOFOLLOW</c> (on Linux also <c>AT_NO_AUTOMOUNT</c>), never by opening it: opening would call the
+    ///     open handler of whatever is mounted there, and would misreport an entry the process may not open. The
+    ///     metadata of a mount point is that of the mounted root, so an entry on another device than the folder is
+    ///     marked <see cref="DirectoryEntry.OtherFileSystem"/> for the policy to decide on.
+    /// </remarks>
     public IReadOnlyList<DirectoryEntry> ListNames(FsHandle folder)
     {
         ArgumentNullException.ThrowIfNull(folder);
         var stream = OpenFolderStream(folder);
+
+        // The folder's device is read once, and only when an entry of unknown type needs it
+        ulong? folderDevice = null;
+        ulong FolderDevice() => folderDevice ??= folder.Use(Stat).Device;
 
         // Read every entry; '.' and '..' are not entries of the folder
         try
@@ -261,7 +307,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                     var name = Marshal.PtrToStringUTF8(entry + DirentNameOffset) ?? string.Empty;
                     return name is "." or ".." || name.Length == 0
                         ? null
-                        : new DirectoryEntry(name, ClassifyEntry(folder, name, Marshal.ReadByte(entry, DirentTypeOffset)));
+                        : ClassifyEntry(folder, name, TypeOf(entry), FolderDevice);
                 });
         }
         finally
@@ -300,6 +346,178 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             Native.CloseDir(stream);
         }
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>openat</c> relative to the folder descriptor with <c>O_CREAT | O_EXCL | O_NOFOLLOW</c>: an existing name,
+    ///     including a dangling symbolic link, fails with <c>EEXIST</c>, so nothing is ever created through a link. The
+    ///     mode is 0666 (reduced by the umask) or 0600 for <see cref="CreatePermissions.OwnerOnly"/>. The created mode is
+    ///     then read from the descriptor, and any bit beyond the requested mode is cleared with <c>fchmod</c> before the
+    ///     handle is returned, so a mode argument lost by the platform's variadic calling convention can never leave the
+    ///     file more open than requested.
+    /// </remarks>
+    public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var mode = permissions == CreatePermissions.OwnerOnly ? OwnerOnlyFileMode : DefaultFileMode;
+        var fd = OpenCreate(folder, name, ORdWr | OCreat | OExcl | ONoFollow | OCloExec, mode);
+        if (fd < 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            return new CreateResult(null, errno switch
+            {
+                EExist => ChangeStatus.Exists,
+                ENoEnt or ENotDir => ChangeStatus.NotFound,
+                EAcces or EPerm => ChangeStatus.AccessDenied,
+                _ => throw Error(errno, "openat", name),
+            });
+        }
+
+        // Never more open than requested: clear any bit the create added, closing the handle if that fails
+        return new FsHandle(fd).CloseOnFailure(handle =>
+        {
+            var created = handle.Use(Stat).Mode & PermissionMask;
+            if ((created & ~mode) != 0)
+            {
+                SetPermissions(handle, (UnixFileMode)(created & mode));
+            }
+
+            return new CreateResult(handle, ChangeStatus.Done);
+        });
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus CreateFolder(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        // mkdirat never follows a link in the final name: an existing link is EEXIST
+        if (folder.Use(dir => Native.MkDirAt((int)dir, name, DefaultFolderMode)) == 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        var errno = Marshal.GetLastPInvokeError();
+        return errno switch
+        {
+            EExist => ChangeStatus.Exists,
+            ENoEnt or ENotDir => ChangeStatus.NotFound,
+            EAcces or EPerm => ChangeStatus.AccessDenied,
+            _ => throw Error(errno, "mkdirat", name),
+        };
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>renameat</c> with both names relative to the same folder descriptor, which replaces the destination name
+    ///     atomically and never follows a link at either name. The source is named, not passed by descriptor (POSIX has no
+    ///     rename of an open descriptor), so the caller confirms afterwards that the destination is the source entry. A
+    ///     destination another process holds open is replaced too; the holder keeps reading the replaced file.
+    /// </remarks>
+    public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(sourceName);
+        ArgumentNullException.ThrowIfNull(destinationName);
+
+        if (folder.Use(dir => Native.RenameAt((int)dir, sourceName, (int)dir, destinationName)) == 0)
+        {
+            return;
+        }
+
+        var errno = Marshal.GetLastPInvokeError();
+        throw errno is EAcces or EPerm
+            ? new UnauthorizedAccessException($"Replacing '{destinationName}' is denied (errno {errno}).")
+            : Error(errno, "renameat", destinationName);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>unlinkat</c> without <c>AT_REMOVEDIR</c> never follows a link and never removes a folder. A failure that can
+    ///     mean a folder (<c>EISDIR</c> on Linux, <c>EPERM</c> on macOS) is classified by opening the name without
+    ///     following it: a folder is <see cref="ChangeStatus.IsFolder"/>, anything else is denied.
+    /// </remarks>
+    public ChangeStatus DeleteChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        if (folder.Use(dir => Native.UnlinkAt((int)dir, name, 0)) == 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        var errno = Marshal.GetLastPInvokeError();
+        switch (errno)
+        {
+            case ENoEnt or ENotDir:
+                return ChangeStatus.NotFound;
+            case EAcces:
+                return ChangeStatus.AccessDenied;
+            case EIsDir or EPerm:
+                {
+                    var child = OpenChild(folder, name, OpenIntent.Facts);
+                    using var handle = child.Handle;
+                    return handle is not null && GetInfo(handle).Kind == EntryKind.Folder
+                        ? ChangeStatus.IsFolder
+                        : ChangeStatus.AccessDenied;
+                }
+
+            default:
+                throw Error(errno, "unlinkat", name);
+        }
+    }
+
+    /// <inheritdoc/>
+    public UnixFileMode? GetPermissions(FsHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        return (UnixFileMode)(handle.Use(Stat).Mode & PermissionMask);
+    }
+
+    /// <inheritdoc/>
+    public void SetPermissions(FsHandle handle, UnixFileMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        if (handle.Use(fd => Native.FChMod((int)fd, (uint)mode & PermissionMask)) != 0)
+        {
+            throw Error(Marshal.GetLastPInvokeError(), "fchmod", "handle");
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>fstatat</c> with <c>AT_SYMLINK_NOFOLLOW</c> (the derived <see cref="StatAt"/>): the identity is
+    ///     <c>(st_dev, st_ino)</c> as for <see cref="GetInfo"/>, and the permissions are <c>st_mode &amp; 07777</c>.
+    /// </remarks>
+    public ChildMetadata? StatChild(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        return StatAt(folder, name) is { } stat
+            ? new ChildMetadata(KindOf(stat.Mode), new FileIdentity(stat.Device, stat.Inode), (UnixFileMode)(stat.Mode & PermissionMask))
+            : null;
+    }
+
+    /// <summary>
+    ///     Creates a name relative to a folder descriptor with <c>openat</c> and a mode argument.
+    /// </summary>
+    /// <remarks>
+    ///     <c>openat</c> is variadic; on platforms that pass variadic arguments like fixed ones (Linux, and macOS on x64)
+    ///     the fixed-arity import passes the mode correctly. macOS on Arm64 passes variadic arguments on the stack and
+    ///     overrides this method.
+    /// </remarks>
+    /// <param name="folder">The folder.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="flags">The open flags, including O_CREAT.</param>
+    /// <param name="mode">The mode of a new file.</param>
+    /// <returns>The descriptor, or a negative value with the error number in the last P/Invoke error.</returns>
+    protected virtual int OpenCreate(FsHandle folder, string name, int flags, int mode) =>
+        folder.Use(dir => Native.OpenAtMode((int)dir, name, flags, mode));
 
     /// <summary>
     ///     Opens a directory stream on a separate descriptor of an open folder, so the caller's handle is never moved
@@ -376,12 +594,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
-    ///     Reads the mode, device, inode, link count, and change time of a descriptor with fstat.
+    ///     Reads the status of a descriptor with fstat.
     /// </summary>
     /// <param name="fd">The descriptor.</param>
-    /// <returns>The st_mode, st_dev, st_ino, and st_nlink values, and st_ctime in nanoseconds since the epoch.</returns>
+    /// <returns>The fields of struct stat the primitives use.</returns>
     /// <exception cref="IOException">Thrown when fstat fails.</exception>
-    protected abstract (int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp) Stat(nint fd);
+    protected abstract StatResult Stat(nint fd);
 
     /// <summary>
     ///     Classifies a descriptor's file system by a positive allowlist of local file systems.
@@ -393,6 +611,37 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     ///     fails. Never throws for a failed query.
     /// </returns>
     protected abstract FileSystemLocality ClassifyFileSystem(nint fd);
+
+    /// <summary>
+    ///     Reads the status of a name relative to a folder descriptor with <c>fstatat</c> and <c>AT_SYMLINK_NOFOLLOW</c>,
+    ///     without opening the entry and without following a link at the name.
+    /// </summary>
+    /// <remarks>
+    ///     Only search permission on the folder is needed, so the metadata of an entry the process may not open is read
+    ///     too. A mount point reports the metadata of the mounted root (the lookup crosses the mount, but nothing there is
+    ///     opened); on Linux <c>AT_NO_AUTOMOUNT</c> also keeps an automount point from being mounted.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>The fields of struct stat, or <see langword="null"/> when the name does not exist.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the folder denies looking the name up.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    protected abstract StatResult? StatAt(FsHandle folder, string name);
+
+    /// <summary>
+    ///     Maps the error number of a failed <c>fstatat</c> of a name to its result.
+    /// </summary>
+    /// <param name="errno">The error number.</param>
+    /// <param name="name">The name.</param>
+    /// <returns><see langword="null"/> for a missing name (<c>ENOENT</c>, <c>ENOTDIR</c>).</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown for <c>EACCES</c>.</exception>
+    /// <exception cref="IOException">Thrown for every other error.</exception>
+    protected static StatResult? StatAtFailure(int errno, string name) => errno switch
+    {
+        ENoEnt or ENotDir => null,
+        EAcces => throw new UnauthorizedAccessException($"Looking up '{name}' is denied (errno {errno})."),
+        _ => throw Error(errno, "fstatat", name),
+    };
 
     /// <summary>
     ///     Reports the real path of a descriptor that this call owns for its duration.
@@ -457,37 +706,82 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
-    ///     Classifies an entry from its d_type, opening it without following when the type is unknown.
+    ///     Reads the d_type of a struct dirent, or DT_UNKNOWN when the entry types are ignored.
+    /// </summary>
+    /// <param name="entry">The struct dirent pointer.</param>
+    /// <returns>The d_type value.</returns>
+    private byte TypeOf(nint entry) => IgnoreEntryTypes ? DirentUnknown : Marshal.ReadByte(entry, DirentTypeOffset);
+
+    /// <summary>
+    ///     Maps the file-type bits of st_mode to an entry kind.
+    /// </summary>
+    /// <param name="mode">The st_mode value.</param>
+    /// <returns>Folder, file, link, or other (pipes, sockets, devices).</returns>
+    private static EntryKind KindOf(int mode) => (mode & TypeMask) switch
+    {
+        TypeDirectory => EntryKind.Folder,
+        TypeRegular => EntryKind.File,
+        TypeLink => EntryKind.Link,
+        _ => EntryKind.Other,
+    };
+
+    /// <summary>
+    ///     Classifies an entry whose folder records no type from the metadata of its name, read without opening it.
+    /// </summary>
+    /// <remarks>
+    ///     Pure, so the decision is verified on every platform. The metadata of a mount point is that of the root of the
+    ///     file system mounted there, whose device differs from the listed folder's: such an entry is marked
+    ///     <see cref="DirectoryEntry.OtherFileSystem"/> so the policy decides on a file system that was reached without a
+    ///     locality decision. An entry with no metadata (it vanished, or the folder denies looking it up) is reported as
+    ///     another kind, as before.
+    /// </remarks>
+    /// <param name="name">The entry's name.</param>
+    /// <param name="child">The metadata of the name, or <see langword="null"/> when it is unavailable.</param>
+    /// <param name="folderDevice">The device of the listed folder.</param>
+    /// <returns>The entry, with its kind from the mode and marked when it is on another device.</returns>
+    internal static DirectoryEntry ClassifyUnknown(string name, StatResult? child, ulong folderDevice) =>
+        child is { } stat
+            ? new DirectoryEntry(name, KindOf(stat.Mode)) { OtherFileSystem = stat.Device != folderDevice }
+            : new DirectoryEntry(name, EntryKind.Other);
+
+    /// <summary>
+    ///     Classifies an entry from its d_type, or from the metadata of its name when the type is unknown.
     /// </summary>
     /// <param name="folder">The listed folder.</param>
     /// <param name="name">The entry's name.</param>
     /// <param name="type">The d_type value.</param>
-    /// <returns>The entry kind.</returns>
-    private EntryKind ClassifyEntry(FsHandle folder, string name, byte type)
+    /// <param name="folderDevice">Reads the device of the listed folder (once per listing).</param>
+    /// <returns>The entry.</returns>
+    /// <exception cref="IOException">Thrown when the metadata of an entry of unknown type cannot be read.</exception>
+    private DirectoryEntry ClassifyEntry(FsHandle folder, string name, byte type, Func<ulong> folderDevice)
     {
         switch (type)
         {
             case DirentDirectory:
-                return EntryKind.Folder;
+                return new DirectoryEntry(name, EntryKind.Folder);
             case DirentRegular:
-                return EntryKind.File;
+                return new DirectoryEntry(name, EntryKind.File);
             case DirentLink:
-                return EntryKind.Link;
+                return new DirectoryEntry(name, EntryKind.Link);
             case DirentUnknown:
                 break;
             default:
-                return EntryKind.Other;
+                return new DirectoryEntry(name, EntryKind.Other);
         }
 
-        // Some file systems do not fill d_type: open the name without following it to learn its kind
-        var child = OpenChild(folder, name, OpenIntent.Facts);
-        if (child.Status == ChildStatus.Link)
+        // Some file systems do not fill d_type: read the name's metadata without opening or following it, so nothing
+        // mounted there is opened; a folder that denies the lookup leaves the kind unknown, as an entry that vanished
+        StatResult? child;
+        try
         {
-            return EntryKind.Link;
+            child = StatAt(folder, name);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            child = null;
         }
 
-        using var handle = child.Handle;
-        return handle is null ? EntryKind.Other : GetInfo(handle).Kind;
+        return ClassifyUnknown(name, child, folderDevice());
     }
 
     /// <summary>
@@ -526,10 +820,71 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
+    ///     The fields of struct stat the primitives use.
+    /// </summary>
+    /// <remarks>
+    ///     Internal rather than protected so the pure layout parsers of the derived classes can be verified directly.
+    /// </remarks>
+    /// <param name="Mode">The st_mode value (type and permission bits).</param>
+    /// <param name="Device">The st_dev value.</param>
+    /// <param name="Inode">The st_ino value.</param>
+    /// <param name="Links">The st_nlink value.</param>
+    /// <param name="ChangeStamp">The st_ctime value in nanoseconds since the epoch.</param>
+    /// <param name="Size">The st_size value in bytes.</param>
+    /// <param name="ModifyStamp">The st_mtime value in nanoseconds since the epoch.</param>
+    internal readonly record struct StatResult(int Mode, ulong Device, ulong Inode, long Links, long ChangeStamp, long Size, long ModifyStamp);
+
+    /// <summary>
     ///     The C library entry points shared by Linux and macOS.
     /// </summary>
     protected static partial class Native
     {
+        /// <summary>Opens or creates a name relative to a folder descriptor with a mode (openat, fixed-arity form).</summary>
+        /// <param name="directory">The folder descriptor.</param>
+        /// <param name="path">The name.</param>
+        /// <param name="flags">The open flags.</param>
+        /// <param name="mode">The mode of a new file.</param>
+        /// <returns>The descriptor, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "openat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int OpenAtMode(int directory, string path, int flags, int mode);
+
+        /// <summary>Creates a folder relative to a folder descriptor (mkdirat).</summary>
+        /// <param name="directory">The folder descriptor.</param>
+        /// <param name="path">The name.</param>
+        /// <param name="mode">The mode of the new folder.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "mkdirat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int MkDirAt(int directory, string path, int mode);
+
+        /// <summary>Renames a name relative to folder descriptors (renameat).</summary>
+        /// <param name="fromDirectory">The source folder descriptor.</param>
+        /// <param name="from">The source name.</param>
+        /// <param name="toDirectory">The destination folder descriptor.</param>
+        /// <param name="to">The destination name.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "renameat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int RenameAt(int fromDirectory, string from, int toDirectory, string to);
+
+        /// <summary>Removes a name relative to a folder descriptor (unlinkat).</summary>
+        /// <param name="directory">The folder descriptor.</param>
+        /// <param name="path">The name.</param>
+        /// <param name="flags">The flags (zero: never a folder).</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "unlinkat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int UnlinkAt(int directory, string path, int flags);
+
+        /// <summary>Sets the permission bits of a descriptor (fchmod).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="mode">The permission bits.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fchmod", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FChMod(int fd, uint mode);
+
         /// <summary>Opens a path (open).</summary>
         /// <param name="path">The path.</param>
         /// <param name="flags">The open flags.</param>

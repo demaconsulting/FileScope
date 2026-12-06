@@ -21,6 +21,8 @@ input-files:
   - docs/design/file-scope/policy/root-set.md
   - docs/design/file-scope/policy/access-evaluator.md
   - docs/design/file-scope/policy/path-walker.md
+  - docs/design/file-scope/policy/scope-options.md
+  - docs/design/file-scope/policy/scope.md
   - docs/design/file-scope/primitives.md
   - docs/design/file-scope/primitives/file-system-primitives.md
   - docs/design/file-scope/primitives/posix-primitives.md
@@ -31,6 +33,8 @@ input-files:
   - docs/design/file-scope/glob.md
   - docs/design/file-scope/traversal.md
   - docs/design/file-scope/writing.md
+  - docs/design/file-scope/writing/parent-walker.md
+  - docs/design/file-scope/writing/output-writer.md
   - docs/design/file-scope-testing.md
   - docs/design/ots.md
   - docs/design/ots/tools/buildmark.md

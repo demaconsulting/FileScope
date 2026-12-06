@@ -1,0 +1,189 @@
+---
+# Software Unit Requirements for Scope
+#
+# These requirements describe the design-level behavior of the Scope unit of the Policy
+# subsystem, the public facade; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: Scope Requirements
+            requirements:
+              - id: FileScope-Policy-Scope-Create
+                title: >-
+                  The Scope unit shall create a scope from options, refusing a base that is not fully qualified with the
+                  Unsupported fault, an undefined link mode, roots in the follow mode, and no roots in a contained mode
+                  with the InvalidOption fault, and a missing root with the NotFound fault, and shall capture each root
+                  as the real path of its open handle.
+                justification: |
+                  Configuration errors are reported when the scope is created, before any input is read.
+                tests:
+                  - Scope_Create_TrustedAndContainedFactories_DefaultsApplied
+                  - Scope_Create_InvalidOptions_Refused
+
+              - id: FileScope-Policy-Scope-TrustedDefault
+                title: >-
+                  The Scope unit shall create a scope in the follow mode with no roots when the options select no mode,
+                  and a contained scope in the block mode when the contained factory selects no mode.
+                justification: |
+                  Command-line tools keep today's behavior (decision C12); agent hosts that ask for containment get
+                  the strictest mode by default.
+                tests:
+                  - Scope_Create_TrustedAndContainedFactories_DefaultsApplied
+
+              - id: FileScope-Policy-Scope-FailClosed
+                title: >-
+                  The Scope unit shall refuse to create a within or block scope with the Unsupported fault when the
+                  primitives lack any race-safe operation, including relative creation, replacement, and deletion,
+                  unless reduced guarantees are accepted, in which case it shall use the managed primitives and report
+                  no race safety.
+                justification: |
+                  A contained scope never silently degrades to name-based checks; the fail-closed decision moved here
+                  from the root set, as the approved design places it in scope creation.
+                tests:
+                  - Scope_Create_PrimitivesWithoutRaceSafety_FailsClosedUnlessAccepted
+
+              - id: FileScope-Policy-Scope-LocalRoots
+                title: >-
+                  The Scope unit shall refuse to create a within or block scope with the NetworkRefused fault, naming
+                  the root as given and closing every root already opened, when a root is not on a known local file
+                  system, unless reduced guarantees are accepted, in which case it shall report no race safety.
+                justification: |
+                  The hard-link and removed-name refusals rely on the local kernel; a host learns at creation that its
+                  roots cannot honor them.
+                tests:
+                  - Scope_Create_RootNotLocal_NetworkRefusedUnlessAccepted
+
+              - id: FileScope-Policy-Scope-ReducedGuarantees
+                title: >-
+                  The Scope unit shall report for every read, listing, metadata query, write, creation, and deletion
+                  whether it ran with reduced guarantees, in the decision of every Try form and in the result objects of
+                  OpenRead, List, and GetInfo, and report as reduced each one that used a folder or entry not on a known
+                  local file system with reduced guarantees accepted.
+                justification: |
+                  A mount inside a local root is met only by an operation, so each operation carries its own report
+                  (threat model residual risk R15).
+                tests:
+                  - Scope_ReducedGuarantees_EveryOperationReportsCrossing
+
+              - id: FileScope-Policy-Scope-UnreportedReductions
+                title: >-
+                  In a scope that reports race safety, the Scope unit shall refuse with the NetworkRefused fault, before
+                  any change, a reduced operation requested through ReadAllBytes, ReadAllText, Exists, WriteFile,
+                  WriteAllText, CreateNew, or Delete, and in a scope that reports no race safety it shall perform it.
+                justification: |
+                  These forms return plain data or nothing and cannot carry the reduced mark, so in a scope whose own
+                  report says race-safe a reduced operation would go unreported; the Try forms and the result objects
+                  of OpenRead, List, and GetInfo report it instead. In a scope that reports no race safety, the
+                  scope's report already covers every operation.
+                tests:
+                  - Scope_PlainResultForms_ReducedInRaceSafeScope_RefusedNothingChanged
+                  - Scope_PlainResultForms_ScopeWithoutRaceSafety_Proceed
+                  - Scope_ResultObjectForms_ReducedInRaceSafeScope_ProceedMarked
+
+              - id: FileScope-Policy-Scope-Read
+                title: >-
+                  The Scope unit shall open a regular file for reading through the policy walk and return its stream,
+                  requested and final paths, and length, and read whole files as bytes and as text (UTF-8 unless a
+                  byte-order mark says otherwise), applying the link mode and the hard-link refusal.
+                justification: |
+                  Tools and agent hosts read through one API that decides on the opened handle.
+                tests:
+                  - Scope_Read_PlainFile_EveryForm_EveryMode
+                  - Scope_Read_FolderLinkToOutside_AppliedPerMode
+                  - Scope_Read_HardLinkAndMissing_RefusedUnlessAllowed
+
+              - id: FileScope-Policy-Scope-List
+                title: >-
+                  The Scope unit shall list the entries of a folder opened through the policy walk, not recursively,
+                  sorted by ordinal name, reporting links as links without resolving them, and refusing with
+                  NetworkRefused, unless reduced guarantees are accepted, in which case marking it reduced, a listing in
+                  a contained mode that classified an entry on another file system.
+                justification: |
+                  Listing the opened handle keeps a listing inside the roots even when the folder is swapped later. A
+                  mount point classified from its metadata was reached without a locality decision.
+                tests:
+                  - Scope_List_FolderWithLinkAndFiles_SortedKindsPerMode
+                  - Scope_List_EntryOnOtherFileSystem_RefusedOrMarkedReduced
+
+              - id: FileScope-Policy-Scope-Metadata
+                title: >-
+                  The Scope unit shall report the kind, length, last write time, and link count of an entry opened for
+                  its facts through the policy walk, refusing with HardLinkRefused, in the within and block modes unless
+                  hard links are allowed, a regular file with more than one hard link, which Exists reports by throwing,
+                  and report that an entry does not exist only for the NotFound fault.
+                justification: |
+                  Hosts need metadata without reading content; any other refusal is not an absent entry. The metadata of
+                  a hard-linked file may be that of a file outside every root.
+                tests:
+                  - Scope_GetInfoAndExists_FilesFoldersLinks_ReportedPerMode
+                  - Scope_GetInfoAndExists_HardLinkedFile_RefusedUnlessAllowed
+
+              - id: FileScope-Policy-Scope-Write
+                title: >-
+                  The Scope unit shall write files and text (UTF-8 without a byte-order mark) atomically, create files
+                  exclusively, and delete single files or links through the Writing subsystem, applying the link mode.
+                justification: |
+                  The facade is the only public entry to the Writing subsystem.
+                tests:
+                  - Scope_Write_NewExistingAndHardLinked_ReplacedPerMode
+                  - Scope_Write_FolderLinkToOutside_AppliedPerMode
+                  - Scope_Write_NameBasedFallback_WrittenAndReported
+                  - Scope_CreateNew_NewExistingAndLink_CreatedOrExists
+                  - Scope_Delete_FileLinkFolderMissing_PerMode
+
+              - id: FileScope-Policy-Scope-ReadOnly
+                title: >-
+                  The Scope unit shall refuse every write, creation, and deletion of a read-only scope with the Denied
+                  fault before any access, and allow its reads.
+                justification: |
+                  Agent hosts grant some folders for reading only.
+                tests:
+                  - Scope_ReadOnly_ChangesDeniedReadsAllowed
+
+              - id: FileScope-Policy-Scope-CheckAccess
+                title: >-
+                  The Scope unit shall refuse an access kind other than read or write with ArgumentOutOfRangeException.
+                justification: |
+                  Check decides a write only for the write access, so an undefined value would otherwise be decided as a
+                  read and allowed in a read-only scope (review of pull request 6). The value is a programming argument,
+                  not configuration, so it is refused as an argument error rather than with the InvalidOption fault.
+                tests:
+                  - Scope_Check_UndefinedAccess_ThrowsArgumentOutOfRange
+
+              - id: FileScope-Policy-Scope-TryForms
+                title: >-
+                  The Scope unit shall offer a decision-returning form of every operation that can be refused, reporting
+                  the same fault and message as the exception of the throwing form, except for a reduced operation that
+                  a throwing form whose result cannot report it refuses, and lexical checks that access nothing.
+                justification: |
+                  Agent hosts turn refusals into tool results rather than exceptions.
+                tests:
+                  - Scope_TryForms_SameFaultAndMessageAsThrowingForms
+                  - Scope_CheckAndResolve_LexicalOnly
+
+              - id: FileScope-Policy-Scope-Dispose
+                title: >-
+                  The Scope unit shall close its held root handles when disposed and refuse every operation afterwards
+                  with ObjectDisposedException.
+                justification: |
+                  Held roots pin folders on Windows; a host releases them deterministically.
+                tests:
+                  - Scope_Dispose_ClosesRootsAndRefusesOperations
+
+              - id: FileScope-Policy-Scope-Races
+                title: >-
+                  In the contained modes the Scope unit shall never create, change, or delete anything outside the roots
+                  while folders on the way are swapped for links to the outside or links are planted at the final name,
+                  at any step of a write, an exclusive creation, or a deletion.
+                justification: |
+                  Deterministic race injection at each step and real races against an attacker thread prove the
+                  guarantee of contained changes.
+                tests:
+                  - ScopeRace_WriteFile_ParentSwappedAtEachStep_NeverWritesOutside
+                  - ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed
+                  - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside
+                  - ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside

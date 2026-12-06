@@ -287,4 +287,50 @@ public class LinuxPrimitivesTests
         Assert.Equal(KernelStatus.Defer, block.Status);
         Assert.Equal(KernelStatus.Defer, within.Status);
     }
+
+    /// <summary>
+    ///     Validates that a Linux x64 struct stat is read at the offsets of arch/x86/include/uapi/asm/stat.h: st_nlink as
+    ///     a 64-bit value at 16 and st_mode at 24, st_size at 48, st_mtim at 88, and st_ctim at 104. Pure; runs on every
+    ///     operating system, with a distinct sentinel in every other slot so a wrong offset reads a wrong value.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_ParseStat_X64Layout_ReadsX64Offsets()
+    {
+        // Arrange: a 144-byte x64 struct stat with sentinels in st_uid, st_gid, st_rdev, st_blocks, st_atim, and the rest
+        var buffer = StatLayouts.Sentinels(144);
+        StatLayouts.WriteLinuxCommon(buffer);
+        StatLayouts.Write64(buffer, 16, StatLayouts.Links);
+        StatLayouts.Write32(buffer, 24, StatLayouts.Mode);
+
+        // Act
+        var stat = LinuxPrimitives.ParseStat(buffer, arm64: false);
+
+        // Assert
+        Assert.Equal(StatLayouts.Expected, stat);
+    }
+
+    /// <summary>
+    ///     Validates that a Linux Arm64 struct stat is read at the offsets of the generic layout
+    ///     (include/uapi/asm-generic/stat.h): st_mode as a 32-bit value at 16 and st_nlink at 20, and, past the __pad1
+    ///     that follows st_rdev at 40, st_size at 48, st_mtim at 88, and st_ctim at 104, the same as x64. Pure; runs on
+    ///     every operating system. Offsets 40, 80, and 96 (__pad1, st_atim.tv_nsec, st_mtim.tv_nsec) hold values that
+    ///     would be reported if size and the times were read there.
+    /// </summary>
+    [Fact]
+    public void LinuxPrimitives_ParseStat_Arm64Layout_ReadsGenericOffsets()
+    {
+        // Arrange: a 128-byte generic struct stat; __pad1 and st_atim.tv_nsec hold their own sentinels
+        var buffer = StatLayouts.Sentinels(128);
+        StatLayouts.WriteLinuxCommon(buffer);
+        StatLayouts.Write32(buffer, 16, StatLayouts.Mode);
+        StatLayouts.Write32(buffer, 20, (int)StatLayouts.Links);
+        StatLayouts.Write64(buffer, 40, 0x4040);
+        StatLayouts.Write64(buffer, 80, 0x8080);
+
+        // Act
+        var stat = LinuxPrimitives.ParseStat(buffer, arm64: true);
+
+        // Assert
+        Assert.Equal(StatLayouts.Expected, stat);
+    }
 }

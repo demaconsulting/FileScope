@@ -1,4 +1,4 @@
-# FileScope
+# ![FileScope: Safe, consistent file and path access for .NET][hero]
 
 [![GitHub forks][badge-forks]][link-forks]
 [![GitHub stars][badge-stars]][link-stars]
@@ -9,88 +9,68 @@
 [![Security][badge-security]][link-security]
 [![NuGet][badge-nuget]][link-nuget]
 
-FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one consistent,
-safe way to work with the file system: globbing with link- and loop-aware traversal, path normalization and resolution
-against an explicit base, an access policy that controls how symbolic links and junctions are treated, and safe output
-writing. A planned companion testing package will provide temporary workspaces, fixture location and link factories.
+<!-- IMPORTANT: All links in this file must be absolute URLs.
+     This file is distributed in packages and relative links will not resolve. -->
 
-FileScope is in early development: its design is approved, the path model is implemented, and the race-safe read
-core of the access policy is implemented internally; globbing, writing, and the public scope API follow. The diagram
-below shows the library in context:
-command-line tools, agent hosts, and tests call it, and it reaches the file system through a handle-based operating
-system layer.
-
-![FileScope in context: command-line tools, agent hosts, and tests call the FileScope library, whose Paths, Glob,
-Policy, Traversal, and Writing subsystems reach the file system through a handle-based Primitives layer; tests also use
-the FileScope.Testing package][architecture]
+FileScope is a dependency-free .NET library that gives tools, agent hosts, and their tests one consistent, safe way to
+work with the file system: paths resolved against an explicit base, a user-chosen policy for symbolic links and
+junctions, and reads and writes that are decided on the files actually opened.
 
 ## Features
 
-Available now:
+- 🧭 **Path Model**: Join, normalize, and resolve against an explicit base, never the working directory
+- 🔗 **Link Policy**: Choose how symbolic links and junctions are treated: `follow`, `within`, or `block`
+- 🔒 **Race-Safe Containment**: Contained scopes check the handle they opened, not the path text
+- 💾 **Atomic Outputs**: Writes replace the destination in one step, never through a link or hard link
+- ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap
+- 🪢 **Hard-Link Refusal**: Contained scopes won't read, rewrite, or report on a hard-linked file unless allowed
+- 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
+- ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
+- 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
+- 🧩 **No Dependencies**: Adds no runtime package dependencies to your application
+- 🖥️ **Cross-Platform**: Runs on Windows, Linux, and macOS
+- 🛡️ **Continuous Compliance**: CI generates evidence using [Continuous Compliance][link-continuous-compliance]
 
-- **Path Handling**: Path joining, normalization, and resolution against an explicit base; lexical containment; the
-  platform's path identity; portable names
-- **No Dependencies**: No runtime dependencies beyond the .NET Base Class Library
-- **Multi-Platform Support**: Builds and runs on Windows, Linux, and macOS
-- **Multi-Runtime Support**: Targets .NET 10 and 11
-- **xUnit v3**: Modern unit testing with xUnit framework version 3
-- **Comprehensive CI/CD**: GitHub Actions workflows with quality checks and builds
-- **Linting Enforcement**: LintMark, TextLint, and YamlLint enforced on every CI run
-- **Continuous Compliance**: Compliance evidence generated automatically on every CI run, following
-  the [Continuous Compliance][link-continuous-compliance] methodology
-- **SonarCloud Integration**: Quality gate and security analysis on every build
-- **Documentation Generation**: Automated build notes, user guide, code quality reports,
-  requirements, justifications, and trace matrix
-- **Requirements Traceability**: Requirements linked to passing tests with auto-generated trace matrix
-
-Implemented internally, public with the scope API:
-
-- **Access Policy**: The user chooses how symbolic links and junctions are treated (follow, within, or block)
-- **Race-Safe Containment**: In the contained modes, decisions are made on the files actually opened, not on path text,
-  and roots and the entries below them are accepted only on known local file systems unless reduced guarantees are
-  accepted
-
-Planned:
-
-- **Globbing**: File matching with link- and loop-aware traversal
-- **Safe Output Writing**: Outputs replaced in one step, never written through links or hard links
-- **Testing Support**: A companion testing package with temporary workspaces, fixture location and link factories
+Planned: glob patterns with recursive traversal, folder-tree deletion and in-place rewriting, scratch folders, the
+shared command-line options, and the `DemaConsulting.FileScope.Testing` package (see the [User Guide][link-guide]).
 
 ## Installation
 
-Install the library using the .NET CLI:
+Requires .NET 10 or later.
 
 ```bash
 dotnet add package DemaConsulting.FileScope
 ```
 
-## Usage
-
-The path model is implemented: joining that never drops the base, resolution against an explicit base folder,
-lexical containment, the platform's path identity, and portable names.
+## Getting Started
 
 ```csharp
 using DemaConsulting.FileScope;
 
-// Join refuses a rooted later segment instead of silently dropping the base (unlike Path.Combine)
+// A command-line tool: a trusted scope follows links and resolves paths against its base folder
+using var scope = Scope.Trusted(Environment.CurrentDirectory);
+var text = scope.ReadAllText("docs/input.md");
+scope.WriteAllText("reports/summary.md", text);   // atomic replace; missing folders are created
+
+// An agent host: contain the workspace, following links only when they stay inside it
+using var workspace = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
+if (!workspace.TryReadAllText(requestedPath, out var content, out var decision))
+{
+    Console.WriteLine($"Refused ({decision.Fault}): {decision.Message}");   // e.g. OutsideRoots, LinkRefused
+}
+
+// Paths: Join refuses a rooted later segment instead of silently dropping the base
 var output = FsPath.Join(outputFolder, "reports", "summary.md");
-
-// Resolve against the caller's base, never the process working directory
-var input = FsPath.Resolve(configFolder, entry.Path);
-
-// Zip-slip check for an untrusted archive entry: throws PathException with PathFault.Escapes
-var target = FsPath.ResolveUnder(extractFolder, zipEntry.FullName);
 ```
 
-The scope API that applies the link modes (`follow`, `within`, `block`) and roots to every read and write is designed
-and its race-safe read core is implemented internally; the public `Scope` type comes next:
+## Learn More
 
-```csharp
-// Planned API: a tool's run is trusted by default, contained when its user passes --file-access within or block
-var scope = Scope.Trusted(Environment.CurrentDirectory);
-var result = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
-scope.WriteAllText("reports/summary.md", Summarize(result.Matches));
-```
+The [User Guide][link-guide] covers everything else:
+
+- [Concepts: scopes, roots, link modes, and local file systems][link-guide-concepts]
+- [Usage examples for tools and agent hosts][link-guide-usage]
+- [The command-line contract tools inherit][link-guide-cli]
+- [The planned testing package][link-guide-testing]
 
 ## Documentation
 
@@ -114,8 +94,10 @@ Copyright (c) DEMA Consulting. Licensed under the MIT License. See [LICENSE][lin
 
 By contributing to this project, you agree that your contributions will be licensed under the MIT License.
 
+<!-- Image References -->
+[hero]: https://raw.githubusercontent.com/demaconsulting/FileScope/main/docs/images/hero.png
+
 <!-- Badge References -->
-[architecture]: https://raw.githubusercontent.com/demaconsulting/FileScope/main/docs/images/architecture.png
 [badge-forks]: https://img.shields.io/github/forks/demaconsulting/FileScope?style=plastic
 [badge-stars]: https://img.shields.io/github/stars/demaconsulting/FileScope?style=plastic
 [badge-contributors]: https://img.shields.io/github/contributors/demaconsulting/FileScope?style=plastic
@@ -136,3 +118,8 @@ By contributing to this project, you agree that your contributions will be licen
 [link-nuget]: https://www.nuget.org/packages/DemaConsulting.FileScope
 [link-continuous-compliance]: https://github.com/demaconsulting/ContinuousCompliance
 [link-contributing]: https://github.com/demaconsulting/FileScope/blob/main/CONTRIBUTING.md
+[link-guide]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/introduction.md
+[link-guide-concepts]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/concepts.md
+[link-guide-usage]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/usage.md
+[link-guide-cli]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/cli-contract.md
+[link-guide-testing]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/testing.md

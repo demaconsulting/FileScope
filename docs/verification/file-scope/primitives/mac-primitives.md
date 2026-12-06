@@ -10,16 +10,18 @@ are verified in *PosixPrimitives Unit Verification Design*.
 
 #### Test Environment
 
-Every test skips itself on any operating system but macOS (`Assert.SkipUnless`), and every requirement links its test
+Every test except the pure `ParseStat` layout tests skips itself on any operating system but macOS
+(`Assert.SkipUnless`), and every requirement links its test
 with the `macos@` source filter, so the evidence comes from the macOS CI test results only; developer machines on
 Windows and Linux skip these tests. The probe test needs macOS 11 or later. Symbolic links are created through
 `TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing).
 
 #### Acceptance Criteria
 
-All four tests pass on macOS: the probe reports kernel resolution and the disabled instance does not; a plain path is
-opened and a link is refused in block mode while within always defers; the real path is reported in its `/private`
-spelling; and hard-link real paths are reported as ambiguous.
+All tests pass on macOS, and the pure layout test on every platform: the probe reports kernel resolution and the
+disabled instance does not; a plain path is opened and a link is refused in block mode while within always defers; the
+real path is reported in its `/private` spelling; hard-link real paths are reported as ambiguous; and the 64-bit-inode
+`struct stat` is read at the offsets of the xnu header.
 
 #### Test Scenarios
 
@@ -53,3 +55,16 @@ spelling; and hard-link real paths are reported as ambiguous.
   - `MacPrimitives_GetLocality_TempFolder_Local` - the test tree root (APFS) and a file in it are `Local`.
 - `FileScope-Primitives-MacPrimitives-AmbiguousHardLinks` (macOS):
   - `MacPrimitives_HardLinkPathsAmbiguous_IsTrue` - the unit reports `HardLinkPathsAmbiguous`.
+- `FileScope-Primitives-MacPrimitives-CreateMode`:
+  - `MacPrimitives_CreateFile_VariadicMode_CreatedWithRequestedMode` (macOS) - an owner-only file is created with mode
+    0600 exactly, and a default file with the mode the runtime gives a new file (0666 reduced by the umask), which
+    shows that the mode reached the variadic `openat` on Apple Arm64. Runs on macOS CI only.
+- `FileScope-Primitives-MacPrimitives-StatLayout` (pure test on every platform, linked with `macos@`; real test on
+  macOS):
+  - `MacPrimitives_ParseStat_Inode64Layout_ReadsDarwinOffsets` - a 144-byte 64-bit-inode `struct stat` whose every
+    8-byte slot holds its own sentinel, with a 32-bit device at 0, 16-bit mode and link count at 4 and 6, the inode at
+    8, times with nanoseconds at 48 and 64, and a length longer than 32 bits at 96, is read as exactly those values,
+    not the access or birth times or the block count.
+  - `PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata` - see *PosixPrimitives*; it verifies the layout end to
+    end on the Arm64 macOS runner. CI has no macOS x64 runner, so the `$INODE64` layout on x64 is verified by the pure
+    test only (it is the same layout).

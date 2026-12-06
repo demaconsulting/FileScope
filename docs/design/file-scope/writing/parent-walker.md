@@ -1,0 +1,63 @@
+### ParentWalker
+
+#### Purpose
+
+`ParentWalker` (internal, `src/DemaConsulting.FileScope/Writing/ParentWalker.cs`) reaches the folder that holds the
+target of a change and returns it as a verified open handle with the target's final name, creating missing folders when
+asked. A change made by path resolves the path again at the moment of the change, so a folder replaced by a link in
+between would redirect it; every change of the Writing subsystem is therefore made relative to the handle this unit
+returns.
+
+#### Data Model
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `Walker` | `PathWalker` | The walker of the scope, which carries its `RootSet`, `AccessEvaluator`, and primitives. |
+
+`Reach` returns a `ParentResult(FsHandle? Folder, string Name, PathDecision Decision)`: the open folder (owned by the
+caller, disposed with the result) and the final name when allowed, or the refusal with no handle. The unit holds no
+other state and is thread-safe while the walker's root set is open.
+
+#### Key Methods
+
+**`Reach(string path, bool createMissing, bool refuseReduced)`**:
+
+1. Make the lexical decision with `PathWalker.CheckPath` (the same forms are refused as for reads, including
+   `OutsideRoots` in the contained modes, before any I/O).
+2. Find the segments the folder is opened from: below the held root (`RootSet.RootFor`) in the contained modes, below
+   the volume root in the follow mode. No segment means the target is the root itself: `NotRegularFile`.
+3. Check the final name under Windows rules: a trailing dot or space is `InvalidName` and a reserved device name
+   (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip the dot or open a device.
+4. Open the parent with the folder intent: `PathWalker.Resolve(root, parents, ReadFolder, input)` in the contained
+   modes (kernel fast path or component walk, link mode applied, every folder classified), and
+   `PathWalker.OpenFollowing` by path in the follow mode. An allowed result is returned with its decision, which carries
+   the reduced-guarantee marker of the walk.
+5. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
+   or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its
+   parent and then opened again through the walker, so whatever has the name by then is decided under the link mode (a
+   link swapped in after the creation is refused in block mode and must map onto a root in within mode). `Exists` from
+   `CreateFolder` (a concurrent creation, or a file) is followed by the same reopening, which refuses a non-folder with
+   `NotFound`. The reduced-guarantee markers of every walk are combined.
+6. When `refuseReduced` is set, a folder reached with reduced guarantees is refused with
+   `PathDecision.RefuseUnreported` (`NetworkRefused`, a hint naming the `Try` form) and its handle closed: the direct
+   parent in step 4, the start in step 5, and each folder of step 5 as soon as it is reached, before it becomes the
+   folder that the next missing folder is created in. Every creation of step 5 is made in a folder already checked,
+   so a refused reach creates nothing inside a reduced folder. The parameter has no default, so no caller can forget
+   it.
+
+#### Error Handling
+
+Decisions are returned in `ParentResult`. A creation denied by the operating system throws
+`UnauthorizedAccessException` with the path as written; a folder that vanished between being verified and the creation
+in it is refused with `Changed`. Other operating-system errors propagate as `IOException`. Every handle the unit does
+not return is closed, also on exceptions.
+
+#### Dependencies
+
+- **Policy** - `PathWalker` (`CheckPath`, `Resolve`, `OpenFollowing`), and through it `RootSet` and `AccessEvaluator`.
+- **Paths** - `ResolvedPath`, `PathDecision`, `PathFault`, `PortableName.IsReserved`.
+- **Primitives** - `CreateFolder` and `FsHandle`.
+
+#### Callers
+
+`OutputWriter`, for every write, exclusive creation, and deletion.

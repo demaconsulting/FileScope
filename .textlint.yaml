@@ -47,9 +47,13 @@ files:
 words:
   - afpfs
   - Allman
+  - atim
+  - atimespec
   - APFS
   - autofs
+  - automount
   - bcachefs
+  - birthtimespec
   - Btrfs
   - CDFS
   - chattr
@@ -69,12 +73,15 @@ words:
   - fcntl
   - fdinfowithpath
   - fdopendir
+  - FILETIME
   - FILESCOPE
   - FSKit
   - fstatat
   - fstatfs
   - fstypename
+  - ftype
   - fxstat
+  - fxstatat
   - FSCC
   - FSCTL
   - getattrlistbulk
@@ -90,7 +97,10 @@ words:
   - msdos
   - NILFS
   - nocto
+  - mkdirat
   - mkfifo
+  - mtim
+  - mtimespec
   - Newtonsoft
   - nsec
   - NTSTATUS
@@ -113,8 +123,11 @@ words:
   - statfs
   - statx
   - subvolumes
+  - sysdeps
   - sysfs
+  - sysv
   - timespec
+  - timespecs
   - tmpfs
   - uapi
   - unlinkat

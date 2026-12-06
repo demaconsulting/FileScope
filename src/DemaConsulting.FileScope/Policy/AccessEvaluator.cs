@@ -9,8 +9,8 @@ namespace DemaConsulting.FileScope;
 ///     once on the written path before any I/O, and again on the facts of the open handle, which is what makes reads
 ///     safe against links created or swapped after the first check. Every fact of the second decision is observed on
 ///     the open handle and the facts are read again after the real path, so nothing that can change between the open
-///     and the decision is trusted unconfirmed; whatever cannot be confirmed is refused. Deny patterns and read-only
-///     scopes are planned with the <c>Scope</c> facade. Immutable and thread-safe.
+///     and the decision is trusted unconfirmed; whatever cannot be confirmed is refused. The read-only rule refuses
+///     every change of a read-only scope; deny patterns are planned with the Glob subsystem. Immutable and thread-safe.
 /// </remarks>
 internal sealed class AccessEvaluator
 {
@@ -19,12 +19,14 @@ internal sealed class AccessEvaluator
     /// </summary>
     /// <param name="roots">The scope's roots and link mode.</param>
     /// <param name="allowHardLinks">True to allow files with more than one hard link in the contained modes.</param>
+    /// <param name="readOnly">True when the scope allows only reading, so every change is refused.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="roots"/> is null.</exception>
-    public AccessEvaluator(RootSet roots, bool allowHardLinks = false)
+    public AccessEvaluator(RootSet roots, bool allowHardLinks = false, bool readOnly = false)
     {
         ArgumentNullException.ThrowIfNull(roots);
         Roots = roots;
         AllowHardLinks = allowHardLinks;
+        ReadOnly = readOnly;
     }
 
     /// <summary>
@@ -36,6 +38,27 @@ internal sealed class AccessEvaluator
     ///     Gets a value indicating whether files with more than one hard link are allowed in the contained modes.
     /// </summary>
     public bool AllowHardLinks { get; }
+
+    /// <summary>
+    ///     Gets a value indicating whether the scope allows only reading.
+    /// </summary>
+    public bool ReadOnly { get; }
+
+    /// <summary>
+    ///     Decides whether the scope's access rules allow a change (a write, a creation, or a deletion).
+    /// </summary>
+    /// <remarks>
+    ///     Agent hosts grant some folders for reading only; a read-only scope refuses every change before any I/O, in
+    ///     every link mode, with <see cref="PathFault.Denied"/>, an access refusal.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>Refused with <see cref="PathFault.Denied"/> for a read-only scope; allowed otherwise.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckChange(string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return ReadOnly ? PathDecision.Refuse(PathFault.Denied, input, "use a scope that allows writing") : PathDecision.Allow(input);
+    }
 
     /// <summary>
     ///     Decides on a written path before any I/O.
@@ -103,21 +126,54 @@ internal sealed class AccessEvaluator
     ///     client of a network file system changes names without that lock, and a userspace or unrecognized file system
     ///     reports whatever it likes, so in the contained modes every handle the walk opens must be on a positively
     ///     identified local file system, unless the scope accepted reduced guarantees. This is the single decision point
-    ///     for file-system locality; the walker calls it for every folder it opens and for the opened entry.
+    ///     for file-system locality; the walker calls it for every folder it opens and for the opened entry. With the
+    ///     opt-in a file system that is not local is allowed, but the decision is marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/>, so the operation that used it reports the reduction instead of
+    ///     silently relying on guarantees that do not hold (threat model residual risk R15).
     /// </remarks>
     /// <param name="locality">The locality of the handle's file system.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Refused with <see cref="PathFault.NetworkRefused"/> in the contained modes when the file system is not local
-    ///     and reduced guarantees were not accepted; allowed otherwise.
+    ///     and reduced guarantees were not accepted; allowed and marked as reduced in the contained modes when it is not
+    ///     local and reduced guarantees were accepted; allowed otherwise.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
     public PathDecision CheckLocality(FileSystemLocality locality, string input)
     {
         ArgumentNullException.ThrowIfNull(input);
-        return !Roots.IsContained || locality == FileSystemLocality.Local || Roots.AcceptsReducedGuarantees
-            ? PathDecision.Allow(input)
+        if (!Roots.IsContained || locality == FileSystemLocality.Local)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        return Roots.AcceptsReducedGuarantees
+            ? PathDecision.Allow(input).WithReducedGuarantees(true)
             : PathDecision.Refuse(PathFault.NetworkRefused, input);
+    }
+
+    /// <summary>
+    ///     Decides on a listing whose entries the primitives classified, given whether classifying an entry reached a file
+    ///     system other than the listed folder's.
+    /// </summary>
+    /// <remarks>
+    ///     A folder that does not record the types of its entries (<c>DT_UNKNOWN</c>) makes the primitives classify each
+    ///     entry from the metadata of its name, which for a mount point is the metadata of the mounted root: the listing
+    ///     then reached a file system that no locality decision classified. Such an entry is never trusted as local; the
+    ///     listing is decided through <see cref="CheckLocality"/> as on a file system of unknown locality, so the single
+    ///     decision point for locality also decides listings.
+    /// </remarks>
+    /// <param name="crossesFileSystem">True when classifying an entry reached another file system than the folder's.</param>
+    /// <param name="input">The folder path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.NetworkRefused"/> in the contained modes when an entry crossed and reduced
+    ///     guarantees were not accepted; allowed and marked reduced when they were; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckListing(bool crossesFileSystem, string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return crossesFileSystem ? CheckLocality(FileSystemLocality.Unknown, input) : PathDecision.Allow(input);
     }
 
     /// <summary>
@@ -165,10 +221,10 @@ internal sealed class AccessEvaluator
     ///     roots, so the observation of that count must be settled against removals in progress before it is trusted.
     /// </summary>
     /// <remarks>
-    ///     A regular file read or rewritten in a contained mode is refused when it has more than one link, unless hard
-    ///     links are allowed; when it reports exactly one, the decision assumes that one link is the name the walk
-    ///     opened. A removal of that name that is still in progress breaks the assumption (see
-    ///     <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
+    ///     A regular file read, rewritten, or queried for its facts (metadata and existence) in a contained mode is
+    ///     refused when it has more than one link, unless hard links are allowed; when it reports exactly one, the
+    ///     decision assumes that one link is the name the walk opened. A removal of that name that is still in progress
+    ///     breaks the assumption (see <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
@@ -178,7 +234,7 @@ internal sealed class AccessEvaluator
     {
         ArgumentNullException.ThrowIfNull(facts);
         return Roots.IsContained && !AllowHardLinks && facts.Kind == EntryKind.File && facts.LinkCount == 1 &&
-               intent is OpenIntent.ReadFile or OpenIntent.WriteFile;
+               RefusesHardLinksFor(intent);
     }
 
     /// <summary>
@@ -189,8 +245,9 @@ internal sealed class AccessEvaluator
     ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
     ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
     ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
-    ///     under a root; a file with more than one hard link is refused for reading
-    ///     and rewriting unless allowed; and in block mode the real path must spell the requested segments, which
+    ///     under a root; a file with more than one hard link is refused for reading, for rewriting, and for a query of its
+    ///     facts (metadata and existence) unless allowed; and in block mode the real path must spell the requested
+    ///     segments, which
     ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
     ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. Every fact
     ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
@@ -253,9 +310,9 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.OutsideRoots, input);
         }
 
-        // A hard link inside a root can name a file outside every root; only the link count reveals it
-        if (hardLinked && facts.Kind == EntryKind.File && intent is OpenIntent.ReadFile or OpenIntent.WriteFile &&
-            !AllowHardLinks)
+        // A hard link inside a root can name a file outside every root; only the link count reveals it. Its content
+        // and its metadata (size, times, link count) are the outside file's, so both are refused
+        if (hardLinked && facts.Kind == EntryKind.File && RefusesHardLinksFor(intent) && !AllowHardLinks)
         {
             return PathDecision.Refuse(PathFault.HardLinkRefused, input);
         }
@@ -267,8 +324,22 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.ShortName, input);
         }
 
-        return PathDecision.Allow(input);
+        // An entry allowed only because reduced guarantees were accepted keeps the marker of its locality decision
+        return PathDecision.Allow(input).WithReducedGuarantees(locality.ReducedGuarantees);
     }
+
+    /// <summary>
+    ///     Decides whether an intent discloses something of a regular file that a hard link to a file outside every root
+    ///     would leak, so a file with more than one link is refused for it.
+    /// </summary>
+    /// <remarks>
+    ///     Reading discloses the content, rewriting in place changes it, and a query of the facts discloses the size,
+    ///     times, and link count of the linked file. A file opened as a folder is refused for its kind before this applies.
+    /// </remarks>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <returns>True for reading, rewriting, and querying the facts.</returns>
+    private static bool RefusesHardLinksFor(OpenIntent intent) =>
+        intent is OpenIntent.ReadFile or OpenIntent.WriteFile or OpenIntent.Facts;
 
     /// <summary>
     ///     Decides whether the kind of an opened entry matches what the caller will do with it.

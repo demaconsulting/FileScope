@@ -46,22 +46,39 @@ sections:
                   In the contained modes, unless reduced guarantees were accepted, the AccessEvaluator unit shall refuse
                   with NetworkRefused a folder or opened entry whose file system is not classified as local, before
                   its other checks on the opened entry, and a written network path that is not under a root accepted
-                  with reduced guarantees.
+                  with reduced guarantees; with reduced guarantees accepted it shall allow such a folder or entry and
+                  mark the decision as reduced.
                 justification: |
                   One decision point for file-system locality; refusing it first keeps a file system that is not
-                  trusted from being reported as changed or hard-linked instead.
+                  trusted from being reported as changed or hard-linked instead. Marking an allowed decision lets the
+                  operation that relied on it report that its guarantee was reduced (threat model residual risk R15).
                 tests:
                   - AccessEvaluator_CheckWritten_NetworkPath_NeedsRootAcceptedWithReducedGuarantees
                   - AccessEvaluator_CheckOpened_EntryNotLocal_RefusedUnlessAccepted
+                  - AccessEvaluator_CheckLocality_NotLocalAccepted_AllowedAndMarkedReduced
+
+              - id: FileScope-Policy-AccessEvaluator-ListedEntries
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall decide a listing whose entry was classified on
+                  another file system than the listed folder as on a file system of unknown locality: refused with
+                  NetworkRefused unless reduced guarantees were accepted, and otherwise allowed and marked reduced.
+                justification: |
+                  A mount point met through an entry of unknown type was reached without a locality decision, and no
+                  POSIX call classifies it without reaching the mounted root, so it is never trusted as local; deciding
+                  it through the locality rule keeps one decision point for locality.
+                tests:
+                  - AccessEvaluator_CheckListing_EntryOnOtherFileSystem_RefusedUnlessAccepted
 
               - id: FileScope-Policy-AccessEvaluator-HardLinks
                 title: >-
                   In the contained modes the AccessEvaluator unit shall refuse with HardLinkRefused a file with more
-                  than one link opened for reading or rewriting, unless hard links are allowed.
+                  than one link opened for reading, for rewriting, or for its facts, unless hard links are allowed.
                 justification: |
-                  A hard link inside a root can name a file outside every root.
+                  A hard link inside a root can name a file outside every root; its content and its metadata are both
+                  those of that file.
                 tests:
                   - AccessEvaluator_CheckOpened_HardLink_RefusedUnlessAllowed
+                  - AccessEvaluator_CheckOpened_HardLinkFacts_RefusedUnlessAllowed
 
               - id: FileScope-Policy-AccessEvaluator-RegularFile
                 title: >-
@@ -109,7 +126,8 @@ sections:
               - id: FileScope-Policy-AccessEvaluator-SingleLink
                 title: >-
                   The AccessEvaluator unit shall report that a decision relies on a link count of one exactly for a
-                  regular file read or rewritten in a contained mode with hard links not allowed and one link reported.
+                  regular file read, rewritten, or queried for its facts in a contained mode with hard links not allowed
+                  and one link reported.
                 justification: |
                   Only such a decision is changed by a link hidden by a removal in progress, so the walker synchronizes
                   the folder only for it and keeps other decisions as cheap as before.
@@ -124,3 +142,12 @@ sections:
                   The link mode decides what a met link means.
                 tests:
                   - AccessEvaluator_CheckLink_BlockRefusesWithinAllows
+
+              - id: FileScope-Policy-AccessEvaluator-ReadOnly
+                title: >-
+                  The AccessEvaluator unit shall refuse every change of a read-only scope with the Denied fault in every
+                  link mode, and allow changes otherwise.
+                justification: |
+                  The read-only rule is a decision like every other, so it is made in the single decision unit.
+                tests:
+                  - AccessEvaluator_CheckChange_ReadOnly_Denied
