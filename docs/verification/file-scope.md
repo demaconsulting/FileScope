@@ -6,10 +6,10 @@ This chapter describes the system-level verification of the FileScope library.
 
 The system is verified by system-level integration tests on real temporary file trees, from the perspective of a
 command-line tool and of an agent host. The path scenarios use only the public API (`FsPath`, `PathIdentity`,
-`PortableName`, `LinkMode`, and the error types). Until the public `Scope` type lands, the contained-mode scenarios
-drive the read core that `Scope` will wrap - `RootSet`, `AccessEvaluator`, and `PathWalker` over the platform
-primitives - with the same inputs and expected outcomes; they move to `Scope` unchanged in intent when it is
-implemented. No part of the library is substituted, except in the race scenarios, which wrap the platform primitives
+`PortableName`, `LinkMode`, and the error types), and the scope scenarios use the public `Scope` and `ScopeOptions`
+over the platform primitives. The one exception is the in-place rewrite of a hard-linked file, which has no public
+operation yet and drives the walk that `Scope` uses. No part of the library is substituted, except in the race
+scenarios, which wrap the platform primitives
 in the fault-injecting test seam described in the introduction, and in the fail-closed scenarios, which use scripted
 primitives that report no race-safe operations. Until the FileScope.Testing package exists, fixture trees, link
 factories, the seams, and the race harness are local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
@@ -65,6 +65,8 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 ### Policy and Containment
 
 - **LinkModes**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses`.
+- **TrustedDefault**: `FileScope_TrustedDefault_BaseOnly_FollowsLinksWithoutRoots` - `Scope.Trusted` with only a base
+  folder is in the follow mode with no roots, reads through a folder link to the outside, and writes through it.
 - **Roots**: `FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots`,
   `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged` - after the scope is created, the
   ancestor of the root is moved away (Windows refuses: the held root pins it) and an impostor with outside content is
@@ -79,6 +81,13 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   refusals rather than escapes.
   `FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside` runs a real attacker thread (atomic exchange on
   Linux and macOS, rename cycle on Windows) while the scope reads in a loop.
+- **RaceSafeWrites**: `FileScope_ContainedWrite_FolderLinkToOutside_RefusedNothingChanged` - a write, an exclusive
+  creation, and a deletion through a folder link to the outside are refused with `OutsideRoots` (within) and
+  `LinkRefused` (block), and the outside is unchanged.
+  `FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside` runs a real attacker that keeps swapping the
+  folder `swap` with a link to the outside, which holds a file of the same name, while a within scope writes, deletes,
+  and creates `swap/f.txt` in a loop; the outside is never changed. The deterministic injection at each step of a
+  write, a creation, and a deletion is verified by the `ScopeRace` tests of the *Scope* unit.
 - **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`,
   `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`, and
   `FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside`, which removes the inside name of a hard
@@ -92,8 +101,10 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
   scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and
   `FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile` (Linux and macOS).
-- **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported`,
-  `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety`.
+- **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported` (creating a block scope on
+  primitives without race-safe operations throws `Unsupported`), and
+  `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety` (with the opt-in the scope is created, reports no
+  race safety, and reads a file with the read marked `ReducedGuarantees`).
 - **LocalFileSystems**: `FileScope_Contained_RootNotOnLocalFileSystem_ThrowsNetworkRefused` reports every handle of a
   real tree on an unknown, then a network, file system: creating a within or block scope throws
   `PathAccessException` (an `UnauthorizedAccessException`) with `NetworkRefused` and leaks no handle, and with reduced
@@ -103,9 +114,46 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   inside the local root `/`.
 - **ReducedGuarantees**: `FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees` reports `root/mnt`
   of a real tree on an unknown file system: without the opt-in the read of `mnt/f.txt` is refused with
-  `NetworkRefused`; with reduced guarantees accepted it is allowed and marked `ReducedGuarantees`, a read of `f.txt` on
-  the local root is not marked, and the scope still reports race safety. Before the fix (this pull request) the read
-  through the mount was allowed with no marker while the scope reported race safety.
+  `NetworkRefused`; with reduced guarantees accepted it is allowed and marked `ReducedGuarantees` in its decision and
+  its `ScopedFile`, a read of `f.txt` on the local root is not marked, and the scope still reports race safety. Before
+  the fix (this pull request) the read through the mount was allowed with no marker while the scope reported race
+  safety. `FileScope_Contained_ProcMountedUnderLocalRoot_ReadMarkedReduced` (Ubuntu) and
+  `FileScope_Contained_DevMountedUnderLocalRoot_InfoMarkedReduced` (macOS) do the same on real procfs and devfs mounts
+  inside the local root `/`, through `Scope.TryOpenRead` and `Scope.TryGetInfo`.
+  `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety` covers the name-based fallback.
+- **UnreportedReductions**: `FileScope_Contained_MountNotLocalUnderLocalRoot_PlainFormsRefusedNothingChanged` reports
+  `root/mnt` of a real tree on an unknown file system in a scope that accepted reduced guarantees and reports race
+  safety: `ReadAllText`, `WriteAllText`, `CreateNew`, `Delete`, and `Exists` below it throw `PathAccessException` with
+  `NetworkRefused` and leave its names and contents unchanged, while `TryReadAllText` and `TryWriteAllText` perform the
+  read and the write and mark them reduced. Before the fix (this pull request) the plain forms read, wrote, created,
+  and deleted there without any report. `FileScope_Contained_RootNotLocalAccepted_PlainFormsProceed` reports every
+  handle on an unknown file system: the scope reports no race safety and the plain forms read, write, delete, and test.
+  `FileScope_Contained_ProcMountedUnderLocalRoot_ReadAllTextRefused` (Ubuntu) and
+  `FileScope_Contained_DevMountedUnderLocalRoot_ExistsRefused` (macOS) refuse `ReadAllText` and `Exists` on real procfs
+  and devfs mounts inside the local root `/`, while `TryReadAllText` and `TryGetInfo` report them marked reduced.
+- **AccessRules**: `FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied` - a read-only within scope reads a
+  file, refuses a write with `Denied` and leaves the file unchanged, and `Check` reports the same decisions for read
+  and write access.
+- **ContainedListing**: `FileScope_ContainedList_LinkToOutside_ReportedNotFollowed` - in the within and block modes a
+  folder is listed with a link to the outside reported as `Link`, no outside name appears, and listing through the
+  link is refused.
+- **EntryMetadata**: `FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal` - the kind, length, link count, and last
+  write time of a file are reported, a file exists, a missing file does not, and an existence query through a link to
+  the outside throws `OutsideRoots` rather than reporting absence.
+- **TryForms**: `FileScope_TryForms_RefusedOperations_ReturnDecision` - a refused write, creation, deletion, and read
+  return false with `OutsideRoots` and a message naming the path, without throwing.
+
+### Writing
+
+- **AtomicOutputs**: `FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough` - in every link mode a write
+  creates missing parent folders, replaces a longer existing file whole, and replaces a hard link to an outside file
+  with a new file of one link, leaving the outside unchanged and no temporary file behind.
+  `FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged` - the trusted scope on the name-based fallback and
+  a contained scope switched to it write new and existing outputs without `Changed`; the contained write is reduced.
+- **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
+  written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
+- **DeleteEntry**: `FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept` - in every link mode a file is deleted
+  and a folder link to the outside is removed itself, with its target and the outside kept.
 
 ### Errors and Packaging
 
@@ -125,14 +173,9 @@ scenarios:
 
 - **Configuration**: `FileScope_ConfigLocator_RepositoryRootStop_DoesNotSearchAbove`,
   `FileScope_ConfigBase_RelativeEntry_ResolvesAgainstConfigFolder`, `FileScope_Expand_UndefinedVariable_Throws`.
-- **TrustedDefault**: `FileScope_Trusted_PathOutsideBase_IsReadable`.
-- **RaceSafeWrites**: `FileScope_ContainedWrite_ParentSwappedForLinkDuringWalk_Refused`,
-  `FileScope_ContainedCreate_MissingFolderSwappedAfterCreation_Refused`.
-- **AccessRules**: `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`,
-  `FileScope_ReadOnlyScope_Write_ThrowsDenied`.
+- **AccessRules** (deny patterns): `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`.
 - **CommandLine**: `FileScope_CommandLine_AllowRootWithFollow_ThrowsWithSharedMessage`,
   `FileScope_CommandLine_LegacyValues_MapToModes`.
-- **TryForms**: `FileScope_TryForms_EveryRefusal_SameFaultAndMessageAsThrowingForm`.
 - **GlobSyntax**, **GlobLists**, **GlobMatchingRules**, **GlobPatternForms**: the conformance suite run through
   `Scope.Glob` (`FileScope_GlobConformance_Case_MatchesExpected`), plus
   `FileScope_Glob_ExtendedLengthAbsolutePattern_QuestionMarkIsLiteral`.
@@ -143,10 +186,7 @@ scenarios:
 - **Pruning**: `FileScope_Glob_ExcludedFolder_NeverListed`.
 - **GlobReporting**: `FileScope_Glob_UnreadableFolder_ReportsDiagnosticAndOtherMatches`,
   `FileScope_Glob_MissingLiteral_Reported`.
-- **ContainedListing**: `FileScope_ContainedGlob_JunctionToOutside_NoOutsideNames`.
-- **AtomicOutputs**: `FileScope_WriteFile_LinkAtDestination_ReplacedTargetUnchanged`,
-  `FileScope_WriteFile_HardLinkAtDestination_OtherNameUnchanged`, `FileScope_WriteFile_MissingParents_Created`.
-- **CreateNew**: `FileScope_CreateNew_EntryCreatedBeforeCall_ThrowsExists`.
+- **ContainedListing** (matching): `FileScope_ContainedGlob_JunctionToOutside_NoOutsideNames`.
 - **ReplaceInPlace**: `FileScope_ReplaceInPlace_ThroughLink_TargetRewrittenLinkKept`,
   `FileScope_ReplaceInPlace_ContentChanged_ThrowsChanged`.
 - **DeleteTree**: `FileScope_DeleteTree_ContainsJunctionToOutside_OutsideUntouched`.

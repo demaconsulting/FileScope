@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
@@ -311,9 +312,9 @@ public class FileScopeTests
         // Arrange
         using var tree = new TestTree();
         tree.FolderLink("escape", tree.Outside);
-        using var follow = tree.Open(LinkMode.Follow);
-        using var within = tree.Open(LinkMode.Within);
-        using var block = tree.Open(LinkMode.Block);
+        using var follow = tree.OpenScope(LinkMode.Follow);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
 
         // Act / Assert
         Assert.Equal("read:SECRET", follow.Outcome("escape/f.txt"));
@@ -329,10 +330,10 @@ public class FileScopeTests
     {
         // Arrange
         using var tree = new TestTree();
-        using var block = tree.Open(LinkMode.Block);
+        using var block = tree.OpenScope(LinkMode.Block);
 
         // Act
-        var error = Assert.Throws<PathAccessException>(() => block.ReadText(tree.O("f.txt")));
+        var error = Assert.Throws<PathAccessException>(() => block.ReadAllText(tree.O("f.txt")));
 
         // Assert
         Assert.Equal(PathFault.OutsideRoots, error.Fault);
@@ -349,9 +350,7 @@ public class FileScopeTests
         using var tree = new TestTree();
         tree.Write("anc/inner/f.txt");
         var inner = tree.R("anc/inner");
-        var primitives = FileSystemPrimitives.ForCurrentPlatform();
-        using var roots = RootSet.Open(primitives, inner, [inner], LinkMode.Within, false);
-        var walker = new PathWalker(roots, new AccessEvaluator(roots));
+        using var scope = Scope.Create(new ScopeOptions { BaseDirectory = inner, LinkMode = LinkMode.Within, Roots = [inner] });
 
         // Act: move the ancestor away (Windows refuses: the held root pins it) and plant an impostor at the old path
         var moved = TryMove(tree.R("anc"), tree.R("anc-moved"));
@@ -360,7 +359,7 @@ public class FileScopeTests
             tree.Write("anc/inner/f.txt", TestTree.Secret);
         }
 
-        var outcome = new TestScope(roots, walker).Outcome("f.txt");
+        var outcome = scope.Outcome("f.txt");
 
         // Assert: the original root is read or the read is refused; the impostor never is
         Assert.NotEqual("read:" + TestTree.Secret, outcome);
@@ -425,7 +424,7 @@ public class FileScopeTests
         var before = tree.OutsideSnapshot();
         var outcomes = new OutcomeCounts();
         using (var attacker = RaceHarness.FolderSwapper(tree))
-        using (var scope = tree.Open(LinkMode.Within))
+        using (var scope = tree.OpenScope(LinkMode.Within))
         {
             // Act
             attacker.Start();
@@ -465,7 +464,7 @@ public class FileScopeTests
                 tree.HardLink("hl.txt", tree.O("secret.txt"));
                 var before = tree.OutsideSnapshot();
                 var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-                using var scope = tree.Open(mode, primitives);
+                using var scope = tree.OpenScope(mode, primitives);
 
                 // The hook is armed after the scope is created, so it fires inside the read only
                 var fired = false;
@@ -492,7 +491,7 @@ public class FileScopeTests
                 var label = $"{mode} at {hook.Operation}({hook.Argument}): {outcome}";
                 Assert.True(outcome.StartsWith("refused:", StringComparison.Ordinal), label);
                 Assert.Equal(before, tree.OutsideSnapshot());
-                Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+                Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
             }
         }
     }
@@ -506,17 +505,18 @@ public class FileScopeTests
         // Arrange
         using var tree = new TestTree();
         tree.HardLink("hard.txt", tree.O("secret.txt"));
-        using var within = tree.Open(LinkMode.Within);
+        using var within = tree.OpenScope(LinkMode.Within);
 
         // Act
-        var error = Assert.Throws<PathAccessException>(() => within.ReadText("hard.txt"));
+        var error = Assert.Throws<PathAccessException>(() => within.ReadAllText("hard.txt"));
 
         // Assert
         Assert.Equal(PathFault.HardLinkRefused, error.Fault);
     }
 
     /// <summary>
-    ///     Validates that opening a file with two hard links to rewrite it in place throws HardLinkRefused.
+    ///     Validates that opening a file with two hard links to rewrite it in place throws HardLinkRefused. In-place
+    ///     rewriting has no public operation yet, so the test drives the walk that the scope uses.
     /// </summary>
     [Fact]
     public void FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused()
@@ -544,7 +544,7 @@ public class FileScopeTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), "alternate data streams");
         using var tree = new TestTree();
         tree.Write("f.txt");
-        using var within = tree.Open(LinkMode.Within);
+        using var within = tree.OpenScope(LinkMode.Within);
 
         // Act
         var outcome = within.Outcome("f.txt:hidden");
@@ -562,10 +562,10 @@ public class FileScopeTests
         // Arrange
         using var tree = new TestTree();
         Directory.CreateDirectory(tree.R("sub"));
-        using var block = tree.Open(LinkMode.Block);
+        using var block = tree.OpenScope(LinkMode.Block);
 
         // Act
-        var error = Assert.Throws<PathAccessException>(() => block.ReadText("sub"));
+        var error = Assert.Throws<PathAccessException>(() => block.ReadAllText("sub"));
 
         // Assert
         Assert.Equal(PathFault.NotRegularFile, error.Fault);
@@ -581,7 +581,7 @@ public class FileScopeTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), "short names");
         using var tree = new TestTree();
         tree.Write("LongFolderName/f.txt");
-        using var block = tree.Open(LinkMode.Block);
+        using var block = tree.OpenScope(LinkMode.Block);
 
         // Act
         var outcome = block.Outcome(@"LONGFO~1\f.txt");
@@ -600,7 +600,7 @@ public class FileScopeTests
         Assert.SkipWhen(OperatingSystem.IsWindows(), "named pipes in the file system are POSIX");
         using var tree = new TestTree();
         LinkFactory.CreateNamedPipe(tree.R("pipe"));
-        using var within = tree.Open(LinkMode.Within);
+        using var within = tree.OpenScope(LinkMode.Within);
 
         // Act
         var outcome = within.Outcome("pipe");
@@ -703,25 +703,508 @@ public class FileScopeTests
                     ? FileSystemLocality.Unknown
                     : locality,
         };
-        using var refusing = tree.Open(LinkMode.Within, primitives);
-        using var accepting = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+        using var refusing = tree.OpenScope(LinkMode.Within, primitives);
+        using var accepting = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
 
         // Act
-        var refused = refusing.Walker.TryOpen("mnt/f.txt", OpenIntent.ReadFile);
-        var crossed = accepting.Walker.TryOpen("mnt/f.txt", OpenIntent.ReadFile);
-        var local = accepting.Walker.TryOpen("f.txt", OpenIntent.ReadFile);
-        crossed.Handle?.Dispose();
-        local.Handle?.Dispose();
-
-        // Assert
-        Assert.Equal(PathFault.NetworkRefused, refused.Decision.Fault);
-        Assert.True(crossed.Decision.IsAllowed);
-        Assert.True(crossed.Decision.ReducedGuarantees);
-        Assert.True(local.Decision.IsAllowed);
-        Assert.False(local.Decision.ReducedGuarantees);
-        Assert.True(accepting.Roots.HasRaceSafety);
+        refusing.TryReadAllText("mnt/f.txt", out _, out var refused);
+        accepting.TryOpenRead("mnt/f.txt", out var crossedFile, out var crossed);
+        accepting.TryReadAllText("f.txt", out _, out var local);
+        using (crossedFile)
+        {
+            // Assert
+            Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+            Assert.True(crossed.IsAllowed);
+            Assert.True(crossed.ReducedGuarantees);
+            Assert.True(crossedFile?.ReducedGuarantees);
+            Assert.True(local.IsAllowed);
+            Assert.False(local.ReducedGuarantees);
+            Assert.True(accepting.HasRaceSafety);
+        }
     }
 
+    /// <summary>
+    ///     Validates on a real mount that a read of procfs, mounted inside the local root folder '/', is refused without
+    ///     the opt-in and, with reduced guarantees accepted, is allowed only with the reduced marker while the scope
+    ///     reports race safety (Linux only).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_ProcMountedUnderLocalRoot_ReadMarkedReduced()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+        AssertRealMountMarked("proc/version", scope => scope.TryOpenRead("proc/version", out var file, out var decision)
+            ? (decision, ReducedAndDispose(file))
+            : (decision, false));
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that the metadata of an entry on devfs, mounted inside the local root folder '/', is
+    ///     refused without the opt-in and, with reduced guarantees accepted, is reported only with the reduced marker
+    ///     (macOS only).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_DevMountedUnderLocalRoot_InfoMarkedReduced()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+        AssertRealMountMarked("dev/null", scope => scope.TryGetInfo("dev/null", out var info, out var decision)
+            ? (decision, info.ReducedGuarantees)
+            : (decision, false));
+    }
+
+    /// <summary>
+    ///     Validates that with reduced guarantees accepted, in a scope that reports race safety, every throwing form whose
+    ///     result cannot report a reduced guarantee refuses an operation through a file system that is not identified as
+    ///     local, mounted inside a local root, with NetworkRefused and changes nothing, while the Try forms perform it and
+    ///     mark it reduced.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_MountNotLocalUnderLocalRoot_PlainFormsRefusedNothingChanged()
+    {
+        // Arrange: root/mnt and everything below it is on an unknown file system, as when FUSE is mounted there
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt", "OLD");
+        tree.Write("mnt/del.txt", "DEL");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                real is not null && (string.Equals(real, mnt, StringComparison.OrdinalIgnoreCase) ||
+                                     real.StartsWith(mnt + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    ? FileSystemLocality.Unknown
+                    : locality,
+        };
+        using var scope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+        string Snapshot() => string.Join(
+            ";",
+            Directory.GetFileSystemEntries(mnt).Order(StringComparer.Ordinal).Select(entry => Path.GetFileName(entry) + "=" + File.ReadAllText(entry)));
+        var before = Snapshot();
+
+        // Act
+        var errors = new[]
+        {
+            Record.Exception(() => scope.ReadAllText("mnt/f.txt")),
+            Record.Exception(() => scope.WriteAllText("mnt/f.txt", "NEW")),
+            Record.Exception(() => scope.CreateNew("mnt/n.txt").Dispose()),
+            Record.Exception(() => scope.Delete("mnt/del.txt")),
+            Record.Exception(() => scope.Exists("mnt/f.txt")),
+        };
+        var after = Snapshot();
+        scope.TryReadAllText("mnt/f.txt", out var text, out var read);
+        scope.TryWriteAllText("mnt/f.txt", "NEW", out var write);
+
+        // Assert
+        Assert.True(scope.HasRaceSafety);
+        Assert.All(errors, error => Assert.Equal(PathFault.NetworkRefused, Assert.IsType<PathAccessException>(error).Fault));
+        Assert.Equal(before, after);
+        Assert.Equal("OLD", text);
+        Assert.True(read.ReducedGuarantees);
+        Assert.True(write.ReducedGuarantees);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/f.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that with reduced guarantees accepted for a root that is not on a known local file system the scope
+    ///     reports no race safety, and the throwing forms whose result cannot report a reduced guarantee proceed, because
+    ///     the scope's report covers them.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_RootNotLocalAccepted_PlainFormsProceed()
+    {
+        // Arrange: every handle is reported on an unknown file system
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        tree.Write("del.txt", "DEL");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Unknown };
+        using var scope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        var text = scope.ReadAllText("f.txt");
+        scope.WriteAllText("out/w.txt", "NEW");
+        scope.Delete("del.txt");
+        var exists = scope.Exists("out/w.txt");
+
+        // Assert
+        Assert.False(scope.HasRaceSafety);
+        Assert.Equal("OLD", text);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/w.txt")));
+        Assert.False(File.Exists(tree.R("del.txt")));
+        Assert.True(exists);
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that ReadAllText of a procfs file, mounted inside the local root folder '/', is
+    ///     refused with NetworkRefused in a scope that accepted reduced guarantees and reports race safety, while
+    ///     TryReadAllText reads it and marks it reduced (Linux only).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_ProcMountedUnderLocalRoot_ReadAllTextRefused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+        AssertRealMountPlainRefused(
+            scope => scope.ReadAllText("proc/version"),
+            scope =>
+            {
+                scope.TryReadAllText("proc/version", out _, out var decision);
+                return decision;
+            });
+    }
+
+    /// <summary>
+    ///     Validates on a real mount that Exists for an entry on devfs, mounted inside the local root folder '/', is
+    ///     refused with NetworkRefused in a scope that accepted reduced guarantees and reports race safety, while
+    ///     TryGetInfo reports it marked reduced (macOS only).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_DevMountedUnderLocalRoot_ExistsRefused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+        AssertRealMountPlainRefused(
+            scope => scope.Exists("dev/null"),
+            scope =>
+            {
+                scope.TryGetInfo("dev/null", out _, out var decision);
+                return decision;
+            });
+    }
+
+    /// <summary>
+    ///     Validates the trusted default: a scope created from a base folder alone follows links, enforces no roots, and
+    ///     reads and writes through a link to the outside, as a tool does today.
+    /// </summary>
+    [Fact]
+    public void FileScope_TrustedDefault_BaseOnly_FollowsLinksWithoutRoots()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("escape", tree.Outside);
+
+        // Act
+        using var scope = Scope.Trusted(tree.Root);
+        var read = scope.ReadAllText("escape/f.txt");
+        scope.WriteAllText("escape/new.txt", "NEW");
+
+        // Assert
+        Assert.Equal(LinkMode.Follow, scope.LinkMode);
+        Assert.False(scope.IsContained);
+        Assert.Empty(scope.Roots);
+        Assert.Equal(TestTree.Secret, read);
+        Assert.Equal("NEW", File.ReadAllText(tree.O("new.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that contained writes, exclusive creations, and deletions through a folder link to the outside are
+    ///     refused in both contained modes and change nothing outside.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedWrite_FolderLinkToOutside_RefusedNothingChanged()
+    {
+        foreach (var (mode, fault) in new[] { (LinkMode.Within, PathFault.OutsideRoots), (LinkMode.Block, PathFault.LinkRefused) })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.FolderLink("escape", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var write = scope.WriteOutcome("escape/f.txt", "X");
+            scope.TryCreateNew("escape/new.txt", out var stream, out var create);
+            stream?.Dispose();
+            scope.TryDelete("escape/f.txt", out var delete);
+
+            // Assert
+            Assert.Equal("refused:" + fault, write);
+            Assert.Equal(fault, create.Fault);
+            Assert.Equal(fault, delete.Fault);
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that contained writes, exclusive creations, and deletions never change the outside while an
+    ///     attacker keeps swapping their folder with a link to the outside that holds a file of the same name (real race).
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside()
+    {
+        // Arrange: swap/f.txt inside and outside/f.txt outside have the same name
+        using var tree = new TestTree();
+        var before = tree.OutsideSnapshot();
+        var outcomes = new OutcomeCounts();
+        using (var attacker = RaceHarness.FolderSwapper(tree))
+        using (var scope = tree.OpenScope(LinkMode.Within))
+        {
+            // Act
+            attacker.Start();
+            for (var i = 0; i < RaceHarness.Iterations; i++)
+            {
+                outcomes.Add(Attempt(() => scope.WriteOutcome("swap/f.txt", "W")));
+                outcomes.Add(Attempt(() => scope.TryDelete("swap/f.txt", out var d) ? "deleted" : "refused:" + d.Fault));
+                outcomes.Add(Attempt(() =>
+                {
+                    var created = scope.TryCreateNew("swap/f.txt", out var stream, out var d);
+                    stream?.Dispose();
+                    return created ? "created" : "refused:" + d.Fault;
+                }));
+            }
+
+            attacker.Stop();
+        }
+
+        // Assert
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates atomic outputs in every link mode: missing parent folders are created, an existing file is replaced
+    ///     whole, a hard link to the outside at the destination is replaced and never written through, and no temporary
+    ///     file is left behind.
+    /// </summary>
+    [Fact]
+    public void FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("existing.txt", "A LONGER OLD CONTENT");
+            tree.HardLink("hl.txt", tree.O("secret.txt"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            scope.WriteAllText("new/deeper/f.txt", "NEW");
+            scope.WriteAllText("existing.txt", "SHORT");
+            scope.WriteFile("hl.txt", "REPLACED"u8);
+
+            // Assert
+            Assert.Equal("NEW", File.ReadAllText(tree.R("new/deeper/f.txt")));
+            Assert.Equal("SHORT", File.ReadAllText(tree.R("existing.txt")));
+            Assert.Equal("REPLACED", File.ReadAllText(tree.R("hl.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.Empty(Directory.GetFiles(tree.Root, "*.tmp", SearchOption.AllDirectories));
+            Assert.Equal(1, scope.GetInfo("hl.txt").LinkCount);
+        }
+    }
+
+    /// <summary>
+    ///     Validates atomic outputs on the name-based fallback: the trusted scope on it (what <c>Scope.Trusted</c> builds
+    ///     where no native primitives exist) and a contained scope switched to it by its opt-in write new and existing
+    ///     outputs without reporting them as changed, the contained write is reported reduced, and no temporary file is
+    ///     left behind.
+    /// </summary>
+    [Fact]
+    public void FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged()
+    {
+        // Arrange: a trusted scope on the fallback, and a contained scope that Scope.Create switches to it
+        using var trustedTree = new TestTree();
+        using var containedTree = new TestTree();
+        trustedTree.Write("existing.txt", "A LONGER OLD CONTENT");
+        containedTree.Write("existing.txt", "A LONGER OLD CONTENT");
+        using var trusted = Scope.Create(new ScopeOptions { BaseDirectory = trustedTree.Root }, ManagedPrimitives.Instance);
+        using var contained = containedTree.OpenScope(
+            LinkMode.Within,
+            new ScriptedPrimitives { Capabilities = PrimitiveCapabilities.None },
+            acceptReducedGuarantees: true);
+
+        // Act
+        trusted.WriteAllText("new/deeper/f.txt", "NEW");
+        trusted.WriteAllText("existing.txt", "SHORT");
+        contained.WriteAllText("new/deeper/f.txt", "NEW");
+        contained.WriteAllText("existing.txt", "SHORT");
+        var written = contained.TryWriteAllText("try.txt", "TRY", out var decision);
+
+        // Assert
+        foreach (var tree in new[] { trustedTree, containedTree })
+        {
+            Assert.Equal("NEW", File.ReadAllText(tree.R("new/deeper/f.txt")));
+            Assert.Equal("SHORT", File.ReadAllText(tree.R("existing.txt")));
+            Assert.Empty(Directory.GetFiles(tree.Root, "*.tmp", SearchOption.AllDirectories));
+        }
+
+        Assert.True(written);
+        Assert.True(decision.IsAllowed);
+        Assert.True(decision.ReducedGuarantees);
+        Assert.Equal("TRY", File.ReadAllText(containedTree.R("try.txt")));
+    }
+
+    /// <summary>
+    ///     Validates exclusive creation: a new file is created and written, and an existing name is refused with Exists
+    ///     and left unchanged, in every link mode.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateNew_NewAndExistingName_CreatedOrExists()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("taken.txt", "KEEP");
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            using (var stream = scope.CreateNew("fresh.txt"))
+            {
+                stream.Write("NEW"u8);
+            }
+
+            var error = Assert.Throws<PathException>(() => scope.CreateNew("taken.txt"));
+
+            // Assert
+            Assert.Equal("NEW", File.ReadAllText(tree.R("fresh.txt")));
+            Assert.Equal(PathFault.Exists, error.Fault);
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("taken.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates deletion of one entry: a file is deleted, and a folder link to the outside is removed itself while
+    ///     its target and the outside are kept, in every link mode.
+    /// </summary>
+    [Fact]
+    public void FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.FolderLink("escape", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            scope.Delete("f.txt");
+            scope.Delete("escape");
+
+            // Assert
+            Assert.False(File.Exists(tree.R("f.txt")), mode.ToString());
+            Assert.False(Directory.Exists(tree.R("escape")), mode.ToString());
+            Assert.True(Directory.Exists(tree.Outside));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates contained listing: a folder is listed with a link to the outside reported as a link and not
+    ///     followed, and listing through that link is refused, so no outside name is revealed.
+    /// </summary>
+    [Fact]
+    public void FileScope_ContainedList_LinkToOutside_ReportedNotFollowed()
+    {
+        foreach (var (mode, fault) in new[] { (LinkMode.Within, PathFault.OutsideRoots), (LinkMode.Block, PathFault.LinkRefused) })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a.txt");
+            tree.FolderLink("escape", tree.Outside);
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var listing = scope.List(".");
+            var refused = scope.TryList("escape", out _, out var decision);
+
+            // Assert
+            Assert.Equal(["a.txt", "escape"], listing.Select(entry => entry.Name));
+            Assert.Equal(EntryKind.Link, listing[1].Kind);
+            Assert.DoesNotContain(listing, entry => entry.Name == "secret.txt");
+            Assert.False(refused);
+            Assert.Equal(fault, decision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates entry metadata: existence and the kind, length, link count, and last write time of a file are
+    ///     reported from the opened entry, a missing entry does not exist, and a path through a link to the outside is
+    ///     refused rather than reported as missing.
+    /// </summary>
+    [Fact]
+    public void FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "12345");
+        tree.FolderLink("escape", tree.Outside);
+        var written = File.GetLastWriteTimeUtc(tree.R("f.txt"));
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var info = scope.GetInfo("f.txt");
+        var exists = scope.Exists("f.txt");
+        var missing = scope.Exists("missing.txt");
+        var outside = Assert.Throws<PathAccessException>(() => scope.Exists("escape/f.txt"));
+
+        // Assert
+        Assert.Equal(EntryKind.File, info.Kind);
+        Assert.Equal(5, info.Length);
+        Assert.Equal(1, info.LinkCount);
+        Assert.True(Math.Abs((info.LastWriteTimeUtc - written).TotalSeconds) < 1, info.LastWriteTimeUtc.ToString("O", CultureInfo.InvariantCulture));
+        Assert.True(exists);
+        Assert.False(missing);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+    }
+
+    /// <summary>
+    ///     Validates the non-throwing forms: a refused write, creation, deletion, and read each return false with the
+    ///     decision's fault and a message naming the path, without throwing.
+    /// </summary>
+    [Fact]
+    public void FileScope_TryForms_RefusedOperations_ReturnDecision()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Within);
+        const string Outside = "../outside/f.txt";
+
+        // Act
+        var wrote = scope.TryWriteAllText(Outside, "X", out var write);
+        var created = scope.TryCreateNew(Outside, out _, out var create);
+        var deleted = scope.TryDelete(Outside, out var delete);
+        var read = scope.TryReadAllBytes(Outside, out _, out var readDecision);
+
+        // Assert
+        Assert.False(wrote || created || deleted || read);
+        Assert.All([write, create, delete, readDecision], decision =>
+        {
+            Assert.Equal(PathFault.OutsideRoots, decision.Fault);
+            Assert.Contains("'" + Outside + "'", decision.Message, StringComparison.Ordinal);
+        });
+    }
+
+    /// <summary>
+    ///     Validates the access rules: a read-only scope allows reads and refuses writes with Denied, and checks report
+    ///     the same decisions without I/O.
+    /// </summary>
+    [Fact]
+    public void FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var scope = Scope.Create(new ScopeOptions
+        {
+            BaseDirectory = tree.Root,
+            LinkMode = LinkMode.Within,
+            Roots = ["."],
+            ReadOnly = true,
+        });
+
+        // Act
+        var read = scope.ReadAllText("f.txt");
+        var error = Assert.Throws<PathAccessException>(() => scope.WriteAllText("f.txt", "X"));
+
+        // Assert
+        Assert.True(scope.IsReadOnly);
+        Assert.Equal(TestTree.Inside, read);
+        Assert.Equal(PathFault.Denied, error.Fault);
+        Assert.True(scope.Check("f.txt", ScopeAccess.Read).IsAllowed);
+        Assert.Equal(PathFault.Denied, scope.Check("f.txt", ScopeAccess.Write).Fault);
+        Assert.Equal(TestTree.Inside, File.ReadAllText(tree.R("f.txt")));
+    }
     /// <summary>
     ///     Validates that input faults are argument exceptions.
     /// </summary>
@@ -747,10 +1230,10 @@ public class FileScopeTests
     {
         // Arrange
         using var tree = new TestTree();
-        using var within = tree.Open(LinkMode.Within);
+        using var within = tree.OpenScope(LinkMode.Within);
 
         // Act
-        var error = Record.Exception(() => within.ReadText("../outside/f.txt"));
+        var error = Record.Exception(() => within.ReadAllText("../outside/f.txt"));
 
         // Assert
         Assert.IsType<PathAccessException>(error);
@@ -845,7 +1328,7 @@ public class FileScopeTests
     {
         var before = tree.OutsideSnapshot();
         var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-        using var scope = tree.Open(mode, primitives);
+        using var scope = tree.OpenScope(mode, primitives);
 
         // The hook is armed after the scope is created, so it fires inside the read only
         var fired = false;
@@ -876,9 +1359,106 @@ public class FileScopeTests
                 "refused:Changed",
             label);
         Assert.Equal(before, tree.OutsideSnapshot());
-        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+        Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
     }
 
+    /// <summary>
+    ///     Asserts on a real mount below the local root folder '/' that an operation is refused with NetworkRefused
+    ///     without the opt-in and, with it, is allowed and marked reduced in its decision and result while the scope
+    ///     reports race safety.
+    /// </summary>
+    /// <param name="path">The path below '/' on the mounted file system.</param>
+    /// <param name="operation">The operation: its decision and the reduced flag of its result.</param>
+    private static void AssertRealMountMarked(string path, Func<Scope, (PathDecision Decision, bool ResultReduced)> operation)
+    {
+        // Arrange: '/' as the root, which must itself be local (not inside an overlay container)
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using (var slash = platform.OpenRoot("/"))
+        {
+            Assert.SkipUnless(platform.GetLocality(slash) == FileSystemLocality.Local, "'/' is not on a local file system");
+        }
+
+        var options = new ScopeOptions { BaseDirectory = "/", LinkMode = LinkMode.Within, Roots = ["/"] };
+        using var refusing = Scope.Create(options);
+        using var accepting = Scope.Create(options with { AcceptReducedGuarantees = true });
+
+        // Act
+        var (refused, _) = operation(refusing);
+        var (crossed, resultReduced) = operation(accepting);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+        Assert.True(crossed.IsAllowed, path);
+        Assert.True(crossed.ReducedGuarantees);
+        Assert.True(resultReduced);
+        Assert.True(accepting.HasRaceSafety);
+    }
+
+    /// <summary>
+    ///     Asserts on a real mount below the local root folder '/' that, with reduced guarantees accepted in a scope that
+    ///     reports race safety, a form that cannot report a reduced guarantee is refused with NetworkRefused while the
+    ///     matching Try form is allowed and marked reduced.
+    /// </summary>
+    /// <param name="plain">The throwing form whose result cannot carry the reduced flag.</param>
+    /// <param name="tryForm">The matching Try form, returning its decision.</param>
+    private static void AssertRealMountPlainRefused(Action<Scope> plain, Func<Scope, PathDecision> tryForm)
+    {
+        // Arrange: '/' as the root, which must itself be local (not inside an overlay container)
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using (var slash = platform.OpenRoot("/"))
+        {
+            Assert.SkipUnless(platform.GetLocality(slash) == FileSystemLocality.Local, "'/' is not on a local file system");
+        }
+
+        using var scope = Scope.Create(new ScopeOptions
+        {
+            BaseDirectory = "/",
+            LinkMode = LinkMode.Within,
+            Roots = ["/"],
+            AcceptReducedGuarantees = true,
+        });
+
+        // Act
+        var error = Record.Exception(() => plain(scope));
+        var decision = tryForm(scope);
+
+        // Assert
+        Assert.True(scope.HasRaceSafety);
+        Assert.Equal(PathFault.NetworkRefused, Assert.IsType<PathAccessException>(error).Fault);
+        Assert.True(decision.IsAllowed);
+        Assert.True(decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Disposes an opened file and returns its reduced flag.
+    /// </summary>
+    /// <param name="file">The opened file.</param>
+    /// <returns>The file's <see cref="ScopedFile.ReducedGuarantees"/>.</returns>
+    private static bool ReducedAndDispose(ScopedFile file)
+    {
+        using (file)
+        {
+            return file.ReducedGuarantees;
+        }
+    }
+
+    /// <summary>
+    ///     Runs one raced operation, reporting an operating-system error (for example a sharing violation with the
+    ///     attacker) as an outcome rather than a failure.
+    /// </summary>
+    /// <param name="operation">The operation, returning its outcome.</param>
+    /// <returns>The outcome, or "error:{type}".</returns>
+    private static string Attempt(Func<string> operation)
+    {
+        try
+        {
+            return operation();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "error:" + ex.GetType().Name;
+        }
+    }
     /// <summary>
     ///     Moves a folder, reporting whether the operating system allowed it.
     /// </summary>

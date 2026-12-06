@@ -164,6 +164,8 @@ sections:
           must not change what a tool can read or write unless its user asks for containment.
         children:
           - FileScope-Policy-TrustedDefault
+        tests:
+          - FileScope_TrustedDefault_BaseOnly_FollowsLinksWithoutRoots
 
       - id: FileScope-System-Roots
         title: >-
@@ -217,6 +219,9 @@ sections:
           - FileScope-Primitives-RenameBeneath
           - FileScope-Primitives-DeleteBeneath
           - FileScope-Writing-ContainedWrites
+        tests:
+          - FileScope_ContainedWrite_FolderLinkToOutside_RefusedNothingChanged
+          - FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside
 
       - id: FileScope-System-HardLinks
         title: >-
@@ -270,20 +275,26 @@ sections:
 
       - id: FileScope-System-ReducedGuarantees
         title: >-
-          With reduced guarantees accepted, the library shall report for every operation whether its guarantee was
-          reduced, and shall report as reduced an operation that used a root, folder, or entry not on a known local
-          file system, or the name-based fallback.
+          With reduced guarantees accepted, the library shall report every operation that ran with reduced guarantees
+          (one that used a root, folder, or entry not on a known local file system, or the name-based fallback) in the
+          scope's race-safety report or in the operation's decision or result.
         tags: [system, security]
         justification: |
           Under the opt-in a local root can contain a mount of a network or userspace file system, and a read
           through it loses the hard-link and removed-name refusals (threat model residual risk R15) while the
           scope, whose roots are local, still reports race safety. The scope's report describes the platform and
           the roots at creation and cannot change when a mount is met, so each operation reports its own reduced
-          guarantee; without the opt-in such an operation stays refused (FileScope-System-LocalFileSystems).
+          guarantee; without the opt-in such an operation stays refused (FileScope-System-LocalFileSystems). A
+          reduction that was performed silently while the scope reported race safety was the defect this
+          requirement corrects; a form whose result cannot carry the report refuses such an operation instead
+          (FileScope-System-UnreportedReductions).
         children:
           - FileScope-Policy-ReducedGuarantees
         tests:
           - FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees
+          - FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety
+          - "ubuntu@FileScope_Contained_ProcMountedUnderLocalRoot_ReadMarkedReduced"
+          - "macos@FileScope_Contained_DevMountedUnderLocalRoot_InfoMarkedReduced"
 
       - id: FileScope-System-UnreportedReductions
         title: >-
@@ -300,6 +311,11 @@ sections:
         children:
           - FileScope-Policy-UnreportedReductions
           - FileScope-Writing-RefuseReduced
+        tests:
+          - FileScope_Contained_MountNotLocalUnderLocalRoot_PlainFormsRefusedNothingChanged
+          - FileScope_Contained_RootNotLocalAccepted_PlainFormsProceed
+          - "ubuntu@FileScope_Contained_ProcMountedUnderLocalRoot_ReadAllTextRefused"
+          - "macos@FileScope_Contained_DevMountedUnderLocalRoot_ExistsRefused"
 
       - id: FileScope-System-NameHazards
         title: >-
@@ -323,7 +339,8 @@ sections:
       - id: FileScope-System-FailClosed
         title: >-
           The library shall refuse to create a contained scope on a platform that cannot provide the race-safe
-          operations, unless the caller explicitly accepts reduced guarantees.
+          operations (reading, creating, replacing, and deleting relative to an open folder), unless the caller
+          explicitly accepts reduced guarantees.
         tags: [system, security]
         justification: |
           A boundary that silently degrades to name-based checks gives a false sense of safety; the caller
@@ -346,6 +363,8 @@ sections:
           lists and arrive with it.
         children:
           - FileScope-Policy-AccessRules
+        tests:
+          - FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied
 
       - id: FileScope-System-ContainedListing
         title: >-
@@ -358,6 +377,8 @@ sections:
         children:
           - FileScope-Policy-Listing
           - FileScope-Primitives-Enumerate
+        tests:
+          - FileScope_ContainedList_LinkToOutside_ReportedNotFollowed
 
       - id: FileScope-System-EntryMetadata
         title: >-
@@ -371,6 +392,8 @@ sections:
         children:
           - FileScope-Policy-Metadata
           - FileScope-Primitives-FileFacts
+        tests:
+          - FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal
 
       - id: FileScope-System-AtomicOutputs
         title: >-
@@ -385,6 +408,9 @@ sections:
           - FileScope-Writing-AtomicReplace
           - FileScope-Writing-CreateParents
           - FileScope-Primitives-RenameBeneath
+        tests:
+          - FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough
+          - FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged
 
       - id: FileScope-System-CreateNew
         title: >-
@@ -395,6 +421,8 @@ sections:
           A check followed by a write lets another process create the file in between (AgentKit B2).
         children:
           - FileScope-Writing-CreateNew
+        tests:
+          - FileScope_CreateNew_NewAndExistingName_CreatedOrExists
 
       - id: FileScope-System-DeleteEntry
         title: >-
@@ -406,6 +434,8 @@ sections:
           granted. Deleting a folder tree needs the Traversal subsystem and arrives with it.
         children:
           - FileScope-Writing-DeleteEntry
+        tests:
+          - FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept
 
       - id: FileScope-System-TryForms
         title: >-
@@ -417,6 +447,8 @@ sections:
           decision carries the reduced-guarantee report that a plain return value cannot.
         children:
           - FileScope-Policy-TryForms
+        tests:
+          - FileScope_TryForms_RefusedOperations_ReturnDecision
 
       - id: FileScope-System-ErrorTypes
         title: >-
