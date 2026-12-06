@@ -91,6 +91,34 @@ public class PatternListTests
     }
 
     /// <summary>
+    ///     Validates that the exposed pattern lists are read-only: casting them to a mutable list and adding or replacing
+    ///     a pattern throws, and the list still matches as it was built.
+    /// </summary>
+    [Fact]
+    public void PatternList_Patterns_CannotBeChangedThroughCast()
+    {
+        // Arrange
+        var list = PatternList.Of("*.md").Ignore("b.md");
+        var patterns = Assert.IsAssignableFrom<IList<string>>(list.Patterns);
+        var ignores = Assert.IsAssignableFrom<IList<string>>(list.IgnorePatterns);
+
+        // Act / Assert
+        Assert.IsNotType<List<string>>(list.Patterns);
+        Assert.IsNotType<string[]>(list.Patterns);
+        Assert.IsNotType<string[]>(list.IgnorePatterns);
+        Assert.True(patterns.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => patterns.Add("!a.md"));
+        Assert.Throws<NotSupportedException>(() => patterns[0] = "*.txt");
+        Assert.Throws<NotSupportedException>(() => ignores.Add("a.md"));
+        Assert.Throws<NotSupportedException>(() => ignores[0] = "a.md");
+        Assert.Equal(["*.md"], list.Patterns);
+        Assert.Equal(["b.md"], list.IgnorePatterns);
+        Assert.True(list.IsMatch("a.md"));
+        Assert.False(list.IsMatch("b.md"));
+        Assert.False(list.IsMatch("a.txt"));
+    }
+
+    /// <summary>
     ///     Validates that invalid patterns, a lone '!', and null arguments are refused when the list is built.
     /// </summary>
     [Fact]

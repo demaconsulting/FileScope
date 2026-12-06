@@ -54,3 +54,6 @@ diagnostics.
   file it removed.
 - `GlobEnumerator_Run_WildcardNoMatch_NoMatchCountZero` - a wildcard pattern and a folder literal without matches have
   zero counts and `NoMatch` diagnostics.
+- `GlobEnumerator_Run_Result_CollectionsReadOnly` - the matches, missing literals, diagnostics, and counts of a result
+  cannot be changed through `IList<T>` or `IDictionary<TKey, TValue>` casts (`NotSupportedException`), and the counts
+  keep the order of the patterns as written.

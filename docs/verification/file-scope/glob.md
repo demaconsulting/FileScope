@@ -64,6 +64,9 @@ result; their polynomial cost is a design property (see the design), not asserte
 
 - `GlobSubsystem_Case_DefaultIgnoresCaseOptionExact` - `README.md` matches `readme.MD` by default and only the exact
   spelling with the case-sensitive option.
+- `GlobSubsystem_CaseSensitiveList_RootCaseMatters` - under Windows rules an ordered list with a rooted include and
+  exclusion matches `//server/share/src/a.cs` by default but not with the case-sensitive option, which matches only
+  `//Server/Share/src/a.cs` and still applies the exclusion.
 
 **FileScope-Glob-SplitAbsolute**:
 

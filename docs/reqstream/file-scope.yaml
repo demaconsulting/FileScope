@@ -471,6 +471,7 @@ sections:
           - FileScope_PatternList_CaseAndDotEntries_SameOnEveryPlatform
           - FileScope_Glob_DotAndHiddenEntries_Matched
           - FileScope_Glob_PatternCaseDiffers_MatchesUnlessCaseSensitive
+          - FileScope_PatternList_CaseSensitiveRootedPattern_RootCaseMatters
           - "ubuntu@FileScope_Glob_CaseVariantFiles_BothMatchedOrdinalOrder"
 
       - id: FileScope-System-GlobPatternForms

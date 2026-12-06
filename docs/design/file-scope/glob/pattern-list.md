@@ -19,6 +19,9 @@ folders to list. The internal types `ListMatcher`, `ListEntry`, `ListDecision`, 
 A private `ConcurrentDictionary` caches one `ListMatcher` per combination of the matching options (`CaseSensitive`,
 `Braces`, `DotEntriesLiteralOnly`) and the rule set. A `ListMatcher` holds the ordered `ListEntry` values (text,
 `Exclude`, compiled `GlobMatcher`) and the compiled ignore matchers. Lists are immutable; the cache only adds entries.
+The constructor copies `Patterns` and `IgnorePatterns` into private arrays exposed through `ReadOnlyCollection<string>`
+wrappers, so a caller that casts them to `IList<string>` cannot change the patterns the cached matchers were built
+from.
 
 #### Key Methods
 

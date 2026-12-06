@@ -371,6 +371,54 @@ public class GlobPatternTests
     }
 
     /// <summary>
+    ///     Validates that in-memory matching compares a rooted pattern's root (a UNC server and share) by the case option
+    ///     like every other segment: case-sensitive matching refuses another case, the default ignores it, and the
+    ///     pruning query follows the same rule. A drive letter is canonicalized to upper case when a path is parsed, so
+    ///     it matches in either case under both options.
+    /// </summary>
+    [Fact]
+    public void GlobPattern_IsMatch_CaseSensitive_RootCaseMatters()
+    {
+        // Arrange: Windows rules on every operating system
+        var exact = new GlobOptions { CaseSensitive = true };
+        var unc = GlobPattern.Parse("//Server/Share/**/*.cs", exact, PathRules.Windows);
+        var uncIgnoring = GlobPattern.Parse("//Server/Share/**/*.cs", GlobOptions.Default, PathRules.Windows);
+        var drive = GlobPattern.Parse("C:/x/*.cs", exact, PathRules.Windows);
+
+        // Act / Assert
+        Assert.False(unc.IsMatch("//server/Share/a.cs"));
+        Assert.False(unc.IsMatch("//Server/share/a.cs"));
+        Assert.True(unc.IsMatch("//Server/Share/a.cs"));
+        Assert.True(uncIgnoring.IsMatch("//server/share/a.cs"));
+        Assert.False(unc.CouldMatchBelow("//server/Share/x"));
+        Assert.True(unc.CouldMatchBelow("//Server/Share/x"));
+        Assert.True(uncIgnoring.CouldMatchBelow("//server/share/x"));
+        Assert.True(drive.IsMatch("c:/x/a.cs"));
+    }
+
+    /// <summary>
+    ///     Validates that an anchored matcher compares its root with the path identity rule, not the case option: under
+    ///     an ignore-case rule a case-sensitive pattern still matches another case of the root, under an ordinal rule an
+    ///     ignore-case pattern does not.
+    /// </summary>
+    [Fact]
+    public void GlobPattern_Anchored_RootFollowsIdentityRule()
+    {
+        // Arrange: Windows rules on every operating system; nothing is opened
+        var exact = GlobPattern.Parse("//Server/Share/x/*.cs", new GlobOptions { CaseSensitive = true }, PathRules.Windows);
+        var ignoring = GlobPattern.Parse("//Server/Share/x/*.cs", GlobOptions.Default, PathRules.Windows);
+        var lower = PathKey.FromText("//server/share/x/a.cs", PathRules.Windows)!;
+
+        // Act
+        var exactUnderIgnoreCase = exact.Matcher.Anchor("C:/", IdentityRule.IgnoreCase);
+        var ignoringUnderOrdinal = ignoring.Matcher.Anchor("C:/", IdentityRule.Ordinal);
+
+        // Assert
+        Assert.True(exactUnderIgnoreCase.IsMatch(lower));
+        Assert.False(ignoringUnderOrdinal.IsMatch(lower));
+    }
+
+    /// <summary>
     ///     Validates that the depth limit of the options accepts zero and no limit, and refuses a negative value with an
     ///     argument-out-of-range error naming the option.
     /// </summary>

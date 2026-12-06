@@ -124,6 +124,38 @@ public class GlobEnumeratorTests
     }
 
     /// <summary>
+    ///     Validates that the collections of a result are read-only: casting them to mutable collections and changing
+    ///     them throws, and the counts keep the order of the patterns as written.
+    /// </summary>
+    [Fact]
+    public void GlobEnumerator_Run_Result_CollectionsReadOnly()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var result = scope.Glob(PatternList.Of("*.txt", "missing.md", "!z.txt", "*.cs"));
+
+        // Assert
+        var matches = Assert.IsAssignableFrom<IList<GlobMatch>>(result.Matches);
+        var missing = Assert.IsAssignableFrom<IList<string>>(result.MissingLiterals);
+        var diagnostics = Assert.IsAssignableFrom<IList<PathDiagnostic>>(result.Diagnostics);
+        var counts = Assert.IsAssignableFrom<IDictionary<string, int>>(result.MatchCounts);
+        Assert.Throws<NotSupportedException>(() => matches.Add(matches[0]));
+        Assert.Throws<NotSupportedException>(() => matches.RemoveAt(0));
+        Assert.Throws<NotSupportedException>(() => missing.Add("x"));
+        Assert.Throws<NotSupportedException>(() => diagnostics.Clear());
+        Assert.Throws<NotSupportedException>(() => counts["*.txt"] = 99);
+        Assert.Throws<NotSupportedException>(() => counts.Remove("*.txt"));
+        Assert.Equal(["*.txt", "missing.md", "!z.txt", "*.cs"], result.MatchCounts.Keys);
+        Assert.Equal(1, result.MatchCounts["*.txt"]);
+        Assert.Equal(["missing.md"], result.MissingLiterals);
+        Assert.Single(result.Matches);
+    }
+
+    /// <summary>
     ///     Validates that a base the scope refuses is reported once, without a separate no-match diagnostic for its
     ///     pattern.
     /// </summary>

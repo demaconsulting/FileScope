@@ -64,10 +64,13 @@ sections:
 
               - id: FileScope-Traversal-GlobEnumerator-Counts
                 title: >-
-                  The GlobEnumerator unit shall count, for every pattern as written, the files it decided, and report
-                  each include that selected nothing and was not already reported.
+                  The GlobEnumerator unit shall count, for every pattern as written, the files it decided, report each
+                  include that selected nothing and was not already reported, and return the matches, counts (in
+                  pattern order), missing literals, and diagnostics as read-only collections.
                 justification: |
-                  A typo in a pattern must be visible (decision C6).
+                  A typo in a pattern must be visible (decision C6). The result is documented as immutable and
+                  thread-safe, so a caller that casts a collection must not be able to change it.
                 tests:
                   - GlobEnumerator_Run_OrderAndKeys_OrdinalRelativeToBase
                   - GlobEnumerator_Run_WildcardNoMatch_NoMatchCountZero
+                  - GlobEnumerator_Run_Result_CollectionsReadOnly

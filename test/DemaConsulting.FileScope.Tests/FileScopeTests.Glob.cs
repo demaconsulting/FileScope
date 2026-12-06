@@ -62,6 +62,29 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a rooted pattern matched in memory compares its root (a UNC server and share) by the case
+    ///     option like every other segment, under both rule sets: the default ignores the case of the root,
+    ///     case-sensitive matching does not, and the exposed patterns of the list cannot be changed by a caller.
+    /// </summary>
+    [Fact]
+    public void FileScope_PatternList_CaseSensitiveRootedPattern_RootCaseMatters()
+    {
+        // Arrange
+        var list = PatternList.Of("//Server/Share/src/**/*.cs");
+        var exact = new GlobOptions { CaseSensitive = true };
+
+        // Act / Assert: the Windows and POSIX rules agree
+        foreach (var rules in new[] { PathRules.Windows, PathRules.Posix })
+        {
+            Assert.True(list.IsMatch("//server/share/src/a.cs", GlobOptions.Default, rules));
+            Assert.False(list.IsMatch("//server/share/src/a.cs", exact, rules));
+            Assert.True(list.IsMatch("//Server/Share/src/a.cs", exact, rules));
+        }
+
+        Assert.Throws<NotSupportedException>(() => ((IList<string>)list.Patterns).Add("**"));
+    }
+
+    /// <summary>
     ///     Validates the pattern forms: absolute patterns split at their first wildcard with a literal prefix, leading '..'
     ///     segments allowed, and '..' after a wildcard refused.
     /// </summary>

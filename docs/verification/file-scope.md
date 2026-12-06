@@ -163,7 +163,10 @@ system; the file-system scenarios of the same requirements run through `Scope.Gl
 - **GlobLists**: `FileScope_PatternList_ExcludeReIncludeAndIgnore_LastMatchDecides` - an exclusion removes, a later
   literal include brings back, and an ignore pattern removes whatever the list says.
 - **GlobMatchingRules**: `FileScope_PatternList_CaseAndDotEntries_SameOnEveryPlatform` - a dot folder matches like any
-  other and case is ignored unless asked, with the same results under the Windows and the POSIX rules.
+  other and case is ignored unless asked, with the same results under the Windows and the POSIX rules;
+  `FileScope_PatternList_CaseSensitiveRootedPattern_RootCaseMatters` - the UNC server and share of a rooted pattern
+  follow the case option too under both rule sets (before the fix the root was always compared ignoring case), and the
+  list's patterns cannot be changed through a cast.
 - **GlobPatternForms**: `FileScope_GlobPattern_AbsoluteAndParentForms_SplitExpected` - the `\\?\` prefix is literal and
   the `?` after it a wildcard, leading `..` move the base, and `..` after a wildcard and drive-relative patterns are
   refused.

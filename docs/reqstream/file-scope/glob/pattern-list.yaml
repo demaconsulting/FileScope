@@ -43,14 +43,17 @@ sections:
 
               - id: FileScope-Glob-PatternList-Immutable
                 title: >-
-                  The PatternList unit shall validate every pattern when it is added, and return a new list from each
-                  addition so a list is never changed after it is created.
+                  The PatternList unit shall validate every pattern when it is added, return a new list from each
+                  addition, and expose its patterns and ignore patterns only through read-only views of private copies,
+                  so a list is never changed after it is created.
                 justification: |
                   A list shared by threads of a scope must not change under them, and a configuration error is reported
-                  where the configuration is read.
+                  where the configuration is read. A caller that casts the exposed lists must not be able to change the
+                  patterns the compiled matchers were built from.
                 tests:
                   - PatternList_Add_ReturnsNewListOriginalUnchanged
                   - PatternList_Of_InvalidPatterns_Refused
+                  - PatternList_Patterns_CannotBeChangedThroughCast
 
               - id: FileScope-Glob-PatternList-Prune
                 title: >-

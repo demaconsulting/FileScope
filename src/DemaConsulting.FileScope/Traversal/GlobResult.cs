@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace DemaConsulting.FileScope;
 
 /// <summary>
@@ -32,6 +34,11 @@ public sealed class GlobResult
     /// <param name="missingLiterals">The wildcard-free patterns whose file does not exist.</param>
     /// <param name="diagnostics">The diagnostics in order.</param>
     /// <param name="reducedGuarantees">True when any decision ran with reduced guarantees.</param>
+    /// <remarks>
+    ///     The collections are copied into read-only wrappers over private storage, so a caller that casts them (to
+    ///     <see cref="IList{T}"/> or <see cref="IDictionary{TKey, TValue}"/>) cannot change the result. The copy of the
+    ///     counts keeps the order of the patterns.
+    /// </remarks>
     internal GlobResult(
         IReadOnlyList<GlobMatch> matches,
         IReadOnlyDictionary<string, int> matchCounts,
@@ -39,10 +46,10 @@ public sealed class GlobResult
         IReadOnlyList<PathDiagnostic> diagnostics,
         bool reducedGuarantees)
     {
-        Matches = matches;
-        MatchCounts = matchCounts;
-        MissingLiterals = missingLiterals;
-        Diagnostics = diagnostics;
+        Matches = new ReadOnlyCollection<GlobMatch>(matches.ToArray());
+        MatchCounts = new ReadOnlyDictionary<string, int>(new Dictionary<string, int>(matchCounts, StringComparer.Ordinal));
+        MissingLiterals = new ReadOnlyCollection<string>(missingLiterals.ToArray());
+        Diagnostics = new ReadOnlyCollection<PathDiagnostic>(diagnostics.ToArray());
         ReducedGuarantees = reducedGuarantees;
     }
 

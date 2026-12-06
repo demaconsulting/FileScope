@@ -53,16 +53,21 @@ sections:
                 title: >-
                   The GlobPattern unit shall compare names with culture-independent ordinal case folding unless
                   case-sensitive matching is requested, after converting pattern and path to Unicode normalization
-                  form C; a pattern anchored at a base folder for a file-system glob shall compare its anchored literal
-                  base with the operating system's path identity rule and only its wildcard tail with the case option.
+                  form C, and compare the root of a rooted path the same way; a pattern anchored at a base folder for a
+                  file-system glob shall compare its root and anchored literal base with the operating system's path
+                  identity rule and only its wildcard tail with the case option.
                 justification: |
                   The same configuration selects the same files on every operating system and in every culture, and
                   a macOS name stored decomposed matches a pattern written composed. The anchored base is opened as a
-                  path, so a file-system glob must compare it the way the opener and the grouping of bases do.
+                  path, so a file-system glob must compare it the way the opener and the grouping of bases do. A drive
+                  letter or server name compared ignoring case under case-sensitive matching would select a path the
+                  caller asked to exclude by case.
                 tests:
                   - GlobPattern_IsMatch_DefaultIgnoresCase_CaseSensitiveExact
                   - GlobPattern_IsMatch_NfdNameNfcPattern_Matches
                   - GlobPattern_Anchored_LiteralBaseFollowsIdentityRule_TailFollowsCaseOption
+                  - GlobPattern_IsMatch_CaseSensitive_RootCaseMatters
+                  - GlobPattern_Anchored_RootFollowsIdentityRule
 
               - id: FileScope-Glob-GlobPattern-DotEntries
                 title: >-

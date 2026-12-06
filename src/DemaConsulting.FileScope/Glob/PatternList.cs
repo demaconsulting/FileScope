@@ -36,9 +36,11 @@ public sealed class PatternList
     /// <exception cref="PathException">Thrown for an invalid pattern.</exception>
     private PatternList(IReadOnlyList<string> patterns, IReadOnlyList<string> ignorePatterns)
     {
-        // Compiling the default option set validates every pattern now, where the caller read it
-        Patterns = patterns;
-        IgnorePatterns = ignorePatterns;
+        // Read-only wrappers over private copies: a caller that casts the exposed lists cannot change the patterns the
+        // compiled matchers were built from. Compiling the default option set validates every pattern now, where the
+        // caller read it
+        Patterns = Array.AsReadOnly(patterns.ToArray());
+        IgnorePatterns = Array.AsReadOnly(ignorePatterns.ToArray());
         Compile(GlobOptions.Default, PathRules.Current);
     }
 

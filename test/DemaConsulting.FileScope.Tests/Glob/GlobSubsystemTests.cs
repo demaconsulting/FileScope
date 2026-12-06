@@ -161,6 +161,24 @@ public class GlobSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that an ordered list matched in memory under Windows rules compares the roots of rooted paths by the
+    ///     case option: the default ignores the case of the server and share, case-sensitive matching does not.
+    /// </summary>
+    [Fact]
+    public void GlobSubsystem_CaseSensitiveList_RootCaseMatters()
+    {
+        // Arrange
+        var list = PatternList.Of("//Server/Share/src/**/*.cs", "!//Server/Share/src/gen/**");
+        var exact = new GlobOptions { CaseSensitive = true };
+
+        // Act / Assert
+        Assert.True(list.IsMatch("//server/share/src/a.cs", GlobOptions.Default, PathRules.Windows));
+        Assert.False(list.IsMatch("//server/share/src/a.cs", exact, PathRules.Windows));
+        Assert.True(list.IsMatch("//Server/Share/src/a.cs", exact, PathRules.Windows));
+        Assert.False(list.IsMatch("//Server/Share/src/gen/b.cs", exact, PathRules.Windows));
+    }
+
+    /// <summary>
     ///     Validates the literal base of rooted pattern forms under both rule sets.
     /// </summary>
     [Fact]

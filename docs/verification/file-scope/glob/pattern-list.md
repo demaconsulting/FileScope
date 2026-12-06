@@ -39,6 +39,9 @@ Every test passes on every platform with the expected selections, refusals, and 
   unchanged.
 - `PatternList_Of_InvalidPatterns_Refused` - a lone `!`, `**` in a segment, `..` after a wildcard, an unterminated
   class, and null arguments are refused when the list is built or used.
+- `PatternList_Patterns_CannotBeChangedThroughCast` - `Patterns` and `IgnorePatterns` are read-only views, neither a
+  `List<string>` nor an array: adding or replacing through `IList<string>` throws `NotSupportedException`, and the list
+  still matches as built.
 
 **FileScope-Glob-PatternList-Prune**:
 

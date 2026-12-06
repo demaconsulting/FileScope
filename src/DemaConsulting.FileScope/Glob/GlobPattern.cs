@@ -246,6 +246,12 @@ internal sealed class GlobMatcher
     private readonly StringComparison _baseComparison;
 
     /// <summary>
+    ///     The comparison of the root: the path identity rule of an anchored matcher (the root is part of the opened base),
+    ///     else the case option, like every other segment of an unanchored pattern.
+    /// </summary>
+    private readonly StringComparison _rootComparison;
+
+    /// <summary>
     ///     Initializes a new instance of the <see cref="GlobMatcher"/> class.
     /// </summary>
     /// <param name="basePath">The literal base as a path (relative or resolved).</param>
@@ -275,6 +281,8 @@ internal sealed class GlobMatcher
         _tails = tails;
         _anchoredDepth = baseRule is null ? 0 : basePath.Segments.Count;
         _baseComparison = baseRule is { } rule ? PathIdentity.ComparisonFor(rule) : StringComparison.Ordinal;
+        var caseComparison = options.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        _rootComparison = baseRule is { } anchoredRule ? PathIdentity.ComparisonFor(anchoredRule) : caseComparison;
         var baseSegments = basePath.Segments.Select(segment => GlobSegment.Literal(PathKey.Prepare(segment))).ToArray();
         _alternatives = tails.Select(tail => baseSegments.Concat(tail).ToArray()).ToList();
     }
@@ -392,7 +400,7 @@ internal sealed class GlobMatcher
     public bool IsMatch(PathKey path)
     {
         if ((path.Root.Length == 0 && path.Segments.Count == 0) ||
-            !string.Equals(path.Root, Root, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(path.Root, Root, _rootComparison))
         {
             return false;
         }
@@ -525,7 +533,7 @@ internal sealed class GlobMatcher
     /// <returns>The alternatives with their reachable positions (empty when the root differs or nothing is reachable).</returns>
     private IEnumerable<(GlobSegment[] Segments, IReadOnlyCollection<int> States)> StatesAfter(PathKey folder)
     {
-        if (!string.Equals(folder.Root, Root, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(folder.Root, Root, _rootComparison))
         {
             yield break;
         }

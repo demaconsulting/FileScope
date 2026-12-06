@@ -77,13 +77,14 @@ sections:
           - id: FileScope-Glob-Case
             title: >-
               The Glob subsystem shall match ignoring case by default on every operating system and match exactly
-              when the caller asks for case-sensitive matching.
+              when the caller asks for case-sensitive matching, including the root of a rooted path.
             justification: |
               Decomposes FileScope-System-GlobMatchingRules (decision C1).
             children:
               - FileScope-Glob-GlobPattern-Case
             tests:
               - GlobSubsystem_Case_DefaultIgnoresCaseOptionExact
+              - GlobSubsystem_CaseSensitiveList_RootCaseMatters
 
           - id: FileScope-Glob-SplitAbsolute
             title: >-

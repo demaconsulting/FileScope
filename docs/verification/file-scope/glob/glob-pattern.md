@@ -48,6 +48,13 @@ assertion gives its expected result.
 - `GlobPattern_Anchored_LiteralBaseFollowsIdentityRule_TailFollowsCaseOption` - with case-sensitive matching, a matcher
   anchored under an injected ignore-case identity rule matches its base in any spelling but its tail exactly, one
   anchored under the ordinal rule matches its base exactly, and the unanchored pattern is exact throughout.
+- `GlobPattern_IsMatch_CaseSensitive_RootCaseMatters` - under Windows rules on every operating system, a case-sensitive
+  pattern does not match another case of its UNC server or share (`IsMatch` and `CouldMatchBelow`), while the default
+  does; a drive letter, which the parser canonicalizes to upper case, matches in either case. Before the fix the root
+  was always compared ignoring case.
+- `GlobPattern_Anchored_RootFollowsIdentityRule` - an anchored matcher compares its root with the injected identity
+  rule whatever the case option: a case-sensitive pattern under the ignore-case rule matches `//server/share`, an
+  ignore-case pattern under the ordinal rule does not.
 
 **FileScope-Glob-GlobPattern-DotEntries**:
 
