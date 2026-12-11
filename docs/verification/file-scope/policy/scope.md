@@ -140,6 +140,9 @@ Each requirement is followed by the tests that verify it.
   file: answered, `false`.
 - `Scope_TryFileExists_HardLinkedInContainedScope_NotAnsweredHardLinkRefused` - a hard-linked file in a contained scope
   is not answered: `false` with `HardLinkRefused`, as the throwing form refuses it, unless hard links are allowed.
+- `Scope_TryFileExists_MissingBelowReducedFolder_AnsweredFalseKeepsReducedMark` - a missing entry below a folder on a
+  file system not known to be local is answered `false` with the decision marked reduced; a missing entry on the local
+  file system is answered unmarked.
 
 **FileScope-Policy-Scope-ReplaceAtOpen** - a log stream replaces the destination when it is opened:
 

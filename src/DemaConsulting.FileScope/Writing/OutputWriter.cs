@@ -229,7 +229,9 @@ internal sealed class OutputWriter
     ///     permissions; and replace the destination name with the temporary name at once. The previous content leaves
     ///     the name only when a new, empty, writable file already exists, so any failure before the replacement removes
     ///     the temporary name, keeps the previous file, and propagates. Where opened names are not pinned and identities
-    ///     come from handles, the destination is then confirmed to hold the new file. A link or hard link at the
+    ///     come from handles, the destination is then confirmed to hold the new file; that confirmation follows the
+    ///     replacement, so a <see cref="PathFault.Changed"/> refusal from it means the previous file was already replaced.
+    ///     A link or hard link at the
     ///     destination is replaced as a name; its target, and the other names of a hard-linked file, are never written.
     ///     Nothing is published later: the content is in the destination from the first flushed byte, so it survives a
     ///     crash or a missed dispose. A crash between creating the temporary file and replacing the name can leave an

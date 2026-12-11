@@ -95,7 +95,8 @@ no temporary file remains after success or failure, and every refusal carries th
     destination without a commit or a dispose, so it survives a crash (simulated by reading before the stream is
     disposed).
   - `OutputWriter_OpenReplace_ReplaceFails_TemporaryRemovedDestinationKept` - an injected failure at the replacement
-    propagates, the previous file is kept, and no temporary file remains.
+    propagates, the previous file is kept, and no temporary file remains. (A `Changed` refusal after the replacement,
+    from the confirmation on Linux and macOS, means the previous file was already replaced.)
   - `OutputWriter_OpenReplace_TemporaryCreateFails_DestinationKept` - a failure to create the temporary file keeps the
     previous log (the regression of an open that truncated the previous file before it knew it could write).
   - `OutputWriter_OpenReplace_HardLinkAtDestination_ReplacedNeverWrittenThrough` - a hard link to an outside file at the

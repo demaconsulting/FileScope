@@ -189,8 +189,10 @@ instead rewrites the file the link points to, after checking that the file has n
 deliberately no stream that truncates a destination in place, because it would write through links and hard links.
 A log that must be in the file from the first flushed byte uses `Scope.CreateOrReplace`, which does not truncate: it
 replaces the destination when the stream is opened, by the same temporary-file rename as `WriteFile`, so a link or hard
-link at the name is replaced as a name and never written through, the previous file survives a failed open, and the
-returned write stream is a normal seekable one whose content survives a crash. On Windows that stream holds delete
+link at the name is replaced as a name and never written through, and the
+returned write stream is a normal seekable one whose content survives a crash. The previous file survives a failed
+open that fails before the replacement; a `Changed` refusal after it means the previous file was already replaced. On
+Windows that stream holds delete
 access, so readers must open it with `FileShare.Delete` as well as read and write until it is disposed (see *Platform
 Notes*).
 

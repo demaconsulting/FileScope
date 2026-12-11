@@ -73,6 +73,9 @@ Every test passes on each operating system and target framework, no scratch fold
     or target throws `PathException` and the scratch folder is unchanged.
   - `ScratchDirectory_TryCreateLink_LinkAncestorIsLink_RefusedWithReason` - a link below a folder link, and a hard link
     to a file below one, are refused with a reason that says the folder is a link.
+  - `ScratchDirectory_TryCreateLink_SymbolicLinkBelowFolderLinkToOutside_RefusedWithReason` - a symbolic link whose
+    target or whose own folder lies below a folder link to a folder outside the scratch folder is refused with a
+    reason, and nothing is created inside or outside.
   - `ScratchDirectory_TryCreateLink_NullArgumentsOrUndefinedKind_Throws` - null paths and an undefined kind throw the
     argument exceptions from the link members.
 - `FileScope-Writing-ScratchDirectory-LinkProbe`:

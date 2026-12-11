@@ -113,7 +113,8 @@ public sealed class Scope : IDisposable
     public AtomicWriteStream OpenWriteAtomic(string path);   // streamed atomic write: Commit, then Dispose
     public void Write(string path, Action<Stream> write);    // the destination is replaced when the action returns
     public Stream CreateNew(string path);
-    public Stream CreateOrReplace(string path);              // replaced at open; write-only, seekable FileStream    public void Delete(string path);                         // one file or link
+    public Stream CreateOrReplace(string path);              // replaced at open; write-only, seekable FileStream
+    public void Delete(string path);                         // one file or link
     public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);  // planned
     // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).
@@ -278,7 +279,8 @@ public sealed class ScratchDirectory : IDisposable
     public string NativePathOf(string relativePath);         // below the folder; the platform's own naming rules
     public string Write(string relativePath, ReadOnlySpan<byte> content);   // atomic; returns the full path
     public string WriteText(string relativePath, string text);              // UTF-8 without a BOM; returns the full path
-    public string CreateFolder(string relativePath);         // with its parents; idempotent; returns the full path    public void Delete();                                    // reports failures; ignores DEMA_KEEP_TEMP
+    public string CreateFolder(string relativePath);         // with its parents; idempotent; returns the full path
+    public void Delete();                                    // reports failures; ignores DEMA_KEEP_TEMP
     public void Dispose();                                   // never throws; DEMA_KEEP_TEMP=1 keeps the folder
 }
 

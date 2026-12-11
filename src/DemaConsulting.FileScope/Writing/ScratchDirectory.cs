@@ -225,9 +225,9 @@ public sealed class ScratchDirectory : IDisposable
     ///     </para>
     ///     <para>
     ///         As a guard against a mistaken fixture, the call refuses when a folder between the scratch folder and the
-    ///         link, or, for a hard link or a junction, between the scratch folder and the target, is itself a link,
-    ///         because the link would then leave the scratch folder. The guard is not a security boundary; the scratch
-    ///         folder belongs to the test, and the tree can change between the check and the creation.
+    ///         link, or between the scratch folder and the target, is itself a link (for every kind, a symbolic link
+    ///         included), because the link would then leave the scratch folder. The guard is not a security boundary; the
+    ///         scratch folder belongs to the test, and the tree can change between the check and the creation.
     ///     </para>
     ///     <para>
     ///         No process is started: the link is created with operating-system calls. A symbolic link on Windows needs
@@ -288,11 +288,7 @@ public sealed class ScratchDirectory : IDisposable
             return false;
         }
 
-        var ancestor = LinkCreator.FindLinkAncestor(Path, link);
-        if (ancestor is null && kind is LinkKind.HardLink or LinkKind.Junction)
-        {
-            ancestor = LinkCreator.FindLinkAncestor(Path, target);
-        }
+        var ancestor = LinkCreator.FindLinkAncestor(Path, link) ?? LinkCreator.FindLinkAncestor(Path, target);
 
         if (ancestor is not null)
         {

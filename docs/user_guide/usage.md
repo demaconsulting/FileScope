@@ -319,21 +319,29 @@ A log file is written entry by entry and must hold what was written when the pro
 publish the file only at commit, so a crash leaves nothing at the destination. `CreateOrReplace` is for this case:
 
 ```csharp
-using var stream = scope.CreateOrReplace("logs/run.log");
-using var writer = new StreamWriter(stream) { AutoFlush = true };
+using (var stream = scope.CreateOrReplace("logs/run.log"))
+using (var writer = new StreamWriter(stream) { AutoFlush = true })
+{
+    writer.WriteLine("Started");   // in the file before the call returns
+    writer.WriteLine("Processing 'a.pdf'");
+}
 
-writer.WriteLine("Started");   // in the file before the call returns
-writer.WriteLine("Processing 'a.pdf'");
-
-// Try form returns the decision instead of throwing
+// The Try form returns the decision instead of throwing (the first stream is disposed, so the file can be replaced)
 if (!scope.TryCreateOrReplace("logs/run.log", out var log, out var decision))
 {
     Console.Error.WriteLine($"Error: {decision.Message}");
 }
+else
+{
+    log.Dispose();
+}
 ```
 
 The destination is replaced when the stream is opened: a temporary file is created beside it and renamed over it at
-once, with the same handling of the destination as `WriteFile`. If opening fails, the previous file is intact. The
+once, with the same handling of the destination as `WriteFile`. If opening fails before the replacement, the previous
+file is intact; the one failure after it is the confirmation on Linux and macOS that the destination still holds the new
+file, which reports `Changed` when another writer swapped the name, and then the previous file has already been
+replaced. The
 stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first flushed byte
 and survives a crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry is flushed. Unlike
 `OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.

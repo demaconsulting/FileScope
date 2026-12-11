@@ -75,7 +75,9 @@ without the content and the later commit. `Scope` has already checked the change
    replacement closes the temporary handle, removes the temporary name (best effort), keeps the previous destination,
    and propagates.
 5. On POSIX only (`ConfirmsReplacement`), `NameIs` confirms from the destination name's metadata that it holds the new
-   file; otherwise the handle is closed and `Changed` is returned with no stream, as in `WriteFile`.
+   file; otherwise the handle is closed and `Changed` is returned with no stream, as in `WriteFile`. This step follows
+   the replacement, so after a `Changed` the previous file has already been replaced (it is kept only for failures
+   before step 4 completes).
 6. Return `FsHandle.OpenWriteStream()` as the stream: a write-only, seekable `FileStream` that owns the handle, so the
    caller disposes it, with the allowed decision marked reduced when reaching the folder was.
 

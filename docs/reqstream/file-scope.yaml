@@ -736,7 +736,8 @@ sections:
       - id: FileScope-System-ReplaceAtOpen
         title: >-
           The library shall offer a stream for an output written entry by entry that replaces the destination when it
-          is opened, keeping the previous file when the open fails and never writing through a link or hard link.
+          is opened, keeping the previous file when the open fails before the replacement and never writing through a
+          link or hard link.
         tags: [system]
         justification: |
           A log must be in its file from the first flushed byte so it survives a crash, and an open that fails must

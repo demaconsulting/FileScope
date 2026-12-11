@@ -174,14 +174,15 @@ sections:
                   - "ubuntu@Scope_TryFileExists_ColonName_AnsweredFalseWhenMissing"
                   - "macos@Scope_TryFileExists_ColonName_AnsweredFalseWhenMissing"
                   - Scope_TryFileExists_HardLinkedInContainedScope_NotAnsweredHardLinkRefused
+                  - Scope_TryFileExists_MissingBelowReducedFolder_AnsweredFalseKeepsReducedMark
 
               - id: FileScope-Policy-Scope-ReplaceAtOpen
                 title: >-
-                  The Scope unit shall offer a stream that replaces the destination when it is opened, creating
-                  missing folders, as a throwing form and a decision-returning form, applying the link mode and the
-                  roots, refusing a read-only scope, keeping the previous file for every refusal, refusing before any
-                  change a replacement whose folder was reached with reduced guarantees when its bare stream cannot
-                  report it, and returning a write-only stream.
+                  The Scope unit shall offer a stream that replaces the destination when it is opened, creating missing
+                  folders, as a throwing form and a decision-returning form, applying the link mode and the roots,
+                  refusing a read-only scope, keeping the previous file for every refusal before the replacement,
+                  refusing before any change a replacement whose folder was reached with reduced guarantees when its
+                  bare stream cannot report it, and returning a write-only stream.
                 justification: |
                   A log written entry by entry must survive a crash and must not be lost when it cannot be opened
                   (issue 13); a hard link or link at the name is replaced as a name, never written through.

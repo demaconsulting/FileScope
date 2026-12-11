@@ -1245,6 +1245,36 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that a missing entry below a folder on a file system not known to be local is answered false with
+    ///     the reduced mark kept, and that a missing entry on the local file system is answered unmarked.
+    /// </summary>
+    [Fact]
+    public void Scope_TryFileExists_MissingBelowReducedFolder_AnsweredFalseKeepsReducedMark()
+    {
+        // Arrange: root/mnt and everything below it is on an unknown file system, with the opt-in
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapLocality = UnknownBelow(tree.R("mnt")) };
+        using var scope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        var file = scope.TryFileExists("mnt/missing.txt", out var fileExists, out var fileDecision);
+        var any = scope.TryExists("mnt/deeper/missing", out var anyExists, out var anyDecision);
+        var folder = scope.TryFolderExists("mnt/missing", out var folderExists, out var folderDecision);
+        var local = scope.TryFileExists("missing.txt", out var localExists, out var localDecision);
+
+        // Assert
+        Assert.True(file && any && folder && local);
+        Assert.False(fileExists || anyExists || folderExists || localExists);
+        Assert.True(fileDecision.IsAllowed && fileDecision.ReducedGuarantees);
+        Assert.True(anyDecision.IsAllowed && anyDecision.ReducedGuarantees);
+        Assert.True(folderDecision.IsAllowed && folderDecision.ReducedGuarantees);
+        Assert.True(localDecision.IsAllowed && !localDecision.ReducedGuarantees);
+    }
+
+    /// <summary>
     ///     Validates that the real path of a missing leaf behind a folder link is the link target's real path plus the
     ///     missing names, that an existing entry reports its final path, and that a missing ancestor chain is handled.
     /// </summary>

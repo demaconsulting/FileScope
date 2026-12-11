@@ -101,8 +101,8 @@ sections:
             title: >-
               The Writing subsystem shall replace a destination when a stream to it is opened, with the destination
               handling of an atomic write (a link or hard link at the name replaced as a name and never written
-              through, the previous file kept when the open fails), so that what is written is in the destination from
-              the first flushed byte.
+              through, the previous file kept when the open fails before the replacement), so that what is written is in
+              the destination from the first flushed byte.
             justification: |
               Decomposes FileScope-System-ReplaceAtOpen (issue 13): a log written entry by entry must survive a
               crash. The stream never truncates a file in place (decision C10).

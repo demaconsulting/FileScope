@@ -61,13 +61,13 @@ throws `ArgumentNullException`, an undefined kind `ArgumentOutOfRangeException`,
 `PathOf` (portable rules), so a rooted or escaping path throws `PathException` before anything is created. Everything
 the operating system may legitimately refuse becomes `false` with a non-empty `reason` and an empty `fullLinkPath`, in
 this order: an unsupported kind (`LinkCreator.IsSupported`); the link-ancestor guard (`LinkCreator.FindLinkAncestor`: a
-folder between the scratch folder and the link, and, for a hard link or a junction, between the scratch folder and the
-target, that is itself a link, because the link would leave the scratch folder; a fixture-safety guard, not a security
-boundary); a link name that exists, a dangling link included; and a hard-link target that is not an existing file. Only
-then are the missing folders of the link created and `LinkCreator.TryCreate` called, so a refusal creates no folder. A
-junction and a symbolic link may point to a target that does not exist (loop fixtures need it). The overload without
-`relativeTarget` stores the absolute path of a symbolic link's target; with it, `true` stores the path relative to the
-link's folder; it is ignored for a hard link and a junction. No process is started.
+folder between the scratch folder and the link, or between the scratch folder and the target (for every kind, a symbolic
+link included), that is itself a link, because the link would leave the scratch folder; a fixture-safety guard, not a
+security boundary); a link name that exists, a dangling link included; and a hard-link target that is not an existing
+file. Only then are the missing folders of the link created and `LinkCreator.TryCreate` called, so a refusal creates no
+folder. A junction and a symbolic link may point to a target that does not exist (loop fixtures need it). The overload
+without `relativeTarget` stores the absolute path of a symbolic link's target; with it, `true` stores the path relative
+to the link's folder; it is ignored for a hard link and a junction. No process is started.
 
 **`CanCreateLink(kind, out reason)`** (requirement `FileScope-Writing-ScratchDirectory-LinkProbe`) answers whether the
 machine can create the kind. An unsupported kind is answered without a probe. Otherwise the answer is cached per kind

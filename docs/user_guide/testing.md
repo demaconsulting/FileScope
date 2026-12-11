@@ -53,8 +53,7 @@ code that must handle a name the current platform allows uses `NativePathOf`. On
 ```csharp
 if (!OperatingSystem.IsWindows())
 {
-    var colonName = workspace.NativePathOf("reports/a.pdf:2");   // fine here; PathOf refuses it
-    File.WriteAllText(colonName, "x");   // or workspace.WriteText("reports/a.pdf:2", "x")
+    var colonName = workspace.WriteText("reports/a.pdf:2", "x");   // fine here; PathOf refuses the name
 }
 else
 {
@@ -144,9 +143,10 @@ workspace.TryCreateLink(
 ```
 
 As a guard against a mistaken fixture, `TryCreateLink` also refuses (with a reason) when a folder between the scratch
-folder and the link is itself a link, or, for a hard link or a junction, a folder between the scratch folder and the
-target is: the new link would then leave the scratch folder. The guard keeps a test fixture honest. It is not a security
-boundary, because the scratch folder belongs to the test and the tree can change between the check and the creation.
+folder and the link is itself a link, or a folder between the scratch folder and the target is (for every kind, a
+symbolic link included): the new link would then leave the scratch folder. The guard keeps a test fixture honest. It is
+not a security boundary, because the scratch folder belongs to the test and the tree can change between the check and
+the creation.
 
 ### Asking Whether a Kind Can Be Created
 

@@ -387,7 +387,9 @@ public class ScratchDirectoryTests
         Assert.Equal("G", File.ReadAllText(FsPath.Join(rd, "g.txt")));
         Assert.NotNull(new FileInfo(gone).LinkTarget);
         Assert.NotNull(new DirectoryInfo(goneDir).LinkTarget);
-        Assert.False(File.Exists(gone));
+        Assert.True(new FileInfo(gone).Attributes.HasFlag(FileAttributes.ReparsePoint));
+        Assert.False(File.Exists(scratch.PathOf("real/missing.txt")));
+        Assert.ThrowsAny<IOException>(() => File.ReadAllBytes(gone));   // File.Exists would report the link itself
     }
 
     /// <summary>
@@ -479,6 +481,34 @@ public class ScratchDirectoryTests
         Assert.Contains("is a link", r2, StringComparison.Ordinal);
         Assert.False(File.Exists(scratch.PathOf("real/h.txt")));
         Assert.False(File.Exists(scratch.PathOf("h2.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link is refused, with a reason and nothing created, when its link or its target
+    ///     lies below a folder link that leads outside the scratch folder, as for every other kind.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_SymbolicLinkBelowFolderLinkToOutside_RefusedWithReason()
+    {
+        // Arrange: via is a folder link to a folder outside the scratch folder
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        using var outside = ScratchDirectory.Create("fs-outside-");
+        outside.WriteText("secret.txt", "S");
+        TestTree.CreateFolderLink(scratch.PathOf("via"), outside.Path);
+
+        // Act
+        var targetOutside = scratch.TryCreateLink(LinkKind.SymbolicLinkFile, "l.txt", "via/secret.txt", out var f1, out var r1);
+        var linkOutside = scratch.TryCreateLink(LinkKind.SymbolicLinkFile, "via/l.txt", "a.txt", out var f3, out var r3);
+
+        // Assert
+        Assert.False(targetOutside);
+        Assert.False(linkOutside);
+        Assert.Equal(string.Empty, f1);
+        Assert.Equal(string.Empty, f3);
+        Assert.Contains("is a link", r1, StringComparison.Ordinal);
+        Assert.Contains("is a link", r3, StringComparison.Ordinal);
+        Assert.False(LinkCreator.EntryExists(scratch.PathOf("l.txt")));
+        Assert.False(LinkCreator.EntryExists(outside.PathOf("l.txt")));
     }
 
     /// <summary>

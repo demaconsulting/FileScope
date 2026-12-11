@@ -116,6 +116,7 @@ sections:
                   - ScratchDirectory_TryCreateLink_ExistingNameOrMissingHardLinkTarget_FalseWithReason
                   - ScratchDirectory_TryCreateLink_EscapingOrRootedPath_ThrowsPathExceptionNothingCreated
                   - ScratchDirectory_TryCreateLink_LinkAncestorIsLink_RefusedWithReason
+                  - ScratchDirectory_TryCreateLink_SymbolicLinkBelowFolderLinkToOutside_RefusedWithReason
                   - ScratchDirectory_TryCreateLink_NullArgumentsOrUndefinedKind_Throws
 
               - id: FileScope-Writing-ScratchDirectory-LinkProbe

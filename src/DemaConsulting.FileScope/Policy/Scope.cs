@@ -1109,8 +1109,11 @@ public sealed class Scope : IDisposable
     ///         For a log or another output written entry by entry that must survive a crash: the destination is replaced
     ///         at open time by a new file, created as a temporary file next to it and renamed over the destination at
     ///         once, with the destination handling of <see cref="WriteFile"/>. The previous file is kept when opening
-    ///         fails for any reason, and what is written is in the destination from the first flushed byte, so it
-    ///         survives a crash or a missed dispose. Nothing is committed later. A symbolic link, junction, or hard link
+    ///         fails before the replacement (a refusal, a folder that cannot be created, a temporary file that cannot be
+    ///         created). The replacement is confirmed afterwards, and a <see cref="PathFault.Changed"/> refusal then
+    ///         means the previous file has already been replaced, so it is not kept in that case. What is written is
+    ///         in the destination from the first flushed byte, so it survives a crash or a missed dispose. Nothing is
+    ///         committed later. A symbolic link, junction, or hard link
     ///         at the destination is replaced as a name and never written through: its target, and the other names of a
     ///         hard-linked file, keep their content. An existing regular file keeps its permissions on Linux and macOS
     ///         (less the setuid, setgid, and sticky bits).
@@ -1485,11 +1488,12 @@ public sealed class Scope : IDisposable
             return true;
         }
 
-        // A missing entry is an answer, not a refusal
+        // A missing entry is an answer, not a refusal; it keeps the reduced marker of the folder where it is missing
         if (decision.Fault == PathFault.NotFound)
         {
+            var reduced = TryGetRealPath(path, out _, out var located) && located.ReducedGuarantees;
             exists = false;
-            decision = PathDecision.Allow(path);
+            decision = PathDecision.Allow(path).WithReducedGuarantees(reduced);
             return true;
         }
 
