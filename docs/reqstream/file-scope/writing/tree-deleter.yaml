@@ -1,0 +1,48 @@
+---
+# Software Unit Requirements for TreeDeleter
+#
+# These requirements describe the design-level behavior of the TreeDeleter unit of the Writing
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Writing Requirements
+        sections:
+          - title: TreeDeleter Requirements
+            requirements:
+              - id: FileScope-Writing-TreeDeleter-DeleteTree
+                title: >-
+                  The TreeDeleter unit shall delete a file, a link, or a folder with everything below it depth-first
+                  relative to open folder handles, leaving the folder's siblings alone, and on Windows also deleting a
+                  read-only file inside the tree.
+                justification: |
+                  Tools and tests remove work folders and scratch workspaces; a read-only file must not leave a folder
+                  behind.
+                tests:
+                  - TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept
+                  - TreeDeleter_DeleteTree_FileAndReadOnlyFile_Removed
+
+              - id: FileScope-Writing-TreeDeleter-Links
+                title: >-
+                  The TreeDeleter unit shall remove a symbolic link or junction inside the tree, or named as the target
+                  itself, as the link, never listing, entering, or deleting what it points to.
+                justification: |
+                  Directory.Delete with the recursive option follows junctions on some platforms and fails on others;
+                  a tree that contains a link to the outside must not take the outside with it.
+                tests:
+                  - TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept
+                  - TreeDeleter_DeleteTree_PathIsFolderLink_LinkRemovedTargetKept
+                  - TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept
+
+              - id: FileScope-Writing-TreeDeleter-Refusals
+                title: >-
+                  The TreeDeleter unit shall refuse a missing target with the NotFound fault and a target outside the
+                  roots in the contained modes without removing anything, and shall let an operating-system denial of a
+                  removal propagate as an access denial, leaving the denied entry in place.
+                justification: |
+                  A deletion that runs outside the grant is as harmful as a write outside it, and a denial must not be
+                  mistaken for success.
+                tests:
+                  - TreeDeleter_DeleteTree_MissingAndOutsideRoots_Refused
+                  - TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized

@@ -63,6 +63,21 @@ sections:
                 tests:
                   - ManagedPrimitives_WriteSide_ByJoinedPath_CreatesReplacesDeletes
 
+              - id: FileScope-Primitives-ManagedPrimitives-DeleteTreeEntry
+                title: >-
+                  The ManagedPrimitives unit shall remove one name of a tree being deleted by joined path: a file (a
+                  read-only one after clearing its attribute on Windows), a link as the link with its target intact, or
+                  an empty folder; report a folder that still has entries as a folder without removing it; and report a
+                  missing name as not found.
+                justification: |
+                  The name-based fallback must give the tree deleter the same per-entry semantics as the native
+                  primitives, so a scope that accepted reduced guarantees deletes trees the same way.
+                tests:
+                  - ManagedPrimitives_DeleteTreeEntry_EachKindOfEntry_RemovedOrRefusedAsDocumented
+                  - ManagedPrimitives_DeleteTreeEntry_TreeWithReadOnlyFileAndFolderLink_RemovedTargetKept
+                  - "ubuntu@ManagedPrimitives_DeleteTreeEntry_SymbolicLinkToFile_LinkRemovedTargetKept"
+                  - "macos@ManagedPrimitives_DeleteTreeEntry_SymbolicLinkToFile_LinkRemovedTargetKept"
+
               - id: FileScope-Primitives-ManagedPrimitives-NameMetadata
                 title: >-
                   The ManagedPrimitives unit shall report the kind, path-derived identity, and (outside Windows)

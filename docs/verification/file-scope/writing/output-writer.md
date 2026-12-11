@@ -78,6 +78,15 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-Delete`:
   - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept` - in every mode a file and a folder link are
     removed, a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`, and the outside is unchanged.
+- `FileScope-Writing-OutputWriter-OpenWriteAtomic`:
+  - `AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries`,
+    `AtomicWriteStream_Dispose_WithoutCommit_DestinationIntactNoTemporaries`,
+    `AtomicWriteStream_Open_FolderAtDestinationAndMissingFolders_RefusedAndCreated`, and
+    `AtomicWriteStream_Commit_ReplaceFails_TemporaryRemovedDestinationKept` - the opening, publishing, and discarding of
+    the streaming write are driven through the scope that returns the stream (the tests are those of
+    `AtomicWriteStream`; the unit tests of `OutputWriter` were not changed): the destination is untouched until the
+    commit, a folder at the destination is refused with `NotRegularFile`, missing folders are created, and a failing
+    replacement removes the temporary file.
 - `FileScope-Writing-OutputWriter-RefuseReduced`:
   - `OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved` - with `root/mnt` reported on an unknown file system
     and reduced guarantees accepted, asking for the refusal refuses a write over an existing file, an exclusive creation

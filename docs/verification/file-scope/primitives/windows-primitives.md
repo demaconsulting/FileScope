@@ -93,6 +93,21 @@ supplementary network test passes or skips.
     kept.
   - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` (Windows) - a folder is reported as
     `IsFolder`.
+- `FileScope-Primitives-WindowsPrimitives-DeleteTreeEntry`:
+  - `TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept` (Windows) - empty and emptied folders are removed, so
+    the tree is gone and a sibling file is kept.
+  - `TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept` (Windows) - a junction inside the tree is
+    removed as the link and the outside folder keeps its files.
+  - `TreeDeleter_DeleteTree_FileAndReadOnlyFile_Removed` (Windows) - a read-only file inside the tree is removed, the
+    deletion ignoring the attribute. These tests are those of `TreeDeleter`, which call the primitive through the
+    platform implementation.
+  - `WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_ReadOnlyFileRemovedAndRestoredOnFailure` (Windows) - with the
+    legacy disposition class forced, a plain `DeleteChild` still refuses a read-only file, `DeleteTreeEntry` removes it
+    (the attribute cleared through the handle), a missing name is `NotFound`, and a read-only folder that has an entry
+    is `IsFolder` with its read-only attribute put back.
+  - `WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused` (Windows) - with the
+    legacy class forced, a junction is removed as the link with its target intact, and a folder with an entry is
+    `IsFolder` and keeps its content.
 - `FileScope-Primitives-WindowsPrimitives-NameMetadata`:
   - `WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity` - a file held open by another stream without
     any sharing is reported as `File` with the identity of its opened handle and no permission bits, because the

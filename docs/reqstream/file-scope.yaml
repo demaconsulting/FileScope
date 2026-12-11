@@ -16,12 +16,15 @@ sections:
       - id: FileScope-System-ExplicitBase
         title: >-
           The library shall resolve a relative path against a base folder supplied by the caller and shall never use
-          the process working directory unless the caller passes it as the base.
+          the process working directory unless the caller passes it as the base or asks for it by creating a trusted
+          scope without a base, which reads it once at creation.
         tags: [system]
         justification: |
           Tools resolve command-line and configuration paths against different bases, and several
           self-tests change the process working directory only to fake a base, which forces serial
-          test execution. An explicit base gives one rule and lets tests run in parallel.
+          test execution. An explicit base gives one rule and lets tests run in parallel. A tool that wants the
+          working directory asks for it in one place, so it is captured once and a later change of the working
+          directory cannot move the scope (issue 11).
         children:
           - FileScope-Paths-Resolve
         tests:
@@ -642,6 +645,7 @@ sections:
         children:
           - FileScope-Writing-AtomicReplace
           - FileScope-Writing-CreateParents
+          - FileScope-Writing-StreamingWrite
           - FileScope-Primitives-RenameBeneath
           - FileScope-Primitives-NameMetadata
         tests:
@@ -667,11 +671,54 @@ sections:
         tags: [system]
         justification: |
           Tools remove stale outputs; a deletion that follows a link removes content the user never
-          granted. Deleting a folder tree needs the Traversal subsystem and arrives with it.
+          granted. Deleting a folder tree is FileScope-System-DeleteTree.
         children:
           - FileScope-Writing-DeleteEntry
         tests:
           - FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept
+
+      - id: FileScope-System-DeleteTree
+        title: >-
+          The library shall delete a file, a link, or a folder tree without following links: a link inside the tree is
+          removed as the link and what it points to is never listed or deleted.
+        tags: [system]
+        justification: |
+          Tools and tests remove work folders and scratch workspaces, and a recursive delete that follows a
+          junction or symbolic link removes content outside the tree or fails on some platforms (issue 11).
+        children:
+          - FileScope-Writing-TreeDeletion
+          - FileScope-Primitives-DeleteBeneath
+        tests:
+          - FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept
+
+      - id: FileScope-System-ScratchWorkspace
+        title: >-
+          The library shall provide a unique scratch workspace under the system temporary folder that offers a scope
+          and relative paths over it and is removed completely, including its links but never what they point to, when
+          it is disposed, without throwing.
+        tags: [system]
+        justification: |
+          Tools run self-validation in temporary workspaces and agent hosts give each task one; hand-written cleanup
+          leaks folders when the code under test fails and follows links when it removes them (issue 11).
+        children:
+          - FileScope-Writing-ScratchWorkspace
+        tests:
+          - FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept
+
+      - id: FileScope-System-FileIdentity
+        title: >-
+          The library shall tell a regular file from a folder, report an identity for every entry it reports
+          metadata for that is the same for every hard link of a file, and decide whether two paths name the same
+          file by that identity.
+        tags: [system]
+        justification: |
+          Two hard links of one file have different paths, so a tool that must refuse "the output is the input" or
+          detect an aliased file needs the identity, and "is this an input file?" needs the kind (issue 11).
+        children:
+          - FileScope-Policy-Metadata
+          - FileScope-Primitives-FileFacts
+        tests:
+          - FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept
 
       - id: FileScope-System-TryForms
         title: >-
@@ -736,3 +783,17 @@ sections:
         tests:
           - FileScope_Library_ReferencesOnlyFrameworkAssemblies
           - FileScope_Package_HasNoDependencies
+
+      - id: FileScope-System-BannedApiList
+        title: >-
+          The library package shall ship an opt-in list of banned System.IO file-system APIs for adopters, which
+          adds nothing to a consuming project unless the project sets the opt-in property.
+        tags: [system]
+        justification: |
+          Adopters replace their own path and file code with the library and need a way to keep it replaced; a
+          banned-API list that a project switches on with one property lets its analyzer report every remaining use
+          of the APIs the library supersedes, without forcing the list on projects that do not ask for it (issue 11,
+          item 7). The package assertion that the package contains the list and its targets file is a FileAssert test
+          of the build job, like FileScope_Package_HasNoDependencies.
+        tests:
+          - FileScope_Package_ShipsBannedApiList

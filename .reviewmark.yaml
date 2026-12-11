@@ -14,6 +14,7 @@ needs-review:
   - "docs/verification/**/*.md"  # Verification documentation files
   - "docs/user_guide/**/*.md"    # User guide documentation
   - "docs/sysml2/**/*.sysml"     # SysML2 architecture model
+  - "src/**/buildTransitive/**"  # Package assets shipped to adopters (opt-in banned-API list)
   - "!**/obj/**"                  # Exclude build output
   - "!**/bin/**"                  # Exclude build output
   - "!node_modules/**"           # Exclude npm dependencies
@@ -68,6 +69,8 @@ reviews:
       - "docs/verification/introduction.md"                                    # verification introduction
       - "docs/verification/file-scope.md"                        # system verification
       - "src/DemaConsulting.FileScope/NamespaceDoc.cs"          # namespace documentation and usage example
+      - "src/DemaConsulting.FileScope/buildTransitive/DemaConsulting.FileScope.targets"  # opt-in banned-API targets
+      - "src/DemaConsulting.FileScope/buildTransitive/BannedSymbols.FileScope.txt"       # opt-in banned-API list
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.cs"  # integration tests
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Glob.cs"  # integration tests (glob patterns)
 
@@ -189,18 +192,6 @@ reviews:
       - "docs/sysml2/model/file-scope/writing.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/writing/*.sysml"                # unit models
       - "test/DemaConsulting.FileScope.Tests/Writing/WritingSubsystemTests.cs"  # subsystem tests
-  # FileScopeTesting-Architecture Review (one per system)
-  - id: FileScopeTesting-Architecture
-    title: Review that FileScopeTesting Architecture Satisfies Requirements
-    context:
-      - "README.md"
-      - "docs/user_guide/**/*.md"
-      - "docs/design/introduction.md"
-    paths:
-      - "docs/design/file-scope-testing.md"                       # system design
-      - "docs/verification/file-scope-testing.md"                 # system verification
-      - "docs/sysml2/model/file-scope-testing.sysml"              # system model
-      - "docs/sysml2/model/file-scope-testing/*.sysml"            # unit models
   # FileScope-Paths-PathSyntax Review (one per unit)
   - id: FileScope-Paths-PathSyntax
     title: Review that FileScope PathSyntax Implementation is Correct
@@ -357,6 +348,19 @@ reviews:
       - "src/DemaConsulting.FileScope/Primitives/ManagedPrimitives.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Primitives/ManagedPrimitivesTests.cs"  # unit tests
 
+  # FileScope-Primitives-FileId Review (one per unit)
+  - id: FileScope-Primitives-FileId
+    title: Review that FileScope FileId Implementation is Correct
+    context:
+      - "docs/design/file-scope/primitives.md"
+      - "docs/reqstream/file-scope/primitives.yaml"
+    paths:
+      - "docs/reqstream/file-scope/primitives/file-id.yaml"  # unit requirements
+      - "docs/design/file-scope/primitives/file-id.md"  # unit design
+      - "docs/verification/file-scope/primitives/file-id.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Primitives/FileId.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Primitives/FileIdTests.cs"  # unit tests
+
   # FileScope-Policy-RootSet Review (one per unit)
   - id: FileScope-Policy-RootSet
     title: Review that FileScope RootSet Implementation is Correct
@@ -502,6 +506,45 @@ reviews:
       - "src/DemaConsulting.FileScope/Writing/OutputWriter.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Writing/OutputWriterTests.cs"  # unit tests
 
+  # FileScope-Writing-AtomicWriteStream Review (one per unit)
+  - id: FileScope-Writing-AtomicWriteStream
+    title: Review that FileScope AtomicWriteStream Implementation is Correct
+    context:
+      - "docs/design/file-scope/writing.md"
+      - "docs/reqstream/file-scope/writing.yaml"
+    paths:
+      - "docs/reqstream/file-scope/writing/atomic-write-stream.yaml"  # unit requirements
+      - "docs/design/file-scope/writing/atomic-write-stream.md"  # unit design
+      - "docs/verification/file-scope/writing/atomic-write-stream.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Writing/AtomicWriteStream.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Writing/AtomicWriteStreamTests.cs"  # unit tests
+
+  # FileScope-Writing-TreeDeleter Review (one per unit)
+  - id: FileScope-Writing-TreeDeleter
+    title: Review that FileScope TreeDeleter Implementation is Correct
+    context:
+      - "docs/design/file-scope/writing.md"
+      - "docs/reqstream/file-scope/writing.yaml"
+    paths:
+      - "docs/reqstream/file-scope/writing/tree-deleter.yaml"  # unit requirements
+      - "docs/design/file-scope/writing/tree-deleter.md"  # unit design
+      - "docs/verification/file-scope/writing/tree-deleter.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Writing/TreeDeleter.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Writing/TreeDeleterTests.cs"  # unit tests
+
+  # FileScope-Writing-ScratchDirectory Review (one per unit)
+  - id: FileScope-Writing-ScratchDirectory
+    title: Review that FileScope ScratchDirectory Implementation is Correct
+    context:
+      - "docs/design/file-scope/writing.md"
+      - "docs/reqstream/file-scope/writing.yaml"
+    paths:
+      - "docs/reqstream/file-scope/writing/scratch-directory.yaml"  # unit requirements
+      - "docs/design/file-scope/writing/scratch-directory.md"  # unit design
+      - "docs/verification/file-scope/writing/scratch-directory.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Writing/ScratchDirectory.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Writing/ScratchDirectoryTests.cs"  # unit tests
+
   # FileScope-Policy-ScopeOptions Review (one per unit)
   - id: FileScope-Policy-ScopeOptions
     title: Review that FileScope ScopeOptions Implementation is Correct
@@ -533,7 +576,7 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/Policy/ScopeTests.cs"  # unit tests
       - "test/DemaConsulting.FileScope.Tests/Policy/ScopeRaceTests.cs"  # unit race tests
 
-  # FileScope-TestSupport Review (local test support until the FileScope.Testing package exists)
+  # FileScope-TestSupport Review (local test support in the test project)
   - id: FileScope-TestSupport
     title: Review that FileScope Test Support is Correct
     context:

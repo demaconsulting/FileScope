@@ -100,8 +100,9 @@ Each requirement is followed by the tests that verify it.
 
 **FileScope-Policy-Scope-Metadata** - metadata is the facts of the opened entry:
 
-- `Scope_GetInfoAndExists_FilesFoldersLinks_ReportedPerMode` - a file's kind, length, last write time, and link count,
-  a folder's kind, and the existence of present and missing entries are reported; a refused link makes `Exists` throw in
+- `Scope_GetInfoAndExists_FilesFoldersLinks_ReportedPerMode` - a file's kind, length, last write time, link count, and
+  (non-default) file identity, a folder's kind, and the existence of present and missing entries are reported; a refused
+  link makes `Exists` throw in
   the block mode.
 - `Scope_GetInfoAndExists_HardLinkedFile_RefusedUnlessAllowed` - in the within and block modes `TryGetInfo` of a file
   hard-linked to an outside file returns false with `HardLinkRefused`, and `GetInfo` and `Exists` throw
@@ -124,6 +125,60 @@ Each requirement is followed by the tests that verify it.
   missing folders), and an existing file or a link at the name is refused with `Exists`, in every mode.
 - `Scope_Delete_FileLinkFolderMissing_PerMode` - a file and a link to the outside are deleted (the target kept), a
   folder is refused with `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
+
+**FileScope-Policy-Scope-TrustedFactory** - a trusted scope can be created over the working directory:
+
+- `Scope_Trusted_NoBase_UsesWorkingDirectoryAtCreation` - `Scope.Trusted()` has the normalized working directory as its
+  base, follows links, is not contained, and resolves a relative path below that base; the working directory is not
+  changed.
+- `Scope_Trusted_NotDisposed_HoldsNoHandles` - a trusted scope that is never disposed holds no handle: the tree it wrote
+  to is deleted while the scope is still referenced.
+
+**FileScope-Policy-Scope-EntryKinds** - files and folders are told apart:
+
+- `Scope_FileExists_FileFolderAndMissing_OnlyTheMatchingKindIsTrue` - in every link mode `FileExists` is true only for a
+  file, `FolderExists` only for a folder, both are false for a missing entry, and `Exists` is true for a file and a
+  folder.
+
+**FileScope-Policy-Scope-RealPath** - the real path of an entry that may not exist yet:
+
+- `Scope_TryGetRealPath_MissingLeafBehindFolderLink_ResolvesLinkKeepsMissingNames` - with `link` a folder link to the
+  outside, `link/new.txt` and `link/x/y/z.txt` resolve to the outside folder's real path plus the missing names,
+  `GetRealPath` agrees, an existing `link/f.txt` reports its final path, and a path below a file is `NotFound`.
+- `Scope_TryGetRealPath_OutsideRootsAndNothingExists_Refused` - in the within mode `../outside/new.txt` is refused with
+  `OutsideRoots` and `GetRealPath` throws `PathAccessException`.
+
+**FileScope-Policy-Scope-SameFile** - files are compared by identity:
+
+- `Scope_IsSameFile_HardLinksAndDifferentFiles_ComparedByIdentity` - two hard links of one file are the same file
+  although their final paths differ, two different files are not, the entry infos carry equal and unequal `FileId`
+  values, and the link count is 2.
+- `Scope_TryIsSameFile_ContainedHardLinkAndMissing_RefusedUnlessAllowed` - in the block mode a hard-linked file is
+  refused with `HardLinkRefused` unless hard links are allowed, in which case the comparison is true; a missing path is
+  refused with `NotFound` and `IsSameFile` throws `FileNotFoundException`.
+
+**FileScope-Policy-Scope-WriteStream** - a streamed output is atomic: the scenarios are the tests of `AtomicWriteStream`
+that open the stream through the scope (see its verification design):
+
+- `AtomicWriteStream_Write_CallbackThrows_OldContentIntact` - a callback that throws leaves the old content.
+- `AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough` - `Write` replaces a hard link to an
+  outside file in every link mode and the outside is unchanged.
+- `AtomicWriteStream_Open_ReadOnlyScope_Refused` - a read-only scope refuses the open before any change.
+
+**FileScope-Policy-Scope-DeleteTree** - a tree is deleted through the verified folders:
+
+- `Scope_DeleteTree_FolderTree_RemovedRefusedWhereNotAllowed` - in every link mode a read-only scope refuses
+  `DeleteTree`, `Delete` of a folder is `NotRegularFile`, `DeleteTree` removes the tree, a second `DeleteTree` is
+  `NotFound`, and the throwing form throws `FileNotFoundException`.
+- `Scope_DeleteTree_OutsideRootsAndRoot_RefusedNothingRemoved` - in the within mode `../outside` is refused with
+  `OutsideRoots` and `.` (the root itself) is refused; the outside folder and the root remain.
+
+**FileScope-Policy-Scope-Errors** - the documented error guarantees:
+
+- `Scope_Errors_MissingAndRefused_FileNameFaultAndInputAsWritten` - a missing file throws `FileNotFoundException` whose
+  `FileName` is `docs/missing.md` and whose message is `Path 'docs/missing.md' does not exist.`, equal to the message of
+  the `Try` form's decision, which carries `NotFound` and the input as written; a path outside the roots throws
+  `PathAccessException` with `OutsideRoots` and the input `../secret.txt`.
 
 **FileScope-Policy-Scope-ReadOnly** - a read-only scope refuses changes:
 

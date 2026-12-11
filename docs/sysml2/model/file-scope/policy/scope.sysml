@@ -6,8 +6,9 @@ package FileScope_Scope {
     private import FileScope_GlobEnumerator::GlobEnumerator;
     private import FileScope_ParentWalker::ParentWalker;
     private import FileScope_OutputWriter::OutputWriter;
-    private import FileScope_InPlaceRewriter::InPlaceRewriter;
+    private import FileScope_AtomicWriteStream::AtomicWriteStream;
     private import FileScope_TreeDeleter::TreeDeleter;
+    private import FileScope_FileId::FileId;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_ManagedPrimitives::ManagedPrimitives;
     private import FileScope_PathErrors::PathErrors;
@@ -15,7 +16,7 @@ package FileScope_Scope {
     private import SoftwareItemMetadata::*;
 
     part def Scope {
-        doc /* The public entry point: creates a scope (failing closed in the contained modes), and resolves, checks, reads, lists, queries, writes, creates, and deletes through it, reporting on every operation whether its guarantee was reduced. */
+        doc /* The public entry point: creates a scope (failing closed in the contained modes), and resolves, checks, reads, lists, queries (kind, identity, real path), writes (whole or streamed), creates, and deletes (a file, or a tree) through it, reporting on every operation whether its guarantee was reduced. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/Scope.cs", "src/DemaConsulting.FileScope/Policy/ScopedFile.cs", "src/DemaConsulting.FileScope/Policy/ScopedEntry.cs");
@@ -33,6 +34,9 @@ package FileScope_Scope {
     dependency Scope to FsPath;
     dependency Scope to ParentWalker;
     dependency Scope to OutputWriter;
+    dependency Scope to AtomicWriteStream;
+    dependency Scope to TreeDeleter;
+    dependency Scope to FileId;
     dependency Scope to FileSystemPrimitives;
     dependency Scope to ManagedPrimitives;
     dependency Scope to PathErrors;
@@ -40,8 +44,4 @@ package FileScope_Scope {
 
     // Glob patterns are evaluated through the Traversal subsystem.
     dependency Scope to GlobEnumerator;
-
-    // Planned: in-place rewriting and tree deletion arrive with later steps.
-    dependency Scope to InPlaceRewriter;
-    dependency Scope to TreeDeleter;
 }

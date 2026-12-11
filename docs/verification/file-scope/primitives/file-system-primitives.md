@@ -47,3 +47,8 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
   - `FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry` - content written with `WriteAndFlush`
     and through `OpenWriteStream` reaches the created files, the stream takes ownership of its handle, and both fail
     with `InvalidOperationException` on a handle without a native handle.
+- `FileScope-Primitives-FileSystemPrimitives-DeleteTreeEntry`:
+  - `TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept` - the removal step removes files, links, and emptied
+    folders through the platform primitives that `FileSystemPrimitives` selects, in every link mode.
+  - `TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized` - an access denial reported by the step (injected) is not
+    treated as success and leaves the entry in place. The interface has no unit tests of its own beyond these.

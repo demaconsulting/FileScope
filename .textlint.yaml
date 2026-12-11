@@ -55,12 +55,14 @@ words:
   - bcachefs
   - bindfs
   - birthtimespec
+  - buildtransitive
   - Btrfs
   - CDFS
   - chattr
   - cifs
   - CLOEXEC
   - closedir
+  - contentfiles
   - ctim
   - ctimespec
   - DEMA
@@ -100,6 +102,7 @@ words:
   - LINKCOUNT
   - macfuse
   - MAGICLINKS
+  - mklink
   - mntfromname
   - MNTK
   - mntonname

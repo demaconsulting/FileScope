@@ -998,6 +998,9 @@ public class PathWalkerRaceTests
         public ChangeStatus DeleteChild(FsHandle folder, string name) => inner.DeleteChild(folder, name);
 
         /// <inheritdoc/>
+        public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => inner.DeleteTreeEntry(folder, name);
+
+        /// <inheritdoc/>
         public UnixFileMode? GetPermissions(FsHandle handle) => inner.GetPermissions(handle);
 
         /// <inheritdoc/>

@@ -23,6 +23,7 @@ includes:
   - docs/reqstream/file-scope/primitives/mac-primitives.yaml
   - docs/reqstream/file-scope/primitives/windows-primitives.yaml
   - docs/reqstream/file-scope/primitives/managed-primitives.yaml
+  - docs/reqstream/file-scope/primitives/file-id.yaml
   - docs/reqstream/file-scope/policy.yaml
   - docs/reqstream/file-scope/policy/root-set.yaml
   - docs/reqstream/file-scope/policy/access-evaluator.yaml
@@ -40,6 +41,9 @@ includes:
   - docs/reqstream/file-scope/writing.yaml
   - docs/reqstream/file-scope/writing/parent-walker.yaml
   - docs/reqstream/file-scope/writing/output-writer.yaml
+  - docs/reqstream/file-scope/writing/atomic-write-stream.yaml
+  - docs/reqstream/file-scope/writing/tree-deleter.yaml
+  - docs/reqstream/file-scope/writing/scratch-directory.yaml
   - docs/reqstream/file-scope/platform-requirements.yaml
   - docs/reqstream/ots/tools/xunit.yaml
   - docs/reqstream/ots/tools/apimark.yaml

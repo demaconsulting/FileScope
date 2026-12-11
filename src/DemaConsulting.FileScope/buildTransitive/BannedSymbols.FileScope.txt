@@ -1,0 +1,55 @@
+// Banned APIs for projects that use DemaConsulting.FileScope
+// (Microsoft.CodeAnalysis.BannedApiAnalyzers, rule RS0030).
+//
+// Enable with <FileScopeBannedApis>true</FileScopeBannedApis> and a PackageReference to
+// Microsoft.CodeAnalysis.BannedApiAnalyzers. See docs/user_guide/banned-apis.md in the FileScope repository.
+//
+// A type-level entry (T:) bans every member of the type. Each message names the replacement.
+
+// File-system types: use Scope (one scope per run) for reads, writes, listing, deletion, and metadata
+T:System.IO.File;Use Scope (ReadAllText, WriteAllText, OpenRead, OpenWriteAtomic, CreateNew, Delete, Exists, FileExists)
+T:System.IO.Directory;Use Scope (List, Glob, FolderExists, DeleteTree) or ScratchDirectory for temporary folders
+T:System.IO.FileInfo;Use Scope.GetInfo or Scope.TryGetInfo (ScopedEntryInfo)
+T:System.IO.DirectoryInfo;Use Scope.List, Scope.Glob, or Scope.GetInfo
+T:System.IO.FileSystemInfo;Use Scope.GetInfo or Scope.TryGetInfo (ScopedEntryInfo)
+T:System.IO.FileStream;Use Scope.OpenRead, Scope.OpenWriteAtomic, Scope.Write, or Scope.CreateNew
+
+// Path text: use FsPath and Scope, which never read the working directory and never drop the base folder
+M:System.IO.Path.GetFullPath(System.String);Use Scope.Resolve or FsPath.Resolve (explicit base folder)
+M:System.IO.Path.GetFullPath(System.String,System.String);Use Scope.Resolve or FsPath.Resolve (explicit base folder)
+M:System.IO.Path.GetTempPath;Use ScratchDirectory.Create for temporary work
+M:System.IO.Path.GetTempFileName;Use ScratchDirectory.Create and a file name inside it
+
+// Joining: FsPath.Join refuses a rooted later segment; Path.Combine drops the base and Path.Join keeps the rooted segment
+M:System.IO.Path.Combine(System.String,System.String);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Combine(System.String,System.String,System.String);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Combine(System.String,System.String,System.String,System.String);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Combine(System.String[]);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Combine(System.ReadOnlySpan{System.String});Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.String,System.String);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.String,System.String,System.String);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.String,System.String,System.String,System.String);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.String[]);Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.ReadOnlySpan{System.String});Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.ReadOnlySpan{System.Char},System.ReadOnlySpan{System.Char});Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.ReadOnlySpan{System.Char},System.ReadOnlySpan{System.Char},System.ReadOnlySpan{System.Char});Use FsPath.Join (refuses a rooted later segment)
+M:System.IO.Path.Join(System.ReadOnlySpan{System.Char},System.ReadOnlySpan{System.Char},System.ReadOnlySpan{System.Char},System.ReadOnlySpan{System.Char});Use FsPath.Join (refuses a rooted later segment)
+
+// Readers and writers that open a path by name: open the stream through Scope and wrap it
+M:System.IO.StreamReader.#ctor(System.String);Use Scope.OpenRead (or ReadAllText) and wrap the stream
+M:System.IO.StreamReader.#ctor(System.String,System.Boolean);Use Scope.OpenRead (or ReadAllText) and wrap the stream
+M:System.IO.StreamReader.#ctor(System.String,System.Text.Encoding);Use Scope.OpenRead (or ReadAllText) and wrap the stream
+M:System.IO.StreamReader.#ctor(System.String,System.Text.Encoding,System.Boolean);Use Scope.OpenRead (or ReadAllText) and wrap the stream
+M:System.IO.StreamReader.#ctor(System.String,System.Text.Encoding,System.Boolean,System.Int32);Use Scope.OpenRead (or ReadAllText) and wrap the stream
+M:System.IO.StreamReader.#ctor(System.String,System.IO.FileStreamOptions);Use Scope.OpenRead (or ReadAllText) and wrap the stream
+M:System.IO.StreamReader.#ctor(System.String,System.Text.Encoding,System.Boolean,System.IO.FileStreamOptions);Use Scope.OpenRead (or ReadAllText) and wrap the stream
+M:System.IO.StreamWriter.#ctor(System.String);Use Scope.WriteAllText or Scope.Write (atomic) and wrap the stream
+M:System.IO.StreamWriter.#ctor(System.String,System.Boolean);Use Scope.WriteAllText or Scope.Write (atomic) and wrap the stream
+M:System.IO.StreamWriter.#ctor(System.String,System.Boolean,System.Text.Encoding);Use Scope.WriteAllText or Scope.Write (atomic) and wrap the stream
+M:System.IO.StreamWriter.#ctor(System.String,System.Boolean,System.Text.Encoding,System.Int32);Use Scope.WriteAllText or Scope.Write (atomic) and wrap the stream
+M:System.IO.StreamWriter.#ctor(System.String,System.IO.FileStreamOptions);Use Scope.WriteAllText or Scope.Write (atomic) and wrap the stream
+M:System.IO.StreamWriter.#ctor(System.String,System.Text.Encoding,System.IO.FileStreamOptions);Use Scope.WriteAllText or Scope.Write (atomic) and wrap the stream
+
+// Optional: the process working directory is hidden state. Enable this line to flag your own reads of it
+// (Scope.Trusted() reads it inside FileScope, which this entry does not flag).
+//M:System.Environment.get_CurrentDirectory;Use Scope.Trusted() or the scope's base folder

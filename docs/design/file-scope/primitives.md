@@ -20,10 +20,11 @@ It contains these units:
 - **MacPrimitives** - macOS implementation
 - **ManagedPrimitives** - `System.IO` implementation for platforms without a native implementation and for scopes
   that explicitly accept reduced guarantees
+- **FileId** - the public identity of an entry (volume and file index), read from an open handle
 
-Every unit implements the read side and the write side: exclusive creation of files and folders, replacement of a
-name in one step, deletion of one name, and permission bits, each relative to an open folder handle. The Writing
-subsystem builds its operations on them.
+Every platform unit implements the read side and the write side: exclusive creation of files and folders, replacement of
+a name in one step, deletion of one name, removal of one tree entry (a file, a link, or an empty folder), and permission
+bits, each relative to an open folder handle. The Writing subsystem builds its operations on them.
 
 ### Interfaces
 
@@ -57,6 +58,7 @@ internal interface IFileSystemPrimitives
     ChangeStatus CreateFolder(FsHandle folder, string name);                        // exclusive, no follow
     void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName); // one step
     ChangeStatus DeleteChild(FsHandle folder, string name);                         // a link is removed as a link
+    ChangeStatus DeleteTreeEntry(FsHandle folder, string name);                     // file, link, or empty folder
     UnixFileMode? GetPermissions(FsHandle handle);                                  // null on Windows
     void SetPermissions(FsHandle handle, UnixFileMode mode);                        // no-op on Windows
     ChildMetadata? StatChild(FsHandle folder, string name);                         // metadata of a name, never opened
@@ -161,12 +163,18 @@ The write side changes one name relative to an open folder handle and never foll
 | `CreateFolder` | `NtCreateFile`, `FILE_CREATE` | `mkdirat` | `Directory.CreateDirectory` |
 | `ReplaceName` | `NtSetInformationFile` rename of the handle | `renameat` in one folder | `File.Move` |
 | `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |
+| `DeleteTreeEntry` | disposition, read-only ignored | `unlinkat`, `AT_REMOVEDIR` | `File.Delete`, `Directory.Delete` |
 | Permissions | none (inherited access-control list) | `fstat`, `fchmod` | `File.SetUnixFileMode` |
 | Name metadata | `NtCreateFile`, `FILE_READ_ATTRIBUTES` | `fstatat`, `AT_SYMLINK_NOFOLLOW` | `FileSystemInfo` |
 
 An existing name, including a symbolic link (even a dangling one) or a junction, makes a creation report `Exists`. A
 replacement replaces the destination as a name, so a link or hard link there is unlinked and its target is never
-written. Windows renames and deletes the open handle itself, so the decision and the change use one object; Linux and
+written. `DeleteTreeEntry` is the single removal step of the tree deletion in the Writing subsystem: unlike
+`DeleteChild` it also removes a folder that is not a link, reporting `IsFolder` and removing nothing while the folder
+still has entries, and on Windows its deletion ignores the read-only attribute
+(`FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE`), because only entries inside the tree being deleted are touched and
+nothing is followed; a link is always removed as the link. Windows renames and deletes the open handle itself, so the
+decision and the change use one object; Linux and
 macOS rename the source by name relative to the folder descriptor, so the Writing subsystem confirms afterwards that
 the destination is the file it wrote. A POSIX creation clears any permission bit beyond the requested mode with
 `fchmod` before returning the handle, which also guards against a mode lost by the variadic `openat` calling
@@ -203,6 +211,8 @@ source-generated `LibraryImport` interop (decision D3). Each unit is described i
   classification by type name and `MNT_LOCAL` (see *MacPrimitives*).
 - **ManagedPrimitives** implements the contract by path on `System.IO` and reports no capability (see
   *ManagedPrimitives*).
+- **FileId** is the public identity (volume and file index) that `Scope` reports and compares, read from an open
+  handle through the current platform's primitives (see *FileId*).
 
 File-system locality is a positive allowlist on every platform: a file system is `Local` only when the handle's file
 system is identified as one of a few local file systems whose name changes the local kernel serializes under the

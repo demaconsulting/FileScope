@@ -85,7 +85,11 @@ public sealed class ScopedListing : IReadOnlyList<ScopedEntry>
 ///     The metadata of one entry queried through a scope, read from the handle of the entry the scope decided on.
 /// </summary>
 /// <param name="RequestedPath">The path as the caller wrote it.</param>
-/// <param name="FinalPath">The real path of the opened entry (in the follow mode the resolved path when none is reported).</param>
+/// <param name="FinalPath">
+///     The real path of the opened entry as the operating system reported it from the handle: links (including
+///     junctions) resolved and each name in its on-disk case. When the platform reports no real path, in the follow mode
+///     the lexically resolved path (the base folder and the path as written, normalized) is returned instead.
+/// </param>
 /// <param name="Kind">The kind of the entry.</param>
 /// <param name="Length">The length in bytes (zero for a folder when the platform reports none).</param>
 /// <param name="LastWriteTimeUtc">The time the content was last written, in UTC.</param>
@@ -101,6 +105,12 @@ public sealed record ScopedEntryInfo(
     DateTime LastWriteTimeUtc,
     long LinkCount)
 {
+    /// <summary>
+    ///     Gets the identity of the entry (volume and file index, or device and inode), the same for every hard link of a
+    ///     file; <see langword="default"/> when the entry was not read from a handle.
+    /// </summary>
+    public FileId FileId { get; init; }
+
     /// <summary>
     ///     Gets a value indicating whether the query ran with reduced guarantees (see
     ///     <see cref="PathDecision.ReducedGuarantees"/>).

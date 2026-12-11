@@ -253,6 +253,24 @@ internal interface IFileSystemPrimitives
     ChangeStatus DeleteChild(FsHandle folder, string name);
 
     /// <summary>
+    ///     Removes one name of a tree being deleted: a file, a link (as the link, never its target), or an empty folder.
+    /// </summary>
+    /// <remarks>
+    ///     The tree deleter's single removal step. Unlike <see cref="DeleteChild"/> it removes an empty folder that is
+    ///     not a link, and on Windows it removes a read-only file too (the read-only attribute is ignored by the
+    ///     deletion), because only entries inside the tree being deleted are touched and nothing is followed.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/>, <see cref="ChangeStatus.NotFound"/>, <see cref="ChangeStatus.IsFolder"/>
+    ///     (the name is a folder that still has entries; nothing was removed), or
+    ///     <see cref="ChangeStatus.AccessDenied"/>.
+    /// </returns>
+    /// <exception cref="IOException">Thrown for other operating-system errors, for example a sharing violation.</exception>
+    ChangeStatus DeleteTreeEntry(FsHandle folder, string name);
+
+    /// <summary>
     ///     Reads the permission bits of an open entry on Linux and macOS.
     /// </summary>
     /// <param name="handle">The open handle.</param>

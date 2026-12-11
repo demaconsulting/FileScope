@@ -11,8 +11,8 @@ over the platform primitives. The one exception is the in-place rewrite of a har
 operation yet and drives the walk that `Scope` uses. No part of the library is substituted, except in the race
 scenarios, which wrap the platform primitives
 in the fault-injecting test seam described in the introduction, and in the fail-closed scenarios, which use scripted
-primitives that report no race-safe operations. Until the FileScope.Testing package exists, fixture trees, link
-factories, the seams, and the race harness are local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
+primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
+local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
 System tests reside in `FileScopeTests.cs` and, for the glob scenarios, its partial `FileScopeTests.Glob.cs` in the
 `DemaConsulting.FileScope.Tests` project; test names use the prefix `FileScope`.
@@ -20,7 +20,8 @@ System tests reside in `FileScopeTests.cs` and, for the glob scenarios, its part
 ## Test Environment
 
 - **Framework**: xUnit v3 on Microsoft.Testing.Platform, run by `build.ps1` and the CI pipeline
-- **Platforms**: Windows, Linux, and macOS runners, on both target frameworks (`net10.0` and `net11.0`)
+- **Platforms**: Windows, Linux, and macOS runners, on all four target frameworks (`net8.0`, `net9.0`, `net10.0`, and
+  `net11.0`)
 - **File system**: a fresh temporary tree per test with a `root` folder and an `outside` canary folder holding files
   whose content is `SECRET`
 - **Capabilities**: requirement evidence on Windows uses junctions and hard links, which need no privilege; symbolic
@@ -45,7 +46,7 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 
 - **ExplicitBase**: `FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory` - a relative path resolves under the
   given base and the working directory is neither used nor changed. The platform requirements link this scenario
-  with `windows@`, `ubuntu@`, `macos@`, `net10.0@`, and `net11.0@` filters.
+  with `windows@`, `ubuntu@`, `macos@`, `net8.0@`, `net9.0@`, `net10.0@`, and `net11.0@` filters.
 - **Join**: `FileScope_Join_RootedLaterSegment_ThrowsRooted`, `FileScope_Join_RelativeSegments_KeepsAllSegments`.
 - **Normalize**: `FileScope_Normalize_MixedSeparatorsAndDots_ReturnsCanonicalForm`.
 - **WindowsPathForms** (Windows): `FileScope_Resolve_ExtendedLengthWithParent_CollapsesParent`,
@@ -255,6 +256,14 @@ safety only, and report their outcome counts.
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry**: `FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept` - in every link mode a file is deleted
   and a folder link to the outside is removed itself, with its target and the outside kept.
+- **StreamingWrite** (part of **AtomicOutputs**): the system scenario of the scratch workspace below writes an output
+  through `Scope.Write`; publishing, discarding, and the link guarantees of the stream are verified by the Writing
+  subsystem and unit tests.
+- **ScratchWorkspace**, **DeleteTree**, and **FileIdentity**:
+  `FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept` - a scratch workspace is created, a file is
+  written through its scope as text and as a stream, a folder link to the outside and a hard link are created in it,
+  `FileExists`, `FolderExists`, and `IsSameFile` give the expected answers (a file is not a folder, the hard link is the
+  same file, another file is not), and after disposal the workspace is gone and the outside folder is unchanged.
 
 ### Errors and Packaging
 
@@ -266,7 +275,10 @@ safety only, and report their outcome counts.
   `System.Console`, `Environment.Exit`, and `Environment.FailFast`).
 - **NoDependencies**: `FileScope_Library_ReferencesOnlyFrameworkAssemblies` (every assembly the library references is
   part of the shared framework) and `FileScope_Package_HasNoDependencies` (a FileAssert check in the build job that the
-  packed `.nupkg` ships both target frameworks and its `.nuspec` declares no package dependency).
+  packed `.nupkg` ships all four target frameworks and its `.nuspec` declares no package dependency).
+- **BannedApiList**: `FileScope_Package_ShipsBannedApiList` (a FileAssert check in the build job that the packed
+  `.nupkg` contains the `buildTransitive` targets file and the banned-symbols list; the list is opt-in, so the targets
+  file adds the list only when the consuming project sets `FileScopeBannedApis` to `true`).
 
 ### Planned Scenarios
 
@@ -280,5 +292,3 @@ scenarios:
   `FileScope_CommandLine_LegacyValues_MapToModes`.
 - **ReplaceInPlace**: `FileScope_ReplaceInPlace_ThroughLink_TargetRewrittenLinkKept`,
   `FileScope_ReplaceInPlace_ContentChanged_ThrowsChanged`.
-- **DeleteTree**: `FileScope_DeleteTree_ContainsJunctionToOutside_OutsideUntouched`.
-- **ScratchFolders**: `FileScope_Scratch_Dispose_FolderRemoved`.

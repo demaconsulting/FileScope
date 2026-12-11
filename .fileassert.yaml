@@ -10,18 +10,24 @@
 tests:
 
   # --- DEPENDENCY-FREE PACKAGE ---
-  # The package ships the net10.0 and net11.0 assemblies, and no target framework may declare a package
+  # The package ships the net8.0 to net11.0 assemblies, and no target framework may declare a package
   # dependency: every build-time package reference is a private asset. This test provides package-level
   # evidence for FileScope-System-NoDependencies and runs with the package assertions in the build job.
 
   - name: FileScope_Package_HasNoDependencies
-    description: "The DemaConsulting.FileScope package ships both target frameworks and declares no package dependency"
+    description: "The DemaConsulting.FileScope package ships every target framework and declares no package dependency"
     tags: [package]
     files:
       - pattern: "src/DemaConsulting.FileScope/bin/Release/DemaConsulting.FileScope.*.nupkg"
         count: 1
         zip:
           files:
+            - pattern: "lib/net8.0/DemaConsulting.FileScope.dll"
+              min: 1
+              max: 1
+            - pattern: "lib/net9.0/DemaConsulting.FileScope.dll"
+              min: 1
+              max: 1
             - pattern: "lib/net10.0/DemaConsulting.FileScope.dll"
               min: 1
               max: 1
@@ -43,6 +49,30 @@ tests:
               text:
                 - contains: "<group targetFramework=\"net10.0\""
                 - does-not-contain: "<dependency "
+
+  # --- BANNED-API LIST FOR ADOPTERS ---
+  # The package ships an opt-in list of banned APIs and the MSBuild targets that enable it. This test provides
+  # package-level evidence for FileScope-System-BannedApiList and runs with the package assertions in the build job.
+
+  - name: FileScope_Package_ShipsBannedApiList
+    description: "The DemaConsulting.FileScope package ships the opt-in banned-API list and the targets that enable it"
+    tags: [package]
+    files:
+      - pattern: "src/DemaConsulting.FileScope/bin/Release/DemaConsulting.FileScope.*.nupkg"
+        count: 1
+        zip:
+          files:
+            - pattern: "buildTransitive/DemaConsulting.FileScope.targets"
+              min: 1
+              max: 1
+              text:
+                - contains: "FileScopeBannedApis"
+                - contains: "BannedSymbols.FileScope.txt"
+            - pattern: "buildTransitive/BannedSymbols.FileScope.txt"
+              min: 1
+              max: 1
+              text:
+                - contains: "FsPath.Join"
 
   # --- API DOCUMENTATION ---
   # ApiMark generates the API reference during the build and `dotnet pack` ships it in the

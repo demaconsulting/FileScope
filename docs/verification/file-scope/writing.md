@@ -1,17 +1,20 @@
 ## Writing Subsystem Verification Design
 
-This section describes the verification of the implemented units of the Writing subsystem, `ParentWalker` and
-`OutputWriter`; the planned units are verified when they are implemented.
+This section describes the verification of the implemented units of the Writing subsystem: `ParentWalker`,
+`OutputWriter`, `AtomicWriteStream`, `TreeDeleter`, and `ScratchDirectory`; the planned `InPlaceRewriter` is verified
+when it is implemented.
 
 ### Verification Approach
 
 The Writing subsystem is verified by the subsystem tests in `Writing/WritingSubsystemTests.cs` of the test project,
-which drive `ParentWalker` and `OutputWriter` together over the Policy walk
+which drive `ParentWalker`, `OutputWriter`, `AtomicWriteStream`, and `TreeDeleter` together over the Policy walk
 (`TestTree.Open`, which builds the root set, evaluator, and walker) on real temporary trees, and by the unit tests of
-each unit. Failure injection and deterministic races use the `FaultInjectingPrimitives` decorator: a hook before the
-replacement throws (cleanup), swaps the temporary name (post-rename confirmation, where identities come from handles),
-or swaps the destination folder for a link (contained writes), and a hook after a folder creation replaces the new
-folder with a link. Subsystem tests use the prefix `WritingSubsystem`.
+each unit. `ScratchDirectory` has no collaborator inside the subsystem besides the tree deletion, so its integration is
+verified by the system test of the scratch workspace (see *FileScope System Verification Design*). Failure injection and
+deterministic races use the `FaultInjectingPrimitives` decorator: a hook before the replacement throws (cleanup), swaps
+the temporary name (post-rename confirmation, where identities come from handles), or swaps the destination folder for a
+link (contained writes), and a hook after a folder creation replaces the new folder with a link. Subsystem tests use the
+prefix `WritingSubsystem`.
 
 ### Test Environment
 
@@ -48,6 +51,15 @@ refusal carries the expected `PathFault`.
 - `FileScope-Writing-DeleteEntry`:
   - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept` - a folder link and a file are deleted; the
     folder is empty afterwards and the outside folder is unchanged.
+- `FileScope-Writing-StreamingWrite` and `FileScope-Writing-TreeDeletion`:
+  - `WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe` - in the within mode a streamed new
+    output is published by its commit, a stream over an existing file that is disposed without a commit leaves the old
+    content, and the folder (holding a folder link to the outside) is then deleted whole through the same verified
+    folders; the outside folder is unchanged.
+- `FileScope-Writing-ScratchWorkspace`:
+  - `FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept` (system test) - a scratch workspace is
+    written through its scope, checked, and disposed with a folder link and a hard link inside it; nothing is left and
+    the link target is intact.
 - `FileScope-Writing-RefuseReduced`:
   - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - with `root/mnt` reported on an unknown file system and
     reduced guarantees accepted, a write into a missing folder below it and a deletion in it are refused with

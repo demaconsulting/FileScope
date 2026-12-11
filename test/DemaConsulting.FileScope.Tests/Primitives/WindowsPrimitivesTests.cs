@@ -394,6 +394,78 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a tree deletion removes a read-only file through the legacy disposition class too (as on a
+    ///     system without the extended class): the read-only attribute is cleared through the handle, a plain deletion
+    ///     still refuses the file, and when the deletion then fails (a read-only folder that has entries) the attribute is
+    ///     put back.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_ReadOnlyFileRemovedAndRestoredOnFailure()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: a read-only file to refuse and to remove, and a read-only folder that has an entry
+        using var tree = new TestTree();
+        tree.Write("kept.txt");
+        File.SetAttributes(tree.R("kept.txt"), FileAttributes.ReadOnly);
+        tree.Write("readonly.txt");
+        File.SetAttributes(tree.R("readonly.txt"), FileAttributes.ReadOnly);
+        tree.Write("plain.txt");
+        tree.Write("full/inner.txt");
+        File.SetAttributes(tree.R("full"), FileAttributes.Directory | FileAttributes.ReadOnly);
+        var legacy = new WindowsPrimitives { UseLegacyDisposition = true };
+        using var root = legacy.OpenRoot(tree.Root);
+
+        // Act
+        var plainDelete = legacy.DeleteChild(root, "kept.txt");
+        var readOnly = legacy.DeleteTreeEntry(root, "readonly.txt");
+        var plain = legacy.DeleteTreeEntry(root, "plain.txt");
+        var full = legacy.DeleteTreeEntry(root, "full");
+        var missing = legacy.DeleteTreeEntry(root, "nothing");
+        var folderAttributes = File.GetAttributes(tree.R("full"));
+        File.SetAttributes(tree.R("kept.txt"), FileAttributes.Normal);
+        File.SetAttributes(tree.R("full"), FileAttributes.Directory);
+
+        // Assert
+        Assert.Equal(ChangeStatus.AccessDenied, plainDelete);
+        Assert.Equal(ChangeStatus.Done, readOnly);
+        Assert.Equal(ChangeStatus.Done, plain);
+        Assert.Equal(ChangeStatus.IsFolder, full);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.False(File.Exists(tree.R("readonly.txt")));
+        Assert.False(File.Exists(tree.R("plain.txt")));
+        Assert.True((folderAttributes & FileAttributes.ReadOnly) != 0, "the read-only attribute must be restored");
+    }
+    /// <summary>
+    ///     Validates that a link is removed as the link by the legacy tree deletion and a non-empty folder is reported as
+    ///     a folder, nothing removed.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        tree.Write("full/inner.txt");
+        var before = tree.OutsideSnapshot();
+        var legacy = new WindowsPrimitives { UseLegacyDisposition = true };
+        using var root = legacy.OpenRoot(tree.Root);
+
+        // Act
+        var junction = legacy.DeleteTreeEntry(root, "j");
+        var full = legacy.DeleteTreeEntry(root, "full");
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, junction);
+        Assert.Equal(ChangeStatus.IsFolder, full);
+        Assert.False(Directory.Exists(tree.R("j")));
+        Assert.True(File.Exists(tree.R("full/inner.txt")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that replacing a destination that another process holds open without sharing deletion fails with an
     ///     I/O error and leaves both names in place, and that a read-only file is not deleted (access denied).
     /// </summary>

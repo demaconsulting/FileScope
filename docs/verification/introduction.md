@@ -1,7 +1,7 @@
 # Introduction
 
 This document provides the verification design for FileScope, a dependency-free .NET library that gives tools, agent
-hosts, and their tests one consistent, safe way to work with the file system, and for its companion testing package.
+hosts, and their tests one consistent, safe way to work with the file system.
 
 > **Status: partially implemented.** The Paths, Policy (link modes, roots, and the race-safe read walk), and
 > Primitives (read operations) subsystems are implemented and their requirements are linked to passing tests. For the
@@ -29,7 +29,6 @@ This document covers the verification design for:
 
 - **FileScope (System)** and its **Paths**, **Policy**, **Primitives**, **Glob**, **Traversal**, and **Writing**
   subsystems
-- **FileScopeTesting (System)**
 
 The OTS tools (ApiMark, BuildMark, CanvasNet, FileAssert, LintMark, Pandoc, ReqStream, ReviewMark, SarifMark, SonarMark,
 SonarScanner, SysML2Tools, TextLint, VersionMark, WeasyPrint, xUnit, and YamlLint) are verified by the evidence they
@@ -53,7 +52,7 @@ The requirements fall into seven classes, each verified in its own way:
 | Platform | Primitives | Per-platform tests with real links, junctions, and hard links |
 | Operations | Traversal, Writing | Fixture trees; failure injection between steps |
 | Contract | Options, messages | Exact-text tests of parsing, help lines, and messages |
-| System | Both systems | End-to-end tests through the public API on temporary trees |
+| System | The system | End-to-end tests through the public API on temporary trees |
 
 ### Race Tests
 
@@ -111,9 +110,9 @@ Each software item covered by this document has corresponding artifacts in paral
 - Tests: `test/{System}.Tests/.../{Item}Tests.cs` (PascalCase for C#)
 
 The test project is `test/DemaConsulting.FileScope.Tests/`, with one folder per subsystem (for example
-`Paths/PathsSubsystemTests.cs` and `Paths/FsPathTests.cs`) and local test support (temporary trees, link factories,
-the fault-injecting and scripted primitives, and the race harness) in `Support/` until the testing package exists;
-`test/DemaConsulting.FileScope.Testing.Tests/` is planned with the testing package.
+`Paths/PathsSubsystemTests.cs` and `Paths/FsPathTests.cs`) and local test support (temporary trees, link factories, the
+fault-injecting and scripted primitives, and the race harness) in `Support/`. The project targets
+`net8.0;net9.0;net10.0;net11.0`.
 
 OTS tools have parallel artifacts in:
 

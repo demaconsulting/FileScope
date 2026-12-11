@@ -37,6 +37,99 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the managed fallback removes a tree entry by entry (files, a read-only file, an empty folder,
+    ///     and a folder link as the link) through the tree deleter, leaving the link's target alone.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteTreeEntry_TreeWithReadOnlyFileAndFolderLink_RemovedTargetKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("work/a.txt");
+        tree.Write("work/readonly.txt");
+        File.SetAttributes(tree.R("work/readonly.txt"), FileAttributes.ReadOnly);
+        tree.Folder("work/empty");
+        tree.FolderLink("work/link", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Follow, ManagedPrimitives.Instance);
+
+        // Act
+        var decision = scope.Deleter.DeleteTree("work", refuseReduced: false);
+        var missing = ManagedPrimitives.Instance.DeleteTreeEntry(scope.Roots.Primitives.OpenRoot(tree.Root), "work");
+
+        // Assert
+        Assert.True(decision.IsAllowed, decision.Fault.ToString());
+        Assert.False(Directory.Exists(tree.R("work")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.Equal(ChangeStatus.NotFound, missing);
+    }
+
+    /// <summary>
+    ///     Validates every branch of the managed tree-entry removal on its own: a missing name, a file, a read-only
+    ///     file, an empty folder, a folder with entries (refused as a folder, nothing removed), and a folder link (removed
+    ///     as the link, its target intact).
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteTreeEntry_EachKindOfEntry_RemovedOrRefusedAsDocumented()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("file.txt");
+        tree.Write("readonly.txt");
+        File.SetAttributes(tree.R("readonly.txt"), FileAttributes.ReadOnly);
+        tree.Folder("empty");
+        tree.Write("full/inner.txt");
+        tree.FolderLink("link", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var missing = primitives.DeleteTreeEntry(root, "nothing");
+        var file = primitives.DeleteTreeEntry(root, "file.txt");
+        var readOnly = primitives.DeleteTreeEntry(root, "readonly.txt");
+        var empty = primitives.DeleteTreeEntry(root, "empty");
+        var full = primitives.DeleteTreeEntry(root, "full");
+        var link = primitives.DeleteTreeEntry(root, "link");
+
+        // Assert
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.Equal(ChangeStatus.Done, file);
+        Assert.Equal(ChangeStatus.Done, readOnly);
+        Assert.Equal(ChangeStatus.Done, empty);
+        Assert.Equal(ChangeStatus.IsFolder, full);
+        Assert.Equal(ChangeStatus.Done, link);
+        Assert.False(File.Exists(tree.R("file.txt")));
+        Assert.False(File.Exists(tree.R("readonly.txt")));
+        Assert.False(Directory.Exists(tree.R("empty")));
+        Assert.True(File.Exists(tree.R("full/inner.txt")));
+        Assert.False(Directory.Exists(tree.R("link")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link to a file is removed as the link by the managed tree-entry removal and its
+    ///     target is kept (skipped locally where symbolic links are unavailable).
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteTreeEntry_SymbolicLinkToFile_LinkRemovedTargetKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.SymbolicLink("file-link", tree.O("secret.txt"));
+        var before = tree.OutsideSnapshot();
+        using var root = ManagedPrimitives.Instance.OpenRoot(tree.Root);
+
+        // Act
+        var status = ManagedPrimitives.Instance.DeleteTreeEntry(root, "file-link");
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, status);
+        Assert.Empty(Directory.GetFileSystemEntries(tree.Root));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that a folder link is reported as a link, and an ordinary child is opened.
     /// </summary>
     [Fact]

@@ -12,6 +12,8 @@
 #   windows@TestName  - proves the test passed on a Windows platform
 #   ubuntu@TestName   - proves the test passed on a Linux (Ubuntu) platform
 #   macos@TestName    - proves the test passed on a macOS platform
+#   net8.0@TestName   - proves the test passed under the .NET 8 runtime
+#   net9.0@TestName   - proves the test passed under the .NET 9 runtime
 #   net10.0@TestName  - proves the test passed under the .NET 10 runtime
 #   net11.0@TestName  - proves the test passed under the .NET 11 runtime
 
@@ -45,14 +47,32 @@ sections:
           # Tests link to "macos" to ensure results come from macOS platform
           - "macos@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
 
+      - id: FileScope-Platform-Net8
+        title: The library shall support .NET 8 runtime.
+        tags: [system]
+        justification: |
+          .NET 8 is a Long-Term Support (LTS) release that the DEMA Consulting tools which adopt the library still
+          target (decision D3, widened from net10.0 and net11.0 on adopter feedback, issue 11). The only API the
+          library needs beyond .NET 8 is OrderedDictionary, which it replaces with Dictionary on that target.
+        tests:
+          - "net8.0@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
+
+      - id: FileScope-Platform-Net9
+        title: The library shall support .NET 9 runtime.
+        tags: [system]
+        justification: |
+          .NET 9 is a Standard-Term Support release that adopting tools still target (decision D3, widened on
+          adopter feedback, issue 11).
+        tests:
+          - "net9.0@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
+
       - id: FileScope-Platform-Net10
         title: The library shall support .NET 10 runtime.
         tags: [system]
         justification: |
-          .NET 10 is the current Long-Term Support (LTS) release. Supporting this runtime provides
+          .NET 10 is a Long-Term Support (LTS) release. Supporting this runtime provides
           a stable, long-term supported target for users who prefer LTS releases. The library targets
-          only net10.0 and net11.0 (design decision D3): it is new code with no downstream consumers
-          yet, and adding older targets later is non-breaking.
+          net8.0, net9.0, net10.0, and net11.0 (design decision D3, widened since the first beta).
         tests:
           - "net10.0@FileScope_Resolve_RelativePath_UsesBaseNotWorkingDirectory"
 

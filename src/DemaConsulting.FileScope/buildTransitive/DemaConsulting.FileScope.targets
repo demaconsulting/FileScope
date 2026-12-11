@@ -1,0 +1,15 @@
+<Project>
+
+  <!--
+    Opt-in banned-API list for projects that use FileScope.
+
+    Set <FileScopeBannedApis>true</FileScopeBannedApis> in the project (or Directory.Build.props) and reference
+    the Microsoft.CodeAnalysis.BannedApiAnalyzers package: its RS0030 rule then reports every use of the System.IO
+    file-system APIs that FileScope replaces. This file is a .targets file, not a .props file, so that it sees the
+    property as the consuming project sets it.
+  -->
+  <ItemGroup Condition="'$(FileScopeBannedApis)' == 'true'">
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.FileScope.txt" />
+  </ItemGroup>
+
+</Project>

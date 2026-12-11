@@ -5,21 +5,15 @@
 package FileScopeDesignViews {
     private import StandardViewDefinitions::*;
     private import FileScope::*;
-    private import FileScopeTesting::*;
 
     view SoftwareStructureView : InterconnectionView {
-        doc /* Both systems with their direct subsystems and units. */
+        doc /* The system with its direct subsystems and units. */
         expose FileScope::FileScopeSystem;
-        expose FileScopeTesting::FileScopeTestingSystem;
         filter not (@SysML::Documentation);
     }
 
     view FileScopeView {
         expose FileScopeSystem;
-    }
-
-    view FileScopeTestingView {
-        expose FileScopeTestingSystem;
     }
 
     view PathsView {

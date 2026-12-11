@@ -1,3 +1,9 @@
+#if NET9_0_OR_GREATER
+using CountMap = System.Collections.Generic.OrderedDictionary<string, int>;
+#else
+// Dictionary<TKey,TValue> enumerates in insertion order while nothing is removed, which these maps guarantee
+using CountMap = System.Collections.Generic.Dictionary<string, int>;
+#endif
 namespace DemaConsulting.FileScope;
 
 /// <summary>
@@ -153,7 +159,7 @@ internal static class GlobEnumerator
     private static GlobResult Build(ListMatcher matcher, WalkReport report, HashSet<string> reportedLiterals)
     {
         // Count per pattern as written, in the order of the patterns; a pattern written twice has one key
-        var counts = new OrderedDictionary<string, int>(StringComparer.Ordinal);
+        var counts = new CountMap(StringComparer.Ordinal);
         foreach (var entry in matcher.Entries)
         {
             counts[entry.Text] = 0;

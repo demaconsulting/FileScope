@@ -18,16 +18,36 @@ place where a contained scope fails closed (decision D5), as the approved design
 | `HasRaceSafety` | `bool` | Platform and roots at creation (`RootSet.HasRaceSafety`). |
 | `Roots` | `IReadOnlyList<string>` | Real paths of the roots captured at creation; empty in the follow mode. |
 
-A scope owns a `RootSet`, an `AccessEvaluator`, a `PathWalker`, and an `OutputWriter` over a `ParentWalker`; it is
+A scope owns a `RootSet`, an `AccessEvaluator`, a `PathWalker`, and an `OutputWriter` and a `TreeDeleter` over one
+`ParentWalker`; it is
 immutable after creation and thread-safe, and `Dispose` closes the held roots. The results are `ScopedFile` (stream,
 requested and final paths, length, `ReducedGuarantees`), `ScopedListing` (an `IReadOnlyList<ScopedEntry>` with the
 requested and final paths and `ReducedGuarantees`), `ScopedEntry(FullPath, Name, Kind)`, and
-`ScopedEntryInfo(RequestedPath, FinalPath, Kind, Length, LastWriteTimeUtc, LinkCount)` with `ReducedGuarantees`.
+`ScopedEntryInfo(RequestedPath, FinalPath, Kind, Length, LastWriteTimeUtc, LinkCount)` with `ReducedGuarantees` and
+`FileId` (the public identity of the opened entry, the same for every hard link of a file; see *FileId*).
 `EntryKind` is the public kind enumeration of the Primitives subsystem.
+
+The public members added for adopters, besides the operations named in *Key Methods*, are these signatures:
+
+```csharp
+public static Scope Trusted();                                     // base: the working directory read once
+public bool FileExists(string path);                               // regular file only
+public bool FolderExists(string path);                             // folder only
+public string GetRealPath(string path);                            // the path may not exist yet
+public bool TryGetRealPath(string path, out string? realPath, out PathDecision decision);
+public bool IsSameFile(string first, string second);               // by FileId, so hard links match
+public bool TryIsSameFile(string first, string second, out bool same, out PathDecision decision);
+public AtomicWriteStream OpenWriteAtomic(string path);             // commit, then dispose
+public bool TryOpenWriteAtomic(string path, out AtomicWriteStream? stream, out PathDecision decision);
+public void Write(string path, Action<Stream> write);              // replaced when the action returns
+public bool TryWrite(string path, Action<Stream> write, out PathDecision decision);
+public void DeleteTree(string path);                               // links removed as links
+public bool TryDeleteTree(string path, out PathDecision decision);
+```
 
 #### Key Methods
 
-**`Create(ScopeOptions)`** (and `Trusted(base)`, `Contained(base, roots, mode = Block)`, and the internal
+**`Create(ScopeOptions)`** (and `Trusted(base)`, `Trusted()`, `Contained(base, roots, mode = Block)`, and the internal
 `Create(options, primitives, useKernelFastPath)` that tests use):
 
 1. Refuse null options, base, or roots with `ArgumentNullException`, and an undefined link mode with `InvalidOption`.
@@ -37,6 +57,11 @@ requested and final paths and `ReducedGuarantees`), `ScopedEntry(FullPath, Name,
 4. In a contained mode without the opt-in, refuse the first root that is not local with `PathAccessException`
    (`NetworkRefused`, the root as given), closing every root first.
 5. Build the evaluator (hard links, read-only) and the walker.
+
+`Trusted()` is `Trusted(Environment.CurrentDirectory)`: the one place a command-line tool reads the working directory,
+read once at the call, so a later change of the working directory does not move the scope. A trusted scope holds no
+operating-system handles (it has no roots), so disposing it is optional: a tool may keep one for the whole run, and a
+`using` declaration, which analyzers that flag an undisposed `IDisposable` ask for, costs nothing.
 
 **Lexical operations** - `Resolve(path)` resolves against the base without I/O; `Check(path, access)` refuses an
 undefined `ScopeAccess` value with `ArgumentOutOfRangeException` (an argument error, not a decision, so it can never be
@@ -55,24 +80,63 @@ listing, and an allowed decision keeps its reduced marker. It then sorts the ent
 continues the resolved folder path. Names and kinds come from the
 folder's own entries: a hard link is listed as `File`, and no metadata of the linked file is read.
 
-**Metadata** - `TryGetInfo` runs `TryOpen(path, Facts)` and reports the facts of the opened handle; `Exists` is true
+**Metadata** - `TryGetInfo` runs `TryOpen(path, Facts)` and reports the facts of the opened handle, including its
+`FileId` (volume and file index from the handle's identity); `Exists` is true
 when allowed, false only for `NotFound`, and throws for every other refusal (and for an unreported reduction, see
-*Reduced Guarantees*). In the contained modes a regular file with more than one hard link is refused with
+*Reduced Guarantees*). `FileExists` and `FolderExists` share the private `KindOfExisting` with `Exists` (one handle is
+opened and closed for the answer, with the same refusals and the same reduced-guarantee refusal) and are true only when
+the entry exists and is a regular file, or a folder, respectively, after following a link as the link mode allows; they
+are false for a missing entry and for any other kind of entry, so `FileExists` is the check for "is this an input
+file?" that `Exists` (true for a folder too) is not. In the contained modes a regular file with more than one hard link
+is refused with
 `HardLinkRefused` unless `AllowHardLinks` is set (decision D2), so `GetInfo` throws `PathAccessException` and `Exists`
 throws it too; the link count of a reported file is then always 1. Like a read, the query of a single-link file settles
 the folder of its name and confirms the name (see *PathWalker*), so a folder the process cannot read fails the query
 as it fails a read.
 
-**Changes** - the private cores `TryWrite`, `TryCreate`, and `TryRemove` refuse a read-only scope with `Denied` (after
-the lexical decision) before any I/O and delegate to `OutputWriter` with a `refuseReduced` flag. `TryWriteFile`,
-`TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, and `TryDelete` pass `false`.
+**Real path** - `TryGetRealPath` resolves the real path of an entry that may not exist yet. For an existing entry it is
+the `FinalPath` of `TryGetInfo`. A `NotFound` for the entry itself makes it look for the nearest existing ancestor:
+the resolved path (`FsPath.Resolve` against the base) is cut one segment at a time from the end, each shorter path
+is queried with `TryGetInfo`, and the first existing folder yields its `FinalPath` followed by the missing names as
+written, so two names for one future output, one through a link, compare equal. An ancestor that exists but is not a
+folder, or a chain with no existing ancestor, is `NotFound`; any other refusal of an ancestor (outside the roots, a link
+the mode refuses) is returned with the input as written. A link whose target is missing is a missing entry and is
+reported by its own name. `GetRealPath` throws `decision.ToException()` for a refusal (a missing everything is
+`FileNotFoundException`) and refuses a reduced result with `RefuseUnreported` in a scope that reports race safety.
+
+**Same file** - `TryIsSameFile` calls `TryGetInfo` for both paths (the first refusal is returned, so both must exist,
+and in the contained modes a hard-linked file is refused with `HardLinkRefused` unless `AllowHardLinks` is set, as for
+every metadata query) and compares the two `FileId` values, marking the allowed decision reduced when either query
+was. `IsSameFile` throws the refusal's exception and refuses a reduced answer like `GetRealPath`. Unlike a comparison
+of `FinalPath` values it recognizes two hard links of one file; with the name-based fallback the identity is derived
+from the path, so hard links are not recognized there.
+
+**Changes** - the private cores `TryWrite`, `TryCreate`, `TryRemove`, `TryOpenAtomic`, and `TryRemoveTree` refuse a
+read-only scope with `Denied` (after the lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter`
+or `TreeDeleter` with a `refuseReduced` flag. `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark),
+`TryCreateNew`, `TryDelete`, `TryOpenWriteAtomic`, and `TryDeleteTree` pass `false`.
+
+**Streaming write** - `TryOpenWriteAtomic` returns the `AtomicWriteStream` of `OutputWriter.OpenWriteAtomic` (see
+*AtomicWriteStream*) and `OpenWriteAtomic` throws the refusal's exception. `Write(path, action)` and `TryWrite` open the
+stream, call the action, and commit with `TryCommit` when it returns, disposing the stream in every case: an action that
+throws leaves the stream uncommitted, so the temporary file is discarded and the destination keeps its old content, and
+the action's exception propagates; a refused commit (`Changed`) is returned as the decision. The throwing `Write`
+passes `refuseReduced` set to `RefusesUnreported`, so the refusal comes before the action runs. There is no overload
+that opens the destination for writing in place.
+
+**Tree deletion** - `TryDeleteTree` runs `CheckChange` and then `TreeDeleter.DeleteTree` (see *TreeDeleter*): a file, a
+link, or a folder with everything below it is removed without following links, a missing path is `NotFound`, a read-only
+scope refuses it with `Denied`, and in the contained modes the path must be below a root (a root itself is refused).
+`DeleteTree` throws the refusal's exception and passes `refuseReduced` set to `RefusesUnreported`; `Delete` still
+removes one file or link and refuses a folder.
 
 **Throwing forms** - `OpenRead`, `List`, and `GetInfo` call their `TryX` form and throw `decision.ToException()` on a
 refusal, so the decision and the exception carry the same fault, message, and hint. The forms whose result cannot
 carry the reduced flag add one refusal (see *Reduced Guarantees*): `ReadAllBytes` and `ReadAllText` open through the
 private `OpenForPlainResult` and read with the static `ReadBytes` and `ReadText` helpers that their `Try` forms share;
-`Exists` runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete` call the private cores with
-`refuseReduced` set to `RefusesUnreported` (the scope's `HasRaceSafety`).
+`Exists` runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, `Write`, and `DeleteTree` call the
+private cores with `refuseReduced` set to `RefusesUnreported` (the scope's `HasRaceSafety`). `FileExists`,
+`FolderExists`, `GetRealPath`, and `IsSameFile` refuse a reduced result in the same way as `Exists`.
 
 **Glob** - `Glob(patterns, options)` checks its arguments and the disposal, then delegates to
 `GlobEnumerator.Run(patterns, options ?? GlobOptions.Default, walker)` with the scope's `PathWalker`, so every base,
@@ -89,12 +153,13 @@ An operation that runs with reduced guarantees is always reported:
 - Otherwise the operation reports it. Every allowed decision of a `Try` form and the result objects of `OpenRead`
   (`ScopedFile`), `List` (`ScopedListing`), and `GetInfo` (`ScopedEntryInfo`) carry `ReducedGuarantees`, set by the
   walks the operation used (see *PathWalker*, step 7, and *ParentWalker*).
-- A form whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`, `WriteAllText`,
-  `CreateNew`, and `Delete`, which return `byte[]`, `string`, `bool`, a bare `Stream`, or nothing) refuses such an
+- A form whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`,
+  `GetRealPath`, `IsSameFile`, `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `Delete`, and `DeleteTree`, which
+  return `byte[]`, `string`, `bool`, a bare `Stream`, or nothing) refuses such an
   operation in a scope that reports race safety with `PathDecision.RefuseUnreported`: `NetworkRefused`, a
   `PathAccessException`, with a hint that names the `Try` form. In such a scope only a folder or entry that is not local
   can reduce an operation, which is exactly what `NetworkRefused` names, and it is what the operation gets without the
-  opt-in.
+  opt-in. `OpenWriteAtomic` returns a stream that carries its own `ReducedGuarantees` and is not refused.
 - Writes, creations, and deletions are refused by `ParentWalker` as soon as the reduced folder is reached, before any
   folder, temporary file, or name is created, replaced, or removed. A read is refused after the walk opened the file
   and before any content is read (`OpenForPlainResult` closes it). `Exists` is refused after `TryGetInfo` returned the
@@ -107,7 +172,7 @@ refusal, and the settled-name confirmation) concern an opened entry, not an abse
 
 #### Deviations from the Approved Design
 
-- **Throwing forms are not all `TryX` plus a throw** - the seven forms whose result cannot carry the reduced flag refuse
+- **Throwing forms are not all `TryX` plus a throw** - the forms whose result cannot carry the reduced flag refuse
   an operation that their `Try` form performs and marks, in a scope that reports race safety, because no operation may
   run reduced without a report. Their decision therefore differs from the `Try` form's in this one case; every other
   refusal is the same.
@@ -115,7 +180,11 @@ refusal, and the settled-name confirmation) concern an opened entry, not an abse
 #### Error Handling
 
 Refusals become decisions in the `Try` forms and `PathException`, `PathAccessException`, or `FileNotFoundException` in
-the throwing forms. Operating-system errors that are not decisions (`UnauthorizedAccessException` from the operating
+the throwing forms. The documented error guarantees hold for both: a missing entry throws `FileNotFoundException`
+whose `FileName` is the path as the caller wrote it and whose message is the shared catalog text of the fault (the
+decision's message), and every refusal carries its `Fault` and its `Input` as written on the exception and on the
+decision (`PathException`, `PathAccessException`, `PathDecision`). Operating-system errors that are not decisions
+(`UnauthorizedAccessException` from the operating
 system, `IOException`) propagate from both forms. A null path or text throws `ArgumentNullException`; an undefined
 `ScopeAccess` passed to `Check` throws `ArgumentOutOfRangeException`; any operation
 after `Dispose` throws `ObjectDisposedException`.
@@ -124,10 +193,12 @@ after `Dispose` throws `ObjectDisposedException`.
 
 - **Policy** - `ScopeOptions`, `RootSet`, `AccessEvaluator`, `PathWalker`.
 - **Traversal** - `GlobEnumerator` for `Glob`; **Glob** - `PatternList` and `GlobOptions`.
-- **Writing** - `ParentWalker` and `OutputWriter`.
+- **Writing** - `ParentWalker`, `OutputWriter`, `AtomicWriteStream`, and `TreeDeleter`.
 - **Paths** - `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exceptions.
-- **Primitives** - `FileSystemPrimitives.ForCurrentPlatform`, `ManagedPrimitives`, `ListNames`, `EntryKind`, `FsHandle`.
+- **Primitives** - `FileSystemPrimitives.ForCurrentPlatform`, `ManagedPrimitives`, `ListNames`, `EntryKind`, `FsHandle`,
+  and `FileId` (the conversion of the handle's identity).
 
 #### Callers
 
-Tools and agent hosts (the public API). The planned `FileAccessCommandLine` will create scopes.
+Tools and agent hosts (the public API); `ScratchDirectory`, which keeps a trusted scope over its folder and deletes the
+folder through a trusted scope over its parent. The planned `FileAccessCommandLine` will create scopes.

@@ -18,9 +18,14 @@ FileScope runs through a scope. A scope has four parts:
 A scope captures its roots as real paths (with every link resolved) when it is created, so a later change to a link
 above a root cannot move the root. A root that does not exist is an error when the scope is created, not later.
 
+A trusted scope (`follow`) holds no handles, so disposing it is optional; a contained scope holds its roots open and
+must be disposed. `Scope.Trusted()` takes the working directory as its base once, when it is created, and
+`Scope.Trusted(baseDirectory)` takes the fully qualified folder you give it.
+
 ## Base Folder
 
-FileScope never reads the process working directory on its own. A relative path is resolved against the base folder of
+FileScope never reads the process working directory on its own, apart from `Scope.Trusted()`, which reads it once when
+the scope is created and keeps it as the base. A relative path is resolved against the base folder of
 the scope, and a tool chooses that base:
 
 - A path typed on the command line is relative to the working directory, or to the folder named by the tool's
@@ -68,7 +73,8 @@ In the contained modes FileScope makes every decision on the file or folder it a
 - Listing and metadata queries open the folder or entry first and report what was opened; a link in a listing is
   reported as a link and not followed.
 - A file that has more than one hard link is refused for reading, for in-place rewriting, and for metadata queries
-  (`GetInfo` and `Exists`), because a hard link can make a file outside the roots, and its size and times, appear
+  (`GetInfo`, `Exists`, `FileExists`, and `IsSameFile`), because a hard link can make a file outside the roots, and its
+  size and times, appear
   inside them (except with reduced guarantees; see below). A listing still names it, as a file, from the folder's own
   entries. Set `AllowHardLinks` to allow such files.
 - A root, folder, or file on a network share or a file system FileScope cannot identify as local is refused with
@@ -172,10 +178,44 @@ follows links.
 
 A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
 moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
-file, never written through, in every mode. On Linux and macOS a replaced output keeps the permission bits of the file
+file, never written through, in every mode. A streaming write (`Scope.OpenWriteAtomic` and `Scope.Write`) works the
+same way: the data goes to a temporary file next to the destination, and `Commit()` flushes it to storage and replaces
+the destination in one step; disposing the stream without a commit discards the temporary file and leaves the old
+content intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are created. On Linux
+and macOS a replaced output keeps the permission bits of the file
 it replaces, even when the program cannot read that file, except the setuid, setgid, and sticky bits, which are cleared
 so new content never runs with the old file's owner or group. A tool that fixes a file in place (a `--fix` option)
-instead rewrites the file the link points to, after checking that the file has not changed since it was read.
+instead rewrites the file the link points to, after checking that the file has not changed since it was read. There is
+deliberately no stream that truncates a destination in place, because it would write through links and hard links.
+
+## Existence Checks
+
+Three checks answer three different questions. `Exists` is true for an entry of any kind (a file, a folder, or the
+target of a link); `FileExists` is true only for an existing regular file, and false for a missing path, a folder, or
+another kind of entry such as a device or a pipe; `FolderExists` is true only for an existing folder. A path the scope
+refuses throws instead of returning false, so a refusal is never mistaken for absence.
+
+## Real Paths and File Identity
+
+`ScopedEntryInfo.FinalPath` and `Scope.GetRealPath` report the real path: the path the operating system reports for the
+opened entry, with links such as junctions resolved and the case as spelled on disk. `GetRealPath` also accepts a path
+whose last names are missing: it returns the real path of the nearest existing ancestor plus the missing names, and a
+dangling link at the end is reported by its own name, so an output that does not exist yet can still be compared with an
+input. In the `follow` mode, if the platform reports no real path (some network or userspace file systems), the
+lexically resolved path - the base plus the path as written, normalized - is used.
+
+A real path cannot tell two hard links of one file apart. `FileId` can: it holds the `Volume` and the `Index` of a file
+(the volume serial number and file index on Windows, the device and inode on Linux and macOS), `ScopedEntryInfo.FileId`
+reports it, and `Scope.IsSameFile(a, b)` compares two paths through links and hard links. A missing path is a `NotFound`
+fault, and a contained scope refuses a hard-linked file unless `AllowHardLinks` is set. `FileId.TryGet` and
+`FileId.IsSameFile` do the same for fully qualified paths without a scope.
+
+## Temporary Folders and Tree Deletion
+
+`ScratchDirectory` creates a unique, owner-only folder under the system temporary folder and removes it, without
+following links, when it is disposed. `Scope.DeleteTree` removes a folder tree and never follows a link: a symbolic
+link or junction inside the tree is removed as a link, and its target is untouched. `Delete` still removes only one
+file or link and refuses a folder.
 
 ## Path Forms
 
@@ -310,3 +350,13 @@ answers what `Exists` asks). An allowed decision also reports whether the operat
 (`ReducedGuarantees`). The throwing forms that return plain data cannot carry that report, so in a scope that reports
 race safety they refuse a reduced operation with `NetworkRefused` instead; this is the only case in which a decision
 differs from what its throwing form does.
+
+These guarantees hold for every refusal:
+
+- `PathException.Input`, `PathAccessException.Input`, and `PathDecision.Input` are the path exactly as the caller wrote
+  it, and `Fault` is the stable code from the table above. A tool that wants its own wording wraps the exception and
+  builds its message from `Fault` and `Input`.
+- A missing entry throws `FileNotFoundException` whose `FileName` is the path exactly as the caller wrote it and whose
+  message is the shared catalog text, for example `Path 'docs/missing.md' does not exist.`
+- The message is one line in US English, identical for the throwing and the `Try` form of an operation (see *Messages
+  and Exit Codes* in the command-line contract).

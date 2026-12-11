@@ -307,7 +307,8 @@ public class ScopeTests
         var throughLink = follow.GetInfo("link");
 
         // Assert
-        Assert.Equal(new ScopedEntryInfo("f.txt", tree.R("f.txt"), EntryKind.File, 5, written, 1), file);
+        Assert.Equal(new ScopedEntryInfo("f.txt", tree.R("f.txt"), EntryKind.File, 5, written, 1) { FileId = file.FileId }, file);
+        Assert.NotEqual(default, file.FileId);
         Assert.Equal(EntryKind.Folder, folder.Kind);
         Assert.Equal(EntryKind.Folder, throughLink.Kind);
         Assert.True(block.Exists("f.txt"));
@@ -894,6 +895,274 @@ public class ScopeTests
         Assert.Equal((PathDiagnosticKind.Refused, PathFault.OutsideRoots), (diagnostic.Kind, diagnostic.Fault));
         Assert.Contains("outside the allowed roots", diagnostic.Message, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    ///     Validates that a trusted scope created without a base folder uses the working directory at creation, never
+    ///     changing it.
+    /// </summary>
+    [Fact]
+    public void Scope_Trusted_NoBase_UsesWorkingDirectoryAtCreation()
+    {
+        // Arrange
+        var expected = FsPath.Normalize(Environment.CurrentDirectory);
+
+        // Act
+        using var scope = Scope.Trusted();
+
+        // Assert
+        Assert.Equal(expected, scope.BaseDirectory);
+        Assert.Equal(LinkMode.Follow, scope.LinkMode);
+        Assert.False(scope.IsContained);
+        Assert.Equal(FsPath.Join(expected, "x.txt"), scope.Resolve("x.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that a trusted scope needs no disposal: it holds no handles, so a folder it was used on can be
+    ///     deleted while the scope is still referenced.
+    /// </summary>
+    [Fact]
+    public void Scope_Trusted_NotDisposed_HoldsNoHandles()
+    {
+        // Arrange
+        var tree = new TestTree();
+        var scope = Scope.Trusted(tree.Root);
+        scope.WriteAllText("a/b.txt", "B");
+
+        // Act: delete the tree while the scope is alive
+        tree.Dispose();
+
+        // Assert
+        Assert.False(Directory.Exists(tree.Base));
+        GC.KeepAlive(scope);
+    }
+
+    /// <summary>
+    ///     Validates that FileExists and FolderExists tell files from folders and from missing entries while Exists is
+    ///     true for every kind of entry, in every link mode.
+    /// </summary>
+    [Fact]
+    public void Scope_FileExists_FileFolderAndMissing_OnlyTheMatchingKindIsTrue()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a.txt");
+            tree.Folder("dir");
+            using var scope = tree.OpenScope(mode);
+
+            // Act and assert
+            Assert.True(scope.FileExists("a.txt"), mode.ToString());
+            Assert.False(scope.FileExists("dir"), mode.ToString());
+            Assert.False(scope.FileExists("missing.txt"), mode.ToString());
+            Assert.True(scope.FolderExists("dir"), mode.ToString());
+            Assert.False(scope.FolderExists("a.txt"), mode.ToString());
+            Assert.False(scope.FolderExists("missing"), mode.ToString());
+            Assert.True(scope.Exists("a.txt"), mode.ToString());
+            Assert.True(scope.Exists("dir"), mode.ToString());
+            Assert.False(scope.Exists("missing"), mode.ToString());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the real path of a missing leaf behind a folder link is the link target's real path plus the
+    ///     missing names, that an existing entry reports its final path, and that a missing ancestor chain is handled.
+    /// </summary>
+    [Fact]
+    public void Scope_TryGetRealPath_MissingLeafBehindFolderLink_ResolvesLinkKeepsMissingNames()
+    {
+        // Arrange: root/link -> outside
+        using var tree = new TestTree();
+        tree.FolderLink("link", tree.Outside);
+        tree.Write("a.txt");
+        using var scope = tree.OpenScope(LinkMode.Follow);
+        var outside = TestTree.RealPathOf(tree.Outside);
+
+        // Act
+        var missing = scope.TryGetRealPath("link/new.txt", out var missingPath, out var missingDecision);
+        var deep = scope.TryGetRealPath("link/x/y/z.txt", out var deepPath, out _);
+        var existing = scope.TryGetRealPath("link/f.txt", out var existingPath, out _);
+        var viaLink = scope.GetRealPath("link/new.txt");
+        var underFile = scope.TryGetRealPath("a.txt/child", out var filePath, out var fileDecision);
+
+        // Assert
+        Assert.True(missing);
+        Assert.True(missingDecision.IsAllowed);
+        Assert.Equal(FsPath.Join(outside, "new.txt"), missingPath);
+        Assert.Equal(viaLink, missingPath);
+        Assert.True(deep);
+        Assert.Equal(FsPath.Join(outside, "x", "y", "z.txt"), deepPath);
+        Assert.True(existing);
+        Assert.Equal(FsPath.Join(outside, "f.txt"), existingPath);
+        Assert.False(underFile);
+        Assert.Null(filePath);
+        Assert.Equal(PathFault.NotFound, fileDecision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the real path of a missing leaf is refused outside the roots in the contained modes, and that
+    ///     the throwing form reports a missing everything as a missing entry.
+    /// </summary>
+    [Fact]
+    public void Scope_TryGetRealPath_OutsideRootsAndNothingExists_Refused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var outside = scope.TryGetRealPath("../outside/new.txt", out _, out var decision);
+
+        // Assert
+        Assert.False(outside);
+        Assert.Equal(PathFault.OutsideRoots, decision.Fault);
+        Assert.Throws<PathAccessException>(() => scope.GetRealPath("../outside/new.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that two hard links of one file are the same file although their real paths differ, that two
+    ///     different files are not, and that the entry info carries the identity.
+    /// </summary>
+    [Fact]
+    public void Scope_IsSameFile_HardLinksAndDifferentFiles_ComparedByIdentity()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        tree.Write("other.txt");
+        tree.HardLink("b.txt", tree.R("a.txt"));
+        using var scope = tree.OpenScope(LinkMode.Follow);
+
+        // Act
+        var hardLinked = scope.IsSameFile("a.txt", "b.txt");
+        var different = scope.IsSameFile("a.txt", "other.txt");
+        var infoA = scope.GetInfo("a.txt");
+        var infoB = scope.GetInfo("b.txt");
+
+        // Assert
+        Assert.True(hardLinked);
+        Assert.False(different);
+        Assert.NotEqual(infoA.FinalPath, infoB.FinalPath);
+        Assert.Equal(infoA.FileId, infoB.FileId);
+        Assert.Equal(2, infoA.LinkCount);
+    }
+
+    /// <summary>
+    ///     Validates that a contained scope refuses to compare a hard-linked file unless hard links are allowed, and that
+    ///     a missing path is refused as missing.
+    /// </summary>
+    [Fact]
+    public void Scope_TryIsSameFile_ContainedHardLinkAndMissing_RefusedUnlessAllowed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        tree.HardLink("b.txt", tree.R("a.txt"));
+        using var strict = tree.OpenScope(LinkMode.Block);
+        using var allowing = tree.OpenScope(LinkMode.Block, allowHardLinks: true);
+
+        // Act
+        var refused = strict.TryIsSameFile("a.txt", "b.txt", out var sameStrict, out var decision);
+        var allowed = allowing.TryIsSameFile("a.txt", "b.txt", out var sameAllowing, out _);
+        var missing = allowing.TryIsSameFile("a.txt", "none.txt", out _, out var missingDecision);
+
+        // Assert
+        Assert.False(refused);
+        Assert.False(sameStrict);
+        Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+        Assert.True(allowed);
+        Assert.True(sameAllowing);
+        Assert.False(missing);
+        Assert.Equal(PathFault.NotFound, missingDecision.Fault);
+        Assert.Throws<FileNotFoundException>(() => allowing.IsSameFile("a.txt", "none.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that DeleteTree removes a folder tree in every link mode, is refused by a read-only scope and outside
+    ///     the roots, reports a missing path, and that Delete still refuses a folder.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteTree_FolderTree_RemovedRefusedWhereNotAllowed()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("work/a.txt");
+            tree.Write("work/deep/b.txt");
+            using var scope = tree.OpenScope(mode);
+            using var readOnly = tree.OpenScope(mode, readOnly: true);
+
+            // Act
+            var refusedReadOnly = readOnly.TryDeleteTree("work", out var readOnlyDecision);
+            var refusedDelete = scope.TryDelete("work", out var deleteDecision);
+            var deleted = scope.TryDeleteTree("work", out _);
+            var missing = scope.TryDeleteTree("work", out var missingDecision);
+
+            // Assert
+            Assert.False(refusedReadOnly, mode.ToString());
+            Assert.False(readOnlyDecision.IsAllowed, mode.ToString());
+            Assert.False(refusedDelete, mode.ToString());
+            Assert.Equal(PathFault.NotRegularFile, deleteDecision.Fault);
+            Assert.True(deleted, mode.ToString());
+            Assert.False(Directory.Exists(tree.R("work")), mode.ToString());
+            Assert.False(missing, mode.ToString());
+            Assert.Equal(PathFault.NotFound, missingDecision.Fault);
+            Assert.Throws<FileNotFoundException>(() => scope.DeleteTree("work"));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that DeleteTree in a contained scope refuses a folder outside the roots and a root itself, leaving
+    ///     the outside tree intact.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteTree_OutsideRootsAndRoot_RefusedNothingRemoved()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Within);
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        var outside = scope.TryDeleteTree("../outside", out var outsideDecision);
+        var root = scope.TryDeleteTree(".", out var rootDecision);
+
+        // Assert
+        Assert.False(outside);
+        Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+        Assert.False(root);
+        Assert.False(rootDecision.IsAllowed);
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.True(Directory.Exists(tree.Root));
+    }
+
+    /// <summary>
+    ///     Validates the error guarantees a tool relies on: a missing entry throws FileNotFoundException whose FileName is
+    ///     the path as written and whose message is the catalog text, and a refusal carries the fault and the input.
+    /// </summary>
+    [Fact]
+    public void Scope_Errors_MissingAndRefused_FileNameFaultAndInputAsWritten()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var missing = Assert.Throws<FileNotFoundException>(() => scope.ReadAllText("docs/missing.md"));
+        var outside = Assert.Throws<PathAccessException>(() => scope.ReadAllText("../secret.txt"));
+        scope.TryReadAllText("docs/missing.md", out _, out var decision);
+
+        // Assert
+        Assert.Equal("docs/missing.md", missing.FileName);
+        Assert.Equal("Path 'docs/missing.md' does not exist.", missing.Message);
+        Assert.Equal(missing.Message, decision.Message);
+        Assert.Equal(PathFault.NotFound, decision.Fault);
+        Assert.Equal("docs/missing.md", decision.Input);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal("../secret.txt", outside.Input);
+    }
+
     /// <summary>
     ///     Runs every operation of a scope on entries in a folder and reports each decision with the reduced flag of its
     ///     result object, where it has one.

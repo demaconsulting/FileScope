@@ -1,10 +1,13 @@
-# Banned APIs for FileScope (Microsoft.CodeAnalysis.BannedApiAnalyzers, rule RS0030).
-#
-# Path.Combine silently discards every earlier argument when a later one is rooted, which lets an
-# untrusted segment escape its base (CodeQL cs/path-combine). Use Path.Join, or FsPath.Join, which
-# refuses rooted segments. The query runs unfiltered and is never suppressed (decision D4).
-M:System.IO.Path.Combine(System.String,System.String);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
-M:System.IO.Path.Combine(System.String,System.String,System.String);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
-M:System.IO.Path.Combine(System.String,System.String,System.String,System.String);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
-M:System.IO.Path.Combine(System.String[]);Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
-M:System.IO.Path.Combine(System.ReadOnlySpan{System.String});Use Path.Join or FsPath.Join; Path.Combine drops the base when a later segment is rooted
+// Banned APIs for FileScope's own library and test code (Microsoft.CodeAnalysis.BannedApiAnalyzers, rule RS0030).
+//
+// Path.Combine silently discards every earlier argument when a later one is rooted, which lets an
+// untrusted segment escape its base (CodeQL cs/path-combine). Use FsPath.Join, which refuses a rooted later
+// segment. Path.Join keeps a rooted later segment too, so it is not safe for untrusted segments; it is allowed
+// inside FileScope's own code and tests, which build paths from trusted segments. Adopters get the stricter list
+// in src/DemaConsulting.FileScope/buildTransitive/BannedSymbols.FileScope.txt, which bans Path.Join as well.
+// The CodeQL query runs unfiltered and is never suppressed (decision D4).
+M:System.IO.Path.Combine(System.String,System.String);Use FsPath.Join (Path.Join in FileScope's own code and tests); Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.String,System.String,System.String);Use FsPath.Join (Path.Join in FileScope's own code and tests); Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.String,System.String,System.String,System.String);Use FsPath.Join (Path.Join in FileScope's own code and tests); Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.String[]);Use FsPath.Join (Path.Join in FileScope's own code and tests); Path.Combine drops the base when a later segment is rooted
+M:System.IO.Path.Combine(System.ReadOnlySpan{System.String});Use FsPath.Join (Path.Join in FileScope's own code and tests); Path.Combine drops the base when a later segment is rooted

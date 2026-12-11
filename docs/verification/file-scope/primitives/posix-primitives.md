@@ -98,6 +98,14 @@ and a failed directory read is an error instead of a short listing.
 - `FileScope-Primitives-PosixPrimitives-Delete`:
   - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - a symbolic link to
     an outside file is removed and the file keeps its content; a folder is reported as `IsFolder` and kept.
+- `FileScope-Primitives-PosixPrimitives-DeleteTreeEntry`:
+  - `TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept` (Ubuntu and macOS) - empty and emptied folders are
+    removed with `AT_REMOVEDIR`, so the tree is gone and a sibling file is kept.
+  - `TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept` and
+    `TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept` (Ubuntu and macOS) - a link inside the tree is
+    removed as the link and its target is kept. The tests are those of `TreeDeleter`, which call the primitive through
+    the platform implementation; the unit has no test that calls `DeleteTreeEntry` directly, so a folder that still has
+    entries is covered only through the deleter.
 - `FileScope-Primitives-PosixPrimitives-Permissions`:
   - `PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip` (Ubuntu and macOS) - permissions set with
     `fchmod` are read back with `fstat`.

@@ -113,6 +113,11 @@ operation opens an entry outside the folder it was given.
     a file name reports `File` and the identity of the file's opened handle, and a folder link is reported as `Link`
     without being followed.
 - `FileScope-Primitives-DeleteBeneath`:
-  - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` - a file and a folder link are
-    removed (the link's target and its files are kept), a folder is reported as `IsFolder` and kept, and a missing
-    name is `NotFound`.
+  - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` - a file and a folder link are removed
+    (the link's target and its files are kept), a folder is reported as `IsFolder` and kept, and a missing name is
+    `NotFound`. The removal of one tree entry (`DeleteTreeEntry`: an empty folder, a folder link, a read-only file on
+    Windows, a folder that still has entries) has no subsystem test of its own in this project; the tree deleter's unit
+    tests (`TreeDeleter_DeleteTree_...`) drive it over these platform primitives and are the evidence (see
+    *TreeDeleter*, *PosixPrimitives*, and *WindowsPrimitives*).
+- `FileScope-Primitives-FileFacts` also covers the public file identity: see *FileId* for its unit tests, which read the
+  identity of hard links and links through these primitives.

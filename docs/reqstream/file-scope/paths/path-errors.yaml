@@ -63,3 +63,18 @@ sections:
                   - PathErrors_WithReducedGuarantees_MarksOnlyAllowedDecisions
                   - PathErrors_Allow_HasNoFault
                   - PathErrors_RefuseUnreported_NetworkRefusedNamingTryForm
+
+              - id: FileScope-Paths-PathErrors-Contract
+                title: >-
+                  The PathErrors unit shall produce for the faults that the command-line contract shows (a
+                  drive-relative path, a path outside the allowed roots, a refused link, a missing entry, and a
+                  hard-linked file) exactly the documented one-line messages, and shall report a missing entry as a
+                  FileNotFoundException that carries that message and the input as written.
+                justification: |
+                  Tools print the library's messages as their own errors and document them in the command-line
+                  contract; the documented lines and the implementation must not drift apart. Where the file name of the
+                  exception is the path as written is verified on the scope that raises it
+                  (FileScope-Policy-Scope-Errors).
+                tests:
+                  - PathErrors_Messages_MatchCommandLineContractExamples
+                  - PathErrors_ToException_MapsFaultCategory

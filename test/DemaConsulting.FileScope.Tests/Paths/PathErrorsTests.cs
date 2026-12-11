@@ -37,6 +37,31 @@ public class PathErrorsTests
     }
 
     /// <summary>
+    ///     Validates that the message of each fault shown in the command-line contract is exactly what the catalog
+    ///     produces, so the documented lines and the implementation cannot drift apart.
+    /// </summary>
+    [Fact]
+    public void PathErrors_Messages_MatchCommandLineContractExamples()
+    {
+        // Act and assert: the contract prints `Error: ` plus the catalog message
+        Assert.Equal(
+            "Path 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a relative path.",
+            PathDecision.Refuse(PathFault.DriveRelative, "C:docs/*.md").Message);
+        Assert.Equal(
+            "Path '../secret.txt' is outside the allowed roots; add a folder that contains it to the allowed roots.",
+            PathDecision.Refuse(PathFault.OutsideRoots, "../secret.txt").Message);
+        Assert.Equal(
+            "Path 'docs/shared' passes through a symbolic link or junction that the scope refuses; name the link's target directly or use a link mode that allows links.",
+            PathDecision.Refuse(PathFault.LinkRefused, "docs/shared").Message);
+        Assert.Equal(
+            "Path 'docs/missing.md' does not exist.",
+            PathDecision.Refuse(PathFault.NotFound, "docs/missing.md").Message);
+        Assert.Equal(
+            "Path 'notes.md' names a file with more than one hard link; copy the file instead of hard-linking it.",
+            PathDecision.Refuse(PathFault.HardLinkRefused, "notes.md").Message);
+    }
+
+    /// <summary>
     ///     Validates that a refused decision becomes the exception type of its fault category.
     /// </summary>
     [Fact]

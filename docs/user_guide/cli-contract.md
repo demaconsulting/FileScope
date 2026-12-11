@@ -33,18 +33,18 @@ The options behave as follows:
   `follow`, `roots` means `within`, and `no-symlinks` and `roots,no-symlinks` mean `block`.
 - Option mistakes are reported before any input is read.
 
-Option mistakes produce these messages:
+Option mistakes produce messages in the shared form (see *Messages and Exit Codes*), for example:
 
 ```text
-Error: 'everything' is not a value of --file-access; use follow, within, or block.
-Error: --allow-root cannot be used with --file-access follow.
-Error: The folder 'build/out' of --allow-root does not exist.
+Error: Option value 'everything' is not valid; --file-access takes follow, within, or block.
+Error: Option value '--allow-root' is not valid; it cannot be used with --file-access follow.
+Error: Path 'build/out' does not exist; check the folder named by --allow-root.
 ```
 
 ## Relative Paths
 
-- A path on the command line is relative to the working directory, or to the folder of the tool's `--dir`/`--root`
-  option where it has one.
+- A path on the command line is relative to the working directory (`Scope.Trusted()` reads it once when the scope is
+  created), or to the folder of the tool's `--dir`/`--root` option where it has one (`Scope.Trusted(folder)`).
 - A path or pattern inside a configuration file is relative to the folder of the file that contains it.
   An included file's paths are relative to the included file.
 
@@ -81,33 +81,54 @@ refused, because the environment is not part of the configuration that was revie
 
 ## Scratch Folders
 
-A tool's temporary work, including its `--validate` self-test, uses a new folder under the system temporary folder,
-readable only by the current user on Linux and macOS, and removes it afterwards. Only the files named by options such as
+A tool's temporary work, including its `--validate` self-test, uses a `ScratchDirectory`: a new folder under the system
+temporary folder, readable only by the current user on Linux and macOS, removed afterwards without following links
+(`DEMA_KEEP_TEMP=1` keeps it for inspection). Only the files named by options such as
 `--results` and `--log` are written to the working directory.
 
 ## Outputs
 
-- A missing parent folder of an output is created.
+- A missing parent folder of an output is created, also by an exclusive creation and a streaming write.
 - An output is written to a temporary file in the same folder and then moved over the destination in one step, so a
-  reader never sees a half-written file and a link or hard link at the destination is replaced, not written through
- .
+  reader never sees a half-written file and a link or hard link at the destination is replaced, not written through. A
+  streamed output (`Scope.Write`, `Scope.OpenWriteAtomic`) does the same and replaces the destination only when it is
+  committed; a failed write leaves the old content.
 - In the contained modes, the output's folder is checked by walking it from a root, and the output must be under a root.
 
 ## Messages and Exit Codes
 
 FileScope never ends the process. A tool prints each refusal as its normal error and uses its existing error exit code
-(1 for DEMA Consulting tools). Each message is one line in US English. It names the input as the user wrote it and the
-reason, and gives one fix where a fix exists:
+(1 for DEMA Consulting tools). Each message is one line in US English: it names the input as the user wrote it, the
+reason, and one fix where a fix exists. The text comes from one shared catalog, so the throwing and the `Try` form of an
+operation, and every tool, report the same words. A tool prints the catalog message as is, optionally with an `Error: `
+prefix and context of its own. The lines below are exactly `Error: ` plus the catalog's message for the fault (or
+`Warning: ` plus the diagnostic's message for a glob warning):
 
 ```text
 Error: Path 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a relative path.
-Error: The path '../secret.txt' is outside the allowed folders; add --allow-root or use a path inside them.
-Error: The path 'docs/shared' is a link, which --file-access block refuses; use --file-access within or name the target.
-Error: The file 'docs/missing.md' does not exist.
-Error: The file 'notes.md' has more than one hard link, which --file-access within refuses.
+Error: Path '../secret.txt' is outside the allowed roots; add a folder that contains it to the allowed roots.
+Error: Path 'docs/shared' passes through a symbolic link or junction that the scope refuses; name the link's target directly or use a link mode that allows links.
+Error: Path 'docs/missing.md' does not exist.
+Error: Path 'notes.md' names a file with more than one hard link; copy the file instead of hard-linking it.
 Warning: Pattern 'docs/**/*.md' matched nothing.
 Warning: Path 'docs/private' could not be read: Access to the path is denied.
 Warning: The link 'docs/shared' was not entered; links found during a walk are followed only with FollowLinks.
+```
+
+The guarantees a tool can rely on:
+
+- `PathException` and `PathAccessException` carry the `Fault` (a stable code) and the `Input`, the path exactly as the
+  caller wrote it; `PathDecision` carries the same two values and the same `Message`.
+- A missing entry throws `FileNotFoundException`, whose `FileName` is the path exactly as the caller wrote it and whose
+  `Message` is the catalog text (`Path 'docs/missing.md' does not exist.`).
+- A tool that wants its own wording wraps the exception and builds its message from `Fault` and `Input`; it keeps the
+  original exception as the inner exception:
+
+```csharp
+catch (FileNotFoundException ex)
+{
+    throw new FileNotFoundException($"File not found: '{ex.FileName}'", ex.FileName, ex);
+}
 ```
 
 When the tool reports a reference found inside a file, the message starts with the location of the reference, for

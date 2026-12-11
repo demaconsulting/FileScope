@@ -1,0 +1,50 @@
+# Advertised Features
+
+Each feature below has a stable identifier that an adopting tool can cite in its own requirement statements, for example
+"the tool shall write its outputs atomically (FS-FEAT-004)". An identifier is never reused or renumbered; a feature that
+is removed is marked as such here instead. The *Usage* and *Concepts* chapters describe each feature, and the API
+reference in the package's `api/` folder documents the members.
+
+- **FS-FEAT-001**: Path model: join, normalize, and resolve paths against an explicit base, never the working directory;
+  `FsPath.Join` refuses a rooted later segment
+- **FS-FEAT-002**: Link policy: symbolic links and junctions are treated as `follow`, `within`, or `block`, as the scope
+  chooses
+- **FS-FEAT-003**: Race-safe containment: contained scopes decide on the handle they opened, not on the path text
+- **FS-FEAT-004**: Atomic outputs: `WriteFile` and `WriteAllText` replace the destination in one step, never through a
+  link or hard link, and create missing folders
+- **FS-FEAT-005**: Streaming atomic outputs: `OpenWriteAtomic` and `Write` stream into a temporary file and replace the
+  destination on commit; a failure leaves the old content
+- **FS-FEAT-006**: Exclusive creation: `CreateNew` fails when the name exists, with no check-then-write gap, and creates
+  missing folders
+- **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, rewrite, report on, or compare a hard-linked file
+  unless `AllowHardLinks` is set
+- **FS-FEAT-008**: Fail closed: contained scopes refuse a platform without race-safe operations and network or unknown
+  file systems unless `AcceptReducedGuarantees` is set
+- **FS-FEAT-009**: Reduced-guarantee reports: with that opt-in, no operation loses a guarantee without a report
+- **FS-FEAT-010**: `Try` forms: reads, writes, lists, deletes, and queries return the fault instead of throwing
+- **FS-FEAT-011**: Glob patterns: `*`, `**`, `?`, `[...]`, opt-in `{a,b}`, and ordered `!` excludes, ignoring case by
+  default
+- **FS-FEAT-012**: Loop-safe traversal: links found while walking are not entered unless asked, and no folder is visited
+  twice
+- **FS-FEAT-013**: Deterministic results: glob matches are deduplicated and in ordinal order, with counts and
+  diagnostics
+- **FS-FEAT-014**: In-memory matching: the glob engine matches zip entries and report paths without disk access
+- **FS-FEAT-015**: Scratch workspaces: `ScratchDirectory` creates a unique owner-only temporary folder for a tool or a
+  test and removes it without following links
+- **FS-FEAT-016**: Link-safe tree deletion: `DeleteTree` removes a folder tree and never follows a link
+- **FS-FEAT-017**: Real paths: `GetRealPath`, `TryGetRealPath`, and `FinalPath` report the real path with links resolved
+  and the on-disk case, also for a missing leaf
+- **FS-FEAT-018**: File identity: `FileId`, `Scope.IsSameFile`, and `FileId.IsSameFile` tell whether two paths,
+  including hard links, are one file
+- **FS-FEAT-019**: Trusted scope for tools: `Scope.Trusted()` takes the working directory once as the base, and disposal
+  of a trusted scope is optional
+- **FS-FEAT-020**: Existence checks: `Exists` (any entry), `FileExists` (regular file), and `FolderExists` (folder)
+- **FS-FEAT-021**: Consistent refusals: stable `PathFault` codes, one shared one-line message catalog, and `Input` and
+  `FileName` as the caller wrote them
+- **FS-FEAT-022**: Removed: a companion testing package was dropped before it shipped; the scratch workspace for tests
+  is FS-FEAT-015, and link helpers for tests are documented snippets (see *Testing Code That Uses FileScope*)
+- **FS-FEAT-023**: Banned-API list for adopters: an opt-in list that makes the compiler report `System.IO` file-system
+  APIs that bypass FileScope
+- **FS-FEAT-024**: API reference: a Markdown API reference ships in the package's `api/` folder
+- **FS-FEAT-025**: Target frameworks: `net8.0`, `net9.0`, `net10.0`, and `net11.0`, with no runtime package dependencies
+- **FS-FEAT-026**: Platforms: Windows, Linux, and macOS, with the differences listed in *Platform Notes*

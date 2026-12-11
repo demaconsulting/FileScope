@@ -93,17 +93,23 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
 destination held open by another process is replaced only when every holder shares deletion (the holders keep reading
 the replaced file); a holder without delete sharing makes NTFS fail the rename with `STATUS_SHARING_VIOLATION`, an
 `IOException` with error 32, and the destination stays. The fallback class reports any held destination as
-`STATUS_ACCESS_DENIED` (`UnauthorizedAccessException`), also leaving it in place. The
-`FILE_RENAME_INFORMATION` layout is computed from the pointer size: flags at 0, `RootDirectory` at one pointer,
-`FileNameLength` at two pointers, and the name after it. `DeleteChild` opens the name with `DELETE |
-FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, refuses a folder that is not a name surrogate (`IsFolder`), and
-marks that handle for deletion with `FileDispositionInformationEx` (`DELETE | POSIX_SEMANTICS`, falling back to
-`FileDispositionInformation`); `STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`. `GetPermissions` returns `null`
-and `SetPermissions` does nothing: a new file inherits its folder's access-control list (threat model R5). `GetInfo`
-reports the size and the last write time from `BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens the name
-relative to the folder with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT` only, an access that no
-sharing mode refuses and that needs no read access, and reports the kind from `FILE_ATTRIBUTE_TAG_INFO` (`KindOf`), the
-identity as `GetInfo` reports it, and no permission bits; a gone name is `null` and `STATUS_ACCESS_DENIED` throws
+`STATUS_ACCESS_DENIED` (`UnauthorizedAccessException`), also leaving it in place. The `FILE_RENAME_INFORMATION` layout
+is computed from the pointer size: flags at 0, `RootDirectory` at one pointer, `FileNameLength` at two pointers, and the
+name after it. `DeleteChild` opens the name with `DELETE | FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, refuses
+a folder that is not a name surrogate (`IsFolder`), and marks that handle for deletion with
+`FileDispositionInformationEx` (`DELETE | POSIX_SEMANTICS`, falling back to `FileDispositionInformation`);
+`STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`. `DeleteTreeEntry` runs the same code with the tree flag: a folder
+that is not a name surrogate is marked for deletion too (the system refuses it with `STATUS_DIRECTORY_NOT_EMPTY` while
+it has entries, which is `IsFolder`), and the disposition adds `FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE`, so a
+read-only file inside a tree is removed. Where the extended class is unavailable (or `UseLegacyDisposition` forces the
+legacy path in tests), `FileDispositionInformation` has no ignore-read-only flag, so the tree flag clears the read-only
+attribute through the handle (`FileBasicInformation`, which needs `FILE_WRITE_ATTRIBUTES`, requested only for tree
+removals) before the legacy call and puts it back when the deletion fails. `GetPermissions` returns `null` and
+`SetPermissions` does nothing: a new file inherits its folder's access-control list (threat model R5). `GetInfo` reports
+the size and the last write time from `BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens the name relative to
+the folder with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT` only, an access that no sharing mode
+refuses and that needs no read access, and reports the kind from `FILE_ATTRIBUTE_TAG_INFO` (`KindOf`), the identity as
+`GetInfo` reports it, and no permission bits; a gone name is `null` and `STATUS_ACCESS_DENIED` throws
 `UnauthorizedAccessException`.
 
 #### Error Handling

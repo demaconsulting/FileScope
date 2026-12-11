@@ -87,11 +87,15 @@ mode 0666 (`Default`) or 0600 (`OwnerOnly`) through the overridable `OpenCreate`
 calls `mkdirat(dir, name, 0777)`. `ReplaceName` calls `renameat(dir, source, dir, destination)`, which also replaces a
 destination another process holds open; the holder keeps reading the replaced file. `DeleteChild` calls
 `unlinkat(dir, name, 0)`; `EISDIR` (Linux) or `EPERM` (macOS) is classified by opening the name without following it,
-`IsFolder` for a folder and `AccessDenied` otherwise. `StatChild(folder, name)` reads the name with the derived `StatAt`
-(`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening it: the kind from the `st_mode` type bits, the identity
-`(st_dev, st_ino)` as `GetInfo` reports it, and the permissions `st_mode & 07777`; it needs only search permission on
-the folder, so a file with mode 0200 or 0000 is reported too. `GetPermissions` reads `st_mode & 07777`; `SetPermissions`
-calls `fchmod`. `GetInfo` also reports `st_size` and `st_mtime` through the `StatResult` of the derived class.
+`IsFolder` for a folder and `AccessDenied` otherwise. `DeleteTreeEntry` calls `DeleteChild` and, when it reports
+`IsFolder`, removes that folder with `unlinkat(dir, name, AT_REMOVEDIR)` (0x200 on Linux, 0x80 on macOS), which never
+follows a link and fails for a folder that still has entries: `ENOTEMPTY` (39 on Linux, 66 on macOS) or `EEXIST` is
+`IsFolder`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied`. `StatChild(folder, name)` reads the
+name with the derived `StatAt` (`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening it: the kind from the `st_mode` type
+bits, the identity `(st_dev, st_ino)` as `GetInfo` reports it, and the permissions `st_mode & 07777`; it needs only
+search permission on the folder, so a file with mode 0200 or 0000 is reported too. `GetPermissions` reads
+`st_mode & 07777`; `SetPermissions` calls `fchmod`. `GetInfo` also reports `st_size` and `st_mtime` through the
+`StatResult` of the derived class.
 
 #### Error Handling
 

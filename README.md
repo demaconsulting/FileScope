@@ -21,41 +21,73 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 🧭 **Path Model**: Join, normalize, and resolve against an explicit base, never the working directory
 - 🔗 **Link Policy**: Choose how symbolic links and junctions are treated: `follow`, `within`, or `block`
 - 🔒 **Race-Safe Containment**: Contained scopes check the handle they opened, not the path text
-- 💾 **Atomic Outputs**: Writes replace the destination in one step, never through a link or hard link
-- ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap
+- 💾 **Atomic Outputs**: Writes replace the destination in one step, never through a link or hard link, and create
+  missing folders
+- 🌊 **Streaming Atomic Writes**: `OpenWriteAtomic` and `Write` stream large outputs; the old content stays until commit
+- ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
+  folders
 - 🪢 **Hard-Link Refusal**: Contained scopes won't read, rewrite, or report on a hard-linked file unless allowed
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
+- 🔎 **Existence Checks**: `Exists` (any entry), `FileExists` (regular file), and `FolderExists`
+- 🛠️ **Trusted Scope for Tools**: `Scope.Trusted()` follows links from the working directory read once; disposal is
+  optional
+- 🧹 **Scratch Workspaces and Tree Deletion**: `ScratchDirectory` (a unique temporary workspace for tools and tests)
+  and `DeleteTree` never follow a link
+- 🪪 **Real Path and File Identity**: `GetRealPath`, `FileId`, and `IsSameFile` see through links and hard links
 - 🌐 **Glob Patterns**: `*`, `**`, `?`, `[...]`, opt-in `{a,b}`, and ordered `!` excludes, ignoring case by default
 - 🌲 **Loop-Safe Traversal**: Links found while walking aren't entered unless asked; no folder is visited twice
 - 🧮 **Deterministic Results**: Matches are deduplicated and in ordinal order, with counts and diagnostics
 - 🧪 **In-Memory Matching**: Match zip entries or report paths with the same engine and no disk access
+- 🚫 **Banned-API List for Adopters**: An opt-in list that keeps `System.IO` file APIs from bypassing FileScope
 - 📖 **API Reference Included**: Markdown API reference ships in the package's `api/` folder
 - 🧩 **No Dependencies**: Adds no runtime package dependencies to your application
-- 🖥️ **Cross-Platform**: Runs on Windows, Linux, and macOS
+- 🖥️ **Cross-Platform**: Runs on Windows, Linux, and macOS, on .NET 8, 9, 10, and 11
 - 🛡️ **Continuous Compliance**: CI generates evidence using [Continuous Compliance][link-continuous-compliance]
 
-Planned: deny patterns, folder-tree deletion and in-place rewriting, scratch folders, the shared command-line options,
-and the `DemaConsulting.FileScope.Testing` package (see the [User Guide][link-guide]).
+Still planned: deny patterns, in-place rewriting, the shared command-line options (`FileAccessCommandLine`),
+`ConfigLocator`, and `VariableExpander` (see the [User Guide][link-guide]). They are additive and do not block a stable
+release.
 
 ## Installation
 
-Requires .NET 10 or later.
+Requires .NET 8 or later.
 
 ```bash
-dotnet add package DemaConsulting.FileScope
+dotnet add package DemaConsulting.FileScope --prerelease
 ```
+
+FileScope is in beta. NuGet refuses to pack a stable package that depends on a prerelease package (`NU5104`), so a tool
+or library that depends on FileScope must stay prerelease until FileScope ships a stable version. See
+[Release Status][link-guide-stability] for the path to a stable version.
+
+To keep new code from bypassing FileScope, enable the opt-in banned-API list: set
+`<FileScopeBannedApis>true</FileScopeBannedApis>` in your project and reference the
+`Microsoft.CodeAnalysis.BannedApiAnalyzers` package. See [Banned APIs][link-guide-banned].
 
 ## Getting Started
 
 ```csharp
 using DemaConsulting.FileScope;
 
-// A command-line tool: a trusted scope follows links and resolves paths against its base folder
-using var scope = Scope.Trusted(Environment.CurrentDirectory);
+// A command-line tool: a trusted scope follows links; its base is the working directory, read once
+using var scope = Scope.Trusted();
 var text = scope.ReadAllText("docs/input.md");
 scope.WriteAllText("reports/summary.md", text);   // atomic replace; missing folders are created
+
+// A large output: streamed into a temporary file, committed when the action returns
+scope.Write("reports/large.bin", stream => stream.Write(new byte[] { 1, 2, 3 }));
+
+// Temporary work in a unique owner-only folder, removed on dispose (DEMA_KEEP_TEMP=1 keeps it)
+using var scratch = ScratchDirectory.Create("my-tool");
+scope.WriteAllText(FsPath.Join(scratch.Path, "work.txt"), text);
+
+// Same-file refusal, also through links and hard links
+if (scope.FileExists("reports/summary.md") && scope.IsSameFile("docs/input.md", "reports/summary.md"))
+{
+    Console.WriteLine("The output must not be the input.");
+}
 
 // Globs: ordered '!' excludes, sorted results, and diagnostics instead of silently missing files
 var docs = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
@@ -93,7 +125,11 @@ The [User Guide][link-guide] covers everything else:
 - [Concepts: scopes, roots, link modes, local file systems, and glob patterns][link-guide-concepts]
 - [Usage examples for tools and agent hosts][link-guide-usage]
 - [The command-line contract tools inherit][link-guide-cli]
-- [The planned testing package][link-guide-testing]
+- [Testing code that uses FileScope][link-guide-testing]
+- [Banned APIs: keep a project from bypassing FileScope][link-guide-banned]
+- [Platform notes: Windows, Linux, and macOS][link-guide-platform]
+- [Advertised features with stable identifiers][link-guide-features]
+- [Release status and the path to a stable version][link-guide-stability]
 
 ## Documentation
 
@@ -147,3 +183,7 @@ By contributing to this project, you agree that your contributions will be licen
 [link-guide-usage]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/usage.md
 [link-guide-cli]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/cli-contract.md
 [link-guide-testing]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/testing.md
+[link-guide-banned]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/banned-apis.md
+[link-guide-platform]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/platform-notes.md
+[link-guide-features]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/features.md
+[link-guide-stability]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/stability.md

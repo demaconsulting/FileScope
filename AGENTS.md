@@ -6,14 +6,15 @@
 - **description**: FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one
   consistent, safe way to work with the file system: globbing with link- and loop-aware traversal, path
   normalization and resolution against an explicit base, an access policy that controls how symbolic links and
-  junctions are treated, and safe output writing. A companion testing package provides temporary workspaces,
-  fixture location and link factories.
+  junctions are treated, and safe output writing, including scratch workspaces for tools and their tests.
 - **languages**: C#
 - **technologies**: .NET
 - **packages**: NuGet package `DemaConsulting.FileScope` (a library; no tool command)
-- **dotnet**: targets `net10.0` and `net11.0` only (design decision D3); users need the .NET 10 or 11 runtime
-- **tests**: xUnit v3 on Microsoft.Testing.Platform (`global.json` `test.runner`), multi-targeted `net10.0` and
-  `net11.0`, in `test/DemaConsulting.FileScope.Tests/`; `FileScopeTests.cs` (system tests), one folder per subsystem
+- **dotnet**: the package targets `net8.0;net9.0;net10.0;net11.0` (design decision D3, widened since the first beta);
+  users need .NET 8 or later
+- **tests**: xUnit v3 on Microsoft.Testing.Platform (`global.json` `test.runner`), multi-targeted
+  `net8.0;net9.0;net10.0;net11.0`, in `test/DemaConsulting.FileScope.Tests/`; `FileScopeTests.cs` (system tests), one
+  folder per subsystem
   (`Paths/`, `Policy/`, `Primitives/`, `Glob/`, `Traversal/`, `Writing/`) with `{Subsystem}SubsystemTests.cs` and
   `{Unit}Tests.cs`, and local test support in `Support/`; `Path.Combine` is banned by `BannedSymbols.txt` in source and
   tests

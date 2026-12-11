@@ -30,6 +30,7 @@ input-files:
   - docs/design/file-scope/primitives/mac-primitives.md
   - docs/design/file-scope/primitives/windows-primitives.md
   - docs/design/file-scope/primitives/managed-primitives.md
+  - docs/design/file-scope/primitives/file-id.md
   - docs/design/file-scope/glob.md
   - docs/design/file-scope/glob/glob-pattern.md
   - docs/design/file-scope/glob/pattern-list.md
@@ -41,7 +42,9 @@ input-files:
   - docs/design/file-scope/writing.md
   - docs/design/file-scope/writing/parent-walker.md
   - docs/design/file-scope/writing/output-writer.md
-  - docs/design/file-scope-testing.md
+  - docs/design/file-scope/writing/atomic-write-stream.md
+  - docs/design/file-scope/writing/tree-deleter.md
+  - docs/design/file-scope/writing/scratch-directory.md
   - docs/design/ots.md
   - docs/design/ots/tools/apimark.md
   - docs/design/ots/tools/buildmark.md

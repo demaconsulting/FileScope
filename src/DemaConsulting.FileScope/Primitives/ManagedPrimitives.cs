@@ -327,6 +327,61 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     A link, a file (a read-only one after its attribute is cleared), or an empty folder is removed by name; a
+    ///     folder that still has entries is <see cref="ChangeStatus.IsFolder"/>. Name-based, like every operation of
+    ///     this fallback.
+    /// </remarks>
+    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var path = Path.Join(PathOf(folder), name);
+        if (!NameExists(path))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        var status = DeleteChild(folder, name);
+        if (status != ChangeStatus.IsFolder && !(status == ChangeStatus.AccessDenied && OperatingSystem.IsWindows()))
+        {
+            return status;
+        }
+
+        try
+        {
+            if (status == ChangeStatus.IsFolder)
+            {
+                Directory.Delete(path, recursive: false);
+                return ChangeStatus.Done;
+            }
+
+            // A read-only file: clear the attribute of the file itself, then delete it
+            File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+            return ChangeStatus.Done;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return ChangeStatus.NotFound;
+        }
+        catch (FileNotFoundException)
+        {
+            return ChangeStatus.NotFound;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+        catch (IOException) when (status == ChangeStatus.IsFolder && Directory.Exists(path))
+        {
+            // The folder still has entries
+            return ChangeStatus.IsFolder;
+        }
+    }
+
+    /// <inheritdoc/>
     public UnixFileMode? GetPermissions(FsHandle handle)
     {
         ArgumentNullException.ThrowIfNull(handle);

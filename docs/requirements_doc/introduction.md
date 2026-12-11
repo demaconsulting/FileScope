@@ -7,8 +7,8 @@ This document contains the requirements for the FileScope project.
 FileScope is a dependency-free .NET library that gives tools, agent hosts and their tests one
 consistent, safe way to work with the file system: globbing with link- and loop-aware traversal,
 path normalization and resolution against an explicit base, an access policy that controls how
-symbolic links and junctions are treated, and safe output writing. A planned companion testing package
-will provide temporary workspaces, fixture location and link factories.
+symbolic links and junctions are treated, and safe output writing, including scratch workspaces for tools and their
+tests.
 
 The library is implemented in steps. This document contains the requirements of the implemented
 capabilities - the path model, the link modes and roots with the race-safe read walk, and the

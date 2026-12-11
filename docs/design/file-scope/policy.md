@@ -44,8 +44,8 @@ omitted.
   `PathWalker.OpenChild(folder, root, requested, name, intent, input)`, which Writing and Traversal use to reach
   entries.
 - **Consumes** Paths (parsing, normalization, identity, faults), the primitives, and Writing (`ParentWalker`,
-  `OutputWriter`), Glob (`PatternList`, `GlobOptions`), and Traversal (`GlobEnumerator` for `Scope.Glob`); deny patterns
-  and the planned Writing units (`InPlaceRewriter`, `TreeDeleter`) once they land.
+  `OutputWriter`, `AtomicWriteStream`, `TreeDeleter`), Glob (`PatternList`, `GlobOptions`), and Traversal
+  (`GlobEnumerator` for `Scope.Glob`); deny patterns and the planned `InPlaceRewriter` once they land.
 
 ### Design
 
@@ -167,13 +167,18 @@ The implementation of the Policy subsystem differs from the approved design prop
   not tell which operations relied on them (threat model R15).
 - **Results**: `List` returns a `ScopedListing` (a read-only list that also carries the paths and the reduced flag)
   instead of a bare list; `Exists`, `GetInfo`, and `ScopedEntryInfo` are added for metadata queries decided on handles.
-- **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteTree` arrives in a later step.
+- **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteTree` removes a tree through
+  the Writing subsystem's `TreeDeleter`.
+- **Adopter additions**: `Trusted()` (base: the working directory read once), `FileExists`, `FolderExists`,
+  `GetRealPath` (for an entry that may not exist yet), `IsSameFile` (by `FileId`), `ScopedEntryInfo.FileId`,
+  `OpenWriteAtomic`, and `Write(path, action)` were added after the first beta on adopter feedback (issue 11).
 - **Glob**: `Scope.Glob` reports every refusal as a `PathDiagnostic` with its fault and never throws for one, so no
   `TryGlob` form is needed; its result carries `ReducedGuarantees` like the other result objects.
 - **Not yet available**: `DenyPatterns`, `ReplaceInPlace` (planned `InPlaceRewriter`), and `FileAccessCommandLine`
   arrive in later steps.
 - **Throwing forms**: no operation runs with reduced guarantees without a report. The forms whose result cannot carry
-  the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete`)
+  the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`, `GetRealPath`, `IsSameFile`,
+  `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `Delete`, and `DeleteTree`)
   refuse such an operation with `NetworkRefused`, before any change, in a scope that reports race safety, and point
   to the `Try` forms, which perform and mark it; in a scope that reports no race safety the scope's report covers them.
   `Exists` returns false only for `NotFound` and throws for every other refusal, so a refusal is never mistaken for

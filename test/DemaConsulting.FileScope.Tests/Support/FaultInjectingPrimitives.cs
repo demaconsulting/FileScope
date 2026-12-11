@@ -130,6 +130,12 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public Func<string?, string?>? MapRealPath { get; set; }
 
     /// <summary>
+    ///     Gets or sets a value indicating whether every tree-entry removal is denied by the operating system (reported as
+    ///     <see cref="ChangeStatus.AccessDenied"/> without removing anything).
+    /// </summary>
+    public bool DenyDeleteTreeEntry { get; set; }
+
+    /// <summary>
     ///     Gets or sets a function that replaces the mount identifier the wrapped primitives report for a handle, given
     ///     the handle's real path and the reported identifier, so a test can place any folder or file on another mount
     ///     (a bind mount) on every operating system without privilege.
@@ -175,7 +181,14 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public PathRules Rules => _inner.Rules;
 
     /// <inheritdoc/>
-    public bool OpenedNamesPinned => _inner.OpenedNamesPinned;
+    public bool OpenedNamesPinned => OverrideOpenedNamesPinned ?? _inner.OpenedNamesPinned;
+
+    /// <summary>
+    ///     Gets or sets a value that replaces what the wrapped primitives report for <see cref="OpenedNamesPinned"/>, so
+    ///     a test can make a platform that renames by handle behave like one that renames by name (and confirm the
+    ///     replacement afterwards).
+    /// </summary>
+    public bool? OverrideOpenedNamesPinned { get; set; }
 
     /// <summary>
     ///     Returns the handles that were returned and are still open, except the given ones.
@@ -343,6 +356,15 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     {
         Before?.Invoke(PrimitiveOperation.DeleteChild, name);
         var status = _inner.DeleteChild(folder, name);
+        After?.Invoke(PrimitiveOperation.DeleteChild, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.DeleteChild, name);
+        var status = DenyDeleteTreeEntry ? ChangeStatus.AccessDenied : _inner.DeleteTreeEntry(folder, name);
         After?.Invoke(PrimitiveOperation.DeleteChild, name);
         return status;
     }
