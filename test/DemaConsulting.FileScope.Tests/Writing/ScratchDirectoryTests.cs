@@ -225,7 +225,7 @@ public class ScratchDirectoryTests
         var work = FsPath.Join(scratch.Path, "work");
         Directory.CreateDirectory(work);
         File.WriteAllText(FsPath.Join(work, "a.txt"), "A");
-        LinkFactory.CreateFolderLink(FsPath.Join(scratch.Path, "link"), tree.Outside);
+        TestTree.CreateFolderLink(FsPath.Join(scratch.Path, "link"), tree.Outside);
         var before = tree.OutsideSnapshot();
 
         // Act
@@ -309,6 +309,296 @@ public class ScratchDirectoryTests
             {
                 scratch.Delete();
             }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a hard link is created below the scratch folder as a second name of the file, with its folders,
+    ///     and that the full path of the link is returned.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_HardLink_SameIdentityFullPathReturned()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        scratch.WriteText("a/in.txt", "A");
+
+        // Act
+        var created = scratch.TryCreateLink(LinkKind.HardLink, "b/c/hard.txt", "a/in.txt", out var full, out var reason);
+
+        // Assert
+        Assert.True(created, reason);
+        Assert.Equal(string.Empty, reason);
+        Assert.Equal(scratch.PathOf("b/c/hard.txt"), full);
+        Assert.True(scratch.Scope.IsSameFile("a/in.txt", "b/c/hard.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that the folder-link kind of the system (a junction on Windows, a symbolic link elsewhere) resolves
+    ///     to the target folder.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_FolderLinkKind_ResolvesToTargetFolder()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        var kind = OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder;
+        Capability.RequireLink(scratch, kind);
+        scratch.WriteText("real/f.txt", "F");
+
+        // Act
+        var created = scratch.TryCreateLink(kind, "via", "real", out var full, out var reason);
+
+        // Assert
+        Assert.True(created, reason);
+        Assert.Equal(scratch.PathOf("via"), full);
+        Assert.Equal("F", File.ReadAllText(FsPath.Join(full, "f.txt")));
+        Assert.NotEqual(0, (int)(File.GetAttributes(full) & FileAttributes.ReparsePoint));
+    }
+
+    /// <summary>
+    ///     Validates that symbolic links store the absolute or the relative target as chosen, and may dangle.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_SymbolicLinks_AbsoluteRelativeAndDanglingTargets()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        Capability.RequireLink(scratch, LinkKind.SymbolicLinkFile);
+        Capability.RequireLink(scratch, LinkKind.SymbolicLinkFolder);
+        scratch.WriteText("real/f.txt", "F");
+        scratch.WriteText("real/d/g.txt", "G");
+
+        // Act
+        var absolute = scratch.TryCreateLink(LinkKind.SymbolicLinkFile, "links/af", "real/f.txt", out var af, out var r1);
+        var relative = scratch.TryCreateLink(LinkKind.SymbolicLinkFile, "links/rf", "real/f.txt", relativeTarget: true, out var rf, out var r2);
+        var folder = scratch.TryCreateLink(LinkKind.SymbolicLinkFolder, "links/rd", "real/d", relativeTarget: true, out var rd, out var r3);
+        var dangling = scratch.TryCreateLink(LinkKind.SymbolicLinkFile, "links/gone", "real/missing.txt", out var gone, out var r4);
+        var danglingFolder = scratch.TryCreateLink(LinkKind.SymbolicLinkFolder, "links/gone-folder", "real/missing-folder", out var goneDir, out var r5);
+
+        // Assert
+        Assert.True(absolute, r1);
+        Assert.True(relative, r2);
+        Assert.True(folder, r3);
+        Assert.True(dangling, r4);
+        Assert.True(danglingFolder, r5);
+        Assert.Equal(scratch.PathOf("real/f.txt"), new FileInfo(af).LinkTarget);
+        Assert.Equal(Path.GetRelativePath(scratch.PathOf("links"), scratch.PathOf("real/f.txt")), new FileInfo(rf).LinkTarget);
+        Assert.Equal("G", File.ReadAllText(FsPath.Join(rd, "g.txt")));
+        Assert.NotNull(new FileInfo(gone).LinkTarget);
+        Assert.NotNull(new DirectoryInfo(goneDir).LinkTarget);
+        Assert.False(File.Exists(gone));
+    }
+
+    /// <summary>
+    ///     Validates that an existing name and a missing hard-link target are refused with a reason, with the existing
+    ///     entry untouched and no folder created for the refused link.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_ExistingNameOrMissingHardLinkTarget_FalseWithReason()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        scratch.WriteText("a.txt", "A");
+        scratch.WriteText("taken.txt", "KEEP");
+        var folderKind = OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder;
+        scratch.CreateFolder("taken-folder");
+
+        // Act
+        var nameTaken = scratch.TryCreateLink(LinkKind.HardLink, "taken.txt", "a.txt", out var f1, out var r1);
+        var folderTaken = scratch.TryCreateLink(folderKind, "taken-folder", "a.txt", out var f2, out var r2);
+        var missing = scratch.TryCreateLink(LinkKind.HardLink, "new/h.txt", "missing.txt", out var f3, out var r3);
+        var ofFolder = scratch.TryCreateLink(LinkKind.HardLink, "new/h.txt", "taken-folder", out var f4, out var r4);
+
+        // Assert
+        Assert.False(nameTaken);
+        Assert.False(folderTaken);
+        Assert.False(missing);
+        Assert.False(ofFolder);
+        Assert.All(new[] { f1, f2, f3, f4 }, f => Assert.Equal(string.Empty, f));
+        Assert.Contains("exists", r1, StringComparison.Ordinal);
+        Assert.Contains("exists", r2, StringComparison.Ordinal);
+        Assert.NotEmpty(r3);
+        Assert.NotEmpty(r4);
+        Assert.Equal("KEEP", File.ReadAllText(scratch.PathOf("taken.txt")));
+        Assert.Empty(Directory.GetFileSystemEntries(scratch.PathOf("taken-folder")));
+        Assert.False(Directory.Exists(scratch.PathOf("new")));
+    }
+
+    /// <summary>
+    ///     Validates that a link or target that is rooted or leaves the scratch folder throws a PathException before
+    ///     anything is created.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_EscapingOrRootedPath_ThrowsPathExceptionNothingCreated()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        scratch.WriteText("a.txt", "A");
+        var rooted = FsPath.Join(scratch.Path, "rooted.txt");
+        string full;
+        string reason;
+
+        // Act
+        var escapingLink = Assert.Throws<PathException>(() => scratch.TryCreateLink(LinkKind.HardLink, "../x.txt", "a.txt", out full, out reason));
+        var escapingTarget = Assert.Throws<PathException>(() => scratch.TryCreateLink(LinkKind.HardLink, "b.txt", "../a.txt", out full, out reason));
+        var rootedLink = Assert.Throws<PathException>(() => scratch.TryCreateLink(LinkKind.HardLink, rooted, "a.txt", out full, out reason));
+        var rootedTarget = Assert.Throws<PathException>(() => scratch.TryCreateLink(LinkKind.SymbolicLinkFile, "b.txt", rooted, relativeTarget: true, out full, out reason));
+
+        // Assert
+        Assert.Equal(PathFault.Escapes, escapingLink.Fault);
+        Assert.Equal(PathFault.Escapes, escapingTarget.Fault);
+        Assert.NotNull(rootedLink);
+        Assert.NotNull(rootedTarget);
+        Assert.Equal(["a.txt"], Directory.GetFileSystemEntries(scratch.Path).Select(Path.GetFileName));
+        Assert.False(File.Exists(FsPath.Join(Path.GetDirectoryName(scratch.Path)!, "x.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a link whose folder, or whose hard-link target's folder, is itself a link is refused with a
+    ///     reason, because the link would leave the scratch folder.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_LinkAncestorIsLink_RefusedWithReason()
+    {
+        // Arrange: via is a folder link to real
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        scratch.WriteText("real/f.txt", "F");
+        TestTree.CreateFolderLink(scratch.PathOf("via"), scratch.PathOf("real"));
+
+        // Act
+        var inLink = scratch.TryCreateLink(LinkKind.HardLink, "via/h.txt", "real/f.txt", out var f1, out var r1);
+        var targetInLink = scratch.TryCreateLink(LinkKind.HardLink, "h2.txt", "via/f.txt", out var f2, out var r2);
+
+        // Assert
+        Assert.False(inLink);
+        Assert.False(targetInLink);
+        Assert.Equal(string.Empty, f1);
+        Assert.Equal(string.Empty, f2);
+        Assert.Contains("is a link", r1, StringComparison.Ordinal);
+        Assert.Contains("is a link", r2, StringComparison.Ordinal);
+        Assert.False(File.Exists(scratch.PathOf("real/h.txt")));
+        Assert.False(File.Exists(scratch.PathOf("h2.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a null path throws ArgumentNullException and an undefined kind throws
+    ///     ArgumentOutOfRangeException, from every entry point that takes a kind.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_TryCreateLink_NullArgumentsOrUndefinedKind_Throws()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        var undefined = (LinkKind)99;
+        string full;
+        string reason;
+
+        // Act and assert
+        Assert.Throws<ArgumentNullException>(() => scratch.TryCreateLink(LinkKind.HardLink, null!, "a", out full, out reason));
+        Assert.Throws<ArgumentNullException>(() => scratch.TryCreateLink(LinkKind.HardLink, "a", null!, out full, out reason));
+        Assert.Throws<ArgumentOutOfRangeException>(() => scratch.TryCreateLink(undefined, "a", "b", out full, out reason));
+        Assert.Throws<ArgumentOutOfRangeException>(() => scratch.TryCreateLink(undefined, "a", "b", relativeTarget: true, out full, out reason));
+        Assert.Throws<ArgumentOutOfRangeException>(() => scratch.CanCreateLink(undefined, out reason));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ScratchDirectory.IsLinkRequired(undefined));
+    }
+
+    /// <summary>
+    ///     Validates that the probe reports hard links and the system's folder links as creatable, and leaves nothing in
+    ///     the scratch folder.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_CanCreateLink_HardLinkAndFolderLink_TrueAndNoTraceLeft()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        var folderKind = OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder;
+
+        // Act
+        var hard = scratch.CanCreateLink(LinkKind.HardLink, out var hardReason);
+        var folder = scratch.CanCreateLink(folderKind, out var folderReason);
+
+        // Assert
+        Assert.True(hard, hardReason);
+        Assert.True(folder, folderReason);
+        Assert.Equal(string.Empty, hardReason);
+        Assert.Equal(string.Empty, folderReason);
+        Assert.Empty(Directory.GetFileSystemEntries(scratch.Path));
+    }
+
+    /// <summary>
+    ///     Validates that a junction is reported creatable on Windows and unsupported, with a reason, elsewhere.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_CanCreateLink_Junction_TrueOnWindowsFalseWithReasonElsewhere()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var can = scratch.CanCreateLink(LinkKind.Junction, out var reason);
+
+        // Assert
+        Assert.Equal(OperatingSystem.IsWindows(), can);
+        Assert.Equal(can, reason.Length == 0);
+        Assert.Empty(Directory.GetFileSystemEntries(scratch.Path));
+    }
+
+    /// <summary>
+    ///     Validates that the answer for a kind is the same when asked again and from another scratch folder, and is
+    ///     remembered for the process: a scratch folder that is already deleted still answers from the cache.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_CanCreateLink_RepeatedAndSecondFolder_SameAnswerCached()
+    {
+        // Arrange
+        using var first = ScratchDirectory.Create("fs-test-");
+        var second = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var firstAnswer = first.CanCreateLink(LinkKind.HardLink, out var firstReason);
+        var again = first.CanCreateLink(LinkKind.HardLink, out var againReason);
+        second.Delete();
+        var deleted = second.CanCreateLink(LinkKind.HardLink, out var deletedReason);
+
+        // Assert
+        Assert.Equal(firstAnswer, again);
+        Assert.Equal(firstAnswer, deleted);
+        Assert.Equal(firstReason, againReason);
+        Assert.Equal(firstReason, deletedReason);
+    }
+
+    /// <summary>
+    ///     Validates that a link is required only when the variable is exactly 1 and the system can create the kind.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_IsLinkRequired_VariableValues_RequiredOnlyWhenOneAndKindSupported()
+    {
+        // Act and assert
+        foreach (var kind in Enum.GetValues<LinkKind>())
+        {
+            var supported = kind != LinkKind.Junction || OperatingSystem.IsWindows();
+            Assert.Equal(supported, ScratchDirectory.IsLinkRequired(kind, "1"));
+            Assert.False(ScratchDirectory.IsLinkRequired(kind, null));
+            Assert.False(ScratchDirectory.IsLinkRequired(kind, string.Empty));
+            Assert.False(ScratchDirectory.IsLinkRequired(kind, "0"));
+            Assert.False(ScratchDirectory.IsLinkRequired(kind, "true"));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the public method reads the real variable and agrees with the pure overload (it never writes
+    ///     the variable, so parallel tests are not disturbed).
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_IsLinkRequired_Environment_MatchesInternalOverload()
+    {
+        // Act and assert
+        var value = Environment.GetEnvironmentVariable(ScratchDirectory.RequireLinksVariable);
+        Assert.Equal("FILESCOPE_REQUIRE_LINKS", ScratchDirectory.RequireLinksVariable);
+        foreach (var kind in Enum.GetValues<LinkKind>())
+        {
+            Assert.Equal(ScratchDirectory.IsLinkRequired(kind, value), ScratchDirectory.IsLinkRequired(kind));
         }
     }
 }

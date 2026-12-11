@@ -3,14 +3,13 @@ using System.Runtime.InteropServices;
 namespace DemaConsulting.FileScope.Tests.Support;
 
 /// <summary>
-///     Creates symbolic links, junctions, hard links, named pipes, and atomic name exchanges for test fixtures,
-///     without administrator rights where the platform allows.
+///     Creates the links and names that the library's own link creator does not offer, for test fixtures: named pipes,
+///     atomic name exchanges, volume junctions, folder hard links, and junction toggling for the race tests.
 /// </summary>
 /// <remarks>
-///     Local test support for the FileScope tests, and a worked reference for tests of other tools. Junctions and hard
-///     links need
-///     no privilege on Windows; symbolic links on Windows need Developer Mode or the create-symbolic-link privilege
-///     (the CI runner is an administrator).
+///     Local test support for the FileScope tests. Hard links, junctions, and symbolic links inside a scratch folder are
+///     created with <see cref="ScratchDirectory.TryCreateLink(LinkKind, string, string, out string, out string)"/>, and
+///     with the internal link creator where a fixture must link outside a scratch folder or from several threads.
 /// </remarks>
 internal static partial class LinkFactory
 {
@@ -29,9 +28,6 @@ internal static partial class LinkFactory
     /// <summary>Open folders and reparse points themselves (FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).</summary>
     private const uint OpenReparseFlags = 0x02000000 | 0x00200000;
 
-    /// <summary>Set a reparse point (FSCTL_SET_REPARSE_POINT).</summary>
-    private const uint FsctlSetReparsePoint = 0x000900A4;
-
     /// <summary>Delete a reparse point (FSCTL_DELETE_REPARSE_POINT).</summary>
     private const uint FsctlDeleteReparsePoint = 0x000900AC;
 
@@ -40,43 +36,6 @@ internal static partial class LinkFactory
 
     /// <summary>The current-folder pseudo descriptor on Linux (AT_FDCWD).</summary>
     private const int AtFdCwd = -100;
-
-    /// <summary>
-    ///     Tries to create a symbolic link with the base class library.
-    /// </summary>
-    /// <param name="link">The link path to create.</param>
-    /// <param name="target">The target, absolute or relative to the link's folder.</param>
-    /// <param name="folder">True for a link to a folder.</param>
-    /// <returns>True when created; false when the platform refused (Windows without the privilege).</returns>
-    public static bool TryCreateSymbolicLink(string link, string target, bool folder)
-    {
-        try
-        {
-            if (folder)
-            {
-                Directory.CreateSymbolicLink(link, target);
-            }
-            else
-            {
-                File.CreateSymbolicLink(link, target);
-            }
-
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    ///     Gets a value indicating whether symbolic links can be created in this process.
-    /// </summary>
-    public static bool CanCreateSymbolicLinks { get; } = ProbeSymbolicLinks();
 
     /// <summary>
     ///     Creates a folder junction to an absolute target (Windows; no privilege needed).
@@ -94,22 +53,13 @@ internal static partial class LinkFactory
     /// </summary>
     /// <param name="folder">The empty folder.</param>
     /// <param name="target">The absolute target folder.</param>
+    /// <exception cref="IOException">Thrown when the junction cannot be set.</exception>
     public static void SetJunction(string folder, string target)
     {
-        // REPARSE_DATA_BUFFER for a mount point: substitute name '\??\target' and print name 'target'
-        var substitute = System.Text.Encoding.Unicode.GetBytes(@"\??\" + target);
-        var print = System.Text.Encoding.Unicode.GetBytes(target);
-        var pathLength = substitute.Length + 2 + print.Length + 2;
-        var buffer = new byte[16 + pathLength];
-        BitConverter.GetBytes(ReparseTagMountPoint).CopyTo(buffer, 0);
-        BitConverter.GetBytes((ushort)(8 + pathLength)).CopyTo(buffer, 4);
-        BitConverter.GetBytes((ushort)0).CopyTo(buffer, 8);
-        BitConverter.GetBytes((ushort)substitute.Length).CopyTo(buffer, 10);
-        BitConverter.GetBytes((ushort)(substitute.Length + 2)).CopyTo(buffer, 12);
-        BitConverter.GetBytes((ushort)print.Length).CopyTo(buffer, 14);
-        substitute.CopyTo(buffer, 16);
-        print.CopyTo(buffer, 16 + substitute.Length + 2);
-        Control(folder, FsctlSetReparsePoint, buffer);
+        if (!LinkCreator.TrySetJunction(folder, target, out var reason))
+        {
+            throw new IOException(reason);
+        }
     }
 
     /// <summary>
@@ -153,30 +103,6 @@ internal static partial class LinkFactory
         var buffer = new byte[8];
         BitConverter.GetBytes(ReparseTagMountPoint).CopyTo(buffer, 0);
         Control(folder, FsctlDeleteReparsePoint, buffer);
-    }
-
-    /// <summary>
-    ///     Creates a hard link to an existing file.
-    /// </summary>
-    /// <param name="link">The new link path.</param>
-    /// <param name="existing">The existing file.</param>
-    /// <exception cref="IOException">Thrown when the link cannot be created.</exception>
-    public static void CreateHardLink(string link, string existing)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            if (Native.CreateHardLinkW(link, existing, 0) == 0)
-            {
-                throw new IOException($"CreateHardLinkW failed with error {Marshal.GetLastPInvokeError()}.");
-            }
-
-            return;
-        }
-
-        if (Native.Link(existing, link) != 0)
-        {
-            throw new IOException($"link failed with errno {Marshal.GetLastPInvokeError()}.");
-        }
     }
 
     /// <summary>
@@ -249,25 +175,6 @@ internal static partial class LinkFactory
     }
 
     /// <summary>
-    ///     Creates a link to a folder: a junction on Windows (no privilege needed) and a symbolic link elsewhere.
-    /// </summary>
-    /// <param name="link">The link path to create.</param>
-    /// <param name="target">The absolute target folder.</param>
-    public static void CreateFolderLink(string link, string target)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            CreateJunction(link, target);
-            return;
-        }
-
-        if (!TryCreateSymbolicLink(link, target, folder: true))
-        {
-            throw new IOException($"Cannot create a symbolic link at '{link}'.");
-        }
-    }
-
-    /// <summary>
     ///     Opens a file sharing reading, writing, and deletion, as another program might, so the file can be deleted
     ///     while the returned handle holds it (Windows only; FileScope's own handles never share deletion).
     /// </summary>
@@ -331,36 +238,10 @@ internal static partial class LinkFactory
     }
 
     /// <summary>
-    ///     Probes whether symbolic links can be created, by creating one in the temporary folder.
-    /// </summary>
-    /// <returns>True when a symbolic link was created.</returns>
-    private static bool ProbeSymbolicLinks()
-    {
-        var probe = Path.Join(Path.GetTempPath(), "fs-symlink-probe-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            return TryCreateSymbolicLink(probe, Path.GetTempPath(), folder: false);
-        }
-        finally
-        {
-            File.Delete(probe);
-        }
-    }
-
-    /// <summary>
     ///     The native entry points of the link factory.
     /// </summary>
     private static partial class Native
     {
-        /// <summary>Creates a hard link (CreateHardLinkW).</summary>
-        /// <param name="link">The new link.</param>
-        /// <param name="existing">The existing file.</param>
-        /// <param name="security">Unused.</param>
-        /// <returns>Nonzero on success.</returns>
-        [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
-        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-        public static partial int CreateHardLinkW(string link, string existing, nint security);
-
         /// <summary>Reads the volume GUID path of a volume mount point (GetVolumeNameForVolumeMountPointW).</summary>
         /// <param name="mountPoint">The mount point, such as 'C:\', with a trailing backslash.</param>
         /// <param name="name">Receives '\\?\Volume{GUID}\' and a terminating NUL.</param>

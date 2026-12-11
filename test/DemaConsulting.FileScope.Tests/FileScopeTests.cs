@@ -54,8 +54,8 @@ public partial class FileScopeTests
             var scope = scratch.Scope;
             scope.WriteAllText("a/in.txt", "IN");
             scope.Write("a/out.bin", stream => stream.Write("OUT"u8));
-            LinkFactory.CreateFolderLink(scratch.PathOf("a/link"), tree.Outside);
-            LinkFactory.CreateHardLink(scratch.PathOf("a/hard.txt"), scratch.PathOf("a/in.txt"));
+            TestTree.CreateFolderLink(scratch.PathOf("a/link"), tree.Outside);
+            Assert.True(scratch.TryCreateLink(LinkKind.HardLink, "a/hard.txt", "a/in.txt", out _, out var reason), reason);
 
             // Assert while the workspace exists
             Assert.True(scope.FileExists("a/in.txt"));
@@ -68,6 +68,57 @@ public partial class FileScopeTests
         // Assert: nothing is left and the outside folder is intact
         Assert.False(Directory.Exists(workspace));
         Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates the scratch link workflow end to end for every kind of link: the probe says whether the machine can
+    ///     create the kind; when it can, the link is created and resolves to its target, and when it cannot, the reason is
+    ///     given and the kind is not one the run requires (a run that requires links fails for a supported kind the
+    ///     machine cannot create); a link that would leave the workspace is refused with a PathException.
+    /// </summary>
+    [Fact]
+    public void FileScope_ScratchLinks_AllKinds_CreatedOrUnavailableWithReason()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-system-");
+        scratch.WriteText("t/f.txt", "F");
+        scratch.CreateFolder("t/d");
+
+        foreach (var kind in Enum.GetValues<LinkKind>())
+        {
+            var toFile = kind is LinkKind.HardLink or LinkKind.SymbolicLinkFile;
+            var target = toFile ? "t/f.txt" : "t/d";
+
+            // Act
+            var can = scratch.CanCreateLink(kind, out var probeReason);
+            if (!can)
+            {
+                // Assert: unavailable with a reason, and never required when the system cannot ever create it
+                Assert.NotEmpty(probeReason);
+                Assert.False(ScratchDirectory.IsLinkRequired(kind), $"{kind} is required but unavailable: {probeReason}");
+                continue;
+            }
+
+            var created = scratch.TryCreateLink(kind, "links/" + kind, target, out var full, out var reason);
+
+            // Assert
+            Assert.True(created, reason);
+            Assert.Equal(scratch.PathOf("links/" + kind), full);
+            if (kind == LinkKind.HardLink)
+            {
+                Assert.True(scratch.Scope.IsSameFile("links/HardLink", target));
+            }
+            else if (toFile)
+            {
+                Assert.Equal("F", File.ReadAllText(full));
+            }
+            else
+            {
+                Assert.True(Directory.Exists(full));
+            }
+        }
+
+        Assert.Throws<PathException>(() => scratch.TryCreateLink(LinkKind.HardLink, "../escape.txt", "t/f.txt", out _, out _));
     }
 
     /// <summary>

@@ -355,7 +355,7 @@ public class PrimitivesSubsystemTests
             // Arrange: root/hl.txt is a second name of outside/secret.txt; root/sl.txt a symbolic link to it where possible
             using var tree = new TestTree();
             tree.HardLink("hl.txt", tree.O("secret.txt"));
-            var symbolic = LinkFactory.TryCreateSymbolicLink(tree.R("sl.txt"), tree.O("f.txt"), folder: false);
+            var symbolic = LinkCreator.TryCreate(LinkKind.SymbolicLinkFile, tree.R("sl.txt"), tree.O("f.txt"), false, out _);
             var before = tree.OutsideSnapshot();
             using var root = primitives.OpenRoot(tree.Root);
 

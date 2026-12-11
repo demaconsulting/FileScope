@@ -46,7 +46,7 @@ public class WritingSubsystemTests
         // Arrange: root/hl.txt is a second name of outside/secret.txt; root/sl.txt links to outside/f.txt
         using var tree = new TestTree();
         tree.HardLink("hl.txt", tree.O("secret.txt"));
-        var withLink = LinkFactory.CanCreateSymbolicLinks;
+        var withLink = tree.Scratch.CanCreateLink(LinkKind.SymbolicLinkFile, out _);
         if (withLink)
         {
             tree.SymbolicLink("sl.txt", tree.O("f.txt"));
@@ -328,5 +328,39 @@ public class WritingSubsystemTests
         Assert.True(markedWrite.IsAllowed);
         Assert.True(markedWrite.ReducedGuarantees);
         Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/f.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that the scratch workspace, the link creator, and the tree deleter work together: a hard link and the
+    ///     system's folder link are created inside the workspace, and disposal removes them as links while a link to a
+    ///     folder outside the workspace leaves that folder's files in place.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_ScratchLinks_HardLinkAndFolderLink_CreatedInsideDisposedTargetKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var before = tree.OutsideSnapshot();
+        var folderKind = OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder;
+        var scratch = ScratchDirectory.Create("fs-test-");
+        var workspace = scratch.Path;
+        scratch.WriteText("real/f.txt", "F");
+
+        // Act
+        var hard = scratch.TryCreateLink(LinkKind.HardLink, "hard.txt", "real/f.txt", out var hardPath, out var hardReason);
+        var folder = scratch.TryCreateLink(folderKind, "via", "real", out var viaPath, out var folderReason);
+        TestTree.CreateFolderLink(scratch.PathOf("outside-link"), tree.Outside);
+        var sameFile = scratch.Scope.IsSameFile("hard.txt", "real/f.txt");
+        var throughLink = File.ReadAllText(FsPath.Join(viaPath, "f.txt"));
+        scratch.Dispose();
+
+        // Assert
+        Assert.True(hard, hardReason);
+        Assert.True(folder, folderReason);
+        Assert.Equal(scratch.PathOf("hard.txt"), hardPath);
+        Assert.True(sameFile);
+        Assert.Equal("F", throughLink);
+        Assert.False(Directory.Exists(workspace));
+        Assert.Equal(before, tree.OutsideSnapshot());
     }
 }

@@ -762,8 +762,6 @@ public class OutputWriterTests
     [Fact]
     public void OutputWriter_OpenReplace_SymbolicLinkAtDestination_ReplacedAsName()
     {
-        Capability.RequireSymbolicLinks();
-
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
             // Arrange: root/sl.txt is a symbolic link to outside/secret.txt

@@ -19,14 +19,16 @@ internal sealed class TestTree : IDisposable
     /// <summary>The content of inside files.</summary>
     public const string Inside = "INSIDE";
 
+    /// <summary>The scratch folder that holds the tree.</summary>
+    private readonly ScratchDirectory _scratch;
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="TestTree"/> class with 'root' and 'outside' folders.
     /// </summary>
     public TestTree()
     {
-        var created = Path.Join(Path.GetTempPath(), "fs-" + Guid.NewGuid().ToString("N")[..12]);
-        Directory.CreateDirectory(created);
-        Base = RealPathOf(created);
+        _scratch = ScratchDirectory.Create("fs-");
+        Base = RealPathOf(_scratch.Path);
         Root = Path.Join(Base, "root");
         Outside = Path.Join(Base, "outside");
         Directory.CreateDirectory(Root);
@@ -34,6 +36,11 @@ internal sealed class TestTree : IDisposable
         File.WriteAllText(Path.Join(Outside, "f.txt"), Secret);
         File.WriteAllText(Path.Join(Outside, "secret.txt"), Secret);
     }
+
+    /// <summary>
+    ///     Gets the scratch folder that holds the tree, which probes the kinds of link the machine can create.
+    /// </summary>
+    public ScratchDirectory Scratch => _scratch;
 
     /// <summary>
     ///     Gets the base folder in its real spelling.
@@ -114,25 +121,43 @@ internal sealed class TestTree : IDisposable
     /// </summary>
     /// <param name="relativeLink">The root-relative link path.</param>
     /// <param name="target">The absolute target folder.</param>
-    public void FolderLink(string relativeLink, string target)
-    {
-        var link = R(relativeLink);
-        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-        LinkFactory.CreateFolderLink(link, target);
-    }
+    public void FolderLink(string relativeLink, string target) => CreateFolderLink(R(relativeLink), target);
 
     /// <summary>
-    ///     Creates a symbolic link inside the root, requiring the capability (skipped locally, failed in CI).
+    ///     Creates a link to a folder at a full path, creating its folders: a junction on Windows (no privilege needed)
+    ///     and a symbolic link elsewhere. It does not check that the link stays inside a scratch folder.
+    /// </summary>
+    /// <param name="link">The full link path.</param>
+    /// <param name="target">The absolute target folder.</param>
+    public static void CreateFolderLink(string link, string target) =>
+        CreateLink(
+            OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder,
+            link,
+            target,
+            relativeTarget: false);
+
+    /// <summary>
+    ///     Creates a junction inside the root (Windows; no privilege needed).
+    /// </summary>
+    /// <param name="relativeLink">The root-relative link path.</param>
+    /// <param name="target">The absolute target folder.</param>
+    public void Junction(string relativeLink, string target) =>
+        Create(LinkKind.Junction, relativeLink, target, relativeTarget: false);
+
+    /// <summary>
+    ///     Creates a symbolic link inside the root, requiring the capability (skipped locally, failed when the run
+    ///     requires links).
     /// </summary>
     /// <param name="relativeLink">The root-relative link path.</param>
     /// <param name="target">The target, absolute or relative.</param>
     /// <param name="folder">True for a link to a folder.</param>
     public void SymbolicLink(string relativeLink, string target, bool folder = false)
     {
-        Capability.RequireSymbolicLinks();
-        var link = R(relativeLink);
-        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-        Assert.True(LinkFactory.TryCreateSymbolicLink(link, target, folder), "symbolic link creation failed");
+        var kind = folder ? LinkKind.SymbolicLinkFolder : LinkKind.SymbolicLinkFile;
+        Capability.RequireLink(_scratch, kind);
+        var rooted = Path.IsPathRooted(target);
+        var full = rooted ? target : Path.GetFullPath(Path.Join(Path.GetDirectoryName(R(relativeLink)), target));
+        Create(kind, relativeLink, full, relativeTarget: !rooted);
     }
 
     /// <summary>
@@ -140,11 +165,30 @@ internal sealed class TestTree : IDisposable
     /// </summary>
     /// <param name="relativeLink">The root-relative link path.</param>
     /// <param name="existing">The existing file.</param>
-    public void HardLink(string relativeLink, string existing)
+    public void HardLink(string relativeLink, string existing) =>
+        Create(LinkKind.HardLink, relativeLink, existing, relativeTarget: false);
+
+    /// <summary>
+    ///     Creates a link with the library's link creator on full paths, creating the folders of the link.
+    /// </summary>
+    /// <param name="kind">The kind of link.</param>
+    /// <param name="relativeLink">The root-relative link path.</param>
+    /// <param name="target">The full target.</param>
+    /// <param name="relativeTarget">True for a symbolic link to store a relative target.</param>
+    private void Create(LinkKind kind, string relativeLink, string target, bool relativeTarget) =>
+        CreateLink(kind, R(relativeLink), target, relativeTarget);
+
+    /// <summary>
+    ///     Creates a link with the library's link creator on full paths, creating the folders of the link.
+    /// </summary>
+    /// <param name="kind">The kind of link.</param>
+    /// <param name="link">The full link path.</param>
+    /// <param name="target">The full target.</param>
+    /// <param name="relativeTarget">True for a symbolic link to store a relative target.</param>
+    private static void CreateLink(LinkKind kind, string link, string target, bool relativeTarget)
     {
-        var link = R(relativeLink);
         Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-        LinkFactory.CreateHardLink(link, existing);
+        Assert.True(LinkCreator.TryCreate(kind, link, target, relativeTarget, out var reason), reason);
     }
 
     /// <summary>
@@ -216,47 +260,14 @@ internal sealed class TestTree : IDisposable
     /// <summary>
     ///     Removes the tree without following links.
     /// </summary>
-    public void Dispose() => SafeDelete(Base);
-
-    /// <summary>
-    ///     Deletes a folder tree, removing links themselves and never descending into their targets.
-    /// </summary>
-    /// <param name="path">The folder.</param>
-    private static void SafeDelete(string path)
+    public void Dispose()
     {
         try
         {
-            foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
-            {
-                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 || entry.LinkTarget is not null)
-                {
-                    // Remove the link itself; a Windows folder link is removed as a folder
-                    if (OperatingSystem.IsWindows() && entry is DirectoryInfo)
-                    {
-                        Directory.Delete(entry.FullName);
-                    }
-                    else
-                    {
-                        File.Delete(entry.FullName);
-                    }
-                }
-                else if (entry is DirectoryInfo)
-                {
-                    SafeDelete(entry.FullName);
-                }
-                else
-                {
-                    File.Delete(entry.FullName);
-                }
-            }
-
-            Directory.Delete(path);
+            // An explicit delete ignores DEMA_KEEP_TEMP, which other tests set while they run
+            _scratch.Delete();
         }
-        catch (IOException)
-        {
-            // Best-effort cleanup of a temporary folder
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PathException or PathAccessException)
         {
             // Best-effort cleanup of a temporary folder
         }
