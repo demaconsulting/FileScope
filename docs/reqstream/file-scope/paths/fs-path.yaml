@@ -81,6 +81,23 @@ sections:
                   - FsPath_ResolveUnder_ReservedName_DependsOnRule
                   - FsPath_TryResolveUnder_Escape_ReturnsDecision
 
+              - id: FileScope-Paths-FsPath-ResolveUnderNative
+                title: >-
+                  The FsPath unit shall resolve an untrusted relative path under a root with each name checked by the
+                  platform's own naming rules, applying the relative-form and escape refusals of the portable
+                  resolution: accepting every name that is not empty or NUL on Linux and macOS, and refusing a colon
+                  with the AlternateStream fault, a trailing dot or space with the InvalidName fault, and a reserved
+                  device name with the ReservedName fault on Windows.
+                justification: |
+                  A scratch workspace must create the names the platform accepts, such as "a.pdf:2" on Linux and macOS,
+                  with the rules the scope applies to writes, while the portable resolution stays the default
+                  (issue 13).
+                tests:
+                  - FsPath_ResolveUnderNative_RelativeAndEscapes_ResolvedOrRefused
+                  - "ubuntu@FsPath_ResolveUnderNative_ColonStarQuestionNames_Accepted"
+                  - "macos@FsPath_ResolveUnderNative_ColonStarQuestionNames_Accepted"
+                  - "windows@FsPath_ResolveUnderNative_ColonName_RefusedAlternateStream"
+
               - id: FileScope-Paths-FsPath-OnDiskCase
                 title: >-
                   The FsPath unit shall return the on-disk spelling of an existing fully qualified path by listing

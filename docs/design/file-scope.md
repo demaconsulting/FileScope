@@ -42,8 +42,8 @@ The subsystems collaborate as follows:
 - **Traversal** walks from the literal base of each pattern, enters folders by handle, prunes, applies the link mode,
   and returns deterministic results with diagnostics.
 - **Writing** reaches the target folder by a handle-relative walk and performs atomic replace (whole or streamed),
-  exclusive creation, tree deletion, and deletion relative to that folder, and provides scratch folders; in-place
-  rewriting is planned.
+  replace-at-open, exclusive creation, tree deletion, and deletion relative to that folder, and provides scratch
+  folders with write helpers; in-place rewriting is planned.
 
 ## External Interfaces
 
@@ -103,7 +103,9 @@ public sealed class Scope : IDisposable
     public ScopedEntryInfo GetInfo(string path);             // contained: a hard-linked file throws HardLinkRefused
     public string GetRealPath(string path);                  // the entry may not exist yet: nearest real folder + names
     public bool IsSameFile(string first, string second);     // by FileId, so two hard links of one file match
-
+    public bool TryExists(string path, out bool exists, out PathDecision decision);        // NotFound: true, exists false
+    public bool TryFileExists(string path, out bool exists, out PathDecision decision);    // other refusals: false + decision
+    public bool TryFolderExists(string path, out bool exists, out PathDecision decision);
     public GlobResult Glob(PatternList patterns, GlobOptions? options = null);   // refusals are diagnostics
 
     public void WriteFile(string path, ReadOnlySpan<byte> content);
@@ -111,7 +113,7 @@ public sealed class Scope : IDisposable
     public AtomicWriteStream OpenWriteAtomic(string path);   // streamed atomic write: Commit, then Dispose
     public void Write(string path, Action<Stream> write);    // the destination is replaced when the action returns
     public Stream CreateNew(string path);
-    public void Delete(string path);                         // one file or link
+    public Stream CreateOrReplace(string path);              // replaced at open; write-only, seekable FileStream    public void Delete(string path);                         // one file or link
     public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);  // planned
     // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).
@@ -272,12 +274,15 @@ public sealed class ScratchDirectory : IDisposable
     public static ScratchDirectory Create(string? prefix = null);
     public string Path { get; }
     public Scope Scope { get; }                              // trusted scope over the folder; owned by this object
-    public string PathOf(string relativePath);               // below the folder; an escaping path is refused
-    public void Delete();                                    // reports failures; ignores DEMA_KEEP_TEMP
+    public string PathOf(string relativePath);               // below the folder; portable rules; an escaping path is refused
+    public string NativePathOf(string relativePath);         // below the folder; the platform's own naming rules
+    public string Write(string relativePath, ReadOnlySpan<byte> content);   // atomic; returns the full path
+    public string WriteText(string relativePath, string text);              // UTF-8 without a BOM; returns the full path
+    public string CreateFolder(string relativePath);         // with its parents; idempotent; returns the full path    public void Delete();                                    // reports failures; ignores DEMA_KEEP_TEMP
     public void Dispose();                                   // never throws; DEMA_KEEP_TEMP=1 keeps the folder
 }
 
-public sealed class AtomicWriteStream : Stream               // write-only, not seekable
+public sealed class AtomicWriteStream : Stream               // write-only, not seekable (CanSeek false)
 {
     public string DestinationPath { get; }
     public bool ReducedGuarantees { get; }
@@ -287,8 +292,18 @@ public sealed class AtomicWriteStream : Stream               // write-only, not 
 }
 ```
 
-There is deliberately no stream that truncates the destination in place and no public `Move` or `Replace` (decision
-C10): they write through links and hard links and leave a truncated output when the run is killed.
+`AtomicWriteStream` is not seekable (`Position` and `Length` are the bytes written so far; setting `Position` throws
+`NotSupportedException`); a writer that seeks builds its content in a `MemoryStream` and uses `WriteFile`, or uses
+`CreateOrReplace`, whose stream is a write-only, seekable `FileStream`. `ScratchDirectory.NativePathOf` and the write
+helpers resolve a name by the platform's own rules (on Linux and macOS `a.pdf:2` is an ordinary name; on Windows a colon
+is `AlternateStream`) before anything is written, while `PathOf` keeps the portable rules.
+`TryExists`, `TryFileExists`, and `TryFolderExists` answer an existence question without throwing: a missing entry is a
+successful answer (`exists` false), and any other refusal returns false with the refusal as the decision.
+
+Replace-at-open is offered (`CreateOrReplace`): it replaces the destination name when the file is opened, so a link or
+hard link at the name is replaced as a name and never written through. There is deliberately no stream that truncates
+the destination in place and no public `Move` or `Replace` (decision C10): they write through links and hard links and
+leave a truncated output when the run is killed.
 
 ### Primitives
 
@@ -434,6 +449,12 @@ and the following segregation controls the security risks identified in the *Thr
 **Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
 handle (a link is removed itself, never its target).
+
+**Replace at open** (`Scope.CreateOrReplace`) runs the decision, reach, and temporary-file steps of the output write,
+then replaces the destination name with the still-empty temporary file at once and returns the temporary file's handle
+as a write-only, seekable stream; nothing is committed later, so the content is in the destination from the first
+flushed byte, and a failure before the replacement removes the temporary file and keeps the previous destination. A link
+or hard link at the name is replaced as a name.
 
 **Streaming write** (`Scope.OpenWriteAtomic`, `Scope.Write`) runs the decision, reach, and temporary-file steps of the
 output write and returns an `AtomicWriteStream`; the content is written to the temporary file in pieces, and the commit

@@ -158,6 +158,40 @@ sections:
                 tests:
                   - Scope_FileExists_FileFolderAndMissing_OnlyTheMatchingKindIsTrue
 
+              - id: FileScope-Policy-Scope-TryExistence
+                title: >-
+                  The Scope unit shall offer existence checks for any entry, a regular file, and a folder that return
+                  whether the question was answered and report the answer separately, answering a missing entry as
+                  false with an allowed decision, and returning false with the refusal decision, instead of throwing,
+                  for an invalid name, a link or hard link the scope refuses, and a path outside the roots.
+                justification: |
+                  A caller that tests untrusted names (for example a page-range name such as "a.pdf:1-3") must tell a
+                  missing file from a refused path without catching exceptions (issue 13).
+                tests:
+                  - Scope_TryFileExists_FileFolderMissing_AnsweredTrueWithMatchingExists
+                  - Scope_TryFileExists_InvalidNameAndRefusals_NotAnsweredFalseWithFault
+                  - "windows@Scope_TryFileExists_AlternateStreamName_NotAnsweredAlternateStream"
+                  - "ubuntu@Scope_TryFileExists_ColonName_AnsweredFalseWhenMissing"
+                  - "macos@Scope_TryFileExists_ColonName_AnsweredFalseWhenMissing"
+                  - Scope_TryFileExists_HardLinkedInContainedScope_NotAnsweredHardLinkRefused
+
+              - id: FileScope-Policy-Scope-ReplaceAtOpen
+                title: >-
+                  The Scope unit shall offer a stream that replaces the destination when it is opened, creating
+                  missing folders, as a throwing form and a decision-returning form, applying the link mode and the
+                  roots, refusing a read-only scope, keeping the previous file for every refusal, refusing before any
+                  change a replacement whose folder was reached with reduced guarantees when its bare stream cannot
+                  report it, and returning a write-only stream.
+                justification: |
+                  A log written entry by entry must survive a crash and must not be lost when it cannot be opened
+                  (issue 13); a hard link or link at the name is replaced as a name, never written through.
+                tests:
+                  - Scope_CreateOrReplace_LogWrittenEntryByEntry_PreviousReplacedAtOpenAndVisibleWhileWriting
+                  - Scope_CreateOrReplace_ReadOnlyOutsideRootsAndLinkBlocked_RefusedPreviousKept
+                  - Scope_TryCreateOrReplace_SameFaultAndMessageAsThrowingForm
+                  - Scope_CreateOrReplace_ReducedUnreported_RefusedNetworkRefused
+                  - Scope_CreateOrReplace_Stream_WriteOnlyNotReadable
+
               - id: FileScope-Policy-Scope-RealPath
                 title: >-
                   The Scope unit shall report the real path of an entry that may not exist yet, with links resolved and
@@ -189,11 +223,13 @@ sections:
                   The Scope unit shall offer a streaming atomic write of an output, as a stream that is committed and
                   as a callback that writes to a stream, replacing the destination when the callback returns and
                   leaving it as it was when the callback throws, applying the link mode and refusing a read-only
-                  scope, and shall offer no stream that writes the destination in place.
+                  scope, handing the callback a write-only stream that is not seekable, and shall offer no stream
+                  that truncates the destination in place.
                 justification: |
-                  Large outputs and logs are written in pieces without losing the previous content when the write fails
+                  Large outputs are written in pieces without losing the previous content when the write fails
                   (issue 11); a stream that truncates the destination writes through links and hard links (decision
-                  C10).
+                  C10). A log written entry by entry uses the replace-at-open stream
+                  (FileScope-Policy-Scope-ReplaceAtOpen).
                 tests:
                   - AtomicWriteStream_Write_CallbackThrows_OldContentIntact
                   - AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough
@@ -272,6 +308,7 @@ sections:
                   guarantee of contained changes.
                 tests:
                   - ScopeRace_WriteFile_ParentSwappedAtEachStep_NeverWritesOutside
+                  - ScopeRace_CreateOrReplace_FolderSwappedForLinkToOutside_NothingOutsideChanged
                   - ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed
                   - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside

@@ -63,3 +63,34 @@ sections:
                   request.
                 tests:
                   - ScratchDirectory_Dispose_KeepVariableSet_FolderKeptUntilDeleted
+
+              - id: FileScope-Writing-ScratchDirectory-WriteHelpers
+                title: >-
+                  The ScratchDirectory unit shall write a file from bytes or from text (UTF-8 without a byte-order
+                  mark) below the scratch folder, creating missing folders, and create a folder with its missing
+                  parents (succeeding when it exists), each returning the full path and each resolving the path first,
+                  so a path that escapes the folder, is rooted, or has a name the platform refuses throws a
+                  PathException before anything is written.
+                justification: |
+                  Fixtures are created in one call that returns the path a test then uses; the failure of a bad path
+                  must not leave a partial fixture.
+                tests:
+                  - ScratchDirectory_Write_BytesAndNestedPath_FileCreatedFullPathReturned
+                  - ScratchDirectory_WriteText_Utf8NoBom_ContentExactAndFullPathReturned
+                  - ScratchDirectory_CreateFolder_NestedAndRepeated_CreatedIdempotentFullPathReturned
+                  - ScratchDirectory_CreateFolder_FileInTheWay_ThrowsIOException
+                  - ScratchDirectory_Helpers_EscapingOrRootedPath_ThrowsPathExceptionNothingWritten
+
+              - id: FileScope-Writing-ScratchDirectory-NativeNames
+                title: >-
+                  The ScratchDirectory unit shall resolve a path below the scratch folder under the platform's own
+                  naming rules on request (accepting a name with a colon on Linux and macOS, refusing it as an
+                  alternate data stream on Windows), while its default path resolver keeps the portable rules on every
+                  operating system.
+                justification: |
+                  Fixtures for code that handles names such as a page-range name "a.pdf:2" must be creatable where the
+                  platform allows them, the same names the scope's writes accept, without weakening the portable
+                  default.
+                tests:
+                  - ScratchDirectory_NativePathOf_ColonName_ResolvedOnUnixRefusedOnWindows
+                  - ScratchDirectory_PathOf_ColonName_StillPortableRefused

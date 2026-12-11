@@ -60,6 +60,18 @@ refusal carries the expected `PathFault`.
   - `FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept` (system test) - a scratch workspace is
     written through its scope, checked, and disposed with a folder link and a hard link inside it; nothing is left and
     the link target is intact.
+- `FileScope-Writing-ReplaceAtOpen`:
+  - `WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_ReplacedNeverWrittenThrough` - a replacement stream over a
+    hard link to an outside file (and a symbolic link where links can be created) replaces it as a name through the
+    parent walker and the output writer; the outside file is never written and the written content is in the
+    destination.
+- `FileScope-Writing-ScratchHelpers`:
+  - `WritingSubsystem_ScratchHelpers_NestedFileAndFolder_Created` - the scratch workspace writes a nested file and
+    creates a folder through the Writing units and returns full paths.
+- `FileScope-Writing-ScratchNativeNames`:
+  - `WritingSubsystem_ScratchNativeNames_ColonName_PlatformRules` - a name with a colon is written on Linux and macOS
+    and refused as an alternate stream on Windows (each operating system with its own expectation), while `PathOf` stays
+    portable.
 - `FileScope-Writing-RefuseReduced`:
   - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - with `root/mnt` reported on an unknown file system and
     reduced guarantees accepted, a write into a missing folder below it and a deletion in it are refused with

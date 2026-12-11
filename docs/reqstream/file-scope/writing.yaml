@@ -84,9 +84,9 @@ sections:
               folder and replace the destination in one step only when the write is committed, leaving the destination
               as it was, and no temporary file, when the stream is disposed without a commit.
             justification: |
-              Decomposes FileScope-System-AtomicOutputs for outputs too large to hold in memory, and for logs that must
-              not be lost when an overwrite fails midway (decision C10; issue 11). There is deliberately no stream that
-              truncates the destination in place.
+              Decomposes FileScope-System-AtomicOutputs for outputs too large to hold in memory (decision C10;
+              issue 11). This stream is not seekable and does not truncate the destination in place; a log written
+              entry by entry uses the replace-at-open stream (FileScope-Writing-ReplaceAtOpen).
             children:
               - FileScope-Writing-AtomicWriteStream-Commit
               - FileScope-Writing-AtomicWriteStream-Discard
@@ -96,6 +96,43 @@ sections:
               - FileScope-Writing-OutputWriter-OpenWriteAtomic
             tests:
               - WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe
+
+          - id: FileScope-Writing-ReplaceAtOpen
+            title: >-
+              The Writing subsystem shall replace a destination when a stream to it is opened, with the destination
+              handling of an atomic write (a link or hard link at the name replaced as a name and never written
+              through, the previous file kept when the open fails), so that what is written is in the destination from
+              the first flushed byte.
+            justification: |
+              Decomposes FileScope-System-ReplaceAtOpen (issue 13): a log written entry by entry must survive a
+              crash. The stream never truncates a file in place (decision C10).
+            children:
+              - FileScope-Writing-OutputWriter-OpenReplace
+            tests:
+              - WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_ReplacedNeverWrittenThrough
+
+          - id: FileScope-Writing-ScratchHelpers
+            title: >-
+              The Writing subsystem shall let the scratch workspace write a file from bytes or text and create a
+              folder below it in one call that returns the full path.
+            justification: |
+              Decomposes FileScope-System-ScratchHelpers (issue 13): every adopter wrote the same extension methods.
+            children:
+              - FileScope-Writing-ScratchDirectory-WriteHelpers
+            tests:
+              - WritingSubsystem_ScratchHelpers_NestedFileAndFolder_Created
+
+          - id: FileScope-Writing-ScratchNativeNames
+            title: >-
+              The Writing subsystem shall let the scratch workspace resolve a path under the platform's own naming
+              rules, accepting a colon name on Linux and macOS and refusing it on Windows, while its default resolver
+              stays portable.
+            justification: |
+              Decomposes FileScope-System-NativeScratchPaths (issue 13).
+            children:
+              - FileScope-Writing-ScratchDirectory-NativeNames
+            tests:
+              - WritingSubsystem_ScratchNativeNames_ColonName_PlatformRules
 
           - id: FileScope-Writing-TreeDeletion
             title: >-

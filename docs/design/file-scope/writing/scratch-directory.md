@@ -34,6 +34,25 @@ it. It follows links, because it is trusted; a contained scope over `Path` confi
 **`PathOf(string relativePath)`** resolves a relative path below the folder with `FsPath.ResolveUnder`, so a rooted path
 or one that escapes the folder is refused with `PathException`.
 
+**`NativePathOf(string relativePath)`** resolves a relative path below the folder with the platform's own naming rules,
+`FsPath.ResolveUnderNative` (requirement `FileScope-Writing-ScratchDirectory-NativeNames`), the rules the scope applies
+when it writes. On Linux and macOS every name that is not empty or NUL is accepted (`a.pdf:2`, `a*b`, `a?`); on Windows
+a colon (`AlternateStream`), a trailing dot or space, a reserved device name, and the other forbidden names are refused.
+The rooted and escaping refusals are those of `PathOf`, which stays portable and unchanged.
+There is deliberately no `TryNativePathOf`.
+
+**`Write(string relativePath, ReadOnlySpan<byte> content)`**, **`WriteText(string relativePath, string text)`**, and
+**`CreateFolder(string relativePath)`** (requirement `FileScope-Writing-ScratchDirectory-WriteHelpers`) set up fixtures
+without hand-written `Directory` and `File` calls. Each resolves the full path first with `NativePathOf`, so an
+escaping, rooted, or natively invalid name throws `PathException` before anything is written, and returns the full path:
+
+- `Write` writes through `Scope.WriteFile` (atomic, missing folders created, an existing file replaced).
+- `WriteText` writes through `Scope.WriteAllText`: UTF-8 without a byte-order mark. A null text throws
+  `ArgumentNullException`. There is no `Write(string, string)` overload, so the text form cannot be confused with the
+  bytes form.
+- `CreateFolder` calls `Directory.CreateDirectory` on the resolved path, creating missing parents; it is idempotent, and
+  an `IOException` reports a file that occupies the name.
+
 **`Delete()`** disposes the scope, then deletes the folder through a trusted scope over its parent with
 `Scope.TryDeleteTree(name)`. A folder that is already gone succeeds (`NotFound` is not an error), any other refusal
 throws `decision.ToException()`, and an operating-system failure (`IOException`, `UnauthorizedAccessException`)
@@ -48,14 +67,19 @@ a failed run left.
 #### Error Handling
 
 `Create` throws `ArgumentException` for a prefix that is a path, and propagates operating-system errors. `PathOf` throws
-`PathException` for an escaping or rooted path. `Delete` reports every failure (a folder another process holds open,
+`PathException` for an escaping or rooted path; `NativePathOf`, `Write`, `WriteText`, and `CreateFolder` throw it for
+those and for a name the platform refuses, before any change. `Write` and `WriteText` propagate the scope's refusals
+(`PathAccessException`, for example a folder at the name) and operating-system errors; `CreateFolder` throws
+`IOException` when a file occupies the name. `Delete` reports every failure (a folder another process holds open,
 which Windows refuses to remove, throws `IOException`). `Dispose` never throws.
 
 #### Dependencies
 
-- **Policy** - `Scope` (`Trusted`, `TryDeleteTree`), which in turn uses `TreeDeleter`.
-- **Paths** - `FsPath` (`ResolveUnder`), `PathDecision`, `PathFault`, and the exception types.
-- The .NET base class library: `Directory.CreateTempSubdirectory` and `Environment`.
+- **Policy** - `Scope` (`Trusted`, `WriteFile`, `WriteAllText`, `TryDeleteTree`), which in turn uses `OutputWriter` and
+  `TreeDeleter`.
+- **Paths** - `FsPath` (`ResolveUnder`, and the internal `ResolveUnderNative`), `PathDecision`, `PathFault`, and the
+  exception types.
+- The .NET base class library: `Directory.CreateTempSubdirectory`, `Directory.CreateDirectory`, and `Environment`.
 
 #### Callers
 

@@ -8,7 +8,7 @@ package FileScope_FsPath {
     private import SoftwareItemMetadata::*;
 
     part def FsPath {
-        doc /* Public path operations: Join, Normalize, Classify, Resolve, IsUnder, ResolveUnder, TryResolveUnder, GetOnDiskCase, and ToForwardSlashes. */
+        doc /* Public path operations: Join, Normalize, Classify, Resolve, IsUnder, ResolveUnder, TryResolveUnder, GetOnDiskCase, and ToForwardSlashes, plus the internal relative resolution under the platform's own naming rules (ResolveUnderNative). */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Paths/FsPath.cs");

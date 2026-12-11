@@ -87,6 +87,34 @@ no temporary file remains after success or failure, and every refusal carries th
     `AtomicWriteStream`; the unit tests of `OutputWriter` were not changed): the destination is untouched until the
     commit, a folder at the destination is refused with `NotRegularFile`, missing folders are created, and a failing
     replacement removes the temporary file.
+- `FileScope-Writing-OutputWriter-OpenReplace`:
+  - `OutputWriter_OpenReplace_NewAndExisting_EmptyFileVisibleAtOpenNoTemporaries` - opening a replacement shows an empty
+    file at the destination at once (the previous content is gone, a new name and its missing folders are created) and
+    leaves no temporary file.
+  - `OutputWriter_OpenReplace_WrittenNotDisposed_ContentVisibleAfterFlush` - what is written and flushed is in the
+    destination without a commit or a dispose, so it survives a crash (simulated by reading before the stream is
+    disposed).
+  - `OutputWriter_OpenReplace_ReplaceFails_TemporaryRemovedDestinationKept` - an injected failure at the replacement
+    propagates, the previous file is kept, and no temporary file remains.
+  - `OutputWriter_OpenReplace_TemporaryCreateFails_DestinationKept` - a failure to create the temporary file keeps the
+    previous log (the regression of an open that truncated the previous file before it knew it could write).
+  - `OutputWriter_OpenReplace_HardLinkAtDestination_ReplacedNeverWrittenThrough` - a hard link to an outside file at the
+    destination is replaced as a name in every mode; the outside file keeps its content.
+  - `OutputWriter_OpenReplace_SymbolicLinkAtDestination_ReplacedAsName` - a symbolic link to an outside file becomes a
+    regular file in every mode; the link target is unchanged.
+  - `OutputWriter_OpenReplace_FolderAtDestination_RefusedNotRegularFile` - a folder at the destination is refused with
+    `NotRegularFile`, kept, and leaves no temporary file.
+  - `OutputWriter_OpenReplace_ExistingFile_PermissionsKept` (Linux and macOS) - a replaced file keeps its permissions.
+  - `OutputWriter_OpenReplace_TemporarySwappedBeforeReplace_RefusedChangedOrPinned` - the temporary name re-created as
+    another file just before the rename is refused with `Changed` where names are renamed by name; on Windows, which
+    renames the open handle and pins the temporary name, the file opens. The test is skipped where the platform has only
+    the name-based fallback.
+  - `OutputWriter_OpenReplace_FolderSwappedAfterReach_NeverWritesOutside` - the destination folder replaced by a link to
+    the outside after it was reached never redirects the replacement: the temporary file is created in the verified
+    folder and nothing is written outside.
+  - `OutputWriter_OpenReplace_NameBasedFallback_OpenedAndReducedWhenContained` - with `ManagedPrimitives.Instance`, a
+    replacement with missing folders opens without a post-rename confirmation, is allowed (reduced in the contained
+    modes), and leaves no temporary file.
 - `FileScope-Writing-OutputWriter-RefuseReduced`:
   - `OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved` - with `root/mnt` reported on an unknown file system
     and reduced guarantees accepted, asking for the refusal refuses a write over an existing file, an exclusive creation

@@ -8,7 +8,7 @@ package FileScope_Interfaces {
     }
 
     port def ScopeApi {
-        doc /* Public scope operations: Scope, ScopeOptions, LinkMode, and FileAccessCommandLine. */
+        doc /* Public scope operations: Scope (including the replace-at-open stream CreateOrReplace and the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists), ScopeOptions, LinkMode, and FileAccessCommandLine. */
     }
 
     port def GlobApi {
@@ -16,7 +16,7 @@ package FileScope_Interfaces {
     }
 
     port def OutputApi {
-        doc /* Public writing operations reached through Scope, plus ScratchDirectory. */
+        doc /* Public writing operations reached through Scope (whole, streamed, and replace-at-open writes, exclusive creation, and deletion), plus ScratchDirectory with its write and folder helpers and native-name resolution. */
     }
 
     port def PrimitivesApi {

@@ -11,7 +11,8 @@ modes it performs every change relative to a folder handle that was reached by a
 It contains these units; all but `InPlaceRewriter` are implemented:
 
 - **ParentWalker** (implemented) - reaches and creates the parent folder of a target
-- **OutputWriter** (implemented) - atomic replace, streaming atomic write, exclusive creation, and single deletion
+- **OutputWriter** (implemented) - atomic replace, streaming atomic write, replace-at-open, exclusive creation, and
+  single deletion
 - **AtomicWriteStream** (implemented) - the public write-only stream of a streaming atomic write
 - **TreeDeleter** (implemented) - link-safe recursive deletion
 - **ScratchDirectory** (implemented) - unique temporary folders that are deleted without following links
@@ -20,14 +21,17 @@ It contains these units; all but `InPlaceRewriter` are implemented:
 ### Interfaces
 
 - **Exposes** the writing operations of `Scope` (`WriteFile`, `WriteAllText`, `Write(path, Action<Stream>)`,
-  `OpenWriteAtomic`, `CreateNew`, `Delete`, `DeleteTree`, and their `Try` forms), the public types `AtomicWriteStream`
-  and `ScratchDirectory`; `ReplaceInPlace` is planned. There is deliberately no stream that truncates a destination in
-  place and no public `Move` or `Replace` (decision C10): such operations write through a link or hard link at the
+  `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `Delete`, `DeleteTree`, and their `Try` forms), the public types
+  `AtomicWriteStream` and `ScratchDirectory` (with `PathOf`, `NativePathOf`, `Write`, `WriteText`, and `CreateFolder`);
+  `ReplaceInPlace` is planned. Replace-at-open (`CreateOrReplace`) is offered: it replaces the destination name when the
+  file is opened and returns a write-only, seekable stream. In-place truncation of a destination is not offered, and
+  neither is a public `Move` or `Replace` (decision C10): such operations write through a link or hard link at the
   destination, or leave a truncated output when the run is killed.
 - **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced)`, returning a `ParentResult` with
   the open parent folder handle, the final name, and the decision; `OutputWriter.WriteFile(path, content,
-  refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`, `OutputWriter.CreateNew(path, refuseReduced)`,
-  and `OutputWriter.Delete(path, refuseReduced)`, which return decisions (and, for the last two openers, a stream) for
+  refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`, `OutputWriter.OpenReplace(path, refuseReduced)`,
+  `OutputWriter.CreateNew(path, refuseReduced)`,
+  and `OutputWriter.Delete(path, refuseReduced)`, which return decisions (and, for the openers, a stream) for
   `Scope`; `OutputWriter.Publish` and `OutputWriter.Discard`, which `AtomicWriteStream` calls; and
   `TreeDeleter.DeleteTree(path, refuseReduced)`, which returns a decision for `Scope`.
 - **Consumes** Policy (`PathWalker`, which carries `RootSet` and `AccessEvaluator`), Paths (faults, `PortableName`,
@@ -75,6 +79,18 @@ regular file and its target is never written. A folder or special file at the de
 `CreateNew(path)` reaches the parent and creates the final name exclusively without following; any existing entry,
 including a link, is `Exists`. The returned stream owns the handle.
 
+`OpenReplace(path)` (`Scope.CreateOrReplace`, requirement `FileScope-Writing-ReplaceAtOpen`) is steps 1 to 3 above
+(reach the parent, inspect the destination, create `.fs-{hex}.tmp` exclusively), then applies the kept permissions and
+replaces the destination name with the still-empty temporary file at once (step 6; on Windows a rename of the open
+handle), confirms the replacement on POSIX (step 8), and returns the temporary handle as a write-only, seekable
+`FileStream` that the caller owns. Nothing is published later, so the content is in the destination from the first
+flushed byte and survives a crash or a missed dispose; no `fsync` happens at open. A failure before the replacement
+removes the temporary file, keeps the previous destination, and propagates. A link or hard link at the name is
+replaced as a name, never written through. On Windows the handle holds `DELETE` access with share read and write, so
+the file cannot be replaced or deleted while the stream is open, and another process can open it for reading only
+when it shares `FileShare.Delete`. A crash between creating the temporary file and replacing the name can leave an empty
+`.fs-*.tmp` file, as an atomic write can.
+
 `Delete(path)` reaches the parent without creating folders and removes the final name without following it: a link is
 removed as the link, a folder is refused with `NotRegularFile`, and a missing entry is `NotFound`. See *OutputWriter*
 below.
@@ -101,7 +117,10 @@ write: flush the content to storage, apply the kept permissions, replace the des
 one step, and confirm the replacement (steps 4, 5, 6, and 8 above), then close the folder. Disposing the stream without
 a commit, or a failed write or commit, discards it: the temporary file is closed and its name removed, so the previous
 content of the destination is intact. `Scope.Write(path, action)` opens the stream, calls the action, and commits when
-the action returns; an action that throws leaves the destination as it was.
+the action returns; an action that throws leaves the destination as it was. The stream is an `AtomicWriteStream`:
+write-only and not seekable (`CanSeek` is false, `Position` and `Length` are the bytes written so far, setting
+`Position` throws `NotSupportedException`); a writer that seeks builds its content in a `MemoryStream` and uses
+`WriteFile`, or uses `CreateOrReplace`, whose stream is seekable.
 
 #### TreeDeleter
 
@@ -122,7 +141,13 @@ target is `NotFound`.
 `Create(prefix)` uses `Directory.CreateTempSubdirectory(prefix)`, which creates a unique folder under the system
 temporary folder with owner-only permissions on Linux and macOS, and never the working directory. `Scope` is a trusted
 scope over the folder, created on first use and owned by the object, so a tool or a test writes and reads the workspace
-with relative paths; `PathOf(relative)` resolves a path below the folder and refuses one that escapes it. `Delete()`
+with relative paths; `PathOf(relative)` resolves a path below the folder by the portable rules and refuses one that
+escapes it, and `NativePathOf(relative)` does the same by the platform's own naming rules (`FsPath.ResolveUnderNative`;
+requirement `FileScope-Writing-ScratchNativeNames`). `Write(relative, bytes)`, `WriteText(relative, text)` (UTF-8, no
+byte-order mark), and `CreateFolder(relative)` (requirement `FileScope-Writing-ScratchHelpers`) resolve the full path
+first with `NativePathOf`, so an escaping, rooted, or natively invalid name throws `PathException` before anything is
+written; they write through `Scope` (`WriteFile`, `WriteAllText`) or `Directory.CreateDirectory` (idempotent, an
+`IOException` when a file occupies the name) and return the full path. `Delete()`
 removes the folder with `TreeDeleter` through a trusted scope over its parent, ignores `DEMA_KEEP_TEMP`, succeeds for a
 folder that is already gone, and reports failures. `Dispose` does the same unless the environment variable
 `DEMA_KEEP_TEMP` is `1`, and never throws, so a cleanup problem cannot hide the failure of the code that used the
@@ -138,9 +163,12 @@ folder.
 - **Single deletion** - `OutputWriter.Delete` removes one file or link with the same reach-the-parent-then-act pattern;
   recursive deletion is `TreeDeleter`'s, which uses the separate primitive `DeleteTreeEntry` because it must also remove
   empty folders and, on Windows, read-only files, which `DeleteChild` refuses.
-- **No in-place truncating stream** - the approved design's streaming output is the atomic `AtomicWriteStream`; a
-  stream that truncates the destination (the `File.Create` replacement) is not offered, because it writes through links
-  and hard links and leaves a truncated file when the run is killed (decision C10).
+- **Replace-at-open instead of an in-place truncating stream** - the approved design's streaming output is the atomic
+  `AtomicWriteStream`, and a stream that truncates the destination (the `File.Create` replacement) is not offered,
+  because it writes through links and hard links and leaves a truncated file when the run is killed (decision C10).
+  `CreateOrReplace` is offered instead: it replaces the destination name when the file is opened, so it is not in-place
+  truncation, and a link or hard link at the name is replaced as a name (unlike `FileMode.Create`, which writes through
+  it).
 - **Post-rename confirmation** - added for Linux and macOS, whose `renameat` names the source again; Windows renames the
   open handle. It is skipped on the name-based fallback, whose path-derived identity cannot follow a rename, and whose
   contained writes are reported reduced.

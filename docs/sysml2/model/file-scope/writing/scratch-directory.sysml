@@ -4,7 +4,7 @@ package FileScope_ScratchDirectory {
     private import SoftwareItemMetadata::*;
 
     part def ScratchDirectory {
-        doc /* A unique folder under the system temporary folder with a trusted scope and relative-path resolver over it, deleted as a tree without following links on disposal (never throwing, and kept when DEMA_KEEP_TEMP is 1). */
+        doc /* A unique folder under the system temporary folder with a trusted scope and relative-path resolver over it (portable names by default, the platform's own naming rules through NativePathOf), write and folder helpers (Write, WriteText, CreateFolder) that return the full path, deleted as a tree without following links on disposal (never throwing, and kept when DEMA_KEEP_TEMP is 1). */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Writing/ScratchDirectory.cs");

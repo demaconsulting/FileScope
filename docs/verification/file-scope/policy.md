@@ -107,6 +107,12 @@ Each requirement is followed by the test that verifies it.
   in a scope that reports race safety, with reduced guarantees accepted and a folder inside the root classified as not
   local, `ReadAllText` and `WriteAllText` in that folder are refused with `NetworkRefused` and the file is unchanged,
   while `TryReadAllText` and `TryWriteAllText` perform the same operations and mark them reduced.
+- **FileScope-Policy-TryExistence** - `PolicySubsystem_TryExists_RefusedAndMissing_FalseWithDecision`: the
+  non-throwing existence checks answer a missing entry as `false` with an allowed decision, and answer a refused path
+  (outside the roots, a link in a blocking scope) as not answered with the refusal, through the walker and the scope's
+  decisions.
+- **FileScope-Policy-Scope-ReplaceAtOpen** (listed under *LinkModes*) - the link modes applied to the replace-at-open
+  stream are verified by the unit tests of *Scope* (`Scope_CreateOrReplace_*`, `ScopeRace_CreateOrReplace_*`).
 
 - **FileScope-Policy-Glob** - `PolicySubsystem_Glob_LinkModesApplied`: a link named by a pattern is entered in the
   follow and within modes and refused in the block mode, and a link to the outside met while following links is
