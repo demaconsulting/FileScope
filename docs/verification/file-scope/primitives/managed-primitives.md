@@ -50,9 +50,15 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
   - `ManagedPrimitives_WriteSide_ByJoinedPath_CreatesReplacesDeletes` - an owner-only temporary file is created,
     written, and renamed over an existing file; creating the destination again is `Exists`; a folder is created, a
     folder under a missing parent is `NotFound`, the file is deleted, permissions are `null` only on Windows, and the
-    capabilities stay `None`. `DeleteTreeEntry` of this unit (a link, a file, an empty folder, a folder that still has
-    entries) is not exercised by any test yet: the tree deleter's tests run over the platform primitives, so no
-    requirement is linked to it until a test of the managed fallback is added.
+    capabilities stay `None`.
+- `FileScope-Primitives-ManagedPrimitives-DeleteTreeEntry`:
+  - `ManagedPrimitives_DeleteTreeEntry_EachKindOfEntry_RemovedOrRefusedAsDocumented` - a missing name is `NotFound`; a
+    file, a read-only file, an empty folder, and a folder link are `Done` (the link removed, the outside folder keeping
+    its files); a folder with an entry is `IsFolder` and keeps its content.
+  - `ManagedPrimitives_DeleteTreeEntry_TreeWithReadOnlyFileAndFolderLink_RemovedTargetKept` - the whole tree is removed
+    through the tree deleter over the managed fallback.
+  - `ManagedPrimitives_DeleteTreeEntry_SymbolicLinkToFile_LinkRemovedTargetKept` (Linux and macOS in CI; skipped
+    locally without the privilege) - a symbolic link to a file is removed and its target is kept.
 - `FileScope-Primitives-ManagedPrimitives-NameMetadata`:
   - `ManagedPrimitives_StatChild_FileLinkMissing_Kinds` - a file is `File` with the identity the managed facts report
     and permission bits outside Windows only, a folder is `Folder`, a symbolic link (where one can be created) is

@@ -153,7 +153,9 @@ sections:
                   On Windows the WindowsPrimitives unit shall remove one name of a tree being deleted beneath the open
                   folder through a handle opened with DELETE and FILE_OPEN_REPARSE_POINT: a file (also a read-only one,
                   the deletion ignoring the read-only attribute), a junction or symbolic link itself, or a folder,
-                  reporting a folder that still has entries as a folder without removing it.
+                  reporting a folder that still has entries as a folder without removing it. Where the extended
+                  disposition class is unavailable, the legacy class shall be used after clearing the read-only
+                  attribute through the handle, and the attribute shall be restored when the deletion then fails.
                 justification: |
                   A read-only file inside a tree must not stop its deletion, and only entries inside the tree are
                   touched because nothing is followed; the decision and the deletion use one handle. The tests drive
@@ -162,6 +164,8 @@ sections:
                   - "windows@TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept"
                   - "windows@TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept"
                   - "windows@TreeDeleter_DeleteTree_FileAndReadOnlyFile_Removed"
+                  - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_ReadOnlyFileRemovedAndRestoredOnFailure"
+                  - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused"
 
               - id: FileScope-Primitives-WindowsPrimitives-NameMetadata
                 title: >-

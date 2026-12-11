@@ -240,6 +240,7 @@ sections:
               - FileScope-Primitives-WindowsPrimitives-Delete
               - FileScope-Primitives-WindowsPrimitives-DeleteTreeEntry
               - FileScope-Primitives-ManagedPrimitives-WriteSide
+              - FileScope-Primitives-ManagedPrimitives-DeleteTreeEntry
               - FileScope-Primitives-FileSystemPrimitives-DeleteTreeEntry
             tests:
               - PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept

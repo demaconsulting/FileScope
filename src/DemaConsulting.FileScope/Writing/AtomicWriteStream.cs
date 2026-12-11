@@ -57,6 +57,9 @@ public sealed class AtomicWriteStream : Stream
     /// <summary>The state of the stream.</summary>
     private State _state = State.Open;
 
+    /// <summary>The refusal of a failed commit, reported again by every later commit.</summary>
+    private PathDecision _failure;
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="AtomicWriteStream"/> class.
     /// </summary>
@@ -99,6 +102,9 @@ public sealed class AtomicWriteStream : Stream
 
         /// <summary>The temporary file was discarded.</summary>
         Discarded,
+
+        /// <summary>The commit ran but the destination does not hold the content (a refused decision); terminal.</summary>
+        Failed,
     }
 
     /// <summary>
@@ -113,7 +119,8 @@ public sealed class AtomicWriteStream : Stream
     public bool ReducedGuarantees { get; }
 
     /// <summary>
-    ///     Gets a value indicating whether <see cref="Commit"/> has replaced the destination.
+    ///     Gets a value indicating whether <see cref="Commit"/> has replaced the destination with this content; false
+    ///     after a commit that failed, even when the commit ran (see <see cref="Commit"/>).
     /// </summary>
     public bool IsCommitted => _state == State.Committed;
 
@@ -144,7 +151,10 @@ public sealed class AtomicWriteStream : Stream
     /// </summary>
     /// <remarks>
     ///     Calling it again after it succeeded does nothing. When it throws, the temporary file is removed, the
-    ///     destination is as it was, and the stream is closed.
+    ///     destination is as it was, and the stream is closed. A commit that is refused after the replacement ran
+    ///     (<see cref="PathFault.Changed"/>: another writer of the folder replaced the destination) is a terminal
+    ///     failure: <see cref="IsCommitted"/> stays false, every later <see cref="Commit"/> throws the same refusal, writes
+    ///     are refused, and disposing the stream does not throw.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">Thrown when the stream was disposed without a commit.</exception>
     /// <exception cref="PathException">
@@ -181,6 +191,11 @@ public sealed class AtomicWriteStream : Stream
             return PathDecision.Allow(DestinationPath);
         }
 
+        if (_state == State.Failed)
+        {
+            return _failure;
+        }
+
         ObjectDisposedException.ThrowIf(_state == State.Discarded, this);
         try
         {
@@ -205,8 +220,16 @@ public sealed class AtomicWriteStream : Stream
             throw;
         }
 
-        _state = State.Committed;
         _folder.Dispose();
+        if (!decision.IsAllowed)
+        {
+            // The replacement ran but the destination does not hold this content: report it the same way every time
+            _failure = decision;
+            _state = State.Failed;
+            return decision;
+        }
+
+        _state = State.Committed;
         return decision;
     }
 
@@ -315,9 +338,11 @@ public sealed class AtomicWriteStream : Stream
     private void EnsureOpen()
     {
         ObjectDisposedException.ThrowIf(_state == State.Discarded, this);
-        if (_state == State.Committed)
+        if (_state != State.Open)
         {
-            throw new InvalidOperationException("The stream was committed; nothing more can be written.");
+            throw new InvalidOperationException(_state == State.Committed
+                ? "The stream was committed; nothing more can be written."
+                : "The commit failed; nothing more can be written.");
         }
     }
 

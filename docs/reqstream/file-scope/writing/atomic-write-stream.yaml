@@ -53,6 +53,17 @@ sections:
                   - AtomicWriteStream_Contract_WriteOnlyNotSeekableCommitIdempotent
                   - AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole
 
+              - id: FileScope-Writing-AtomicWriteStream-FailedCommit
+                title: >-
+                  When a commit is refused after the replacement ran (the destination does not hold the written file),
+                  the AtomicWriteStream unit shall treat it as a terminal failure: it is not reported as committed,
+                  every later commit reports the same refusal, writing is refused, and disposal does not throw.
+                justification: |
+                  A stream that reported itself committed after a refused commit, or let a second commit succeed, would
+                  hide that the destination does not hold the content the caller wrote.
+                tests:
+                  - AtomicWriteStream_Commit_DestinationChangedAfterReplace_TerminalFailure
+
               - id: FileScope-Writing-AtomicWriteStream-Open
                 title: >-
                   Opening an AtomicWriteStream shall create the missing folders of the destination, refuse a folder at

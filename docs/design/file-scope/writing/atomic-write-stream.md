@@ -23,8 +23,8 @@ written. There is deliberately no stream that truncates the destination in place
 
 The internal state is the `OutputWriter` that publishes or discards, the verified folder handle, the open temporary file
 handle, the temporary and destination names, the permissions to apply (Linux and macOS, or none), a 64 KiB write buffer,
-the number of bytes already written, and a state of `Open`, `Committed`, or `Discarded`. The stream owns the folder
-handle and the temporary file handle until it is committed or disposed. It is not safe for concurrent use.
+the number of bytes already written, and a state of `Open`, `Committed`, `Discarded`, or `Failed`. The stream owns the
+folder handle and the temporary file handle until it is committed or disposed. It is not safe for concurrent use.
 
 The temporary file is `.fs-{random}.tmp`, created exclusively in the destination's verified folder by
 `OutputWriter.OpenWriteAtomic` (see *OutputWriter*), owner-only when it will receive an existing file's permissions.
@@ -47,12 +47,16 @@ exception propagates, so a partial temporary file never remains. Writing after a
 3. `OutputWriter.Publish`: flush the content to storage, apply the kept permissions, replace the destination name with
    the temporary name in one step, and, where opened names are not pinned and identities come from handles, confirm that
    the destination holds the written file (see *OutputWriter*).
-4. Close the folder handle and mark the stream committed. When publishing throws, the writer has already removed the
-   temporary name; the stream closes the folder, marks itself discarded, and the exception propagates.
+4. Close the folder handle. An allowed decision marks the stream committed. A refused decision marks it failed (see
+   below). When publishing throws, the writer has already removed the temporary name; the stream closes the folder,
+   marks itself discarded, and the exception propagates.
 
 `Commit` throws `decision.ToException()` for a refusal: `PathException` with `Changed` when another writer of the folder
 replaced the destination during the commit (Linux and macOS). `TryCommit` returns the decision instead and is what
-`Scope.Write` uses.
+`Scope.Write` uses. A refused decision is a terminal failure: the stream moves to the `Failed` state (not `Committed`,
+so `IsCommitted` is false), remembers the refusal, and every later `Commit` or `TryCommit` reports the same refusal;
+`CanWrite` is false, a write throws `InvalidOperationException`, and `Dispose` does nothing and does not throw (the
+folder handle is already closed and the temporary file was renamed to the destination).
 
 **`Dispose`** (without a commit) discards the stream: closes the temporary file, removes its name, and closes the folder
 handle. The previous content of the destination is intact. Disposing a committed stream does nothing more.

@@ -46,6 +46,11 @@ failure; a file outside the roots is never written; and every refusal carries th
     throws `InvalidOperationException`; writing or committing after disposal throws `ObjectDisposedException` and
     creates nothing.
   - `AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole` - as above (boundary: the buffer size).
+- `FileScope-Writing-AtomicWriteStream-FailedCommit`:
+  - `AtomicWriteStream_Commit_DestinationChangedAfterReplace_TerminalFailure` - with opened names reported as not pinned
+    and the destination reporting another identity after the replacement, the commit throws the `Changed` refusal,
+    `IsCommitted` stays false, a second commit throws the same exception type and message, writing throws
+    `InvalidOperationException`, disposal does not throw, and no temporary file remains.
 - `FileScope-Writing-AtomicWriteStream-Open`:
   - `AtomicWriteStream_Open_FolderAtDestinationAndMissingFolders_RefusedAndCreated` - a folder at the destination is
     refused with `NotRegularFile` and no stream; missing folders on the way are created; no temporary file remains.

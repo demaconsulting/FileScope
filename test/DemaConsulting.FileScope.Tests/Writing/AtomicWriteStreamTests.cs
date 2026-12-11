@@ -241,6 +241,44 @@ public class AtomicWriteStreamTests
     }
 
     /// <summary>
+    ///     Validates that a commit refused after the replacement ran (the destination does not hold the written file) is a
+    ///     terminal failure: it is not committed, every later commit reports the same refusal, writes are refused, and
+    ///     disposal does not throw.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_DestinationChangedAfterReplace_TerminalFailure()
+    {
+        // Arrange: opened names are not pinned, so the replacement is confirmed; the destination reports another identity
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipUnless((platform.Capabilities & PrimitiveCapabilities.HandleIdentity) != 0, "needs identities from handles");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            OverrideOpenedNamesPinned = false,
+            MapStatChild = (_, metadata) => metadata is null ? null : metadata with { Identity = new FileIdentity(1, 1) },
+        };
+        using var scope = tree.OpenScope(LinkMode.Follow, primitives);
+        var stream = scope.OpenWriteAtomic("f.txt");
+        stream.Write("NEW"u8);
+
+        // Act
+        var first = Assert.ThrowsAny<Exception>(stream.Commit);
+        var second = Assert.ThrowsAny<Exception>(stream.Commit);
+        var write = Assert.Throws<InvalidOperationException>(() => stream.Write("X"u8));
+        var disposal = Record.Exception(stream.Dispose);
+
+        // Assert
+        Assert.False(stream.IsCommitted);
+        Assert.False(stream.CanWrite);
+        Assert.Equal(first.GetType(), second.GetType());
+        Assert.Equal(first.Message, second.Message);
+        Assert.Contains("commit failed", write.Message, StringComparison.Ordinal);
+        Assert.Null(disposal);
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+    }
+
+    /// <summary>
     ///     Validates that a read-only scope refuses to open a streaming write and that no folder is created.
     /// </summary>
     [Fact]

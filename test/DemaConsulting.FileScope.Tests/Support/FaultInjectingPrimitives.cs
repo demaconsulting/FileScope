@@ -181,7 +181,14 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public PathRules Rules => _inner.Rules;
 
     /// <inheritdoc/>
-    public bool OpenedNamesPinned => _inner.OpenedNamesPinned;
+    public bool OpenedNamesPinned => OverrideOpenedNamesPinned ?? _inner.OpenedNamesPinned;
+
+    /// <summary>
+    ///     Gets or sets a value that replaces what the wrapped primitives report for <see cref="OpenedNamesPinned"/>, so
+    ///     a test can make a platform that renames by handle behave like one that renames by name (and confirm the
+    ///     replacement afterwards).
+    /// </summary>
+    public bool? OverrideOpenedNamesPinned { get; set; }
 
     /// <summary>
     ///     Returns the handles that were returned and are still open, except the given ones.

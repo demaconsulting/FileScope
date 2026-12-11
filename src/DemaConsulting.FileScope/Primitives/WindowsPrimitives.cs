@@ -48,6 +48,18 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>The FILE_RENAME_INFORMATION class of NtSetInformationFile (FileRenameInformation).</summary>
     private const int FileRenameInformation = 10;
 
+    /// <summary>The FILE_BASIC_INFORMATION class of NtSetInformationFile (FileBasicInformation).</summary>
+    private const int FileBasicInformation = 4;
+
+    /// <summary>Change attributes and times of the entry (FILE_WRITE_ATTRIBUTES).</summary>
+    private const uint FileWriteAttributes = 0x100;
+
+    /// <summary>The read-only attribute (FILE_ATTRIBUTE_READONLY).</summary>
+    private const uint FileAttributeReadOnly = 0x1;
+
+    /// <summary>The attributes a caller may set: read-only, hidden, system, archive, temporary, offline, and not content indexed.</summary>
+    private const uint SettableAttributes = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000;
+
     /// <summary>The FILE_DISPOSITION_INFORMATION class of NtSetInformationFile (FileDispositionInformation).</summary>
     private const int FileDispositionInformation = 13;
 
@@ -603,12 +615,21 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// </remarks>
     public ChangeStatus DeleteChild(FsHandle folder, string name) => DeleteEntry(folder, name, tree: false);
 
+    /// <summary>
+    ///     Gets a value indicating whether the deletion skips <c>FileDispositionInformationEx</c> and uses the legacy
+    ///     <c>FileDispositionInformation</c> class, as on a system or file system that lacks the extended class; a seam
+    ///     for tests of that path.
+    /// </summary>
+    internal bool UseLegacyDisposition { get; init; }
+
     /// <inheritdoc/>
     /// <remarks>
     ///     As <see cref="DeleteChild"/>, but a folder that is not a link is marked for deletion too (the system refuses
     ///     it with <c>STATUS_DIRECTORY_NOT_EMPTY</c> while it has entries, reported as
     ///     <see cref="ChangeStatus.IsFolder"/>), and the deletion ignores the read-only attribute
-    ///     (<c>FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE</c>), so a read-only file inside the tree does not stop it.
+    ///     (<c>FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE</c>), so a read-only file inside the tree does not stop it. Where
+    ///     the extended disposition class is unavailable, the legacy class is used after the read-only attribute is
+    ///     cleared through the handle (and restored when the deletion fails), so the tree semantics are the same.
     /// </remarks>
     public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => DeleteEntry(folder, name, tree: true);
 
@@ -619,7 +640,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <param name="name">A single name without separators.</param>
     /// <param name="tree">True to remove an empty folder and ignore the read-only attribute, as the tree deleter needs.</param>
     /// <returns>The outcome; see <see cref="DeleteChild"/> and <see cref="DeleteTreeEntry"/>.</returns>
-    private static ChangeStatus DeleteEntry(FsHandle folder, string name, bool tree)
+    private ChangeStatus DeleteEntry(FsHandle folder, string name, bool tree)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(name);
@@ -627,7 +648,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         var status = OpenRelative(
             folder,
             name,
-            DeleteAccess | FileReadAttributes | Synchronize,
+            DeleteAccess | FileReadAttributes | Synchronize | (tree ? FileWriteAttributes : 0),
             FileOpenReparsePoint | FileSynchronousIoNonAlert,
             out var raw);
         if (IsGone(status))
@@ -651,10 +672,17 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         }
 
         var flags = FileDispositionDelete | FileDispositionPosixSemantics | (tree ? FileDispositionIgnoreReadOnly : 0);
-        var disposition = SetDisposition(handle, FileDispositionInformationEx, flags);
+        var disposition = UseLegacyDisposition ? StatusInvalidInfoClass : SetDisposition(handle, FileDispositionInformationEx, flags);
         if (disposition is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported)
         {
+            // The legacy class has no ignore-read-only flag: a tree deletion clears the attribute through the handle
+            // first and puts it back when the deletion fails, so tree semantics hold on every Windows version
+            var cleared = tree && (attributes & FileAttributeReadOnly) != 0 && SetAttributes(handle, attributes & ~FileAttributeReadOnly) >= 0;
             disposition = SetDisposition(handle, FileDispositionInformation, 1);
+            if (cleared && disposition < 0)
+            {
+                SetAttributes(handle, attributes);
+            }
         }
 
         if (disposition == StatusDirectoryNotEmpty)
@@ -780,6 +808,22 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
             return WindowsNative.NtSetInformationFile(file, out _, buffer, (uint)buffer.Length, informationClass);
         }));
+    }
+
+    /// <summary>
+    ///     Sets the file attributes of an open entry through its handle (FILE_BASIC_INFORMATION; the times stay as they
+    ///     are), keeping only the attributes a caller may set.
+    /// </summary>
+    /// <param name="handle">The open entry (opened with FILE_WRITE_ATTRIBUTES access).</param>
+    /// <param name="attributes">The wanted attributes; the read-only bit is the one that matters here.</param>
+    /// <returns>The NTSTATUS.</returns>
+    private static int SetAttributes(FsHandle handle, uint attributes)
+    {
+        // FILE_BASIC_INFORMATION: four zero times (unchanged), FileAttributes u32 @32, padding to 40 bytes
+        var buffer = new byte[40];
+        var settable = attributes & SettableAttributes;
+        BitConverter.TryWriteBytes(buffer.AsSpan(32, 4), settable == 0 ? FileAttributeNormal : settable);
+        return handle.Use(h => WindowsNative.NtSetInformationFile(h, out _, buffer, (uint)buffer.Length, FileBasicInformation));
     }
 
     /// <summary>

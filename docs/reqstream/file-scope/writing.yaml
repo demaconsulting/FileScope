@@ -91,6 +91,7 @@ sections:
               - FileScope-Writing-AtomicWriteStream-Commit
               - FileScope-Writing-AtomicWriteStream-Discard
               - FileScope-Writing-AtomicWriteStream-Contract
+              - FileScope-Writing-AtomicWriteStream-FailedCommit
               - FileScope-Writing-AtomicWriteStream-Open
               - FileScope-Writing-OutputWriter-OpenWriteAtomic
             tests:
