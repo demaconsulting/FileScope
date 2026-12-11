@@ -48,13 +48,13 @@
       <text x="308" y="246">Loop-safe, pruned walks</text>
       <rect x="436" y="206" width="233" height="52" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
       <text x="552" y="228" font-size="14" font-weight="600" fill="#4c1d95">Writing</text>
-      <text x="552" y="246">Atomic outputs, scratch, deletes</text>
+      <text x="552" y="246">Atomic writes, scratch, DeleteTree</text>
     </g>
 
     <g font-size="11" fill="#1e40af" text-anchor="middle">
       <rect x="190" y="268" width="479" height="56" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
       <text x="429" y="290" font-size="14" font-weight="600" fill="#1e3a8a">Primitives</text>
-      <text x="429" y="310">Handle-based OS layer: open without following, real path of a handle, walks beneath a folder</text>
+      <text x="429" y="310">Handle-based OS layer: open without following, real path and file identity of a handle</text>
     </g>
 
     <line x1="430" y1="344" x2="430" y2="370" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
