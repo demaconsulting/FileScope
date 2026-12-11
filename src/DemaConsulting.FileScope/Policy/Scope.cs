@@ -57,6 +57,9 @@ public sealed class Scope : IDisposable
     /// <summary>The unit that performs changes relative to verified folders.</summary>
     private readonly OutputWriter _writer;
 
+    /// <summary>The unit that deletes folder trees relative to verified folders.</summary>
+    private readonly TreeDeleter _deleter;
+
     /// <summary>True once <see cref="Dispose"/> has run.</summary>
     private volatile bool _disposed;
 
@@ -71,7 +74,9 @@ public sealed class Scope : IDisposable
         _roots = roots;
         _evaluator = evaluator;
         _walker = walker;
-        _writer = new OutputWriter(new ParentWalker(walker));
+        var parents = new ParentWalker(walker);
+        _writer = new OutputWriter(parents);
+        _deleter = new TreeDeleter(parents);
         Roots = roots.Roots.Select(root => root.RealPath).ToList().AsReadOnly();
     }
 
@@ -136,6 +141,19 @@ public sealed class Scope : IDisposable
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="baseDirectory"/> is null.</exception>
     /// <exception cref="PathException">Thrown with <see cref="PathFault.Unsupported"/> for a base that is not fully qualified.</exception>
     public static Scope Trusted(string baseDirectory) => Create(new ScopeOptions { BaseDirectory = baseDirectory });
+
+    /// <summary>
+    ///     Creates a trusted scope whose base folder is the process working directory at the moment of the call.
+    /// </summary>
+    /// <remarks>
+    ///     This is the one place a command-line tool reads the working directory: the scope then resolves every relative
+    ///     path against the folder captured here, so later changes of the working directory do not move it. It is
+    ///     <c>Trusted(Environment.CurrentDirectory)</c>. A trusted scope holds no operating-system handles, so disposing
+    ///     it is optional: a tool may keep one for the whole run and let it go with the process (a <see langword="using"/>
+    ///     declaration, which analyzers that flag an undisposed <see cref="IDisposable"/> ask for, costs nothing).
+    /// </remarks>
+    /// <returns>The scope.</returns>
+    public static Scope Trusted() => Trusted(Environment.CurrentDirectory);
 
     /// <summary>
     ///     Creates a contained scope over allowed roots, in the block mode unless another link mode is given.
@@ -516,21 +534,44 @@ public sealed class Scope : IDisposable
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
     /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
-    public bool Exists(string path)
-    {
-        if (TryGetInfo(path, out var info, out var decision))
-        {
-            // An answer that would hide a reduced guarantee is refused, as by every form that cannot report it
-            if (info.ReducedGuarantees && RefusesUnreported)
-            {
-                throw PathDecision.RefuseUnreported(path).ToException();
-            }
+    public bool Exists(string path) => KindOfExisting(path) is not null;
 
-            return true;
-        }
+    /// <summary>
+    ///     Reports whether a regular file exists at a path, and throws when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     True only when the entry exists and is a regular file (after following a link as the link mode allows); false
+    ///     for a missing entry, a folder, and any other kind of entry, so it is the check for "is this an input file?"
+    ///     that <see cref="Exists"/> (which is true for a folder too) is not. The refusals and the I/O cost are those of
+    ///     <see cref="Exists"/>: one handle is opened and closed for the answer.
+    /// </remarks>
+    /// <param name="path">The path as written.</param>
+    /// <returns>True when a regular file exists and the scope allows it.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal other than a missing entry (see <see cref="Exists"/>).</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool FileExists(string path) => KindOfExisting(path) == EntryKind.File;
 
-        return decision.Fault == PathFault.NotFound ? false : throw decision.ToException();
-    }
+    /// <summary>
+    ///     Reports whether a folder exists at a path, and throws when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     True only when the entry exists and is a folder (after following a link as the link mode allows); false for a
+    ///     missing entry, a file, and any other kind of entry. The refusals and the I/O cost are those of
+    ///     <see cref="Exists"/>.
+    /// </remarks>
+    /// <param name="path">The path as written.</param>
+    /// <returns>True when a folder exists and the scope allows it.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal other than a missing entry (see <see cref="Exists"/>).</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool FolderExists(string path) => KindOfExisting(path) == EntryKind.Folder;
 
     /// <summary>
     ///     Reports the kind, length, last write time, and link count of an entry and throws when the scope refuses it.
@@ -589,8 +630,172 @@ public sealed class Scope : IDisposable
         var facts = result.Facts!;
         info = new ScopedEntryInfo(path, FinalPathOf(result, path), facts.Kind, facts.Length, facts.LastWriteTimeUtc, facts.LinkCount)
         {
+            FileId = facts.Identity.ToFileId(),
             ReducedGuarantees = decision.ReducedGuarantees,
         };
+        return true;
+    }
+
+    /// <summary>
+    ///     Resolves the real path of an entry, which may not exist yet, and throws when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryGetRealPath"/>. A result that ran with reduced guarantees is refused with
+    ///     <see cref="PathFault.NetworkRefused"/> in a scope that reports race safety, because a plain string cannot report
+    ///     it.
+    /// </remarks>
+    /// <param name="path">The path as written.</param>
+    /// <returns>The real path.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal.</exception>
+    /// <exception cref="FileNotFoundException">Thrown when neither the entry nor any folder above it exists.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public string GetRealPath(string path)
+    {
+        if (!TryGetRealPath(path, out var realPath, out var decision))
+        {
+            throw decision.ToException();
+        }
+
+        return decision.ReducedGuarantees && RefusesUnreported
+            ? throw PathDecision.RefuseUnreported(path).ToException()
+            : realPath;
+    }
+
+    /// <summary>
+    ///     Resolves the real path of an entry, which may not exist yet, returning the decision instead of throwing for a
+    ///     refusal.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         For an existing entry this is <see cref="ScopedEntryInfo.FinalPath"/>: links and junctions resolved and every
+    ///         name in its on-disk case. For an entry that does not exist (an output about to be written) it is the real
+    ///         path of the nearest existing folder above it followed by the missing names as written, so two names for one
+    ///         future output, one through a link, compare equal. A link whose target is missing is treated as a missing
+    ///         entry and reported by its own name, because there is no target to resolve. A path whose nearest existing
+    ///         ancestor is not a folder is reported as <see cref="PathFault.NotFound"/>.
+    ///     </para>
+    ///     <para>
+    ///         Use this to refuse "output is the input" before writing, and <see cref="TryIsSameFile"/> when hard links
+    ///         must be detected too, because two hard links of one file have different real paths.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The path as written.</param>
+    /// <param name="realPath">The real path when allowed; otherwise <see langword="null"/>.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when a query was reduced.</param>
+    /// <returns>True when a real path was determined.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryGetRealPath(string path, [NotNullWhen(true)] out string? realPath, out PathDecision decision)
+    {
+        if (TryGetInfo(path, out var info, out decision))
+        {
+            realPath = info.FinalPath;
+            decision = decision.WithReducedGuarantees(info.ReducedGuarantees);
+            return true;
+        }
+
+        realPath = null;
+        if (decision.Fault != PathFault.NotFound)
+        {
+            return false;
+        }
+
+        // A missing entry: the real path of the nearest existing folder above it, then the missing names
+        var resolved = FsPath.Resolve(_roots.BaseDirectory, path, _roots.Rules);
+        var segments = resolved.Segments;
+        for (var keep = segments.Count - 1; keep >= 0; keep--)
+        {
+            var ancestor = PathNormalizer.Compose(resolved.Root, segments.Take(keep).ToList(), resolved.Rules);
+            if (TryGetInfo(ancestor, out var found, out var ancestorDecision))
+            {
+                if (found.Kind != EntryKind.Folder)
+                {
+                    return false;
+                }
+
+                realPath = FsPath.Join(found.FinalPath, segments.Skip(keep).ToArray());
+                decision = PathDecision.Allow(path).WithReducedGuarantees(found.ReducedGuarantees);
+                return true;
+            }
+
+            if (ancestorDecision.Fault != PathFault.NotFound)
+            {
+                decision = PathDecision.Refuse(ancestorDecision.Fault, path);
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     Decides whether two paths name the same file or folder, and throws when the scope refuses either.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryIsSameFile"/>. Both paths must exist.
+    /// </remarks>
+    /// <param name="first">The first path as written.</param>
+    /// <param name="second">The second path as written.</param>
+    /// <returns>True when both entries have the same <see cref="FileId"/>.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when a path is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">
+    ///     Thrown for an access refusal, including <see cref="PathFault.HardLinkRefused"/> for a hard-linked file in the
+    ///     contained modes.
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when either entry does not exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool IsSameFile(string first, string second)
+    {
+        if (!TryIsSameFile(first, second, out var same, out var decision))
+        {
+            throw decision.ToException();
+        }
+
+        return decision.ReducedGuarantees && RefusesUnreported
+            ? throw PathDecision.RefuseUnreported(first).ToException()
+            : same;
+    }
+
+    /// <summary>
+    ///     Decides whether two existing paths name the same file or folder by comparing their file identities, returning
+    ///     the decision instead of throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     Unlike a comparison of <see cref="ScopedEntryInfo.FinalPath"/> values this also recognizes two hard links of one
+    ///     file (the same volume and file index under different names). In the within and block modes a file with more
+    ///     than one hard link is refused with <see cref="PathFault.HardLinkRefused"/> unless
+    ///     <see cref="ScopeOptions.AllowHardLinks"/> is set, as for every metadata query, so a contained scope cannot be
+    ///     used to probe hard links. With the name-based fallback of a scope that accepted reduced guarantees the identity
+    ///     is derived from the path, so hard links are not recognized there.
+    /// </remarks>
+    /// <param name="first">The first path as written.</param>
+    /// <param name="second">The second path as written.</param>
+    /// <param name="same">True when both entries have the same identity; false otherwise and when refused.</param>
+    /// <param name="decision">The refusal of the first path that was refused, or an allowed decision (marked reduced when a query was).</param>
+    /// <returns>True when both paths were queried and the answer is in <paramref name="same"/>.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when a path is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryIsSameFile(string first, string second, out bool same, out PathDecision decision)
+    {
+        same = false;
+        if (!TryGetInfo(first, out var a, out decision) || !TryGetInfo(second, out var b, out decision))
+        {
+            return false;
+        }
+
+        same = a.FileId == b.FileId;
+        decision = PathDecision.Allow(first).WithReducedGuarantees(a.ReducedGuarantees || b.ReducedGuarantees);
         return true;
     }
 
@@ -691,6 +896,101 @@ public sealed class Scope : IDisposable
     }
 
     /// <summary>
+    ///     Opens a streaming atomic write of an output file, creating missing folders, and throws when the scope refuses
+    ///     it.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The returned stream writes a temporary file in the destination's folder; <see cref="AtomicWriteStream.Commit"/>
+    ///         flushes it and replaces the destination in one step, with the guarantees of <see cref="WriteFile"/> (a link or
+    ///         hard link at the destination is replaced and never written through, permissions are kept on Linux and macOS)
+    ///         but without holding the whole content in memory. Disposing the stream without committing leaves the
+    ///         destination as it was, so an overwrite that fails midway never loses the previous content. Use it for large
+    ///         outputs and for a log file that must not be lost when opening fails.
+    ///     </para>
+    ///     <para>
+    ///         There is no stream that truncates the destination in place: such a stream would write through a symbolic
+    ///         link or a hard link into whatever file it names.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The destination as written.</param>
+    /// <returns>The write stream; commit it, then dispose it. Its <see cref="AtomicWriteStream.ReducedGuarantees"/> reports a reduced open.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal (read-only scope, link, outside the roots).</exception>
+    /// <exception cref="FileNotFoundException">Thrown when a folder on the way exists but is not a folder.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors, for example a full disk.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public AtomicWriteStream OpenWriteAtomic(string path) =>
+        TryOpenWriteAtomic(path, out var stream, out var decision) ? stream : throw decision.ToException();
+
+    /// <summary>
+    ///     Opens a streaming atomic write of an output file, creating missing folders, returning the decision instead of
+    ///     throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="OpenWriteAtomic"/>. An open that ran with reduced guarantees is performed and marked in the
+    ///     decision and in <see cref="AtomicWriteStream.ReducedGuarantees"/>.
+    /// </remarks>
+    /// <param name="path">The destination as written.</param>
+    /// <param name="stream">The write stream when allowed; otherwise <see langword="null"/>.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the open was reduced.</param>
+    /// <returns>True when the stream was opened.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryOpenWriteAtomic(string path, [NotNullWhen(true)] out AtomicWriteStream? stream, out PathDecision decision) =>
+        TryOpenAtomic(path, refuseReduced: false, out stream, out decision);
+
+    /// <summary>
+    ///     Writes an output file atomically from a callback that writes to a stream, creating missing folders, and throws
+    ///     when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     The callback receives an <see cref="AtomicWriteStream"/>; the destination is replaced when the callback
+    ///     returns, and left as it was when the callback throws (the callback's exception propagates). The callback must
+    ///     not commit or dispose the stream. A write whose folder was reached with reduced guarantees in a scope that
+    ///     reports race safety is refused with <see cref="PathFault.NetworkRefused"/> before the callback runs (use
+    ///     <see cref="TryWrite(string, Action{Stream}, out PathDecision)"/>, which reports it).
+    /// </remarks>
+    /// <param name="path">The destination as written.</param>
+    /// <param name="write">The callback that writes the content. Must not be null.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="write"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal.</exception>
+    /// <exception cref="FileNotFoundException">Thrown when a folder on the way exists but is not a folder.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors, for example a full disk.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public void Write(string path, Action<Stream> write)
+    {
+        if (!TryWriteStream(path, write, RefusesUnreported, out var decision))
+        {
+            throw decision.ToException();
+        }
+    }
+
+    /// <summary>
+    ///     Writes an output file atomically from a callback that writes to a stream, creating missing folders, returning
+    ///     the decision instead of throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="Write"/>. A write that ran with reduced guarantees is performed and marked here.
+    /// </remarks>
+    /// <param name="path">The destination as written.</param>
+    /// <param name="write">The callback that writes the content. Must not be null.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the write was reduced.</param>
+    /// <returns>True when the file was written.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="write"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryWrite(string path, Action<Stream> write, out PathDecision decision) =>
+        TryWriteStream(path, write, refuseReduced: false, out decision);
+
+    /// <summary>
     ///     Creates a new file exclusively, creating missing folders, and throws when the scope refuses it or the name
     ///     exists.
     /// </summary>
@@ -771,6 +1071,58 @@ public sealed class Scope : IDisposable
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
     public bool TryDelete(string path, out PathDecision decision) => TryRemove(path, refuseReduced: false, out decision);
+
+    /// <summary>
+    ///     Deletes a file, a link, or a folder with everything in it, without following links, and throws when the scope
+    ///     refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryDeleteTree"/>. A deletion that ran with reduced guarantees is refused with
+    ///     <see cref="PathFault.NetworkRefused"/>, before anything is removed, in a scope that reports race safety.
+    /// </remarks>
+    /// <param name="path">The entry as written.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal (read-only scope, outside the roots, another mounted file system).</exception>
+    /// <exception cref="FileNotFoundException">Thrown when the entry does not exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a deletion.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors, such as a sharing violation.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public void DeleteTree(string path)
+    {
+        if (!TryRemoveTree(path, RefusesUnreported, out var decision))
+        {
+            throw decision.ToException();
+        }
+    }
+
+    /// <summary>
+    ///     Deletes a file, a link, or a folder with everything in it, without following links, returning the decision
+    ///     instead of throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The tree is deleted depth-first relative to open folder handles. A symbolic link or junction inside the tree
+    ///         (or at its root) is removed as the link: its target is never listed, entered, or deleted, which
+    ///         <see cref="Directory.Delete(string, bool)"/> cannot promise on Windows. A read-only file is removed too on
+    ///         Windows. A folder on another mounted file system than its parent is never entered and is refused with
+    ///         <see cref="PathFault.MountCrossing"/>. A missing entry inside the tree is not an error, so two concurrent
+    ///         deletions do not fail each other; a missing path itself is <see cref="PathFault.NotFound"/>.
+    ///     </para>
+    ///     <para>
+    ///         A refusal or an operating-system error part way leaves the entries already removed removed. In the
+    ///         contained modes the path must be below a root (a root itself is refused), and a read-only scope refuses it.
+    ///         <see cref="Delete"/> removes one file or link and refuses a folder.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The entry as written.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the deletion was reduced.</param>
+    /// <returns>True when the entry is gone.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a deletion.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryDeleteTree(string path, out PathDecision decision) => TryRemoveTree(path, refuseReduced: false, out decision);
 
     /// <summary>
     ///     Selects the files a pattern list matches, walking the folder tree through the scope, and reports everything it
@@ -953,6 +1305,114 @@ public sealed class Scope : IDisposable
         if (decision.IsAllowed)
         {
             decision = _writer.Delete(path, refuseReduced);
+        }
+
+        return decision.IsAllowed;
+    }
+
+    /// <summary>
+    ///     Finds the kind of the entry at a path, or nothing when it does not exist, for the existence checks.
+    /// </summary>
+    /// <param name="path">The path as written.</param>
+    /// <returns>The kind of the entry; <see langword="null"/> when it does not exist.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">Thrown for an access refusal other than a missing entry.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private EntryKind? KindOfExisting(string path)
+    {
+        if (TryGetInfo(path, out var info, out var decision))
+        {
+            // An answer that would hide a reduced guarantee is refused, as by every form that cannot report it
+            if (info.ReducedGuarantees && RefusesUnreported)
+            {
+                throw PathDecision.RefuseUnreported(path).ToException();
+            }
+
+            return info.Kind;
+        }
+
+        return decision.Fault == PathFault.NotFound ? null : throw decision.ToException();
+    }
+
+    /// <summary>
+    ///     Opens a streaming atomic write, returning the decision.
+    /// </summary>
+    /// <param name="path">The destination as written.</param>
+    /// <param name="refuseReduced">True to refuse, before any change, a write whose folder was reached with reduced guarantees.</param>
+    /// <param name="stream">The write stream when allowed; otherwise <see langword="null"/>.</param>
+    /// <param name="decision">The decision, marked reduced when the open was reduced.</param>
+    /// <returns>True when the stream was opened.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryOpenAtomic(string path, bool refuseReduced, [NotNullWhen(true)] out AtomicWriteStream? stream, out PathDecision decision)
+    {
+        decision = CheckChange(path);
+        stream = null;
+        if (decision.IsAllowed)
+        {
+            (stream, decision) = _writer.OpenWriteAtomic(path, refuseReduced);
+        }
+
+        return decision.IsAllowed && stream is not null;
+    }
+
+    /// <summary>
+    ///     Writes an output file atomically through a callback, returning the decision.
+    /// </summary>
+    /// <param name="path">The destination as written.</param>
+    /// <param name="write">The callback that writes the content.</param>
+    /// <param name="refuseReduced">True to refuse, before any change, a write whose folder was reached with reduced guarantees.</param>
+    /// <param name="decision">The decision, marked reduced when the write was reduced.</param>
+    /// <returns>True when the file was written.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="write"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryWriteStream(string path, Action<Stream> write, bool refuseReduced, out PathDecision decision)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        if (!TryOpenAtomic(path, refuseReduced, out var stream, out decision))
+        {
+            return false;
+        }
+
+        // A callback that throws leaves the stream uncommitted, so disposing it discards the temporary file
+        using (stream)
+        {
+            write(stream);
+            var published = stream.TryCommit();
+            if (!published.IsAllowed)
+            {
+                decision = published;
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Deletes a tree, returning the decision.
+    /// </summary>
+    /// <param name="path">The entry as written.</param>
+    /// <param name="refuseReduced">True to refuse, before anything is removed, a deletion whose folder was reached with reduced guarantees.</param>
+    /// <param name="decision">The decision, marked reduced when the deletion was reduced.</param>
+    /// <returns>True when the entry is gone.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a deletion.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryRemoveTree(string path, bool refuseReduced, out PathDecision decision)
+    {
+        decision = CheckChange(path);
+        if (decision.IsAllowed)
+        {
+            decision = _deleter.DeleteTree(path, refuseReduced);
         }
 
         return decision.IsAllowed;

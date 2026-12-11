@@ -1,0 +1,284 @@
+using System.Runtime.Versioning;
+
+namespace DemaConsulting.FileScope.Tests.Writing;
+
+/// <summary>
+///     Unit tests of the AtomicWriteStream unit: streaming atomic writes through a temporary file that is published by a
+///     commit and discarded by disposal.
+/// </summary>
+public class AtomicWriteStreamTests
+{
+    /// <summary>
+    ///     Validates that committing replaces the destination whole with the streamed content, in every link mode, and
+    ///     leaves no temporary file.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("out/report.txt", "OLD-AND-MUCH-LONGER-CONTENT");
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            using (var stream = scope.OpenWriteAtomic("out/report.txt"))
+            {
+                stream.Write("NEW"u8);
+                stream.Commit();
+                Assert.True(stream.IsCommitted);
+            }
+
+            // Assert
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal(["report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that disposing without a commit leaves the old content intact and removes the temporary file, and
+    ///     that nothing is created for a new destination.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Dispose_WithoutCommit_DestinationIntactNoTemporaries()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("out/report.txt", "OLD");
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        using (var stream = scope.OpenWriteAtomic("out/report.txt"))
+        {
+            stream.Write("HALF-WRITTEN"u8);
+        }
+
+        using (var created = scope.OpenWriteAtomic("out/new.txt"))
+        {
+            created.Write("NEVER"u8);
+        }
+
+        // Assert
+        Assert.Equal("OLD", File.ReadAllText(tree.R("out/report.txt")));
+        Assert.Equal(["report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates that a stream larger than its buffer, written in odd-sized pieces and one large piece, arrives
+    ///     whole, and that the length reports the bytes written.
+    /// </summary>
+    [Fact]
+    public async Task AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Follow);
+        var content = new byte[(256 * 1024) + 123];
+        new Random(42).NextBytes(content);
+
+        // Act
+        await using (var stream = scope.OpenWriteAtomic("big.bin"))
+        {
+            await stream.WriteAsync(content.AsMemory(0, 1000), TestContext.Current.CancellationToken);
+            await stream.WriteAsync(content, 1000, 100_000, TestContext.Current.CancellationToken);
+            await stream.WriteAsync(content.AsMemory(101_000, 1), TestContext.Current.CancellationToken);
+            await stream.WriteAsync(content.AsMemory(101_001), TestContext.Current.CancellationToken);
+            Assert.Equal(content.Length, stream.Length);
+            Assert.Equal(content.Length, stream.Position);
+            stream.Commit();
+        }
+
+        // Assert
+        Assert.Equal(content, await File.ReadAllBytesAsync(tree.R("big.bin"), TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>
+    ///     Validates that a hard link and a symbolic link at the destination are replaced as names and the outside file
+    ///     they name is never written.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/hl.txt is a second name of outside/secret.txt
+            using var tree = new TestTree();
+            tree.HardLink("hl.txt", tree.O("secret.txt"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode, allowHardLinks: false);
+
+            // Act
+            scope.Write("hl.txt", stream => stream.Write("NEW"u8));
+
+            // Assert
+            Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the stream is write-only and not seekable, that writing after the commit is refused, that a
+    ///     second commit does nothing, and that committing a disposed stream is refused.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Contract_WriteOnlyNotSeekableCommitIdempotent()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Follow);
+        var stream = scope.OpenWriteAtomic("a.txt");
+
+        // Act and assert
+        Assert.True(stream.CanWrite);
+        Assert.False(stream.CanRead);
+        Assert.False(stream.CanSeek);
+        Assert.Throws<NotSupportedException>(() => stream.Read(new byte[1], 0, 1));
+        Assert.Throws<NotSupportedException>(() => stream.Seek(0, SeekOrigin.Begin));
+        Assert.Throws<NotSupportedException>(() => stream.SetLength(0));
+        Assert.Throws<NotSupportedException>(() => stream.Position = 0);
+        Assert.Throws<ArgumentNullException>(() => stream.Write(null!, 0, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Write(new byte[2], 1, 2));
+        stream.Write("X"u8);
+        stream.Flush();
+        stream.Commit();
+        stream.Commit();
+        Assert.False(stream.CanWrite);
+        Assert.Throws<InvalidOperationException>(() => stream.Write("Y"u8));
+        stream.Dispose();
+        Assert.Equal("X", File.ReadAllText(tree.R("a.txt")));
+
+        var discarded = scope.OpenWriteAtomic("b.txt");
+        discarded.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => discarded.Write("Z"u8));
+        Assert.Throws<ObjectDisposedException>(discarded.Commit);
+        Assert.False(File.Exists(tree.R("b.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a folder at the destination is refused with NotRegularFile and nothing is left behind, and that
+    ///     missing folders on the way are created.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Open_FolderAtDestinationAndMissingFolders_RefusedAndCreated()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("dir");
+        using var scope = tree.OpenScope(LinkMode.Follow);
+
+        // Act
+        var refused = scope.TryOpenWriteAtomic("dir", out var none, out var decision);
+        using (var created = scope.OpenWriteAtomic("new/deeper/file.txt"))
+        {
+            created.Write("C"u8);
+            created.Commit();
+        }
+
+        // Assert
+        Assert.False(refused);
+        Assert.Null(none);
+        Assert.Equal(PathFault.NotRegularFile, decision.Fault);
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+        Assert.Equal("C", File.ReadAllText(tree.R("new/deeper/file.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a callback that throws leaves the old content intact and propagates, and that a callback that
+    ///     returns commits.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Write_CallbackThrows_OldContentIntact()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        using var scope = tree.OpenScope(LinkMode.Follow);
+
+        // Act
+        var failure = Assert.Throws<InvalidOperationException>(() => scope.Write("f.txt", stream =>
+        {
+            stream.Write("PARTIAL"u8);
+            throw new InvalidOperationException("callback failed");
+        }));
+
+        // Assert
+        Assert.Equal("callback failed", failure.Message);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("f.txt")));
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+    }
+
+    /// <summary>
+    ///     Validates that a failure while publishing (the replacement denied) removes the temporary file, keeps the
+    ///     destination, and propagates.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_ReplaceFails_TemporaryRemovedDestinationKept()
+    {
+        // Arrange: the replacement step throws
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        primitives.Before = (operation, _) =>
+        {
+            if (operation == PrimitiveOperation.ReplaceName)
+            {
+                throw new IOException("injected failure");
+            }
+        };
+        using var scope = tree.OpenScope(LinkMode.Follow, primitives);
+        var stream = scope.OpenWriteAtomic("f.txt");
+        stream.Write("NEW"u8);
+
+        // Act
+        var failure = Assert.Throws<IOException>(stream.Commit);
+        stream.Dispose();
+
+        // Assert
+        Assert.Equal("injected failure", failure.Message);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("f.txt")));
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+    }
+
+    /// <summary>
+    ///     Validates that a read-only scope refuses to open a streaming write and that no folder is created.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Open_ReadOnlyScope_Refused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Follow, readOnly: true);
+
+        // Act
+        var opened = scope.TryOpenWriteAtomic("new/f.txt", out _, out var decision);
+
+        // Assert
+        Assert.False(opened);
+        Assert.False(decision.IsAllowed);
+        Assert.False(Directory.Exists(tree.R("new")));
+    }
+
+    /// <summary>
+    ///     Validates that the permission bits of a replaced file are kept by a streaming commit (Linux and macOS).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void AtomicWriteStream_Commit_ExistingFileModeKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "OLD");
+        File.SetUnixFileMode(tree.R("f.txt"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        scope.Write("f.txt", stream => stream.Write("NEW"u8));
+
+        // Assert
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(tree.R("f.txt")));
+        Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+    }
+}

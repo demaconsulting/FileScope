@@ -36,6 +36,42 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that a streamed output is published by its commit and discarded without one, and that a tree with a
+    ///     folder link in it is deleted whole through the same verified folders, never touching the link's target.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("work/old.txt", "OLD");
+        tree.FolderLink("work/link", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var (committed, committedDecision) = scope.Writer.OpenWriteAtomic("work/new.txt", refuseReduced: false);
+        using (committed)
+        {
+            committed!.Write("NEW"u8);
+            committed.Commit();
+        }
+
+        var (discarded, _) = scope.Writer.OpenWriteAtomic("work/old.txt", refuseReduced: false);
+        discarded!.Write("LOST"u8);
+        discarded.Dispose();
+        var contentBeforeDelete = File.ReadAllText(tree.R("work/old.txt"));
+        var deleted = scope.Deleter.DeleteTree("work", refuseReduced: false);
+
+        // Assert
+        Assert.True(committedDecision.IsAllowed);
+        Assert.Equal("OLD", contentBeforeDelete);
+        Assert.True(deleted.IsAllowed, deleted.Fault.ToString());
+        Assert.False(Directory.Exists(tree.R("work")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that replacing an output the process may not read (mode 0200) through the parent walker and the
     ///     output writer keeps its permissions and is confirmed as written (Linux and macOS).
     /// </summary>

@@ -73,6 +73,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>Remove the name at once, even while others hold the entry open (FILE_DISPOSITION_POSIX_SEMANTICS).</summary>
     private const uint FileDispositionPosixSemantics = 0x2;
 
+    /// <summary>Ignore the read-only attribute when deleting (FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE).</summary>
+    private const uint FileDispositionIgnoreReadOnly = 0x10;
+
+    /// <summary>A folder still has entries (STATUS_DIRECTORY_NOT_EMPTY).</summary>
+    private const int StatusDirectoryNotEmpty = unchecked((int)0xC0000101);
+
     /// <summary>A folder exists where a file was to be created (STATUS_FILE_IS_A_DIRECTORY).</summary>
     private const int StatusFileIsADirectory = unchecked((int)0xC00000BA);
 
@@ -595,7 +601,25 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     back to <c>FileDispositionInformation</c>, so the decision and the deletion use one handle. A read-only file is
     ///     not overridden.
     /// </remarks>
-    public ChangeStatus DeleteChild(FsHandle folder, string name)
+    public ChangeStatus DeleteChild(FsHandle folder, string name) => DeleteEntry(folder, name, tree: false);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     As <see cref="DeleteChild"/>, but a folder that is not a link is marked for deletion too (the system refuses
+    ///     it with <c>STATUS_DIRECTORY_NOT_EMPTY</c> while it has entries, reported as
+    ///     <see cref="ChangeStatus.IsFolder"/>), and the deletion ignores the read-only attribute
+    ///     (<c>FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE</c>), so a read-only file inside the tree does not stop it.
+    /// </remarks>
+    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => DeleteEntry(folder, name, tree: true);
+
+    /// <summary>
+    ///     Removes one name relative to an open folder through a handle opened for deletion on that name.
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <param name="tree">True to remove an empty folder and ignore the read-only attribute, as the tree deleter needs.</param>
+    /// <returns>The outcome; see <see cref="DeleteChild"/> and <see cref="DeleteTreeEntry"/>.</returns>
+    private static ChangeStatus DeleteEntry(FsHandle folder, string name, bool tree)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(name);
@@ -621,15 +645,21 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         // A folder that is not a link is not removed: only files and links are deleted one name at a time
         var (attributes, tag) = QueryTag(handle);
-        if ((attributes & FileAttributeDirectory) != 0 && !IsLink(attributes, tag))
+        if (!tree && (attributes & FileAttributeDirectory) != 0 && !IsLink(attributes, tag))
         {
             return ChangeStatus.IsFolder;
         }
 
-        var disposition = SetDisposition(handle, FileDispositionInformationEx, FileDispositionDelete | FileDispositionPosixSemantics);
+        var flags = FileDispositionDelete | FileDispositionPosixSemantics | (tree ? FileDispositionIgnoreReadOnly : 0);
+        var disposition = SetDisposition(handle, FileDispositionInformationEx, flags);
         if (disposition is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported)
         {
             disposition = SetDisposition(handle, FileDispositionInformation, 1);
+        }
+
+        if (disposition == StatusDirectoryNotEmpty)
+        {
+            return ChangeStatus.IsFolder;
         }
 
         if (disposition is StatusAccessDenied or StatusCannotDelete)

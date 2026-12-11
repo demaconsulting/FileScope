@@ -161,6 +161,126 @@ internal sealed class OutputWriter
     }
 
     /// <summary>
+    ///     Opens a streaming atomic write: a temporary file next to the destination whose publication is a later,
+    ///     separate step.
+    /// </summary>
+    /// <remarks>
+    ///     The same steps as <see cref="WriteFile"/> up to the temporary file (reach the folder with missing folders
+    ///     created, refuse a folder or special file at the destination, keep an existing file's permissions on Linux and
+    ///     macOS, create <c>.fs-{random}.tmp</c> exclusively), but the content arrives through the returned stream and
+    ///     <see cref="AtomicWriteStream.Commit"/> performs the remaining steps (see <see cref="Publish"/>). The stream
+    ///     owns the verified folder handle and the temporary file's handle until it is committed or disposed.
+    /// </remarks>
+    /// <param name="path">The destination as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse a write whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The stream with the allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the
+    ///     folder ran with reduced guarantees); or no stream with the refusal, with nothing created.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public (AtomicWriteStream? Stream, PathDecision Decision) OpenWriteAtomic(string path, bool refuseReduced)
+    {
+        var parent = Parents.Reach(path, createMissing: true, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return (null, parent.Decision);
+        }
+
+        var folder = parent.Folder!;
+        try
+        {
+            var (destination, permissions) = InspectDestination(folder, parent.Name, path);
+            if (!destination.IsAllowed)
+            {
+                folder.Dispose();
+                return (null, destination);
+            }
+
+            var (temporary, temporaryName, created) = CreateTemporary(folder, permissions is null ? CreatePermissions.Default : CreatePermissions.OwnerOnly, path);
+            if (temporary is null)
+            {
+                folder.Dispose();
+                return (null, created);
+            }
+
+            // The stream owns the folder and the temporary file from here
+            var stream = new AtomicWriteStream(this, folder, temporary, temporaryName, parent.Name, permissions, path, parent.Decision.ReducedGuarantees);
+            return (stream, PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees));
+        }
+        catch
+        {
+            folder.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     Publishes a written temporary file as the destination and closes it.
+    /// </summary>
+    /// <remarks>
+    ///     The last steps of an atomic write: flush the content to storage, apply the kept permissions, replace the
+    ///     destination name with the temporary name in one step, and, where opened names are not pinned and identities
+    ///     come from handles, confirm from the destination name's metadata, without following a link, that it holds the
+    ///     written file. On any failure before the replacement the temporary name is removed and the failure rethrown.
+    ///     The temporary handle is closed in every case; the folder handle stays with the caller.
+    /// </remarks>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="temporary">The open temporary file, with all its content already written.</param>
+    /// <param name="temporaryName">The name of the temporary file.</param>
+    /// <param name="destinationName">The destination name.</param>
+    /// <param name="permissions">The permissions to apply on Linux and macOS, or <see langword="null"/> for the default.</param>
+    /// <param name="path">The destination as the caller wrote it.</param>
+    /// <returns>Allowed, or <see cref="PathFault.Changed"/> when the destination does not hold the written file.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    internal PathDecision Publish(FsHandle folder, FsHandle temporary, string temporaryName, string destinationName, UnixFileMode? permissions, string path)
+    {
+        var confirm = ConfirmsReplacement;
+        FileIdentity identity = default;
+        try
+        {
+            RandomAccess.FlushToDisk(temporary.Native!);
+            if (permissions is { } mode)
+            {
+                Primitives.SetPermissions(temporary, mode);
+            }
+
+            if (confirm)
+            {
+                identity = Primitives.GetInfo(temporary).Identity;
+            }
+
+            Primitives.ReplaceName(folder, temporary, temporaryName, destinationName);
+        }
+        catch
+        {
+            // Close the temporary file first: Windows cannot remove a name that is still held without delete sharing
+            temporary.Dispose();
+            RemoveTemporary(folder, temporaryName);
+            throw;
+        }
+
+        temporary.Dispose();
+        return confirm && !NameIs(folder, destinationName, identity)
+            ? PathDecision.Refuse(PathFault.Changed, path)
+            : PathDecision.Allow(path);
+    }
+
+    /// <summary>
+    ///     Discards an unpublished temporary file: closes it and removes its name.
+    /// </summary>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="temporary">The open temporary file.</param>
+    /// <param name="temporaryName">The name of the temporary file.</param>
+    internal void Discard(FsHandle folder, FsHandle temporary, string temporaryName)
+    {
+        temporary.Dispose();
+        RemoveTemporary(folder, temporaryName);
+    }
+
+    /// <summary>
     ///     Creates a new file exclusively, creating its missing folders, and returns a stream that writes it.
     /// </summary>
     /// <remarks>

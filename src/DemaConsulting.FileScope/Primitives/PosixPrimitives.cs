@@ -492,6 +492,45 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     <see cref="DeleteChild"/> removes a file or a link without following it; a folder is then removed with
+    ///     <c>unlinkat</c> and <c>AT_REMOVEDIR</c>, which fails for a folder that still has entries and never follows a
+    ///     link.
+    /// </remarks>
+    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name)
+    {
+        var status = DeleteChild(folder, name);
+        if (status != ChangeStatus.IsFolder)
+        {
+            return status;
+        }
+
+        if (folder.Use(dir => Native.UnlinkAt((int)dir, name, AtRemoveDir)) == 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        var errno = Marshal.GetLastPInvokeError();
+        if (errno == ENotEmpty || errno == EExist)
+        {
+            return ChangeStatus.IsFolder;
+        }
+
+        return errno switch
+        {
+            ENoEnt or ENotDir => ChangeStatus.NotFound,
+            EAcces or EPerm => ChangeStatus.AccessDenied,
+            _ => throw Error(errno, "unlinkat", name),
+        };
+    }
+
+    /// <summary>Gets the unlinkat flag that removes a folder (AT_REMOVEDIR: 0x200 on Linux, 0x80 on macOS).</summary>
+    private static int AtRemoveDir => OperatingSystem.IsMacOS() ? 0x80 : 0x200;
+
+    /// <summary>Gets the error number of a folder that is not empty (ENOTEMPTY: 39 on Linux, 66 on macOS).</summary>
+    private static int ENotEmpty => OperatingSystem.IsMacOS() ? 66 : 39;
+
+    /// <inheritdoc/>
     public UnixFileMode? GetPermissions(FsHandle handle)
     {
         ArgumentNullException.ThrowIfNull(handle);

@@ -35,6 +35,42 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the scratch workflow of a tool's self-validation end to end: a scratch workspace is created, written
+    ///     through its scope (whole and streamed), checked with the existence helpers and the file identity, and removed on
+    ///     disposal even with a folder link inside it, whose target is untouched.
+    /// </summary>
+    [Fact]
+    public void FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var before = tree.OutsideSnapshot();
+        string workspace;
+
+        // Act
+        using (var scratch = ScratchDirectory.Create("fs-system-"))
+        {
+            workspace = scratch.Path;
+            var scope = scratch.Scope;
+            scope.WriteAllText("a/in.txt", "IN");
+            scope.Write("a/out.bin", stream => stream.Write("OUT"u8));
+            LinkFactory.CreateFolderLink(scratch.PathOf("a/link"), tree.Outside);
+            LinkFactory.CreateHardLink(scratch.PathOf("a/hard.txt"), scratch.PathOf("a/in.txt"));
+
+            // Assert while the workspace exists
+            Assert.True(scope.FileExists("a/in.txt"));
+            Assert.False(scope.FileExists("a"));
+            Assert.True(scope.FolderExists("a"));
+            Assert.True(scope.IsSameFile("a/in.txt", "a/hard.txt"));
+            Assert.False(scope.IsSameFile("a/in.txt", "a/out.bin"));
+        }
+
+        // Assert: nothing is left and the outside folder is intact
+        Assert.False(Directory.Exists(workspace));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that joining a rooted later segment is refused with the Rooted fault.
     /// </summary>
     [Fact]

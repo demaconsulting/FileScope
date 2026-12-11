@@ -281,6 +281,11 @@ internal sealed record TestScope(RootSet Roots, PathWalker Walker) : IDisposable
     public OutputWriter Writer => new(Parents);
 
     /// <summary>
+    ///     Gets a tree deleter over the walker.
+    /// </summary>
+    public TreeDeleter Deleter => new(Parents);
+
+    /// <summary>
     ///     Reads a file through the walker, returning its text, or the refusal fault.
     /// </summary>
     /// <param name="path">The path as written.</param>

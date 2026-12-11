@@ -37,6 +37,34 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the managed fallback removes a tree entry by entry (files, a read-only file, an empty folder,
+    ///     and a folder link as the link) through the tree deleter, leaving the link's target alone.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteTreeEntry_TreeWithReadOnlyFileAndFolderLink_RemovedTargetKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("work/a.txt");
+        tree.Write("work/readonly.txt");
+        File.SetAttributes(tree.R("work/readonly.txt"), FileAttributes.ReadOnly);
+        tree.Folder("work/empty");
+        tree.FolderLink("work/link", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Follow, ManagedPrimitives.Instance);
+
+        // Act
+        var decision = scope.Deleter.DeleteTree("work", refuseReduced: false);
+        var missing = ManagedPrimitives.Instance.DeleteTreeEntry(scope.Roots.Primitives.OpenRoot(tree.Root), "work");
+
+        // Assert
+        Assert.True(decision.IsAllowed, decision.Fault.ToString());
+        Assert.False(Directory.Exists(tree.R("work")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.Equal(ChangeStatus.NotFound, missing);
+    }
+
+    /// <summary>
     ///     Validates that a folder link is reported as a link, and an ordinary child is opened.
     /// </summary>
     [Fact]

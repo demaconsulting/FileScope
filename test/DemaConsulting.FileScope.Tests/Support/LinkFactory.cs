@@ -7,7 +7,8 @@ namespace DemaConsulting.FileScope.Tests.Support;
 ///     without administrator rights where the platform allows.
 /// </summary>
 /// <remarks>
-///     Local test support until the FileScope.Testing package provides a link factory. Junctions and hard links need
+///     Local test support for the FileScope tests, and a worked reference for tests of other tools. Junctions and hard
+///     links need
 ///     no privilege on Windows; symbolic links on Windows need Developer Mode or the create-symbolic-link privilege
 ///     (the CI runner is an administrator).
 /// </remarks>
