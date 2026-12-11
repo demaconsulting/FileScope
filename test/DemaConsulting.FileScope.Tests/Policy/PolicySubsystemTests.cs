@@ -7,6 +7,39 @@ namespace DemaConsulting.FileScope.Tests.Policy;
 public class PolicySubsystemTests
 {
     /// <summary>
+    ///     Validates that the non-throwing existence checks answer a missing entry as false with an allowed decision, and
+    ///     answer a refused path (outside the roots, a link in a blocking scope) as not answered with the refusal,
+    ///     through the walker and the scope's decisions.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_TryExists_RefusedAndMissing_FalseWithDecision()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        tree.FolderLink("escape", tree.Outside);
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var present = scope.TryFileExists("a.txt", out var presentExists, out var presentDecision);
+        var missing = scope.TryExists("missing.txt", out var missingExists, out var missingDecision);
+        var linked = scope.TryFolderExists("escape", out var linkedExists, out var linkedDecision);
+        var outside = scope.TryFileExists("../outside/f.txt", out var outsideExists, out var outsideDecision);
+
+        // Assert
+        Assert.True(present && presentExists && presentDecision.IsAllowed);
+        Assert.True(missing);
+        Assert.False(missingExists);
+        Assert.True(missingDecision.IsAllowed);
+        Assert.False(linked);
+        Assert.False(linkedExists);
+        Assert.Equal(PathFault.LinkRefused, linkedDecision.Fault);
+        Assert.False(outside);
+        Assert.False(outsideExists);
+        Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+    }
+
+    /// <summary>
     ///     Validates that the selected link mode applies to reads, folder reach, and in-place rewrites: follow reads
     ///     through a link to the outside, within and block refuse it.
     /// </summary>

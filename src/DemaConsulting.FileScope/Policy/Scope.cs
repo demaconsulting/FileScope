@@ -574,6 +574,68 @@ public sealed class Scope : IDisposable
     public bool FolderExists(string path) => KindOfExisting(path) == EntryKind.Folder;
 
     /// <summary>
+    ///     Reports whether an entry exists at a path, returning the decision instead of throwing for an input fault or a
+    ///     refusal.
+    /// </summary>
+    /// <remarks>
+    ///     The return value says whether the question was answered, so a missing entry is a successful answer
+    ///     (<see langword="true"/> with <paramref name="exists"/> false) and is distinguishable from a refused path such as
+    ///     an invalid name (for example <c>a.pdf:1-3</c> on Windows, <see cref="PathFault.AlternateStream"/>), a link in
+    ///     the block mode, a hard-linked file in the contained modes, or a path outside the roots, which return
+    ///     <see langword="false"/> with the refusal in <paramref name="decision"/>. A query that ran with reduced
+    ///     guarantees is answered and marked in the decision. The I/O cost is that of <see cref="Exists"/>. Operating-system
+    ///     errors still propagate, as for <see cref="TryGetInfo"/>.
+    /// </remarks>
+    /// <param name="path">The path as written.</param>
+    /// <param name="exists">True when the question was answered and the entry exists; otherwise false.</param>
+    /// <param name="decision">The allowed decision when answered, marked reduced when the query was reduced; otherwise the refusal.</param>
+    /// <returns>True when the question was answered; false when the path was refused.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryExists(string path, out bool exists, out PathDecision decision) =>
+        TryExistsKind(path, kind => kind is not null, out exists, out decision);
+
+    /// <summary>
+    ///     Reports whether a regular file exists at a path, returning the decision instead of throwing for an input fault
+    ///     or a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryExists"/>. <paramref name="exists"/> is true only for a regular file (after following a link
+    ///     as the link mode allows); a folder or any other kind of entry answers false.
+    /// </remarks>
+    /// <param name="path">The path as written.</param>
+    /// <param name="exists">True when the question was answered and a regular file exists; otherwise false.</param>
+    /// <param name="decision">The allowed decision when answered, marked reduced when the query was reduced; otherwise the refusal.</param>
+    /// <returns>True when the question was answered; false when the path was refused.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryFileExists(string path, out bool exists, out PathDecision decision) =>
+        TryExistsKind(path, kind => kind == EntryKind.File, out exists, out decision);
+
+    /// <summary>
+    ///     Reports whether a folder exists at a path, returning the decision instead of throwing for an input fault or a
+    ///     refusal.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryExists"/>. <paramref name="exists"/> is true only for a folder (after following a link as the
+    ///     link mode allows); a file or any other kind of entry answers false.
+    /// </remarks>
+    /// <param name="path">The path as written.</param>
+    /// <param name="exists">True when the question was answered and a folder exists; otherwise false.</param>
+    /// <param name="decision">The allowed decision when answered, marked reduced when the query was reduced; otherwise the refusal.</param>
+    /// <returns>True when the question was answered; false when the path was refused.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryFolderExists(string path, out bool exists, out PathDecision decision) =>
+        TryExistsKind(path, kind => kind == EntryKind.Folder, out exists, out decision);
+
+    /// <summary>
     ///     Reports the kind, length, last write time, and link count of an entry and throws when the scope refuses it.
     /// </summary>
     /// <remarks>
@@ -906,11 +968,15 @@ public sealed class Scope : IDisposable
     ///         hard link at the destination is replaced and never written through, permissions are kept on Linux and macOS)
     ///         but without holding the whole content in memory. Disposing the stream without committing leaves the
     ///         destination as it was, so an overwrite that fails midway never loses the previous content. Use it for large
-    ///         outputs and for a log file that must not be lost when opening fails.
+    ///         outputs. The stream is write-only and not seekable (<see cref="Stream.CanSeek"/> is false; see
+    ///         <see cref="AtomicWriteStream"/>): a writer that needs to seek builds the content in a
+    ///         <see cref="MemoryStream"/> and uses <see cref="WriteFile"/>.
     ///     </para>
     ///     <para>
     ///         There is no stream that truncates the destination in place: such a stream would write through a symbolic
-    ///         link or a hard link into whatever file it names.
+    ///         link or a hard link into whatever file it names. For a log written entry by entry that must be in the
+    ///         destination as it is written, use <see cref="CreateOrReplace"/>, which replaces the destination when it
+    ///         is opened.
     ///     </para>
     /// </remarks>
     /// <param name="path">The destination as written.</param>
@@ -951,7 +1017,9 @@ public sealed class Scope : IDisposable
     /// <remarks>
     ///     The callback receives an <see cref="AtomicWriteStream"/>; the destination is replaced when the callback
     ///     returns, and left as it was when the callback throws (the callback's exception propagates). The callback must
-    ///     not commit or dispose the stream. A write whose folder was reached with reduced guarantees in a scope that
+    ///     not commit or dispose the stream. The stream is write-only and not seekable (<see cref="Stream.CanSeek"/> is
+    ///     false); a writer that needs to seek builds the content in a <see cref="MemoryStream"/> and uses
+    ///     <see cref="WriteFile"/>. A write whose folder was reached with reduced guarantees in a scope that
     ///     reports race safety is refused with <see cref="PathFault.NetworkRefused"/> before the callback runs (use
     ///     <see cref="TryWrite(string, Action{Stream}, out PathDecision)"/>, which reports it).
     /// </remarks>
@@ -977,7 +1045,8 @@ public sealed class Scope : IDisposable
     ///     the decision instead of throwing for a refusal.
     /// </summary>
     /// <remarks>
-    ///     See <see cref="Write"/>. A write that ran with reduced guarantees is performed and marked here.
+    ///     See <see cref="Write"/>. A write that ran with reduced guarantees is performed and marked here. The callback's
+    ///     stream is write-only and not seekable, as for <see cref="Write"/>.
     /// </remarks>
     /// <param name="path">The destination as written.</param>
     /// <param name="write">The callback that writes the content. Must not be null.</param>
@@ -1030,6 +1099,68 @@ public sealed class Scope : IDisposable
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
     public bool TryCreateNew(string path, [NotNullWhen(true)] out Stream? stream, out PathDecision decision) =>
         TryCreate(path, refuseReduced: false, out stream, out decision);
+
+    /// <summary>
+    ///     Replaces a file with a new, empty one when it is opened, creating missing folders, and returns a stream that
+    ///     writes it; throws when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         For a log or another output written entry by entry that must survive a crash: the destination is replaced
+    ///         at open time by a new file, created as a temporary file next to it and renamed over the destination at
+    ///         once, with the destination handling of <see cref="WriteFile"/>. The previous file is kept when opening
+    ///         fails for any reason, and what is written is in the destination from the first flushed byte, so it
+    ///         survives a crash or a missed dispose. Nothing is committed later. A symbolic link, junction, or hard link
+    ///         at the destination is replaced as a name and never written through: its target, and the other names of a
+    ///         hard-linked file, keep their content. An existing regular file keeps its permissions on Linux and macOS
+    ///         (less the setuid, setgid, and sticky bits).
+    ///     </para>
+    ///     <para>
+    ///         The stream is a write-only, seekable <see cref="FileStream"/> with the default buffer: flush it (for
+    ///         example a <see cref="StreamWriter"/> with <see cref="StreamWriter.AutoFlush"/> set) for each entry to
+    ///         reach the operating system. On Windows the handle holds delete access (it was renamed into place), so the
+    ///         file cannot be replaced or deleted while the stream is open, and another process can open it for reading
+    ///         only when its share mode includes <see cref="FileShare.Delete"/> as well as read and write (a reader that
+    ///         does not share deletion, including this scope's own reads, gets a sharing violation, error 32, until the
+    ///         stream is disposed); on Linux and macOS there is no such restriction.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The destination as written.</param>
+    /// <returns>A write stream that owns the new file's handle; dispose it to close the file.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">
+    ///     Thrown for an access refusal (read-only scope, link, outside the roots, a folder at the destination),
+    ///     including <see cref="PathFault.NetworkRefused"/>, before any change, for a replacement whose folder was reached
+    ///     with reduced guarantees in a scope that reports race safety (use <see cref="TryCreateOrReplace"/>, which
+    ///     reports it).
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when a folder on the way exists but is not a folder.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public Stream CreateOrReplace(string path) =>
+        TryReplace(path, RefusesUnreported, out var stream, out var decision) ? stream : throw decision.ToException();
+
+    /// <summary>
+    ///     Replaces a file with a new, empty one when it is opened, creating missing folders, returning the decision
+    ///     instead of throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="CreateOrReplace"/>. A replacement that ran with reduced guarantees is performed and marked here;
+    ///     <see cref="CreateOrReplace"/>, whose bare stream cannot report it, refuses it before any change in a scope that
+    ///     reports race safety.
+    /// </remarks>
+    /// <param name="path">The destination as written.</param>
+    /// <param name="stream">The write stream when allowed; otherwise <see langword="null"/>.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the replacement was reduced.</param>
+    /// <returns>True when the file was replaced and opened.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryCreateOrReplace(string path, [NotNullWhen(true)] out Stream? stream, out PathDecision decision) =>
+        TryReplace(path, refuseReduced: false, out stream, out decision);
 
     /// <summary>
     ///     Deletes one file or link and throws when the scope refuses it.
@@ -1289,6 +1420,30 @@ public sealed class Scope : IDisposable
     }
 
     /// <summary>
+    ///     Replaces a file with a new, empty one at open time, returning the decision.
+    /// </summary>
+    /// <param name="path">The destination as written.</param>
+    /// <param name="refuseReduced">True to refuse, before any change, a replacement whose folder was reached with reduced guarantees.</param>
+    /// <param name="stream">The write stream when allowed; otherwise <see langword="null"/>.</param>
+    /// <param name="decision">The decision, marked reduced when the replacement was reduced.</param>
+    /// <returns>True when the file was replaced and opened.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryReplace(string path, bool refuseReduced, [NotNullWhen(true)] out Stream? stream, out PathDecision decision)
+    {
+        decision = CheckChange(path);
+        stream = null;
+        if (decision.IsAllowed)
+        {
+            (stream, decision) = _writer.OpenReplace(path, refuseReduced);
+        }
+
+        return decision.IsAllowed && stream is not null;
+    }
+
+    /// <summary>
     ///     Deletes one file or link, returning the decision.
     /// </summary>
     /// <param name="path">The entry as written.</param>
@@ -1308,6 +1463,38 @@ public sealed class Scope : IDisposable
         }
 
         return decision.IsAllowed;
+    }
+
+    /// <summary>
+    ///     Answers an existence question from the metadata query, returning the decision for a refusal.
+    /// </summary>
+    /// <param name="path">The path as written.</param>
+    /// <param name="matches">Decides from the kind of an existing entry whether the question's answer is true.</param>
+    /// <param name="exists">The answer; false when the question was not answered.</param>
+    /// <param name="decision">The allowed decision (marked reduced when the query was reduced) or the refusal.</param>
+    /// <returns>True when the question was answered; false when the path was refused.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryExistsKind(string path, Func<EntryKind?, bool> matches, out bool exists, out PathDecision decision)
+    {
+        if (TryGetInfo(path, out var info, out decision))
+        {
+            exists = matches(info.Kind);
+            return true;
+        }
+
+        // A missing entry is an answer, not a refusal
+        if (decision.Fault == PathFault.NotFound)
+        {
+            exists = false;
+            decision = PathDecision.Allow(path);
+            return true;
+        }
+
+        exists = false;
+        return false;
     }
 
     /// <summary>

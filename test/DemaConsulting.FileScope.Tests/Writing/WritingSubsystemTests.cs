@@ -36,6 +36,96 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that a replacement stream replaces a destination that is a hard link to an outside file (and a
+    ///     symbolic link where links can be created) as a name, through the parent walker and the output writer, so the
+    ///     outside file is never written and the written content is in the destination.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_ReplacedNeverWrittenThrough()
+    {
+        // Arrange: root/hl.txt is a second name of outside/secret.txt; root/sl.txt links to outside/f.txt
+        using var tree = new TestTree();
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        var withLink = LinkFactory.CanCreateSymbolicLinks;
+        if (withLink)
+        {
+            tree.SymbolicLink("sl.txt", tree.O("f.txt"));
+        }
+
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        foreach (var name in withLink ? new[] { "hl.txt", "sl.txt" } : ["hl.txt"])
+        {
+            var (stream, decision) = scope.Writer.OpenReplace(name, refuseReduced: false);
+            using (stream)
+            {
+                stream!.Write("LOG"u8);
+
+                // Assert: allowed, and the content is in the destination as soon as it is written
+                Assert.True(decision.IsAllowed, name);
+                stream.Flush();
+                Assert.Equal("LOG", ScopeTestExtensions.ReadShared(tree.R(name)));
+            }
+        }
+
+        // Assert
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+    }
+
+    /// <summary>
+    ///     Validates that the scratch workspace writes a nested file and creates a folder through the Writing units, and
+    ///     returns full paths.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_ScratchHelpers_NestedFileAndFolder_Created()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var file = scratch.WriteText("in/deep/a.txt", "A");
+        var bytes = scratch.Write("in/deep/b.bin", [7]);
+        var folder = scratch.CreateFolder("in/empty");
+
+        // Assert
+        Assert.Equal("A", File.ReadAllText(file));
+        Assert.Equal([7], File.ReadAllBytes(bytes));
+        Assert.True(Directory.Exists(folder));
+        Assert.Equal(scratch.PathOf("in/empty"), folder);
+        Assert.Empty(Directory.GetFiles(scratch.Path, ".fs-*.tmp", SearchOption.AllDirectories));
+    }
+
+    /// <summary>
+    ///     Validates that a name with a colon follows the platform's rules through the scratch workspace: written on
+    ///     Linux and macOS, refused as an alternate stream on Windows, while PathOf stays portable.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_ScratchNativeNames_ColonName_PlatformRules()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var portable = Assert.Throws<PathException>(() => scratch.PathOf("a.pdf:2"));
+        var native = Record.Exception(() => scratch.WriteText("a.pdf:2", "X"));
+
+        // Assert
+        Assert.Equal(PathFault.InvalidName, portable.Fault);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(PathFault.AlternateStream, Assert.IsType<PathException>(native).Fault);
+        }
+        else
+        {
+            Assert.Null(native);
+            Assert.True(File.Exists(FsPath.Join(scratch.Path, "a.pdf:2")));
+        }
+    }
+
+    /// <summary>
     ///     Validates that a streamed output is published by its commit and discarded without one, and that a tree with a
     ///     folder link in it is deleted whole through the same verified folders, never touching the link's target.
     /// </summary>

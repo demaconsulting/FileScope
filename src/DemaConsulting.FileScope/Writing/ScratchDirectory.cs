@@ -16,6 +16,11 @@ namespace DemaConsulting.FileScope;
 ///         The class does not change the working directory. It is safe to use from several threads; instances are
 ///         independent.
 ///     </para>
+///     <para>
+///         <see cref="Write"/>, <see cref="WriteText"/>, and <see cref="CreateFolder"/> create fixtures and return the
+///         full path. <see cref="PathOf"/> resolves names by the portable rules; <see cref="NativePathOf"/>, which the
+///         helpers use, resolves them by the platform's own rules.
+///     </para>
 /// </remarks>
 public sealed class ScratchDirectory : IDisposable
 {
@@ -73,6 +78,90 @@ public sealed class ScratchDirectory : IDisposable
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="relativePath"/> is null.</exception>
     /// <exception cref="PathException">Thrown when the path is rooted or escapes the folder.</exception>
     public string PathOf(string relativePath) => FsPath.ResolveUnder(Path, relativePath);
+
+    /// <summary>
+    ///     Resolves a relative path below the scratch folder under the platform's own naming rules, refusing a path that
+    ///     would leave it.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="PathOf"/> applies the portable rules, which refuse on every system the names Windows refuses, so a
+    ///     name such as <c>a.pdf:2</c> is refused even on Linux and macOS. This method applies the rules of the system the
+    ///     process runs on, the same rules <see cref="Scope.WriteFile"/> applies: on Linux and macOS every name that is not
+    ///     empty or NUL is accepted (<c>a.pdf:2</c>, <c>a*b</c>, <c>a?</c>); on Windows a colon (an alternate data stream,
+    ///     <see cref="PathFault.AlternateStream"/>), a trailing dot or space, a reserved device name, and the other names
+    ///     Windows forbids are refused. The rooted and escaping refusals are those of <see cref="PathOf"/>.
+    /// </remarks>
+    /// <param name="relativePath">The path below the folder, with <c>/</c> or the native separator. Must not be null.</param>
+    /// <returns>The fully qualified path.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="relativePath"/> is null.</exception>
+    /// <exception cref="PathException">Thrown when the path is rooted, escapes the folder, or has a name the platform refuses.</exception>
+    public string NativePathOf(string relativePath) => FsPath.ResolveUnderNative(Path, relativePath);
+
+    /// <summary>
+    ///     Writes a file below the scratch folder atomically, creating its missing folders, and returns its full path.
+    /// </summary>
+    /// <remarks>
+    ///     The path is resolved first with <see cref="NativePathOf"/>, so a path that escapes the folder, is rooted, or has
+    ///     a name the platform refuses throws before anything is written; the file is then written with
+    ///     <see cref="Scope.WriteFile"/>, replacing an existing file.
+    /// </remarks>
+    /// <param name="relativePath">The file below the folder. Must not be null.</param>
+    /// <param name="content">The complete content.</param>
+    /// <returns>The fully qualified path of the file.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="relativePath"/> is null.</exception>
+    /// <exception cref="PathException">Thrown when the path is rooted, escapes the folder, or has a name the platform refuses.</exception>
+    /// <exception cref="PathAccessException">Thrown when the scope refuses the write, for example a folder at the name.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    public string Write(string relativePath, ReadOnlySpan<byte> content)
+    {
+        var full = NativePathOf(relativePath);
+        Scope.WriteFile(full, content);
+        return full;
+    }
+
+    /// <summary>
+    ///     Writes a text file below the scratch folder atomically as UTF-8 without a byte-order mark, creating its missing
+    ///     folders, and returns its full path.
+    /// </summary>
+    /// <remarks>
+    ///     The path is resolved first with <see cref="NativePathOf"/>; the file is written with
+    ///     <see cref="Scope.WriteAllText"/>, replacing an existing file.
+    /// </remarks>
+    /// <param name="relativePath">The file below the folder. Must not be null.</param>
+    /// <param name="text">The text. Must not be null.</param>
+    /// <returns>The fully qualified path of the file.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="relativePath"/> or <paramref name="text"/> is null.</exception>
+    /// <exception cref="PathException">Thrown when the path is rooted, escapes the folder, or has a name the platform refuses.</exception>
+    /// <exception cref="PathAccessException">Thrown when the scope refuses the write, for example a folder at the name.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    public string WriteText(string relativePath, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var full = NativePathOf(relativePath);
+        Scope.WriteAllText(full, text);
+        return full;
+    }
+
+    /// <summary>
+    ///     Creates a folder below the scratch folder with its missing parents and returns its full path.
+    /// </summary>
+    /// <remarks>
+    ///     The path is resolved first with <see cref="NativePathOf"/>. Creating a folder that already exists succeeds.
+    /// </remarks>
+    /// <param name="relativePath">The folder below the folder. Must not be null.</param>
+    /// <returns>The fully qualified path of the folder.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="relativePath"/> is null.</exception>
+    /// <exception cref="PathException">Thrown when the path is rooted, escapes the folder, or has a name the platform refuses.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the creation.</exception>
+    /// <exception cref="IOException">Thrown when a file occupies the name, and for other operating-system errors.</exception>
+    public string CreateFolder(string relativePath)
+    {
+        var full = NativePathOf(relativePath);
+        Directory.CreateDirectory(full);
+        return full;
+    }
 
     /// <summary>
     ///     Creates a new unique folder under the system temporary folder.

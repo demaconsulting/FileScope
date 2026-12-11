@@ -53,6 +53,156 @@ public class ScratchDirectoryTests
     }
 
     /// <summary>
+    ///     Validates that Write creates a file with its missing folders from bytes, replaces an existing file, and returns
+    ///     the full path.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_Write_BytesAndNestedPath_FileCreatedFullPathReturned()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var path = scratch.Write("a/b/data.bin", [1, 2, 3]);
+        var again = scratch.Write("a/b/data.bin", [9]);
+
+        // Assert
+        Assert.Equal(scratch.PathOf("a/b/data.bin"), path);
+        Assert.Equal(path, again);
+        Assert.Equal([9], File.ReadAllBytes(path));
+        Assert.Equal(["data.bin"], Directory.GetFileSystemEntries(scratch.PathOf("a/b")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates that WriteText writes UTF-8 without a byte-order mark, exactly the text given, and returns the full
+    ///     path.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_WriteText_Utf8NoBom_ContentExactAndFullPathReturned()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var path = scratch.WriteText("docs/t.txt", "h\u00e9llo");
+        var bytes = File.ReadAllBytes(path);
+
+        // Assert
+        Assert.Equal(scratch.PathOf("docs/t.txt"), path);
+        Assert.Equal("h\u00e9llo"u8.ToArray(), bytes);
+    }
+
+    /// <summary>
+    ///     Validates that CreateFolder creates a nested folder, succeeds when it exists, and returns the full path, and
+    ///     that a file in the way is an IOException.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_CreateFolder_NestedAndRepeated_CreatedIdempotentFullPathReturned()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var first = scratch.CreateFolder("x/y/z");
+        var second = scratch.CreateFolder("x/y/z");
+
+        // Assert
+        Assert.Equal(scratch.PathOf("x/y/z"), first);
+        Assert.Equal(first, second);
+        Assert.True(Directory.Exists(first));
+    }
+
+    /// <summary>
+    ///     Validates that creating a folder where a file is throws an IOException.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_CreateFolder_FileInTheWay_ThrowsIOException()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        scratch.WriteText("x", "FILE");
+
+        // Act / Assert
+        Assert.Throws<IOException>(() => scratch.CreateFolder("x"));
+    }
+
+    /// <summary>
+    ///     Validates that a rooted or escaping path throws PathException from every helper before anything is written,
+    ///     leaving the folder outside the workspace unchanged.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_Helpers_EscapingOrRootedPath_ThrowsPathExceptionNothingWritten()
+    {
+        // Arrange: a sibling folder that an escaping path would reach
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        var sibling = Path.GetDirectoryName(scratch.Path)!;
+        var outside = FsPath.Join(sibling, "fs-escape-" + Guid.NewGuid().ToString("N"));
+        var outsideText = FsPath.Join(sibling, "fs-escape-" + Guid.NewGuid().ToString("N") + ".txt");
+        var rooted = FsPath.Join(outside, "r.txt");
+
+        // Act
+        var escapedBytes = Assert.Throws<PathException>(() => scratch.Write("../" + Path.GetFileName(outside), [1]));
+        var escapedText = Assert.Throws<PathException>(() => scratch.WriteText("../" + Path.GetFileName(outsideText), "X"));
+        var escapedFolder = Assert.Throws<PathException>(() => scratch.CreateFolder("../" + Path.GetFileName(outside)));
+        var rootedText = Assert.Throws<PathException>(() => scratch.WriteText(rooted, "X"));
+
+        // Assert
+        Assert.All([escapedBytes, escapedText, escapedFolder], error => Assert.Equal(PathFault.Escapes, error.Fault));
+        Assert.Equal(PathFault.Rooted, rootedText.Fault);
+        Assert.False(Directory.Exists(outside));
+        Assert.False(File.Exists(outside));
+        Assert.False(File.Exists(outsideText));
+        Assert.Throws<ArgumentNullException>(() => scratch.WriteText("a.txt", null!));
+    }
+
+    /// <summary>
+    ///     Validates that a name with a colon resolves and is written on Linux and macOS and is refused as an alternate
+    ///     stream on Windows (every operating system, each with its own expectation).
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_NativePathOf_ColonName_ResolvedOnUnixRefusedOnWindows()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        if (OperatingSystem.IsWindows())
+        {
+            // Act / Assert
+            var native = Assert.Throws<PathException>(() => scratch.NativePathOf("a.pdf:2"));
+            var write = Assert.Throws<PathException>(() => scratch.WriteText("a.pdf:2", "X"));
+            Assert.Equal(PathFault.AlternateStream, native.Fault);
+            Assert.Equal(PathFault.AlternateStream, write.Fault);
+            return;
+        }
+
+        // Act
+        var resolved = scratch.NativePathOf("a.pdf:2");
+        var written = scratch.WriteText("a.pdf:2", "X");
+
+        // Assert
+        Assert.Equal(FsPath.Join(scratch.Path, "a.pdf:2"), resolved);
+        Assert.Equal(resolved, written);
+        Assert.True(File.Exists(written));
+    }
+
+    /// <summary>
+    ///     Validates that PathOf keeps the portable rules on every operating system: a colon name is refused even where
+    ///     the platform would accept it.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_PathOf_ColonName_StillPortableRefused()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-test-");
+
+        // Act
+        var error = Assert.Throws<PathException>(() => scratch.PathOf("a.pdf:2"));
+
+        // Assert
+        Assert.Equal(PathFault.InvalidName, error.Fault);
+    }
+
+    /// <summary>
     ///     Validates that a prefix that is a path is refused.
     /// </summary>
     [Fact]

@@ -23,4 +23,18 @@ internal static class ScopeTestExtensions
     /// <returns>"written" when allowed, otherwise "refused:{fault}".</returns>
     public static string WriteOutcome(this Scope scope, string path, string text) =>
         scope.TryWriteAllText(path, text, out var decision) ? "written" : "refused:" + decision.Fault;
+
+    /// <summary>
+    ///     Reads a file that another handle may hold open for writing, sharing read, write, and deletion so that the read
+    ///     succeeds on Windows while a stream returned by <c>CreateOrReplace</c> is still open (its handle holds delete
+    ///     access, so a reader that does not share deletion, such as the scope's own reads, gets a sharing violation).
+    /// </summary>
+    /// <param name="path">The full path of the file.</param>
+    /// <returns>The text of the file.</returns>
+    public static string ReadShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
 }

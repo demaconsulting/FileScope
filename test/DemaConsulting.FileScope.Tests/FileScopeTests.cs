@@ -71,6 +71,134 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the crash-safe log workflow end to end: an existing log is replaced when the log stream is opened
+    ///     (visible while writing, without a commit), a failed open keeps the previous log, and a hard link at the log
+    ///     name is replaced as a name, never written through.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateOrReplace_ExistingLogAndFailedOpen_ReplacedAtOpenOrPreviousKept()
+    {
+        // Arrange: root/run.log exists, root/linked.log is a second name of outside/secret.txt, root/d is a folder
+        using var tree = new TestTree();
+        tree.Write("run.log", "PREVIOUS-RUN");
+        tree.Write("d/x.txt");
+        tree.HardLink("linked.log", tree.O("secret.txt"));
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        using (var stream = scope.CreateOrReplace("run.log"))
+        using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)) { AutoFlush = true })
+        {
+            writer.Write("NEW-ENTRY");
+            Assert.Equal("NEW-ENTRY", ScopeTestExtensions.ReadShared(tree.R("run.log")));
+        }
+
+        var failed = scope.TryCreateOrReplace("d", out var failedStream, out var failedDecision);
+        using (var linked = scope.CreateOrReplace("linked.log"))
+        {
+            linked.Write("LOG"u8);
+        }
+
+        // Assert
+        Assert.False(failed);
+        Assert.Null(failedStream);
+        Assert.Equal(PathFault.NotRegularFile, failedDecision.Fault);
+        Assert.True(File.Exists(tree.R("d/x.txt")));
+        Assert.Equal("LOG", File.ReadAllText(tree.R("linked.log")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+    }
+
+    /// <summary>
+    ///     Validates that the non-throwing existence checks answer a missing file, a folder, and a file, and report a
+    ///     refused path as not answered with the fault, instead of throwing.
+    /// </summary>
+    [Fact]
+    public void FileScope_TryFileExists_RefusedAndMissingPaths_FalseWithDecision()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.pdf");
+        tree.Folder("dir");
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var file = scope.TryFileExists("a.pdf", out var fileExists, out _);
+        var folder = scope.TryFileExists("dir", out var folderIsFile, out _);
+        var missing = scope.TryFileExists("missing.pdf", out var missingExists, out var missingDecision);
+        var invalid = scope.TryFileExists("bad\0.pdf", out var invalidExists, out var invalidDecision);
+        var outside = scope.TryFileExists("../outside/f.txt", out var outsideExists, out var outsideDecision);
+
+        // Assert
+        Assert.True(file && fileExists);
+        Assert.True(folder);
+        Assert.False(folderIsFile);
+        Assert.True(missing);
+        Assert.False(missingExists);
+        Assert.True(missingDecision.IsAllowed);
+        Assert.False(invalid);
+        Assert.False(invalidExists);
+        Assert.Equal(PathFault.InvalidName, invalidDecision.Fault);
+        Assert.False(outside);
+        Assert.False(outsideExists);
+        Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the scratch helpers write bytes and text and create a folder, returning full paths that the
+    ///     scope reads back.
+    /// </summary>
+    [Fact]
+    public void FileScope_ScratchHelpers_WriteTextFolder_FullPathsReturned()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-system-");
+
+        // Act
+        var text = scratch.WriteText("in/a.txt", "A");
+        var bytes = scratch.Write("in/b.bin", [1, 2]);
+        var folder = scratch.CreateFolder("out/deep");
+
+        // Assert
+        Assert.Equal(scratch.PathOf("in/a.txt"), text);
+        Assert.Equal(scratch.PathOf("in/b.bin"), bytes);
+        Assert.Equal(scratch.PathOf("out/deep"), folder);
+        Assert.Equal("A", scratch.Scope.ReadAllText("in/a.txt"));
+        Assert.Equal([1, 2], scratch.Scope.ReadAllBytes("in/b.bin"));
+        Assert.True(scratch.Scope.FolderExists("out/deep"));
+    }
+
+    /// <summary>
+    ///     Validates that a scratch path with a colon in a name, as a page-range name such as "a.pdf:2" is, resolves and
+    ///     is written on Linux and macOS and is refused as an alternate stream on Windows (one scenario, each operating
+    ///     system with its own expectation).
+    /// </summary>
+    [Fact]
+    public void FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows()
+    {
+        // Arrange
+        using var scratch = ScratchDirectory.Create("fs-system-");
+
+        // Act
+        var portable = Assert.Throws<PathException>(() => scratch.PathOf("a.pdf:2"));
+        var native = Record.Exception(() => scratch.NativePathOf("a.pdf:2"));
+
+        // Assert
+        Assert.Equal(PathFault.InvalidName, portable.Fault);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(PathFault.AlternateStream, Assert.IsType<PathException>(native).Fault);
+        }
+        else
+        {
+            Assert.Null(native);
+            Assert.Equal(scratch.NativePathOf("a.pdf:2"), scratch.WriteText("a.pdf:2", "PAGE"));
+            Assert.Equal("PAGE", scratch.Scope.ReadAllText("a.pdf:2"));
+        }
+    }
+
+    /// <summary>
     ///     Validates that joining a rooted later segment is refused with the Rooted fault.
     /// </summary>
     [Fact]
