@@ -3,8 +3,8 @@
 #
 # The Writing subsystem owns every operation that changes the file system. This release implements
 # atomic outputs (whole and streamed), exclusive creation, single and tree deletion, and scratch folders
-# relative to a verified folder handle; in-place rewriting is added with the pull request that
-# implements it.
+# (with link fixtures for tests) relative to a verified folder handle; in-place rewriting is added with the pull request
+# that implements it.
 
 sections:
   - title: FileScope Requirements
@@ -133,6 +133,25 @@ sections:
               - FileScope-Writing-ScratchDirectory-NativeNames
             tests:
               - WritingSubsystem_ScratchNativeNames_ColonName_PlatformRules
+
+          - id: FileScope-Writing-ScratchLinks
+            title: >-
+              The Writing subsystem shall let the scratch workspace create hard links, Windows junctions, and symbolic
+              links inside it with operating-system calls, probe whether a kind can be created, refuse a link that
+              would leave the workspace, and tell a test run whether a kind is required.
+            justification: |
+              Decomposes FileScope-System-ScratchLinks (issue 13 item 5): link fixtures are created and removed with
+              the workspace, and disposal removes them as links so their targets are kept.
+            children:
+              - FileScope-Writing-ScratchDirectory-CreateLink
+              - FileScope-Writing-ScratchDirectory-LinkProbe
+              - FileScope-Writing-ScratchDirectory-LinkRequired
+              - FileScope-Writing-LinkCreator-HardLink
+              - FileScope-Writing-LinkCreator-Junction
+              - FileScope-Writing-LinkCreator-SymbolicLink
+              - FileScope-Writing-LinkCreator-Refusals
+            tests:
+              - WritingSubsystem_ScratchLinks_HardLinkAndFolderLink_CreatedInsideDisposedTargetKept
 
           - id: FileScope-Writing-TreeDeletion
             title: >-

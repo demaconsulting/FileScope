@@ -12,7 +12,7 @@ destination folder for a link before the temporary file is created (deterministi
 
 The standard test runner on Windows, Linux, and macOS. The permission tests run on Linux and macOS, except the injected
 special-bit test, which runs everywhere; the symbolic-link
-test calls `Capability.RequireSymbolicLinks`.
+test calls `Capability.RequireLink` (skipped without the privilege, failed when `FILESCOPE_REQUIRE_LINKS=1`).
 
 #### Acceptance Criteria
 

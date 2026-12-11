@@ -5,8 +5,8 @@
 The WindowsPrimitives unit is verified by unit tests in `Primitives/WindowsPrimitivesTests.cs`. The classification
 rule is tested as a pure function (`WindowsPrimitives.KindOf`) with synthetic attributes and reparse tags, including a
 cloud-files tag that cannot be created on a CI runner. Every other test constructs the unit directly and runs it on
-real temporary folders built by `TestTree`, with junctions (created without a privilege by `LinkFactory`), symbolic
-links, and hard links. Nothing is mocked; a sharing violation is produced by holding an entry with
+real temporary folders built by `TestTree`, with junctions (created without a privilege by the internal `LinkCreator`),
+symbolic links, and hard links. Nothing is mocked; a sharing violation is produced by holding an entry with
 `LinkFactory.HoldExclusively`, which opens it with no sharing.
 
 #### Test Environment
@@ -14,8 +14,9 @@ links, and hard links. Nothing is mocked; a sharing violation is produced by hol
 The classification test runs on every operating system and its requirement has no source filter. Every other test
 skips itself on any operating system but Windows (`Assert.SkipUnless`) and is linked with the `windows@` source filter,
 so the evidence comes from the Windows CI test results. The symbolic-link test creates its link through
-`TestTree.SymbolicLink`, which calls `Capability.Require`: without Developer Mode or administrator rights it skips
-locally and fails in CI, where the runner is an administrator. The administrative-share test is supplementary: it
+`TestTree.SymbolicLink`, which calls `Capability.RequireLink`: without Developer Mode or administrator rights it skips
+locally and fails when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI does, where the runner is an administrator. The
+administrative-share test is supplementary: it
 skips when no loopback administrative share is reachable and is not linked to a requirement.
 
 #### Acceptance Criteria

@@ -45,6 +45,7 @@ input-files:
   - docs/design/file-scope/writing/atomic-write-stream.md
   - docs/design/file-scope/writing/tree-deleter.md
   - docs/design/file-scope/writing/scratch-directory.md
+  - docs/design/file-scope/writing/link-creator.md
   - docs/design/ots.md
   - docs/design/ots/tools/apimark.md
   - docs/design/ots/tools/buildmark.md

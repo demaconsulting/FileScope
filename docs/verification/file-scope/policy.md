@@ -22,13 +22,14 @@ The Policy subsystem is verified at two levels:
 The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS, with the test support
 in `test/DemaConsulting.FileScope.Tests/Support/`:
 
-- `TestTree.cs` - a unique temporary base folder with a `root` folder (the allowed tree) and an `outside` folder whose
-  files hold the text `SECRET`, using the handle-reported spelling of the base so short names and `/var` versus
-  `/private/var` do not affect results, and removed afterwards without following links.
-- `LinkFactory.cs` - folder links as junctions on Windows (no privilege needed) and symbolic links elsewhere, hard
-  links, and atomic exchanges.
-- `Capability.cs` - gates tests that need symbolic links on Windows: skipped on a machine without Developer Mode or
-  administrator rights, failed in CI.
+- `TestTree.cs` - a unique temporary base folder (a `ScratchDirectory`) with a `root` folder (the allowed tree) and an
+  `outside` folder whose files hold the text `SECRET`, using the handle-reported spelling of the base so short names and
+  `/var` versus `/private/var` do not affect results, and removed afterwards without following links. It creates folder
+  links, symbolic links, and hard links with the internal `LinkCreator`.
+- `LinkFactory.cs` - the fixtures `LinkCreator` does not offer: atomic exchanges, named pipes, volume junctions, folder
+  hard links, junction toggling, and handles held without sharing.
+- `Capability.cs` - gates tests that need a kind of link with the library's own `CanCreateLink` and `IsLinkRequired`:
+  skipped on a machine that cannot create it, failed when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI does.
 - `ScriptedPrimitives.cs`, `FaultInjectingPrimitives.cs`, and `RaceHarness.cs` - the scripted fake, the hook and
   handle-log wrapper, and the real-race attacker described in *PathWalker Unit Verification Design*.
 

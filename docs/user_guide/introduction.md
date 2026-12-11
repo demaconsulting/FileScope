@@ -42,7 +42,8 @@ This user guide covers:
 - The command-line options and messages a tool inherits
 - API examples for tools, agent hosts, and tests (planned parts marked), and adopting FileScope in a tool
 - The opt-in banned-API list that keeps an adopting project from bypassing FileScope
-- Testing code that uses FileScope: the scratch workspace and creating links in tests
+- Testing code that uses FileScope: the scratch workspace, creating links in tests without privileges, and skipping
+  locally while failing in CI
 - Platform notes, the advertised features with stable identifiers, and the release status
 
 It does not cover the internal design, which is in the FileScope Software Design document, or the threat model, which is

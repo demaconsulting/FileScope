@@ -250,6 +250,15 @@ path of the opened entry (which the operating system reports in its long form) i
 spelling. Deny patterns are matched against the on-disk names of the opened entries, so case and normalization
 variants cannot avoid them.
 
+### Scratch Link Fixtures
+
+`ScratchDirectory.TryCreateLink` creates links for tests; it is a fixture helper, not an access-control mechanism. The
+guard that refuses a link whose folder, or whose hard-link or junction target's folder, is itself a link keeps a
+mistaken fixture from leaving the scratch folder, but it checks the tree before it creates the link and cannot exclude a
+change in between. It is not a security boundary, and nothing in the contained modes relies on it: the scratch folder
+belongs to the test and, on Linux and macOS, is readable only by its owner. No process is started to create a link, so
+there is no command line to inject into.
+
 ## Residual Risks
 
 - **R1 - The follow mode has no boundary.** A tree with a link to a secret can make a tool read the secret and put it

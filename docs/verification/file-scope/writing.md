@@ -1,8 +1,8 @@
 ## Writing Subsystem Verification Design
 
 This section describes the verification of the implemented units of the Writing subsystem: `ParentWalker`,
-`OutputWriter`, `AtomicWriteStream`, `TreeDeleter`, and `ScratchDirectory`; the planned `InPlaceRewriter` is verified
-when it is implemented.
+`OutputWriter`, `AtomicWriteStream`, `TreeDeleter`, `ScratchDirectory`, and `LinkCreator`; the planned `InPlaceRewriter`
+is verified when it is implemented.
 
 ### Verification Approach
 
@@ -20,8 +20,8 @@ prefix `WritingSubsystem`.
 
 The standard test runner on Windows, Linux, and macOS. Temporary trees with a `root` folder and an `outside` folder
 whose files hold a secret; folder links are junctions on Windows and symbolic links elsewhere; hard links need no
-privilege. Tests that need a symbolic link call `Capability.RequireSymbolicLinks`, which skips locally without the
-privilege and fails in CI.
+privilege. Tests that need a symbolic link call `Capability.RequireLink`, which skips locally without the privilege and
+fails when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI does.
 
 ### Acceptance Criteria
 
@@ -72,6 +72,10 @@ refusal carries the expected `PathFault`.
   - `WritingSubsystem_ScratchNativeNames_ColonName_PlatformRules` - a name with a colon is written on Linux and macOS
     and refused as an alternate stream on Windows (each operating system with its own expectation), while `PathOf` stays
     portable.
+- `FileScope-Writing-ScratchLinks`:
+  - `WritingSubsystem_ScratchLinks_HardLinkAndFolderLink_CreatedInsideDisposedTargetKept` - the scratch workspace
+    creates a hard link and the system's folder link through `LinkCreator`, a link to a folder outside the workspace is
+    added, and disposal through the tree deletion removes the workspace while the outside files are intact.
 - `FileScope-Writing-RefuseReduced`:
   - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - with `root/mnt` reported on an unknown file system and
     reduced guarantees accepted, a write into a missing folder below it and a deletion in it are refused with

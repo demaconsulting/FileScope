@@ -790,6 +790,21 @@ sections:
           - "ubuntu@FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows"
           - "macos@FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows"
 
+      - id: FileScope-System-ScratchLinks
+        title: >-
+          The library shall let a scratch workspace create hard links, Windows junctions, and symbolic links to files
+          and folders inside it with operating-system calls only, report a link kind the machine cannot create with a
+          reason, and let a test run require instead of skip those kinds through an environment variable.
+        tags: [system]
+        justification: |
+          Tests of link handling need fixtures that exist on every machine without a privilege, without starting a
+          process, and a missing capability must skip on a developer machine but fail in continuous integration, so a
+          silent skip never replaces evidence (issue 13 item 5, PdfKit feedback).
+        children:
+          - FileScope-Writing-ScratchLinks
+        tests:
+          - FileScope_ScratchLinks_AllKinds_CreatedOrUnavailableWithReason
+
       - id: FileScope-System-ErrorTypes
         title: >-
           The library shall report an invalid path input as an exception derived from ArgumentException and an access

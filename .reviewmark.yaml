@@ -543,7 +543,21 @@ reviews:
       - "docs/design/file-scope/writing/scratch-directory.md"  # unit design
       - "docs/verification/file-scope/writing/scratch-directory.md"  # unit verification
       - "src/DemaConsulting.FileScope/Writing/ScratchDirectory.cs"  # unit source
+      - "src/DemaConsulting.FileScope/Writing/LinkKind.cs"  # unit source (public link kinds)
       - "test/DemaConsulting.FileScope.Tests/Writing/ScratchDirectoryTests.cs"  # unit tests
+
+  # FileScope-Writing-LinkCreator Review (one per unit)
+  - id: FileScope-Writing-LinkCreator
+    title: Review that FileScope LinkCreator Implementation is Correct
+    context:
+      - "docs/design/file-scope/writing.md"
+      - "docs/reqstream/file-scope/writing.yaml"
+    paths:
+      - "docs/reqstream/file-scope/writing/link-creator.yaml"  # unit requirements
+      - "docs/design/file-scope/writing/link-creator.md"  # unit design
+      - "docs/verification/file-scope/writing/link-creator.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Writing/LinkCreator.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Writing/LinkCreatorTests.cs"  # unit tests
 
   # FileScope-Policy-ScopeOptions Review (one per unit)
   - id: FileScope-Policy-ScopeOptions

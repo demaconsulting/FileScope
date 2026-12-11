@@ -15,25 +15,29 @@ It contains these units; all but `InPlaceRewriter` are implemented:
   single deletion
 - **AtomicWriteStream** (implemented) - the public write-only stream of a streaming atomic write
 - **TreeDeleter** (implemented) - link-safe recursive deletion
-- **ScratchDirectory** (implemented) - unique temporary folders that are deleted without following links
+- **ScratchDirectory** (implemented) - unique temporary folders that are deleted without following links, with link
+  fixtures for tests
+- **LinkCreator** (implemented, internal) - hard links, junctions, and symbolic links created with operating-system
+  calls
 - **InPlaceRewriter** (planned) - rewriting the resolved target of a fix option
 
 ### Interfaces
 
 - **Exposes** the writing operations of `Scope` (`WriteFile`, `WriteAllText`, `Write(path, Action<Stream>)`,
   `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `Delete`, `DeleteTree`, and their `Try` forms), the public types
-  `AtomicWriteStream` and `ScratchDirectory` (with `PathOf`, `NativePathOf`, `Write`, `WriteText`, and `CreateFolder`);
+  `AtomicWriteStream`, `ScratchDirectory` (with `PathOf`, `NativePathOf`, `Write`, `WriteText`, `CreateFolder`,
+  `TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`), and `LinkKind`;
   `ReplaceInPlace` is planned. Replace-at-open (`CreateOrReplace`) is offered: it replaces the destination name when the
   file is opened and returns a write-only, seekable stream. In-place truncation of a destination is not offered, and
   neither is a public `Move` or `Replace` (decision C10): such operations write through a link or hard link at the
   destination, or leave a truncated output when the run is killed.
-- **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced)`, returning a `ParentResult` with
-  the open parent folder handle, the final name, and the decision; `OutputWriter.WriteFile(path, content,
-  refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`, `OutputWriter.OpenReplace(path, refuseReduced)`,
-  `OutputWriter.CreateNew(path, refuseReduced)`,
-  and `OutputWriter.Delete(path, refuseReduced)`, which return decisions (and, for the openers, a stream) for
-  `Scope`; `OutputWriter.Publish` and `OutputWriter.Discard`, which `AtomicWriteStream` calls; and
-  `TreeDeleter.DeleteTree(path, refuseReduced)`, which returns a decision for `Scope`.
+- **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced)`, returning a `ParentResult` with the
+  open parent folder handle, the final name, and the decision; `OutputWriter.WriteFile(path, content, refuseReduced)`,
+  `OutputWriter.OpenWriteAtomic(path, refuseReduced)`, `OutputWriter.OpenReplace(path, refuseReduced)`,
+  `OutputWriter.CreateNew(path, refuseReduced)`, and `OutputWriter.Delete(path, refuseReduced)`, which return decisions
+  (and, for the openers, a stream) for `Scope`; `OutputWriter.Publish` and `OutputWriter.Discard`, which
+  `AtomicWriteStream` calls; `TreeDeleter.DeleteTree(path, refuseReduced)`, which returns a decision for `Scope`; and
+  `LinkCreator.TryCreate`, `TrySetJunction`, `FindLinkAncestor`, and `IsSupported`, which `ScratchDirectory` calls.
 - **Consumes** Policy (`PathWalker`, which carries `RootSet` and `AccessEvaluator`), Paths (faults, `PortableName`,
   `FsPath`), and the primitives.
 
@@ -153,7 +157,14 @@ folder that is already gone, and reports failures. `Dispose` does the same unles
 `DEMA_KEEP_TEMP` is `1`, and never throws, so a cleanup problem cannot hide the failure of the code that used the
 folder.
 
-#### Deviations from the Approved Design
+#### LinkCreator
+
+`ScratchDirectory.TryCreateLink` (requirement `FileScope-Writing-ScratchLinks`) resolves both paths with `PathOf`,
+applies the link-ancestor guard, checks the name and a hard-link target, creates the link's folders, and calls
+`LinkCreator.TryCreate`, which makes a hard link (`CreateHardLinkW` or `link(2)`), a junction (an empty folder turned
+into a mount-point reparse point with `DeviceIoControl`), or a symbolic link (the base class library). No process is
+started. `CanCreateLink` probes a kind by creating one in a private folder below the scratch folder and caches the
+answer per kind for the process; `IsLinkRequired` reads `FILESCOPE_REQUIRE_LINKS`. See *LinkCreator* below.
 
 - **Temporary name** - `.fs-{random}.tmp` instead of `.{name}.{random}.tmp`, because a destination name of 255
   characters would make the temporary name too long to create.

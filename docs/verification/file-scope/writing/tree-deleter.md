@@ -13,7 +13,7 @@ system, a process holding a name, a very deep tree) and are verified by review o
 #### Test Environment
 
 The standard test runner on Windows, Linux, and macOS. Folder links are junctions on Windows and symbolic links
-elsewhere; the file symbolic link test calls `Capability.RequireSymbolicLinks`, which skips locally without the
+elsewhere; the file symbolic link test calls `Capability.RequireLink`, which skips locally without the
 privilege and fails in CI. The read-only file in the read-only test is removed on every platform: on Linux and macOS a
 read-only file in a writable folder is removable, on Windows the deletion ignores the attribute.
 

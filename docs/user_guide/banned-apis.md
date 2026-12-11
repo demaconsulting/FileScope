@@ -48,7 +48,10 @@ Each entry gives the banned symbol, why, and the replacement:
 - `StreamReader` and `StreamWriter` constructors that take a path: open by path, bypassing the scope; open the stream
   with `Scope.OpenRead` or `Scope.Write` and wrap it in the reader or writer.
 
-`FileSystemWatcher` is not banned. The list also contains a commented-out entry for `Environment.CurrentDirectory`,
+`FileSystemWatcher` is not banned. Link creation in tests is covered too: `File.CreateSymbolicLink` and
+`Directory.CreateSymbolicLink` are banned with the rest of `File` and `Directory`, so a test creates links with
+`ScratchDirectory.TryCreateLink` (see *Testing Code That Uses FileScope*). The list also contains a commented-out
+entry for `Environment.CurrentDirectory`,
 because the working directory is hidden state; remove the comment marks in a copy of the list if your tool should read
 it only through `Scope.Trusted()`.
 

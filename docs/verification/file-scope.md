@@ -277,6 +277,10 @@ safety only, and report their outcome counts.
 - **NativeScratchPaths**: `FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows` (one scenario, linked with
   `windows@`, `ubuntu@`, and `macos@` filters) - a scratch path with a colon in a name, as the page-range name
   `a.pdf:2` is, resolves and is written on Linux and macOS and is refused as an alternate stream on Windows.
+- **ScratchLinks**: `FileScope_ScratchLinks_AllKinds_CreatedOrUnavailableWithReason` - for every kind of link the
+  workspace probes the machine: a kind it can create is created below the workspace and resolves to its target, and a
+  kind it cannot is reported with a reason and is not one the run requires (so a run with `FILESCOPE_REQUIRE_LINKS=1`
+  fails for a supported kind the machine cannot create); a link that would leave the workspace throws `PathException`.
 
 ### Errors and Packaging
 

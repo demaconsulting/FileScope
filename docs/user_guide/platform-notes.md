@@ -9,11 +9,13 @@ operating system's documentation but no test exercises it.
 
 **Symbolic links need a privilege.** Creating a symbolic link on Windows needs Developer Mode or an elevated process.
 Junctions and hard links need neither. FileScope reads and follows symbolic links of any origin without a privilege;
-only creating them is restricted, which matters to tests. FileScope ships no helper package for this: a test that needs
-a symbolic link creates it with `File.CreateSymbolicLink` and skips locally when that fails, while junctions and hard
-links work on a default account (see *Testing Code That Uses FileScope*, *Skip-Proof Requirements*). The CI runner is
-an administrator, so the symbolic-link tests run there; on a default developer account they skip. The privilege rule is
-documented only.
+only creating them is restricted, which matters to tests. A test asks `ScratchDirectory.CanCreateLink` whether the
+machine can create a kind and creates it with `ScratchDirectory.TryCreateLink`, which reports the missing privilege as
+a reason; the test then skips locally, and fails when `FILESCOPE_REQUIRE_LINKS=1` says the machine must provide it.
+Junctions and hard links work on a default account (see *Testing Code That Uses FileScope*, *Skip-Proof Requirements*).
+FileScope's own CI sets `FILESCOPE_REQUIRE_LINKS=1` and so requires every link kind the operating system supports on all
+three platforms. The runner is an administrator, so the symbolic-link tests run there; on a default developer account
+they skip. The privilege rule is documented only.
 
 **Links and mounts.** A junction is treated as a link, so `block` refuses it and `within` allows it only when its target
 is under a root. A volume mounted inside a root is a junction-like mount point and is refused the same way (see

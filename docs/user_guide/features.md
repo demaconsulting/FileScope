@@ -42,7 +42,8 @@ reference in the package's `api/` folder documents the members.
 - **FS-FEAT-021**: Consistent refusals: stable `PathFault` codes, one shared one-line message catalog, and `Input` and
   `FileName` as the caller wrote them
 - **FS-FEAT-022**: Removed: a companion testing package was dropped before it shipped; the scratch workspace for tests
-  is FS-FEAT-015, and link helpers for tests are documented snippets (see *Testing Code That Uses FileScope*)
+  is FS-FEAT-015, and link creation for tests is built into `ScratchDirectory` (FS-FEAT-031 and FS-FEAT-032; see
+  *Testing Code That Uses FileScope*)
 - **FS-FEAT-023**: Banned-API list for adopters: an opt-in list that makes the compiler report `System.IO` file-system
   APIs that bypass FileScope
 - **FS-FEAT-024**: API reference: a Markdown API reference ships in the package's `api/` folder
@@ -58,3 +59,11 @@ reference in the package's `api/` folder documents the members.
 - **FS-FEAT-030**: Native naming for scratch paths: `ScratchDirectory.NativePathOf` resolves a path under the
   platform's own naming rules (a colon name is legal on Linux and macOS, refused on Windows) where `PathOf` applies the
   portable rules
+- **FS-FEAT-031**: Link creation and capability probe for the scratch workspace: `LinkKind` (`HardLink`, `Junction`,
+  `SymbolicLinkFile`, `SymbolicLinkFolder`), `ScratchDirectory.TryCreateLink` (with an overload that chooses a relative
+  or absolute symbolic-link target), and `ScratchDirectory.CanCreateLink`; links are created inside the scratch folder
+  with operating-system calls and no process, a refusal returns a reason instead of throwing, and hard links and
+  junctions need no privilege
+- **FS-FEAT-032**: Skip locally, fail in CI: with the environment variable `FILESCOPE_REQUIRE_LINKS=1`,
+  `ScratchDirectory.IsLinkRequired` is true for each link kind the operating system can create, so a test fails instead
+  of skipping when the machine lacks it

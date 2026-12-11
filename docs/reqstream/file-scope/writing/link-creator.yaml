@@ -1,0 +1,63 @@
+---
+# Software Unit Requirements for LinkCreator
+#
+# These requirements describe the design-level behavior of the LinkCreator unit of the Writing subsystem; each
+# decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Writing Requirements
+        sections:
+          - title: LinkCreator Requirements
+            requirements:
+              - id: FileScope-Writing-LinkCreator-HardLink
+                title: >-
+                  The LinkCreator unit shall create a hard link to an existing file with an operating-system call
+                  (CreateHardLinkW on Windows, link on Linux and macOS) and without a process, so the link and the
+                  file are the same file, and refuse a target that is missing or is a folder with a reason.
+                justification: |
+                  Hard links need no privilege on any platform, so they are the always-available fixture for tests of
+                  "output is the input" and link-count handling.
+                tests:
+                  - LinkCreator_TryCreate_HardLink_SameFileIdentity
+                  - LinkCreator_TryCreate_HardLinkToMissingFileOrFolder_FalseWithReasonNothingCreated
+
+              - id: FileScope-Writing-LinkCreator-Junction
+                title: >-
+                  On Windows the LinkCreator unit shall create a junction without a privilege by turning a new empty
+                  folder into a mount-point reparse point, storing the real path of an existing target and allowing a
+                  target that does not exist, and elsewhere shall refuse a junction with a reason.
+                justification: |
+                  Junctions are the folder link that needs no privilege on Windows, and loop fixtures need a junction
+                  whose target does not exist yet.
+                tests:
+                  - "windows@LinkCreator_TryCreate_Junction_ResolvesToTargetWithoutPrivilege"
+                  - "windows@LinkCreator_TryCreate_JunctionToMissingTarget_CreatedDangling"
+                  - "ubuntu@LinkCreator_TryCreate_JunctionOnUnix_FalseWithReason"
+                  - "macos@LinkCreator_TryCreate_JunctionOnUnix_FalseWithReason"
+
+              - id: FileScope-Writing-LinkCreator-SymbolicLink
+                title: >-
+                  The LinkCreator unit shall create a symbolic link to a file or to a folder storing the absolute target
+                  or the target relative to the link's folder, and shall describe a missing privilege on Windows as
+                  needing Developer Mode or an administrator.
+                justification: |
+                  A test of a symbolic-link path needs both stored forms, and a developer without the privilege needs to
+                  be told what to enable.
+                tests:
+                  - LinkCreator_TryCreate_SymbolicLinkFileAndFolder_AbsoluteAndRelativeTargetsStored
+                  - LinkCreator_DescribeSymbolicLinkFailure_PrivilegeNotHeld_NamesDeveloperModeOrAdministrator
+
+              - id: FileScope-Writing-LinkCreator-Refusals
+                title: >-
+                  The LinkCreator unit shall report every refusal of the operating system (an existing name, a missing
+                  folder for the link, an unsupported kind, a missing privilege) as false with a non-empty reason
+                  instead of throwing, leave nothing behind, and find a link between a root and a path so that a fixture
+                  link is not created through a link out of its root.
+                justification: |
+                  Tests decide to skip, fail, or continue from the reason, and a failed creation must not leave a folder
+                  or link that disturbs the next step.
+                tests:
+                  - LinkCreator_TryCreate_LinkNameExistsOrParentMissing_FalseWithReasonNothingCreated
+                  - LinkCreator_FindLinkAncestor_LinkBetweenRootAndPath_ReturnsLinkNull_WhenNone

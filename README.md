@@ -42,6 +42,9 @@ junctions, and reads and writes that are decided on the files actually opened.
   and return the full path
 - 🏷️ **Native Scratch Names**: `ScratchDirectory.NativePathOf` applies the platform's own naming rules where
   `PathOf` applies the portable rules
+- 🔗 **Link Fixtures for Tests**: `ScratchDirectory.TryCreateLink` and `CanCreateLink` create hard links, junctions,
+  and symbolic links inside the scratch folder with no process spawned and no privilege for hard links and junctions;
+  a missing kind comes back as a reason, and `FILESCOPE_REQUIRE_LINKS=1` turns a skip into a failure in CI
 - 🪪 **Real Path and File Identity**: `GetRealPath`, `FileId`, and `IsSameFile` see through links and hard links
 - 🌐 **Glob Patterns**: `*`, `**`, `?`, `[...]`, opt-in `{a,b}`, and ordered `!` excludes, ignoring case by default
 - 🌲 **Loop-Safe Traversal**: Links found while walking aren't entered unless asked; no folder is visited twice

@@ -2,10 +2,12 @@
 
 Tests of a tool or a library that uses FileScope need three things: a folder to work in, now and then a link to test
 how the code handles it, and a way to keep requirement evidence when the machine cannot create that link. FileScope
-ships the first as `ScratchDirectory` in the core package. There is no separate testing package: link helpers are a few
-lines that each test project keeps locally, because creating symbolic links needs a privilege that IT policy often
-blocks on Windows developer machines, and junctions and hard links need none. This chapter shows the snippets and how
-to keep requirement tracking honest. The examples use xUnit v3; any test framework works.
+ships all three in the core package, as members of `ScratchDirectory`: the workspace, `TryCreateLink` and
+`CanCreateLink` for the links, and `IsLinkRequired` for the rule that a missing link is a failure in CI and a skip on a
+developer machine. There is no separate testing package, and no link code to copy into each test project. Links are
+created with operating-system calls and no process is started. Creating a symbolic link needs a privilege that IT policy
+often blocks on Windows developer machines, while junctions and hard links need none, so this chapter also shows how to
+keep requirement tracking honest. The examples use xUnit v3; any test framework works.
 
 ## A Scratch Directory as the Test Workspace
 
@@ -80,128 +82,110 @@ removed calls `Delete()`, which throws on failure.
 To look at what a failed run left behind, set the environment variable `DEMA_KEEP_TEMP=1`: disposal then keeps the
 folder. An explicit `Delete()` ignores the variable, because it is an explicit request.
 
-## Creating Links in Tests
+## Testing Link Handling Without Privileges
 
-Tests of link handling need links. Keep a small `LinkHelper` class in the test project. Choose the kind of link that
-needs the fewest privileges, in this order: hard links and junctions (no privilege on Windows), then symbolic links.
+Tests of link handling need links, and the kind of link decides what the account must be allowed to do:
 
-### Symbolic Links
+- **Hard links** need no privilege on any system.
+- **Junctions** (a Windows folder link) need no privilege; they exist only on Windows.
+- **Symbolic links** always work on Linux and macOS (barring an unusual file system). On Windows they need Developer
+  Mode or an elevated process.
+
+`ScratchDirectory` creates all of them for you, below the scratch folder, with operating-system calls: no process is
+started (no `mklink`), and no interop code lives in your test project. `LinkKind` names the kind:
+
+| `LinkKind` | What it creates | Target | Privilege |
+| --- | --- | --- | --- |
+| `HardLink` | A second name of an existing file | An existing file | None |
+| `Junction` | A Windows directory junction | A folder (may not exist yet) | None; Windows only |
+| `SymbolicLinkFile` | A symbolic link to a file | A file (may not exist yet) | Windows: Developer Mode or admin |
+| `SymbolicLinkFolder` | A symbolic link to a folder | A folder (may not exist yet) | Windows: Developer Mode or admin |
+
+### Creating a Link
 
 ```csharp
-internal static class LinkHelper
-{
-    public static bool TryCreateSymbolicLink(string link, string target, bool folder)
-    {
-        try
-        {
-            if (folder)
-            {
-                Directory.CreateSymbolicLink(link, target);
-            }
-            else
-            {
-                File.CreateSymbolicLink(link, target);
-            }
+using var workspace = ScratchDirectory.Create("my-test-");
+workspace.WriteText("real/data.txt", "x");
+workspace.CreateFolder("outside");
 
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;      // for example a link that already exists, or an unsupported file system
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;      // Windows without Developer Mode or elevation
-        }
-    }
-}
+// A hard link: always creatable, and the way to test that an output must not be the input
+Assert.True(workspace.TryCreateLink(
+    LinkKind.HardLink, "out/report.md", "real/data.txt", out var hardLink, out var reason), reason);
+
+// A symbolic link to a folder; the reason says why when the machine cannot create it
+var made = workspace.TryCreateLink(
+    LinkKind.SymbolicLinkFolder, "inside/link", "outside", out var folderLink, out reason);
 ```
 
-On Linux and macOS this always works. On Windows it needs Developer Mode or an elevated process, so treat `false` as
-"not available here" (see *Skipping Link Tests* below).
+`TryCreateLink(kind, linkRelative, targetRelative, out fullLinkPath, out reason)` works like the other scratch helpers:
 
-### Junctions
+- Both paths are relative to the scratch folder and resolved with `PathOf`, so a rooted path or one that leaves the
+  folder throws `PathException` before anything is created. A link, and its target, can therefore never point outside
+  the scratch folder; to test code against an outside folder, make it a sibling folder inside the workspace, as
+  `outside` above, and give the code a contained scope over the folder that holds the link.
+- The missing folders that hold the link are created. The link name must not exist yet, a dangling link included.
+- A refusal the operating system may legitimately make comes back as `false` with a non-empty `reason`, never as an
+  exception: no privilege, an unsupported file system, an unsupported kind (a junction off Windows), a name that
+  exists, or a hard-link target that is not an existing file. On failure nothing is left behind and `fullLinkPath` is
+  empty. A `null` argument or an undefined `LinkKind` still throws.
+- On success `fullLinkPath` is the link's full path and `reason` is empty.
+- A **hard link** needs an existing file. A **junction** or a **symbolic link** may point to a target that does not
+  exist yet, which is what a loop fixture needs: create `a` pointing to `b`, then `b` pointing to `a`.
 
-A junction is a Windows folder link that any account can create. The simplest dependency-free way is the `mklink /J`
-command of `cmd.exe`:
+A symbolic link stores the absolute path of its target by default. The overload with `bool relativeTarget` before the
+`out` parameters chooses: `true` stores the path relative to the link's folder, so the tree still works when it is
+moved. The choice applies to symbolic links only; a hard link has no stored target, and a junction always stores an
+absolute one.
 
 ```csharp
-public static bool TryCreateJunction(string link, string targetFolder)
-{
-    if (!OperatingSystem.IsWindows())
-    {
-        return false;
-    }
-
-    var start = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{targetFolder}\"")
-    {
-        CreateNoWindow = true,
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
-    };
-
-    using var process = Process.Start(start)!;
-    process.StandardOutput.ReadToEnd();
-    process.StandardError.ReadToEnd();
-    process.WaitForExit();
-    return process.ExitCode == 0;
-}
+workspace.TryCreateLink(
+    LinkKind.SymbolicLinkFile, "links/data.lnk", "real/data.txt",
+    relativeTarget: true, out var relativeLink, out var reason);   // stores ../real/data.txt
 ```
 
-Be aware that this starts a process for every junction, which is slow when a test creates many and may be blocked on a
-locked-down machine. Creating the reparse point directly (`CreateFileW` on an empty folder, then `DeviceIoControl` with
-`FSCTL_SET_REPARSE_POINT` and a mount-point reparse buffer) avoids the process but takes about 40 lines of interop. The
-`LinkFactory` class in FileScope's own test project, `test/DemaConsulting.FileScope.Tests/Support/LinkFactory.cs`, is
-a worked reference of that approach, and of the hard-link and named-pipe interop as well.
+As a guard against a mistaken fixture, `TryCreateLink` also refuses (with a reason) when a folder between the scratch
+folder and the link is itself a link, or, for a hard link or a junction, a folder between the scratch folder and the
+target is: the new link would then leave the scratch folder. The guard keeps a test fixture honest. It is not a security
+boundary, because the scratch folder belongs to the test and the tree can change between the check and the creation.
 
-### Hard Links
+### Asking Whether a Kind Can Be Created
 
-Hard links need no privilege, but the base class library has no API for them, so a few lines of interop are needed:
+`CanCreateLink(kind, out reason)` answers the question without creating anything you keep. It makes a real attempt in a
+private subfolder of the scratch folder (a target and a link of the kind), verifies that the link exists, and removes
+the subfolder whatever the outcome. A kind the operating system never offers, such as a junction on Linux, is answered
+without an attempt. The answer for each kind is remembered for the rest of the process, on the assumption that all
+scratch folders are below the system temporary folder on one volume. `TryCreateLink` never uses the remembered answer:
+it always attempts the creation and reports the real reason.
 
-```csharp
-using System.Runtime.InteropServices;
+## Skip Locally, Fail in CI
 
-internal static partial class HardLinkHelper
-{
-    public static bool TryCreate(string link, string existingFile) =>
-        OperatingSystem.IsWindows()
-            ? CreateHardLinkW(link, existingFile, 0) != 0
-            : Link(existingFile, link) == 0;
+A test that needs a link kind the machine cannot create should skip on a developer machine, where a missing right is an
+environment fact, and fail in CI, where a skip would silently lose evidence. FileScope supplies the decision, and you
+choose the assertion of your test framework:
 
-    [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW",
-        StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
-    private static partial int CreateHardLinkW(string link, string existing, nint security);
+- Set the environment variable `FILESCOPE_REQUIRE_LINKS=1` in the continuous-integration step that runs the tests.
+- `ScratchDirectory.IsLinkRequired(kind)` is then `true` for every kind the operating system can ever create. A
+  junction is never required off Windows, so a test that uses one guards it with `OperatingSystem.IsWindows()`.
+  Without the variable (a developer machine), `IsLinkRequired` is `false` and the test skips.
 
-    [LibraryImport("libc", EntryPoint = "link",
-        StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int Link(string existing, string link);
-}
-```
-
-`LibraryImport` needs `<AllowUnsafeBlocks>true</AllowUnsafeBlocks>` in the test project. Both names must be on one
-volume, and the target must be a file. `TryCreate` returns `false` when the operating system refuses.
-
-## Skipping Link Tests
-
-A test that needs a link kind the machine cannot create should skip on a developer machine, where the missing right is
-an environment fact, and fail in CI, where a skip would silently lose evidence. A small helper decides:
+With xUnit v3:
 
 ```csharp
-internal static class Capability
+internal static class LinkGate
 {
-    public static void Require(bool available, string reason)
+    public static void Require(ScratchDirectory workspace, LinkKind kind)
     {
-        if (available)
+        if (workspace.CanCreateLink(kind, out var reason))
         {
             return;
         }
 
-        if (Environment.GetEnvironmentVariable("CI") == "true")
+        if (ScratchDirectory.IsLinkRequired(kind))
         {
-            Assert.Fail(reason);       // CI runners provide the capability; a missing one is a defect
+            Assert.Fail(reason);       // CI promises the capability; a missing one is a defect
         }
 
-        Assert.Skip(reason);           // xUnit v3; use Assert.Inconclusive in MSTest
+        Assert.Skip(reason);           // a developer machine without the privilege
     }
 }
 
@@ -209,19 +193,38 @@ internal static class Capability
 public void Read_SymbolicLinkToOutside_Refused()
 {
     using var workspace = ScratchDirectory.Create("my-test-");
-    var outside = workspace.PathOf("outside");
-    Directory.CreateDirectory(outside);
+    workspace.CreateFolder("outside");
+    LinkGate.Require(workspace, LinkKind.SymbolicLinkFolder);
 
-    Capability.Require(
-        LinkHelper.TryCreateSymbolicLink(workspace.PathOf("inside/link"), outside, folder: true),
-        "Symbolic links need Developer Mode or elevation on Windows.");
+    Assert.True(workspace.TryCreateLink(
+        LinkKind.SymbolicLinkFolder, "inside/link", "outside", out var link, out var reason), reason);
 
-    // ... assert the refusal
+    // ... assert the refusal for the path below `link`
 }
 ```
 
-GitHub Actions sets `CI=true`, and the Windows runners are administrators, so symbolic-link tests run there. See
-*Platform Notes* for the rules per operating system.
+With MSTest, the gate is the same with `Assert.Fail(reason)` and `Assert.Inconclusive(reason)` in place of
+`Assert.Skip(reason)`.
+
+Set the variable in your workflow's `Test` step, for example in GitHub Actions:
+
+```yaml
+- name: Test
+  run: dotnet test --configuration Release
+  env:
+    FILESCOPE_REQUIRE_LINKS: "1"
+```
+
+GitHub's Windows runners are administrators, so symbolic links are creatable there; a runner that cannot create one is a
+defect to fix, not noise to skip. Do not set the variable in a local build script: a developer without the privilege
+then skips the symbolic-link tests, and the hard-link and junction tests still run. See *Platform Notes* for the rules
+per operating system.
+
+### Who Proves What
+
+FileScope proves the operating-system behavior of link creation in its own CI: all four kinds on all three operating
+systems. Your tests prove how your code handles links, using that capability. Hard links are always available, which
+makes them the right fixture for identity-based refusals such as "the output is the input" (`Scope.IsSameFile`).
 
 ## Skip-Proof Requirements
 
@@ -229,30 +232,37 @@ Requirement-tracking tools such as ReqStream count a skipped test as *not execut
 symbolic-link test therefore fails on a Windows account without symbolic-link rights, even though nothing is wrong.
 Map each requirement to at least one test that always runs:
 
-- Prefer a link kind that is always available: junctions and hard links on Windows (no privilege), symbolic links and
-  hard links on Linux and macOS.
-- List the always-run test, not the skippable one, in the requirement, and list a symbolic-link test as additional
-  evidence.
+- Prefer a link kind that is always available: hard links on every system, and junctions on Windows (no privilege).
+- List the always-run hard-link or junction test, not the skippable symbolic-link test, in the requirement, and list the
+  symbolic-link test as additional evidence.
 - Keep the skippable test: it proves the same behavior for the link kind that is most common in practice.
 
 ```csharp
 [Fact]
-public void Read_LinkToOutside_Refused()   // always runs: a junction on Windows, a symbolic link elsewhere
+public void Run_OutputIsHardLinkOfInput_Refused()   // always runs: hard links need no privilege anywhere
 {
     using var workspace = ScratchDirectory.Create("my-test-");
-    var outside = workspace.PathOf("outside");
-    Directory.CreateDirectory(outside);
-    var link = workspace.PathOf("inside/link");
-    Directory.CreateDirectory(workspace.PathOf("inside"));
+    var input = workspace.WriteText("in/input.md", "# In");
+    Assert.True(workspace.TryCreateLink(
+        LinkKind.HardLink, "out/report.md", "in/input.md", out var output, out var reason), reason);
 
-    var made = OperatingSystem.IsWindows()
-        ? LinkHelper.TryCreateJunction(link, outside)
-        : LinkHelper.TryCreateSymbolicLink(link, outside, folder: true);
-    Assert.True(made);
+    var exitCode = Tool.Run(["--input", input, "--output", output]);
+
+    Assert.NotEqual(0, exitCode);   // the tool refuses to overwrite its own input
+}
+
+[Fact]
+public void Read_FolderLinkToOutside_Refused()   // always runs on Windows (junction); elsewhere a symbolic link
+{
+    using var workspace = ScratchDirectory.Create("my-test-");
+    workspace.CreateFolder("outside");
+    var kind = OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder;
+
+    Assert.True(workspace.TryCreateLink(kind, "inside/link", "outside", out var link, out var reason), reason);
 
     // ... assert the refusal
 }
 ```
 
-Here the junction test fails, instead of skipping, if the link cannot be created, so a missing capability can never
-look like a pass. The symbolic-link test of the previous section is then extra evidence for the same requirement.
+Here the tests fail, instead of skipping, if the link cannot be created, so a missing capability can never look like a
+pass. The skippable symbolic-link test of the previous section is then extra evidence for the same requirement.

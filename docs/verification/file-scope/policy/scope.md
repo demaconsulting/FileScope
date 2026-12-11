@@ -21,7 +21,8 @@ writer; three kinds of primitives are used:
 The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS. `TestTree` creates a
 unique temporary base folder with a `root` folder (the allowed tree) and an `outside` folder whose files hold the text
 `SECRET`, and removes it afterwards without following links. Folder links are junctions on Windows and symbolic links
-elsewhere; tests that need file symbolic links on Windows are gated by `Capability.cs`. The real-race tests run for a
+elsewhere; tests that need file symbolic links on Windows are gated by `Capability.cs` (`CanCreateLink` and
+`IsLinkRequired`). The real-race tests run for a
 bounded number of attempts on a small tree, so they finish in seconds.
 
 #### Acceptance Criteria

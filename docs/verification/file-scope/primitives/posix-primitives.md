@@ -5,7 +5,8 @@
 The PosixPrimitives unit is abstract, so it is verified through the platform implementation that derives from it
 (`LinuxPrimitives` on Linux, `MacPrimitives` on macOS), selected by `FileSystemPrimitives.ForCurrentPlatform()`. The
 tests in `Primitives/PosixPrimitivesTests.cs` run the shared operations on real temporary folders built by `TestTree`
-with real symbolic links, hard links, and named pipes from `LinkFactory`. Nothing is mocked: the behavior under test is
+with real symbolic links, hard links (both from the internal `LinkCreator`), and named pipes from `LinkFactory`. Nothing
+is mocked: the behavior under test is
 the response of the kernel to the `openat` family. The exception is the directory-read loop `ReadEntries`, which is
 tested on its own with scripted read functions that return entries and set the last P/Invoke error, because a failing
 `readdir` (for example `EIO`) cannot be produced on demand on a real file system; and `ListNames` itself is tested with
@@ -19,8 +20,8 @@ every such test twice, with the `ubuntu@` and `macos@` source filters, so the ev
 and the macOS CI test results. The two `ReadEntries` tests call no native function, so they run on every operating
 system and are linked without a source filter. macOS
 evidence comes from CI only; developer machines run the Linux side (for example under WSL). Symbolic links are created
-through `TestTree.SymbolicLink`, which calls `Capability.Require`: a missing capability skips the test locally and
-fails it in CI. On Linux and macOS symbolic links are always available.
+through `TestTree.SymbolicLink`, which calls `Capability.RequireLink`: a missing capability skips the test locally and
+fails it when `FILESCOPE_REQUIRE_LINKS=1`, as in CI. On Linux and macOS symbolic links are always available.
 
 #### Acceptance Criteria
 

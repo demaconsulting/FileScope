@@ -15,10 +15,12 @@ that leak when the code under test fails.
 | `Path` | `string` | The fully qualified path of the folder. |
 | `Scope` | `Scope` | A trusted scope whose base folder is the folder; created on first use, owned by the object. |
 | `KeepVariable` | `const string` | `DEMA_KEEP_TEMP`: when it is `1`, disposal keeps the folder. |
+| `RequireLinksVariable` | `const string` | `FILESCOPE_REQUIRE_LINKS`: when `1`, an offered link kind is required. |
 
-The internal state is a flag that records that the folder was removed or disposal has run, a lock, and the lazily
-created scope. Instances are independent and safe to use from several threads. The class never changes the working
-directory.
+The internal state is a flag that records that the folder was removed or disposal has run, a lock, the lazily
+created scope, and one static, process-wide cache of probe answers (a `ConcurrentDictionary` from `LinkKind` to a
+success flag and a reason). Instances are independent and safe to use from several threads. The class never changes the
+working directory.
 
 #### Key Methods
 
@@ -53,6 +55,34 @@ escaping, rooted, or natively invalid name throws `PathException` before anythin
 - `CreateFolder` calls `Directory.CreateDirectory` on the resolved path, creating missing parents; it is idempotent, and
   an `IOException` reports a file that occupies the name.
 
+**`TryCreateLink(kind, linkRelative, targetRelative, [relativeTarget,] out fullLinkPath, out reason)`** (requirement
+`FileScope-Writing-ScratchDirectory-CreateLink`) creates a link below the folder for tests of link handling. A null path
+throws `ArgumentNullException`, an undefined kind `ArgumentOutOfRangeException`, and both paths are resolved with
+`PathOf` (portable rules), so a rooted or escaping path throws `PathException` before anything is created. Everything
+the operating system may legitimately refuse becomes `false` with a non-empty `reason` and an empty `fullLinkPath`, in
+this order: an unsupported kind (`LinkCreator.IsSupported`); the link-ancestor guard (`LinkCreator.FindLinkAncestor`: a
+folder between the scratch folder and the link, and, for a hard link or a junction, between the scratch folder and the
+target, that is itself a link, because the link would leave the scratch folder; a fixture-safety guard, not a security
+boundary); a link name that exists, a dangling link included; and a hard-link target that is not an existing file. Only
+then are the missing folders of the link created and `LinkCreator.TryCreate` called, so a refusal creates no folder. A
+junction and a symbolic link may point to a target that does not exist (loop fixtures need it). The overload without
+`relativeTarget` stores the absolute path of a symbolic link's target; with it, `true` stores the path relative to the
+link's folder; it is ignored for a hard link and a junction. No process is started.
+
+**`CanCreateLink(kind, out reason)`** (requirement `FileScope-Writing-ScratchDirectory-LinkProbe`) answers whether the
+machine can create the kind. An unsupported kind is answered without a probe. Otherwise the answer is cached per kind
+for the process (assuming all scratch folders lie below the system temporary folder on one volume); a miss creates the
+folder `.fs-link-probe-{guid}` below the scratch folder with a target (a file or a folder, by kind) and a link made by
+`LinkCreator.TryCreate`, checks that the link entry exists, removes the probe folder with `Scope.TryDeleteTree` whatever
+the outcome, swallowing removal errors, and stores the answer. `TryCreateLink` never consults the cache: it attempts the
+real creation and reports the real reason.
+
+**`IsLinkRequired(kind)`** (requirement `FileScope-Writing-ScratchDirectory-LinkRequired`) returns true when the
+environment variable `FILESCOPE_REQUIRE_LINKS` is `1` and the system can ever create the kind (a junction only on
+Windows). It reads the variable on every call. The pure internal overload `IsLinkRequired(kind, variableValue)` carries
+the logic, so tests never change the environment. The convention is: when `CanCreateLink` is false, fail if
+`IsLinkRequired` is true, else skip.
+
 **`Delete()`** disposes the scope, then deletes the folder through a trusted scope over its parent with
 `Scope.TryDeleteTree(name)`. A folder that is already gone succeeds (`NotFound` is not an error), any other refusal
 throws `decision.ToException()`, and an operating-system failure (`IOException`, `UnauthorizedAccessException`)
@@ -70,13 +100,17 @@ a failed run left.
 `PathException` for an escaping or rooted path; `NativePathOf`, `Write`, `WriteText`, and `CreateFolder` throw it for
 those and for a name the platform refuses, before any change. `Write` and `WriteText` propagate the scope's refusals
 (`PathAccessException`, for example a folder at the name) and operating-system errors; `CreateFolder` throws
-`IOException` when a file occupies the name. `Delete` reports every failure (a folder another process holds open,
-which Windows refuses to remove, throws `IOException`). `Dispose` never throws.
+`IOException` when a file occupies the name. `Delete` reports every failure (a folder another process holds open, which
+Windows refuses to remove, throws `IOException`). `Dispose` never throws. `TryCreateLink` and `CanCreateLink` never
+throw for what the operating system refuses (they return false with a reason); they throw only the argument and path
+exceptions listed under `TryCreateLink`, and the probe removes its folder whatever the outcome.
 
 #### Dependencies
 
 - **Policy** - `Scope` (`Trusted`, `WriteFile`, `WriteAllText`, `TryDeleteTree`), which in turn uses `OutputWriter` and
   `TreeDeleter`.
+- **Writing** - `LinkCreator` (`IsSupported`, `TryCreate`, `FindLinkAncestor`, `EntryExists`), and the public `LinkKind`
+  enumeration, which this unit owns.
 - **Paths** - `FsPath` (`ResolveUnder`, and the internal `ResolveUnderNative`), `PathDecision`, `PathFault`, and the
   exception types.
 - The .NET base class library: `Directory.CreateTempSubdirectory`, `Directory.CreateDirectory`, and `Environment`.

@@ -94,3 +94,52 @@ sections:
                 tests:
                   - ScratchDirectory_NativePathOf_ColonName_ResolvedOnUnixRefusedOnWindows
                   - ScratchDirectory_PathOf_ColonName_StillPortableRefused
+
+              - id: FileScope-Writing-ScratchDirectory-CreateLink
+                title: >-
+                  The ScratchDirectory unit shall create a hard link, a Windows junction, or a symbolic link to a file
+                  or folder below the scratch folder from two relative paths, creating the folders of the link,
+                  returning the full path of the link, letting a symbolic link store an absolute or a relative target
+                  and a junction or symbolic link point to a missing target, and shall report a refusal (the name
+                  exists, a hard-link target that is not an existing file, an unsupported kind, a missing privilege, or
+                  a folder on the path that is a link) as false with a reason and nothing left, throwing
+                  ArgumentNullException, ArgumentOutOfRangeException, or a PathException for an escaping or rooted path
+                  before anything is created.
+                justification: |
+                  A link fixture is created in one call that works on every machine without a process or a privilege
+                  where the system allows it, and a refused or mistaken link must never leave the scratch folder or
+                  leave a partial fixture.
+                tests:
+                  - ScratchDirectory_TryCreateLink_HardLink_SameIdentityFullPathReturned
+                  - ScratchDirectory_TryCreateLink_FolderLinkKind_ResolvesToTargetFolder
+                  - ScratchDirectory_TryCreateLink_SymbolicLinks_AbsoluteRelativeAndDanglingTargets
+                  - ScratchDirectory_TryCreateLink_ExistingNameOrMissingHardLinkTarget_FalseWithReason
+                  - ScratchDirectory_TryCreateLink_EscapingOrRootedPath_ThrowsPathExceptionNothingCreated
+                  - ScratchDirectory_TryCreateLink_LinkAncestorIsLink_RefusedWithReason
+                  - ScratchDirectory_TryCreateLink_NullArgumentsOrUndefinedKind_Throws
+
+              - id: FileScope-Writing-ScratchDirectory-LinkProbe
+                title: >-
+                  The ScratchDirectory unit shall tell whether a kind of link can be created by creating one in a
+                  private folder below the scratch folder and removing the folder again, answer a kind the system never
+                  offers (a junction off Windows) with a reason and no attempt, and remember each answer for the
+                  process.
+                justification: |
+                  A test skips or fails on a real capability, not on a guess from the operating system, and a probe must
+                  leave no trace in the workspace.
+                tests:
+                  - ScratchDirectory_CanCreateLink_HardLinkAndFolderLink_TrueAndNoTraceLeft
+                  - ScratchDirectory_CanCreateLink_Junction_TrueOnWindowsFalseWithReasonElsewhere
+                  - ScratchDirectory_CanCreateLink_RepeatedAndSecondFolder_SameAnswerCached
+
+              - id: FileScope-Writing-ScratchDirectory-LinkRequired
+                title: >-
+                  The ScratchDirectory unit shall report a kind of link as required when the environment variable
+                  FILESCOPE_REQUIRE_LINKS is 1 and the operating system can ever create the kind, so a test run fails
+                  instead of skipping a missing capability, and never require a junction off Windows.
+                justification: |
+                  Continuous integration must fail when a link kind that the machine should offer is missing, while a
+                  developer machine without the privilege skips.
+                tests:
+                  - ScratchDirectory_IsLinkRequired_VariableValues_RequiredOnlyWhenOneAndKindSupported
+                  - ScratchDirectory_IsLinkRequired_Environment_MatchesInternalOverload

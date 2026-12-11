@@ -43,13 +43,14 @@ Races are verified in two complementary ways:
 
 The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS. `Support/TestTree.cs`
 creates a unique temporary folder with a `root` (the allowed tree) and an `outside` folder whose files hold the text
-`SECRET`, uses the handle-reported spelling of the base folder, and removes the tree without following links; scopes
-are disposed before the tree because held root handles pin folders on Windows. `Support/LinkFactory.cs` creates folder
-links as junctions on Windows (no privilege needed) and symbolic links elsewhere, hard links, and atomic exchanges.
-Tests that need symbolic links on Windows (`PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused`) are
-gated by `Support/Capability.cs`: skipped on a machine without Developer Mode or administrator rights, and failed in CI
-(`GITHUB_ACTIONS` or `CI` set). The junction attacks are skipped on Linux and macOS and are linked to their requirement
-with the `windows@` source filter.
+`SECRET`, uses the handle-reported spelling of the base folder, and removes the tree without following links; scopes are
+disposed before the tree because held root handles pin folders on Windows. `TestTree` creates folder links as junctions
+on Windows (no privilege needed) and symbolic links elsewhere, and hard links, with the internal `LinkCreator`;
+`Support/LinkFactory.cs` provides atomic exchanges. Tests that need symbolic links on Windows
+(`PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused`) are gated by `Support/Capability.cs`: skipped on a
+machine without Developer Mode or administrator rights, and failed when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI
+does. The junction attacks are skipped on Linux and macOS and are linked to their requirement with the `windows@` source
+filter.
 
 #### Acceptance Criteria
 

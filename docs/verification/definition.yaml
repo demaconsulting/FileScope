@@ -41,6 +41,7 @@ input-files:
   - docs/verification/file-scope/writing/atomic-write-stream.md
   - docs/verification/file-scope/writing/tree-deleter.md
   - docs/verification/file-scope/writing/scratch-directory.md
+  - docs/verification/file-scope/writing/link-creator.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/apimark.md
   - docs/verification/ots/tools/buildmark.md

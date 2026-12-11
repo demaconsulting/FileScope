@@ -473,6 +473,33 @@ current user on Linux and macOS. `Dispose` removes the tree without following li
 problem cannot hide the real failure; `Delete()` removes it and throws on failure. Setting the environment variable
 `DEMA_KEEP_TEMP=1` keeps the folder for inspection.
 
+### Proving Link Safety on the Deployment Machine
+
+A tool can check, as part of its own self-validation, that its containment holds on the machine where it is deployed.
+The scratch folder creates the link fixture without a process, and a kind that the machine cannot create is reported as
+skipped with the reason, never as a pass:
+
+```csharp
+using var scratch = ScratchDirectory.Create("my-tool-validate");
+scratch.WriteText("outside/secret.txt", "secret");
+var kind = OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder;
+
+if (!scratch.TryCreateLink(kind, "inside/link", "outside", out _, out var reason))
+{
+    Console.WriteLine($"Link containment: skipped: {reason}");
+}
+else
+{
+    using var contained = Scope.Contained(scratch.PathOf("inside"), ["."], LinkMode.Within);
+    var refused = !contained.TryReadAllText("link/secret.txt", out _, out var decision);
+    Console.WriteLine(refused
+        ? $"Link containment: passed ({decision.Fault})"
+        : "Link containment: FAILED (a link led out of the root)");
+}
+```
+
+The link and its target are both inside the scratch folder, so the check never touches anything else on the machine.
+
 ## Adopting FileScope in a Tool
 
 A tool that adopts FileScope routes every file and path access through it. The practical rules:
@@ -490,6 +517,6 @@ A tool that adopts FileScope routes every file and path access through it. The p
   `Directory.Delete`.
 - **Keep the old APIs out**: enable the banned-API list (see *Banned APIs*) so new code cannot bypass FileScope, and
   collect any remaining gap in one small class that suppresses the rule.
-- **Tests**: use `ScratchDirectory` as the workspace (see *Testing Code That Uses FileScope*), and map each
-  requirement to a test that always runs.
+- **Tests**: use `ScratchDirectory` as the workspace and `TryCreateLink` for link fixtures (see *Testing Code That Uses
+  FileScope*), and map each requirement to a test that always runs.
 - **Release status**: FileScope is in beta, so a package that depends on it stays prerelease (see *Release Status*).

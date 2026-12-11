@@ -16,7 +16,7 @@ package FileScope_Interfaces {
     }
 
     port def OutputApi {
-        doc /* Public writing operations reached through Scope (whole, streamed, and replace-at-open writes, exclusive creation, and deletion), plus ScratchDirectory with its write and folder helpers and native-name resolution. */
+        doc /* Public writing operations reached through Scope (whole, streamed, and replace-at-open writes, exclusive creation, and deletion), plus ScratchDirectory with its write and folder helpers, native-name resolution, and link fixtures (LinkKind, TryCreateLink, CanCreateLink, IsLinkRequired). */
     }
 
     port def PrimitivesApi {

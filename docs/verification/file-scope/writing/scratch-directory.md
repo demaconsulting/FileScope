@@ -59,3 +59,35 @@ Every test passes on each operating system and target framework, no scratch fold
 - `FileScope-Writing-ScratchDirectory-KeepTemp`:
   - `ScratchDirectory_Dispose_KeepVariableSet_FolderKeptUntilDeleted` - with `DEMA_KEEP_TEMP=1` disposal keeps the
     folder and `Delete` removes it.
+- `FileScope-Writing-ScratchDirectory-CreateLink`:
+  - `ScratchDirectory_TryCreateLink_HardLink_SameIdentityFullPathReturned` - a hard link in a new subfolder is the same
+    file as its target and the full path is returned.
+  - `ScratchDirectory_TryCreateLink_FolderLinkKind_ResolvesToTargetFolder` - the system's folder link kind (a junction
+    on Windows, a symbolic link elsewhere) reads through to the target folder.
+  - `ScratchDirectory_TryCreateLink_SymbolicLinks_AbsoluteRelativeAndDanglingTargets` - absolute and relative stored
+    targets, and links to a file and a folder that do not exist (boundary); skipped without the privilege.
+  - `ScratchDirectory_TryCreateLink_ExistingNameOrMissingHardLinkTarget_FalseWithReason` - an existing file or folder at
+    the name, a missing hard-link target, and a folder as a hard-link target are refused with a reason, an empty path,
+    no change to the existing entry, and no folder created (error path).
+  - `ScratchDirectory_TryCreateLink_EscapingOrRootedPath_ThrowsPathExceptionNothingCreated` - an escaping or rooted link
+    or target throws `PathException` and the scratch folder is unchanged.
+  - `ScratchDirectory_TryCreateLink_LinkAncestorIsLink_RefusedWithReason` - a link below a folder link, and a hard link
+    to a file below one, are refused with a reason that says the folder is a link.
+  - `ScratchDirectory_TryCreateLink_NullArgumentsOrUndefinedKind_Throws` - null paths and an undefined kind throw the
+    argument exceptions from the link members.
+- `FileScope-Writing-ScratchDirectory-LinkProbe`:
+  - `ScratchDirectory_CanCreateLink_HardLinkAndFolderLink_TrueAndNoTraceLeft` - the probe answers true with an empty
+    reason for the kinds that need no privilege and leaves the scratch folder empty.
+  - `ScratchDirectory_CanCreateLink_Junction_TrueOnWindowsFalseWithReasonElsewhere` - true on Windows, and false with a
+    reason, without a probe, elsewhere.
+  - `ScratchDirectory_CanCreateLink_RepeatedAndSecondFolder_SameAnswerCached` - the answer is the same when repeated and
+    from a second folder, and a scratch folder that is already deleted still answers from the cache.
+- `FileScope-Writing-ScratchDirectory-LinkRequired`:
+  - `ScratchDirectory_IsLinkRequired_VariableValues_RequiredOnlyWhenOneAndKindSupported` - through the pure overload,
+    only the value `1` requires a kind, and a junction only on Windows; unset, empty, `0`, and `true` do not.
+  - `ScratchDirectory_IsLinkRequired_Environment_MatchesInternalOverload` - the public method agrees with the pure
+    overload for the real variable, which the test reads and never writes.
+
+The link tests need no privilege for hard links and junctions. A test that needs a symbolic link gates on
+`Capability.RequireLink`: it skips with the probe's reason on a machine that cannot create the link, and fails when the
+run sets `FILESCOPE_REQUIRE_LINKS=1`, which the CI workflow does on every operating system.
