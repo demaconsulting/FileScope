@@ -184,7 +184,8 @@ Each requirement is followed by the tests that verify it.
 **FileScope-Policy-Scope-SameFile** - files are compared by identity:
 
 - `Scope_IsSameFile_HardLinksAndDifferentFiles_ComparedByIdentity` - two hard links of one file are the same file
-  although their final paths differ, two different files are not, the entry infos carry equal and unequal `FileId`
+  regardless of their final paths (which may differ or, on macOS, be equal, and are not compared), two different files
+  are not, the entry infos carry equal and unequal `FileId`
   values, and the link count is 2.
 - `Scope_TryIsSameFile_ContainedHardLinkAndMissing_RefusedUnlessAllowed` - in the block mode a hard-linked file is
   refused with `HardLinkRefused` unless hard links are allowed, in which case the comparison is true; a missing path is
