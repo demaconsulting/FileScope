@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <TargetFrameworks>net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -49,7 +49,7 @@
     <!-- ApiMark turns this project's XML doc comments into gradually-disclosed Markdown API
          reference (api.md index -> namespace -> type -> member) for coding agents and developers.
          - Output defaults to $(MSBuildProjectDirectory)\api (git-ignored, regenerated on every build).
-         - Generation runs once per build for the first target framework only (net10.0); the public surface is
+         - Generation runs once per build for the first target framework only (net8.0); the public surface is
            identical across target frameworks.
          - ApiMarkPackDocs ships the generated api/ tree inside the NuGet package.
          - ApiMarkLibraryDescription is the landing text of api.md (before the namespace table): the
@@ -60,7 +60,7 @@
     <ApiMarkPackDocs>true</ApiMarkPackDocs>
     <ApiMarkLibraryDescription>Safe, consistent file and path access for .NET tools, agent hosts and their tests: paths resolved against an explicit base, a chosen policy for symbolic links and junctions, and reads and writes decided on the files actually opened.
 
-Install: `dotnet add package DemaConsulting.FileScope` (targets net10.0 and net11.0).
+Install: `dotnet add package DemaConsulting.FileScope` (targets net8.0, net9.0, net10.0 and net11.0). `Scope.Trusted()` creates a scope for a command-line tool: it follows links and resolves relative paths against the working directory read once at creation, and disposing it is optional.
 
 ```csharp
 using System;
@@ -68,8 +68,11 @@ using System.IO;
 using DemaConsulting.FileScope;
 
 // A command-line tool: a trusted scope follows links and resolves paths against its base folder
-using var scope = Scope.Trusted(Environment.CurrentDirectory);
+using var scope = Scope.Trusted();
 scope.WriteAllText("reports/summary.md", scope.ReadAllText("docs/input.md"));
+
+// A large output: stream it; the destination is replaced only when the action returns
+scope.Write("reports/data.bin", stream => stream.Write(new byte[] { 1, 2, 3 }));
 
 // Glob patterns: ordered '!' excludes, sorted matches, and diagnostics instead of exceptions
 var docs = scope.Glob(PatternList.Of("docs/**/*.md", "!docs/generated/**"));
@@ -79,17 +82,16 @@ foreach (var match in docs.Matches)
 }
 
 // An agent host: contain the workspace, following links only when they stay inside it
-var workspaceFolder = Path.GetFullPath("agent-workspace", Path.GetTempPath());
-Directory.CreateDirectory(workspaceFolder);
+using var scratch = ScratchDirectory.Create("agent-workspace");
 var requestedPath = "../secrets.txt";
-using var workspace = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
+using var workspace = Scope.Contained(scratch.Path, ["."], LinkMode.Within);
 if (!workspace.TryReadAllText(requestedPath, out var content, out var decision))
 {
     Console.WriteLine($"Refused ({decision.Fault}): {decision.Message}");
 }
 ```
 
-Where to start: `Scope` (trusted and contained scopes and their operations), `ScopeOptions` (reduced-guarantee opt-ins), `PathDecision` and `PathFault` (why an operation was refused), `FsPath` (joining, normalizing and resolving paths), and `PatternList`, `GlobOptions` and `GlobResult` (selecting files with glob patterns, on disk or in memory).</ApiMarkLibraryDescription>
+Where to start: `Scope` (trusted and contained scopes and their operations), `ScopeOptions` (reduced-guarantee opt-ins), `PathDecision` and `PathFault` (why an operation was refused), `FsPath` (joining, normalizing and resolving paths), and `PatternList`, `GlobOptions` and `GlobResult` (selecting files with glob patterns, on disk or in memory), `ScratchDirectory` (a unique temporary folder), and `PathIdentity` and `FileId` (comparing paths and files).</ApiMarkLibraryDescription>
     <ApiMarkEnforceDocs>Public</ApiMarkEnforceDocs>
     <ApiMarkEnforceDocsSeverity>Error</ApiMarkEnforceDocsSeverity>
   </PropertyGroup>
@@ -117,7 +119,7 @@ Where to start: `Scope` (trusted and contained scopes and their operations), `Sc
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <!-- Banned-API analyzer: BannedSymbols.txt bans Path.Combine (decision D4) -->
-    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="4.14.0">
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
@@ -134,6 +136,11 @@ Where to start: `Scope` (trusted and contained scopes and their operations), `Sc
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\Icon.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <!-- Opt-in banned-API list for adopters (set FileScopeBannedApis to true in the consuming project) -->
+  <ItemGroup>
+    <None Include="buildTransitive\**" Pack="true" PackagePath="buildTransitive" />
   </ItemGroup>
 
 </Project>

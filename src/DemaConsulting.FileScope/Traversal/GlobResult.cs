@@ -1,3 +1,9 @@
+#if NET9_0_OR_GREATER
+using CountMap = System.Collections.Generic.OrderedDictionary<string, int>;
+#else
+// Dictionary<TKey,TValue> enumerates in insertion order while nothing is removed, which these maps guarantee
+using CountMap = System.Collections.Generic.Dictionary<string, int>;
+#endif
 using System.Collections.ObjectModel;
 
 namespace DemaConsulting.FileScope;
@@ -47,7 +53,7 @@ public sealed class GlobResult
         bool reducedGuarantees)
     {
         Matches = new ReadOnlyCollection<GlobMatch>(matches.ToArray());
-        MatchCounts = new ReadOnlyDictionary<string, int>(new OrderedDictionary<string, int>(matchCounts, StringComparer.Ordinal));
+        MatchCounts = new ReadOnlyDictionary<string, int>(new CountMap(matchCounts, StringComparer.Ordinal));
         MissingLiterals = new ReadOnlyCollection<string>(missingLiterals.ToArray());
         Diagnostics = new ReadOnlyCollection<PathDiagnostic>(diagnostics.ToArray());
         ReducedGuarantees = reducedGuarantees;
