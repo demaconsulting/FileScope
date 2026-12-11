@@ -37,7 +37,8 @@ Each entry gives the banned symbol, why, and the replacement:
 - `FileInfo`, `DirectoryInfo`, `FileSystemInfo`: report metadata without the scope's decision; use `Scope.GetInfo` and
   `Scope.TryGetInfo`.
 - `FileStream`: opens by path without containment and can truncate a destination in place; use `Scope.OpenRead`,
-  `Scope.OpenWriteAtomic`, `Scope.Write`, and `Scope.CreateNew`.
+  `Scope.OpenWriteAtomic`, `Scope.Write`, `Scope.CreateNew`, and `Scope.CreateOrReplace` (the replacement for the
+  truncating open, `FileMode.Create`, as a log stream: it replaces the destination instead of writing through a link).
 - `Path.GetFullPath` (both overloads): reads the working directory or resolves without a boundary; use `Scope.Resolve`
   or `FsPath.Resolve`.
 - `Path.GetTempPath`, `Path.GetTempFileName`: shared, guessable temporary names; use `ScratchDirectory.Create`.

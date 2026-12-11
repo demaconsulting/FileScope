@@ -1,7 +1,7 @@
 # Release Status and the Path to a Stable Version
 
 FileScope is in beta. Its versions are prerelease versions such as `0.1.0-beta.N`, and the public API may still change
-between betas. No stable release is being cut yet; the next release is `0.1.0-beta.3`.
+between betas. No stable release is being cut yet; the next release is `0.1.0-beta.4`.
 
 ## Consequence for Packages That Depend on FileScope
 
@@ -34,9 +34,13 @@ They are added in later releases without changing the existing API.
   the `Try` forms, and reduced-guarantee reporting.
 - **0.1.0-beta.2**: glob patterns and ordered pattern lists, in-memory matching, loop-safe traversal with
   `Scope.Glob`, and deterministic results with diagnostics.
-- **0.1.0-beta.3** (next): streaming atomic writes (`OpenWriteAtomic`, `Write`), `ScratchDirectory`, `DeleteTree`, real
+- **0.1.0-beta.3**: streaming atomic writes (`OpenWriteAtomic`, `Write`), `ScratchDirectory`, `DeleteTree`, real
   paths and file identity (`GetRealPath`, `FileId`, `IsSameFile`), `Scope.Trusted()`, `FileExists` and `FolderExists`,
   the shared message text and the documented `FileName`, `Input`, and `Fault` guarantees, the targets `net8.0` to
   `net11.0`, and the banned-API list for adopters.
+- **0.1.0-beta.4** (next): the crash-safe log stream `CreateOrReplace` and `TryCreateOrReplace`, the non-throwing
+  existence checks `TryExists`, `TryFileExists`, and `TryFolderExists`, the scratch helpers
+  `ScratchDirectory.Write`, `WriteText`, and `CreateFolder`, and `ScratchDirectory.NativePathOf` for the platform's own
+  naming rules.
 
 The release notes of each release list its changes in detail.

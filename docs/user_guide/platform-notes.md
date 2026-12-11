@@ -19,9 +19,16 @@ documented only.
 is under a root. A volume mounted inside a root is a junction-like mount point and is refused the same way (see
 *Concepts*, *Mount Boundaries*). Covered.
 
+**Sharing of a replace-at-open stream.** The stream that `Scope.CreateOrReplace` returns holds delete access on
+Windows, so the file cannot be replaced or deleted while the stream is open. Another process, and a read through the
+same scope, can open it for reading only when its share mode includes `FileShare.Delete` in addition to read and
+write; otherwise the open fails with a sharing violation (error 32) until the stream is disposed. On Linux and macOS
+readers are not blocked. Documented only.
+
 ## Cost of Existence and Metadata Checks
 
-`Exists`, `FileExists`, `FolderExists`, `TryGetInfo`, and `GetInfo` are I/O: each call opens one handle for the entry
+`Exists`, `FileExists`, `FolderExists`, their `Try` forms (`TryExists`, `TryFileExists`, `TryFolderExists`),
+`TryGetInfo`, and `GetInfo` are I/O: each call opens one handle for the entry
 and closes it. In a contained scope the call also walks each path segment from a root handle, so a deep path costs more
 than a shallow one. Helpers that check an output before writing (the `RequireOutput` style of tool helper) do two or
 three such calls per path. That is fine for a command-line tool that handles a few paths.

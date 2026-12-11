@@ -187,13 +187,22 @@ it replaces, even when the program cannot read that file, except the setuid, set
 so new content never runs with the old file's owner or group. A tool that fixes a file in place (a `--fix` option)
 instead rewrites the file the link points to, after checking that the file has not changed since it was read. There is
 deliberately no stream that truncates a destination in place, because it would write through links and hard links.
+A log that must be in the file from the first flushed byte uses `Scope.CreateOrReplace`, which does not truncate: it
+replaces the destination when the stream is opened, by the same temporary-file rename as `WriteFile`, so a link or hard
+link at the name is replaced as a name and never written through, the previous file survives a failed open, and the
+returned write stream is a normal seekable one whose content survives a crash. On Windows that stream holds delete
+access, so readers must open it with `FileShare.Delete` as well as read and write until it is disposed (see *Platform
+Notes*).
 
 ## Existence Checks
 
 Three checks answer three different questions. `Exists` is true for an entry of any kind (a file, a folder, or the
 target of a link); `FileExists` is true only for an existing regular file, and false for a missing path, a folder, or
 another kind of entry such as a device or a pipe; `FolderExists` is true only for an existing folder. A path the scope
-refuses throws instead of returning false, so a refusal is never mistaken for absence.
+refuses throws instead of returning false, so a refusal is never mistaken for absence. `TryExists`, `TryFileExists`,
+and `TryFolderExists` return the refusal instead: they return `true` when the question was answered (a missing entry is
+`true` with `exists` false), and `false` with the fault as the decision when the path is invalid or refused, so a tool
+can treat an invalid path as a result without a `try` block.
 
 ## Real Paths and File Identity
 
@@ -215,7 +224,8 @@ fault, and a contained scope refuses a hard-linked file unless `AllowHardLinks` 
 `ScratchDirectory` creates a unique, owner-only folder under the system temporary folder and removes it, without
 following links, when it is disposed. `Scope.DeleteTree` removes a folder tree and never follows a link: a symbolic
 link or junction inside the tree is removed as a link, and its target is untouched. `Delete` still removes only one
-file or link and refuses a folder.
+file or link and refuses a folder. In a test, `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create fixtures
+below the folder and return the full path (see *Testing Code That Uses FileScope*).
 
 ## Path Forms
 
@@ -256,6 +266,12 @@ system, not only on the one the program runs on. FileScope checks generated name
 system: no empty name, no `.` or `..`, none of `/ \ : * ? " < > |`, no control characters, no trailing dot or space, no
 reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, with or without an extension), and
 no more than 255 characters. It can also turn arbitrary text into a portable name and report collisions.
+
+Portable names are the default for scratch paths too: `ScratchDirectory.PathOf` applies this rule. A test that needs
+the platform's own rules, the ones `Scope.WriteFile` applies, uses `ScratchDirectory.NativePathOf`: on Linux and macOS
+every name is accepted except an empty one and one containing NUL (`a.pdf:2`, `a*b`, and `a?` are legal), while on
+Windows it refuses a colon (an alternate data stream), a trailing dot or space, a reserved device name, and the other
+forbidden characters.
 
 ## Glob Patterns
 

@@ -28,7 +28,40 @@ folder recognizable when you look for it. The class never changes the working di
 - `Scope` is a trusted scope whose base is the folder, so a test writes and reads the workspace with relative paths
   (`WriteAllText`, `ReadAllText`, `List`, and the rest). The scratch directory owns the scope: do not dispose it.
 - `PathOf(relative)` returns the fully qualified path of a relative path below the folder, written with `/`, and
-  refuses a rooted path or one that leaves the folder with a `PathException`.
+  refuses a rooted path or one that leaves the folder with a `PathException`. Its names follow the portable rules, so
+  a name that is illegal on any platform (such as `a:b`) is refused everywhere.
+- `NativePathOf(relative)` does the same under the platform's own naming rules, the ones `Scope.WriteFile` applies.
+- `Write(relativePath, content)` writes bytes, `WriteText(relativePath, text)` writes text as UTF-8 without a byte
+  order mark, and `CreateFolder(relativePath)` creates a folder. Each resolves the path first (an escape, a rooted
+  path, or an invalid native name throws `PathException` before anything is written), creates the missing folders, and
+  returns the full path. There is no `Write(string, string)` overload: use `WriteText`.
+
+```csharp
+var guide = workspace.WriteText("docs/guide.md", "# Guide");   // returns the full path
+workspace.Write("data/blob.bin", new byte[] { 1, 2, 3 });
+var empty = workspace.CreateFolder("empty/folder");
+```
+
+### Portable and Native Names
+
+`PathOf` is portable and is the default: a test written with it behaves the same on every operating system. A test of
+code that must handle a name the current platform allows uses `NativePathOf`. On Linux and macOS a name such as
+`a.pdf:2` is legal, and on Windows the same name is an alternate data stream and is refused:
+
+```csharp
+if (!OperatingSystem.IsWindows())
+{
+    var colonName = workspace.NativePathOf("reports/a.pdf:2");   // fine here; PathOf refuses it
+    File.WriteAllText(colonName, "x");   // or workspace.WriteText("reports/a.pdf:2", "x")
+}
+else
+{
+    Assert.Throws<PathException>(() => workspace.NativePathOf("reports/a.pdf:2"));
+}
+```
+
+On Windows `NativePathOf` also refuses a trailing dot or space, a reserved device name, and the other forbidden
+characters. There is no `TryNativePathOf`.
 
 To check that the code under test stays inside its workspace, create a contained scope over the folder and give that
 scope to the code:
