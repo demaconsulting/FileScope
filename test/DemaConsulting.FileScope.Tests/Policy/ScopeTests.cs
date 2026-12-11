@@ -1330,8 +1330,9 @@ public class ScopeTests
     }
 
     /// <summary>
-    ///     Validates that two hard links of one file are the same file although their real paths differ, that two
-    ///     different files are not, and that the entry info carries the identity.
+    ///     Validates that two hard links of one file are the same file, that two different files are not, and that the
+    ///     entry info carries the identity. The real paths of two hard links are not compared: a platform may report the
+    ///     same name for both (macOS can), so only the identity is guaranteed.
     /// </summary>
     [Fact]
     public void Scope_IsSameFile_HardLinksAndDifferentFiles_ComparedByIdentity()
@@ -1352,7 +1353,6 @@ public class ScopeTests
         // Assert
         Assert.True(hardLinked);
         Assert.False(different);
-        Assert.NotEqual(infoA.FinalPath, infoB.FinalPath);
         Assert.Equal(infoA.FileId, infoB.FileId);
         Assert.Equal(2, infoA.LinkCount);
     }

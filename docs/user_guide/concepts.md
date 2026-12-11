@@ -215,7 +215,8 @@ dangling link at the end is reported by its own name, so an output that does not
 input. In the `follow` mode, if the platform reports no real path (some network or userspace file systems), the
 lexically resolved path - the base plus the path as written, normalized - is used.
 
-A real path cannot tell two hard links of one file apart. `FileId` can: it holds the `Volume` and the `Index` of a file
+A real path cannot tell two hard links of one file apart: the names may differ or, on macOS, be the same. `FileId` can:
+it holds the `Volume` and the `Index` of a file
 (the volume serial number and file index on Windows, the device and inode on Linux and macOS), `ScopedEntryInfo.FileId`
 reports it, and `Scope.IsSameFile(a, b)` compares two paths through links and hard links. A missing path is a `NotFound`
 fault, and a contained scope refuses a hard-linked file unless `AllowHardLinks` is set. `FileId.TryGet` and
