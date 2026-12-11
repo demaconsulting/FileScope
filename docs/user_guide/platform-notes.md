@@ -58,6 +58,11 @@ FileScope compares paths ignoring case on Windows and macOS and exactly on Linux
 for the case-insensitive rule, so a composed and a decomposed spelling of one name are the same path. Covered by the
 `PathIdentity` and glob tests on every platform; the behavior of a real case-sensitive APFS volume is documented only.
 
+**macOS hard links.** The real path of a file with more than one hard link can name any of its links on macOS, so two
+hard links of one file may report the same `FinalPath` (and the answer can vary between runs). Compare identities with
+`FileId` or `Scope.IsSameFile`, never real paths, to recognize hard links. Covered by the `IsSameFile` tests, which
+assert the identity only.
+
 **Network and unknown file systems.** In the contained modes a root, folder, or file on a network share, a FUSE file
 system, overlayfs, the FAT family, HFS+, or any file system whose type cannot be read is refused with `NetworkRefused`
 unless `AcceptReducedGuarantees` is set; the result then reports `ReducedGuarantees` (see *Concepts*, *Local File

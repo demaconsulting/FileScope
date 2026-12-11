@@ -18,7 +18,8 @@ sections:
                   different files have different identities, and shall decide whether two paths name the same file by
                   comparing them.
                 justification: |
-                  Two hard links of one file have different real paths, so a tool that must refuse "the output is the
+                  Real paths cannot reliably tell two hard links of one file apart (they may be equal, and macOS can
+                  report one link's name for both), so a tool that must refuse "the output is the
                   input" or detect an aliased file compares identities (issue 11). The identity is the volume and file
                   index on Windows and the device and inode on Linux and macOS.
                 tests:

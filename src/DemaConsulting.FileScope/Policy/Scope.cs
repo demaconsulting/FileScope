@@ -742,7 +742,8 @@ public sealed class Scope : IDisposable
     ///     </para>
     ///     <para>
     ///         Use this to refuse "output is the input" before writing, and <see cref="TryIsSameFile"/> when hard links
-    ///         must be detected too, because two hard links of one file have different real paths.
+    ///         must be detected too, because the real paths of two hard links of one file may be equal or different,
+    ///         depending on the platform (macOS can report the same name for both).
     ///     </para>
     /// </remarks>
     /// <param name="path">The path as written.</param>
