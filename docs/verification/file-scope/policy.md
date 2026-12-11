@@ -22,13 +22,14 @@ The Policy subsystem is verified at two levels:
 The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS, with the test support
 in `test/DemaConsulting.FileScope.Tests/Support/`:
 
-- `TestTree.cs` - a unique temporary base folder with a `root` folder (the allowed tree) and an `outside` folder whose
-  files hold the text `SECRET`, using the handle-reported spelling of the base so short names and `/var` versus
-  `/private/var` do not affect results, and removed afterwards without following links.
-- `LinkFactory.cs` - folder links as junctions on Windows (no privilege needed) and symbolic links elsewhere, hard
-  links, and atomic exchanges.
-- `Capability.cs` - gates tests that need symbolic links on Windows: skipped on a machine without Developer Mode or
-  administrator rights, failed in CI.
+- `TestTree.cs` - a unique temporary base folder (a `ScratchDirectory`) with a `root` folder (the allowed tree) and an
+  `outside` folder whose files hold the text `SECRET`, using the handle-reported spelling of the base so short names and
+  `/var` versus `/private/var` do not affect results, and removed afterwards without following links. It creates folder
+  links, symbolic links, and hard links with the internal `LinkCreator`.
+- `LinkFactory.cs` - the fixtures `LinkCreator` does not offer: atomic exchanges, named pipes, volume junctions, folder
+  hard links, junction toggling, and handles held without sharing.
+- `Capability.cs` - gates tests that need a kind of link with the library's own `CanCreateLink` and `IsLinkRequired`:
+  skipped on a machine that cannot create it, failed when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI does.
 - `ScriptedPrimitives.cs`, `FaultInjectingPrimitives.cs`, and `RaceHarness.cs` - the scripted fake, the hook and
   handle-log wrapper, and the real-race attacker described in *PathWalker Unit Verification Design*.
 
@@ -107,6 +108,12 @@ Each requirement is followed by the test that verifies it.
   in a scope that reports race safety, with reduced guarantees accepted and a folder inside the root classified as not
   local, `ReadAllText` and `WriteAllText` in that folder are refused with `NetworkRefused` and the file is unchanged,
   while `TryReadAllText` and `TryWriteAllText` perform the same operations and mark them reduced.
+- **FileScope-Policy-TryExistence** - `PolicySubsystem_TryExists_RefusedAndMissing_FalseWithDecision`: the
+  non-throwing existence checks answer a missing entry as `false` with an allowed decision, and answer a refused path
+  (outside the roots, a link in a blocking scope) as not answered with the refusal, through the walker and the scope's
+  decisions.
+- **FileScope-Policy-Scope-ReplaceAtOpen** (listed under *LinkModes*) - the link modes applied to the replace-at-open
+  stream are verified by the unit tests of *Scope* (`Scope_CreateOrReplace_*`, `ScopeRace_CreateOrReplace_*`).
 
 - **FileScope-Policy-Glob** - `PolicySubsystem_Glob_LinkModesApplied`: a link named by a pattern is entered in the
   follow and within modes and refused in the block mode, and a link to the outside met while following links is

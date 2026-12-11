@@ -733,6 +733,79 @@ sections:
         tests:
           - FileScope_TryForms_RefusedOperations_ReturnDecision
 
+      - id: FileScope-System-ReplaceAtOpen
+        title: >-
+          The library shall offer a stream for an output written entry by entry that replaces the destination when it
+          is opened, keeping the previous file when the open fails before the replacement and never writing through a
+          link or hard link.
+        tags: [system]
+        justification: |
+          A log must be in its file from the first flushed byte so it survives a crash, and an open that fails must
+          not lose the previous log; an in-place truncating open writes through links and hard links (decision C10;
+          issue 13, PdfKit feedback).
+        children:
+          - FileScope-Writing-ReplaceAtOpen
+          - FileScope-Policy-Scope-ReplaceAtOpen
+        tests:
+          - FileScope_CreateOrReplace_ExistingLogAndFailedOpen_ReplacedAtOpenOrPreviousKept
+
+      - id: FileScope-System-TryExistence
+        title: >-
+          The library shall answer whether an entry, a file, or a folder exists without throwing, returning the
+          answer and the decision, so a missing entry is a successful answer of false and an invalid or refused path
+          is reported with its fault.
+        tags: [system]
+        justification: |
+          A caller that tests untrusted names must tell "does not exist" from "the name is refused" without catching
+          exceptions (issue 13, PdfKit feedback).
+        children:
+          - FileScope-Policy-TryExistence
+        tests:
+          - FileScope_TryFileExists_RefusedAndMissingPaths_FalseWithDecision
+
+      - id: FileScope-System-ScratchHelpers
+        title: >-
+          The library shall let the scratch workspace write a file from bytes or text and create a folder below it in
+          one call that returns the full path.
+        tags: [system]
+        justification: |
+          Every adopter wrote the same extension methods over the workspace (issue 13, PdfKit feedback).
+        children:
+          - FileScope-Writing-ScratchHelpers
+        tests:
+          - FileScope_ScratchHelpers_WriteTextFolder_FullPathsReturned
+
+      - id: FileScope-System-NativeScratchPaths
+        title: >-
+          The library shall let a scratch path be resolved under the platform's own naming rules, so a name with a
+          colon is legal on Linux and macOS and refused on Windows, while the default resolution stays portable.
+        tags: [system]
+        justification: |
+          Fixtures for code that handles names such as "a.pdf:2" must be creatable where the platform allows them
+          (issue 13, PdfKit feedback).
+        children:
+          - FileScope-Writing-ScratchNativeNames
+          - FileScope-Paths-NativeRelative
+        tests:
+          - "windows@FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows"
+          - "ubuntu@FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows"
+          - "macos@FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows"
+
+      - id: FileScope-System-ScratchLinks
+        title: >-
+          The library shall let a scratch workspace create hard links, Windows junctions, and symbolic links to files
+          and folders inside it with operating-system calls only, report a link kind the machine cannot create with a
+          reason, and let a test run require instead of skip those kinds through an environment variable.
+        tags: [system]
+        justification: |
+          Tests of link handling need fixtures that exist on every machine without a privilege, without starting a
+          process, and a missing capability must skip on a developer machine but fail in continuous integration, so a
+          silent skip never replaces evidence (issue 13 item 5, PdfKit feedback).
+        children:
+          - FileScope-Writing-ScratchLinks
+        tests:
+          - FileScope_ScratchLinks_AllKinds_CreatedOrUnavailableWithReason
+
       - id: FileScope-System-ErrorTypes
         title: >-
           The library shall report an invalid path input as an exception derived from ArgumentException and an access

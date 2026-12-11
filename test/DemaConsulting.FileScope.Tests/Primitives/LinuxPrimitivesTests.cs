@@ -119,7 +119,7 @@ public class LinuxPrimitivesTests
 
         // Act: wait out the kernel's timestamp granularity, then add a second name
         await Task.Delay(50, TestContext.Current.CancellationToken);
-        LinkFactory.CreateHardLink(tree.R("second.txt"), tree.R("f.txt"));
+        tree.HardLink("second.txt", tree.R("f.txt"));
         var after = primitives.GetInfo(file);
 
         // Assert

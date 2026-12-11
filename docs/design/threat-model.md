@@ -250,6 +250,15 @@ path of the opened entry (which the operating system reports in its long form) i
 spelling. Deny patterns are matched against the on-disk names of the opened entries, so case and normalization
 variants cannot avoid them.
 
+### Scratch Link Fixtures
+
+`ScratchDirectory.TryCreateLink` creates links for tests; it is a fixture helper, not an access-control mechanism. The
+guard that refuses a link whose folder, or whose hard-link or junction target's folder, is itself a link keeps a
+mistaken fixture from leaving the scratch folder, but it checks the tree before it creates the link and cannot exclude a
+change in between. It is not a security boundary, and nothing in the contained modes relies on it: the scratch folder
+belongs to the test and, on Linux and macOS, is readable only by its owner. No process is started to create a link, so
+there is no command line to inject into.
+
 ## Residual Risks
 
 - **R1 - The follow mode has no boundary.** A tree with a link to a secret can make a tool read the secret and put it
@@ -449,8 +458,14 @@ variants cannot avoid them.
   contained modes each selected file costs one open and, where the decision relies on a single link, the settled name
   confirmation of a read (a walk from the root on Linux and macOS), so a contained glob over many files costs more
   than a listing; the follow mode opens no files.
-
-## Platform Matrix
+- **R20 - Replace-at-open.** `Scope.CreateOrReplace` replaces the destination name when the file is opened, through the
+  same verified-folder write path as `WriteFile` (reach, inspect the destination, exclusive temporary file, rename
+  relative to the folder handle, and the POSIX identity confirmation of R17), so it adds no new threat. A link or hard
+  link at the destination is replaced as a name and its target is never written. A crash between creating the temporary
+  file and replacing the name can leave an empty `.fs-*.tmp` file beside the destination, as an atomic write can; it
+  never replaces or changes the destination and is benign. On Windows the open stream holds delete access, so while it
+  is open the destination cannot be replaced or deleted and another process can read it only with `FileShare.Delete`
+  (the availability trade of R9).
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

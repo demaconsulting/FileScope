@@ -214,6 +214,64 @@ public class FsPathTests
     }
 
     /// <summary>
+    ///     Validates that the native resolution places a nested relative path under the root and refuses rooted input and
+    ///     an escape, as the portable resolution does (every operating system).
+    /// </summary>
+    [Fact]
+    public void FsPath_ResolveUnderNative_RelativeAndEscapes_ResolvedOrRefused()
+    {
+        // Arrange
+        var root = Path.GetFullPath(Path.Join(Path.GetTempPath(), "fs-root"));
+
+        // Act
+        var nested = FsPath.ResolveUnderNative(root, "a/b/c.txt");
+        var rooted = Assert.Throws<PathException>(() => FsPath.ResolveUnderNative(root, Path.GetFullPath(Path.Join(root, "x"))));
+        var escape = Assert.Throws<PathException>(() => FsPath.ResolveUnderNative(root, "a/../../x"));
+
+        // Assert
+        Assert.Equal(Path.Join(root, "a", "b", "c.txt"), nested);
+        Assert.Equal(PathFault.Rooted, rooted.Fault);
+        Assert.Equal(PathFault.Escapes, escape.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that on Linux and macOS the native resolution accepts a colon, a star, and a question mark in a name,
+    ///     and that the portable resolution still refuses a colon name there (Linux and macOS only).
+    /// </summary>
+    [Fact]
+    public void FsPath_ResolveUnderNative_ColonStarQuestionNames_Accepted()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the native rules accept these names on Linux and macOS only");
+
+        // Arrange
+        var root = Path.GetFullPath(Path.Join(Path.GetTempPath(), "fs-root"));
+
+        // Act / Assert
+        Assert.Equal(Path.Join(root, "a.pdf:2"), FsPath.ResolveUnderNative(root, "a.pdf:2"));
+        Assert.Equal(Path.Join(root, "a*b"), FsPath.ResolveUnderNative(root, "a*b"));
+        Assert.Equal(Path.Join(root, "d", "a?"), FsPath.ResolveUnderNative(root, "d/a?"));
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => FsPath.ResolveUnder(root, "a.pdf:2")).Fault);
+    }
+
+    /// <summary>
+    ///     Validates that on Windows the native resolution refuses a colon name as an alternate stream, a trailing dot
+    ///     as an invalid name, and a reserved device name (Windows only).
+    /// </summary>
+    [Fact]
+    public void FsPath_ResolveUnderNative_ColonName_RefusedAlternateStream()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the native rules refuse these names on Windows only");
+
+        // Arrange
+        var root = Path.GetFullPath(Path.Join(Path.GetTempPath(), "fs-root"));
+
+        // Act / Assert
+        Assert.Equal(PathFault.AlternateStream, Assert.Throws<PathException>(() => FsPath.ResolveUnderNative(root, "a.pdf:2")).Fault);
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => FsPath.ResolveUnderNative(root, "a./b")).Fault);
+        Assert.Equal(PathFault.ReservedName, Assert.Throws<PathException>(() => FsPath.ResolveUnderNative(root, "CON")).Fault);
+    }
+
+    /// <summary>
     ///     Validates that the try form reports the same fault and message as the throwing form.
     /// </summary>
     [Fact]

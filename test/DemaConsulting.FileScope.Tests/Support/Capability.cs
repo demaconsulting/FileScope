@@ -1,45 +1,46 @@
 namespace DemaConsulting.FileScope.Tests.Support;
 
 /// <summary>
-///     Gates tests on capabilities of the machine: a missing capability skips the test locally and fails it in CI.
+///     Gates tests on capabilities of the machine: a missing capability skips the test locally and fails it when the
+///     run requires it.
 /// </summary>
 /// <remarks>
 ///     A test that silently skips in CI gives no evidence; a test that fails on a developer machine without the
-///     capability (for example symbolic links on Windows without Developer Mode) blocks local work. CI is detected by
-///     the GITHUB_ACTIONS or CI environment variables.
+///     capability (for example symbolic links on Windows without Developer Mode) blocks local work. The run asks for
+///     the failure by setting FILESCOPE_REQUIRE_LINKS=1, as the CI workflow does, and the gate uses the library's own
+///     <see cref="ScratchDirectory.CanCreateLink"/> and <see cref="ScratchDirectory.IsLinkRequired(LinkKind)"/>.
 /// </remarks>
 internal static class Capability
 {
     /// <summary>
-    ///     Gets a value indicating whether the tests run in continuous integration.
+    ///     Requires a kind of link: skips the test when the machine cannot create it, and fails the test instead when the
+    ///     run requires it.
     /// </summary>
-    public static bool IsCi { get; } =
-        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")) ||
-        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"));
-
-    /// <summary>
-    ///     Requires a capability: skips the test locally and fails it in CI when the capability is missing.
-    /// </summary>
-    /// <param name="available">True when the capability is available.</param>
-    /// <param name="reason">The capability, for the skip or failure message.</param>
-    public static void Require(bool available, string reason)
+    /// <param name="scratch">The scratch folder that probes the kind.</param>
+    /// <param name="kind">The kind of link.</param>
+    public static void RequireLink(ScratchDirectory scratch, LinkKind kind)
     {
-        if (available)
+        if (scratch.CanCreateLink(kind, out var reason))
         {
             return;
         }
 
-        if (IsCi)
+        if (ScratchDirectory.IsLinkRequired(kind))
         {
-            Assert.Fail("Required capability is missing in CI: " + reason);
+            Assert.Fail($"A required kind of link ({kind}) cannot be created: {reason}");
         }
 
-        Assert.Skip("Capability unavailable on this machine: " + reason);
+        Assert.Skip($"The kind of link ({kind}) cannot be created on this machine: {reason}");
     }
 
     /// <summary>
-    ///     Requires symbolic links (always available on Linux and macOS; on Windows they need a privilege).
+    ///     Tells whether a kind of link can be created, using a private scratch folder.
     /// </summary>
-    public static void RequireSymbolicLinks() =>
-        Require(LinkFactory.CanCreateSymbolicLinks, "symbolic links (Windows needs Developer Mode or administrator rights)");
+    /// <param name="kind">The kind of link.</param>
+    /// <returns>True when the kind can be created.</returns>
+    public static bool CanCreateLink(LinkKind kind)
+    {
+        using var scratch = ScratchDirectory.Create("fs-cap-");
+        return scratch.CanCreateLink(kind, out _);
+    }
 }

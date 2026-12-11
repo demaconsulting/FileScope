@@ -196,6 +196,12 @@ if (scope.FileExists("reports/summary.md"))
 
 var hasLogFolder = scope.FolderExists("logs");   // true only for an existing folder
 var anything = scope.Exists("logs/latest");      // true for any kind of entry: file, folder, or link target
+
+// Non-throwing form: false means the question could not be answered, and decision says why
+if (scope.TryFileExists(requestedPath, out var exists, out var existsDecision) && exists)
+{
+    Console.WriteLine($"'{requestedPath}' is an existing regular file.");
+}
 ```
 
 The listing is sorted by name and is not recursive. `FileExists` is true only for an existing regular file: it is false
@@ -203,7 +209,14 @@ for a missing path, a folder, or another kind of entry such as a device or a pip
 `info.Kind == EntryKind.File` check. `FolderExists` is true only for an existing folder, and `Exists` is true for an
 entry of any kind. `Exists` returns false only when the entry is missing, and `FileExists` and `FolderExists` also
 return false for an entry of another kind; a path the scope refuses
-(for example through a link to outside the roots) throws, so a refusal is never mistaken for absence. In
+(for example through a link to outside the roots) throws, so a refusal is never mistaken for absence.
+
+`TryExists`, `TryFileExists`, and `TryFolderExists` return the decision instead of throwing. They return `true` when
+the question was answered: a missing entry is `true` with `exists` false and an allowed decision. They return `false`
+with `exists` false and the refusal as the decision when the path is invalid or refused (for example `a.pdf:1-3` on
+Windows is an `AlternateStream`, a link in `block` mode, a hard link in a contained scope, or a path outside the
+roots). They cost the same I/O as `Exists`, and an operating-system error still throws. A tool that treated an invalid
+path as "not a file" writes `scope.TryFileExists(path, out var exists, out _) && exists`. In
 a contained scope a file with more than one hard link is refused: `GetInfo`, `Exists`, and `FileExists` throw
 `PathAccessException` with `HardLinkRefused` unless `AllowHardLinks` is set.
 
@@ -286,13 +299,62 @@ if (!scope.TryWrite("reports/large.pdf", s => document.Save(s), out var decision
 }
 ```
 
-`AtomicWriteStream` is write-only and not seekable (a writer that needs to seek writes to a `MemoryStream` or a
-scratch file first). The commit gives the same guarantees as `WriteFile`: a link or hard link at the destination is
-replaced, never written through, and on Linux and macOS the permission bits are kept. If opening or writing fails, the
-old content is intact. There is deliberately no stream that truncates the destination in place: it would write through
-links and hard links. An output that must keep its previous content until the new one is complete uses
-`OpenWriteAtomic` or `Write`, which also replace a delete-and-`CreateNew` sequence that loses the old content when
-the second step fails. There is no public move or replace operation; `OpenWriteAtomic` and `Write` cover those uses.
+The stream that `Write` and `TryWrite` pass to the callback, and the stream that `OpenWriteAtomic` returns, is an
+`AtomicWriteStream`: write-only and not seekable. `CanSeek` is false, `Position` and `Length` report the bytes written
+so far, and setting `Position` throws `NotSupportedException`. A writer that needs to seek builds the content in a
+`MemoryStream` and calls `WriteFile` (or writes to a scratch file first). These streams are for large outputs; a log
+that must survive a crash uses `CreateOrReplace` (see *Writing a Log That Survives a Crash*). The commit gives the same
+guarantees as `WriteFile`: a link or hard link at the destination is replaced, never written through, and on Linux and
+macOS the permission bits are kept. If opening or writing fails, the old content is intact. There is deliberately no
+stream that truncates the destination in place: it would write through links and hard links. A stream that must have the
+new file at its name from the first byte, such as a log, is `CreateOrReplace`, which replaces the destination when it is
+opened instead of truncating it (see *Writing a Log That Survives a Crash*). An output that must keep its previous
+content until the new one is complete uses `OpenWriteAtomic` or `Write`, which also replace a delete-and-`CreateNew`
+sequence that loses the old content when the second step fails. There is no public move or replace operation;
+`OpenWriteAtomic` and `Write` cover those uses.
+
+## Writing a Log That Survives a Crash
+
+A log file is written entry by entry and must hold what was written when the program crashes. The atomic streams
+publish the file only at commit, so a crash leaves nothing at the destination. `CreateOrReplace` is for this case:
+
+```csharp
+using (var stream = scope.CreateOrReplace("logs/run.log"))
+using (var writer = new StreamWriter(stream) { AutoFlush = true })
+{
+    writer.WriteLine("Started");   // in the file before the call returns
+    writer.WriteLine("Processing 'a.pdf'");
+}
+
+// The Try form returns the decision instead of throwing (the first stream is disposed, so the file can be replaced)
+if (!scope.TryCreateOrReplace("logs/run.log", out var log, out var decision))
+{
+    Console.Error.WriteLine($"Error: {decision.Message}");
+}
+else
+{
+    log.Dispose();
+}
+```
+
+The destination is replaced when the stream is opened: a temporary file is created beside it and renamed over it at
+once, with the same handling of the destination as `WriteFile`. If opening fails before the replacement, the previous
+file is intact; the one failure after it is the confirmation on Linux and macOS that the destination still holds the new
+file, which reports `Changed` when another writer swapped the name, and then the previous file has already been
+replaced. The
+stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first flushed byte
+and survives a crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry is flushed. Unlike
+`OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.
+
+A symbolic link, junction, or hard link at the destination is replaced as a name and never written through, the same
+as in `WriteFile`. This differs from `new FileStream(path, FileMode.Create)`, which writes through a link. On Linux
+and macOS the permissions of an existing file are kept (less the setuid, setgid, and sticky bits).
+
+On Windows the handle holds delete access, so the file cannot be replaced or deleted while it is open. Another process
+(and a read through the same scope) can open it for reading only when its share mode includes `FileShare.Delete` in
+addition to read and write; otherwise the open fails with a sharing violation (error 32) until the stream is
+disposed. A crash between creating the temporary file and renaming it can leave an empty `.fs-*.tmp` file in the
+destination folder; it is harmless.
 
 ## Fixing a File in Place (planned)
 
@@ -333,8 +395,9 @@ using (file)
 The decision is made on the file that was opened, so a link planted between the request and the open cannot redirect
 the read. Each read, listing, metadata query, write, creation, and deletion has a `Try` form (`TryReadAllText`,
 `TryList`, `TryGetInfo`, `TryWriteFile`, `TryOpenWriteAtomic`, `TryWrite`, `TryCreateNew`, `TryDelete`, `TryDeleteTree`,
-`TryGetRealPath`, `TryIsSameFile`, and the others) that returns the decision
-instead of throwing it; `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
+`TryGetRealPath`, `TryIsSameFile`, `TryCreateOrReplace`, and the others) that returns the decision
+instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolderExists` answer the existence questions the same
+way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
 throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
 Deny patterns that exclude subtrees such as `.git` from the roots are planned for a later step.
 
@@ -418,6 +481,33 @@ current user on Linux and macOS. `Dispose` removes the tree without following li
 problem cannot hide the real failure; `Delete()` removes it and throws on failure. Setting the environment variable
 `DEMA_KEEP_TEMP=1` keeps the folder for inspection.
 
+### Proving Link Safety on the Deployment Machine
+
+A tool can check, as part of its own self-validation, that its containment holds on the machine where it is deployed.
+The scratch folder creates the link fixture without a process, and a kind that the machine cannot create is reported as
+skipped with the reason, never as a pass:
+
+```csharp
+using var scratch = ScratchDirectory.Create("my-tool-validate");
+scratch.WriteText("outside/secret.txt", "secret");
+var kind = OperatingSystem.IsWindows() ? LinkKind.Junction : LinkKind.SymbolicLinkFolder;
+
+if (!scratch.TryCreateLink(kind, "inside/link", "outside", out _, out var reason))
+{
+    Console.WriteLine($"Link containment: skipped: {reason}");
+}
+else
+{
+    using var contained = Scope.Contained(scratch.PathOf("inside"), ["."], LinkMode.Within);
+    var refused = !contained.TryReadAllText("link/secret.txt", out _, out var decision);
+    Console.WriteLine(refused
+        ? $"Link containment: passed ({decision.Fault})"
+        : "Link containment: FAILED (a link led out of the root)");
+}
+```
+
+The link and its target are both inside the scratch folder, so the check never touches anything else on the machine.
+
 ## Adopting FileScope in a Tool
 
 A tool that adopts FileScope routes every file and path access through it. The practical rules:
@@ -427,13 +517,14 @@ A tool that adopts FileScope routes every file and path access through it. The p
 - **Catch what you can say better**: `PathException`, `PathAccessException`, and `FileNotFoundException` are the
   existing .NET exception types; print the message, or wrap it with the tool's own wording and use `Fault` and `Input`
   (see *Messages and Exit Codes* in the command-line contract).
-- **Outputs**: `WriteAllText` and `WriteFile` for small content, `Write` or `OpenWriteAtomic` for streams, `CreateNew`
-  where a name must not exist yet; all create missing folders and never write through a link.
+- **Outputs**: `WriteAllText` and `WriteFile` for small content, `Write` or `OpenWriteAtomic` for large streams,
+  `CreateOrReplace` for a log that must survive a crash, `CreateNew` where a name must not exist yet; all create
+  missing folders and never write through a link.
 - **Same-file refusal**: `Scope.IsSameFile(input, output)` instead of comparing real paths by hand.
 - **Temporary folders**: `ScratchDirectory` and `Scope.DeleteTree`, not `Directory.CreateTempSubdirectory` and
   `Directory.Delete`.
 - **Keep the old APIs out**: enable the banned-API list (see *Banned APIs*) so new code cannot bypass FileScope, and
   collect any remaining gap in one small class that suppresses the rule.
-- **Tests**: use `ScratchDirectory` as the workspace (see *Testing Code That Uses FileScope*), and map each
-  requirement to a test that always runs.
+- **Tests**: use `ScratchDirectory` as the workspace and `TryCreateLink` for link fixtures (see *Testing Code That Uses
+  FileScope*), and map each requirement to a test that always runs.
 - **Release status**: FileScope is in beta, so a package that depends on it stays prerelease (see *Release Status*).

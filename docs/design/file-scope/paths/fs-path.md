@@ -65,6 +65,22 @@ The zip-slip check for archive entries and package paths, in this order:
 `ex.ToDecision()`, so the decision carries the same fault and message as the exception; an allowed call returns
 `PathDecision.Allow(untrustedRelative)`.
 
+##### ResolveUnderNative(string root, string untrustedRelative) (internal)
+
+`ResolveUnder` with the platform's own naming rules instead of the portable ones, for `ScratchDirectory.NativePathOf`
+(requirement `FileScope-Paths-FsPath-ResolveUnderNative`). It is `ResolveUnder(root, relative, PathRules.Current,
+checkReserved: true, native: true)`: one shared body, the `native` flag of the internal overload only changes step 2,
+so the parse, relative-form, escape, and compose code is the same. With `native` set:
+
+- **Linux and macOS** - no name rule applies beyond the empty and NUL names that parsing already refused, so `a.pdf:2`,
+  `a*b`, and `a?` are accepted.
+- **Windows** - a colon (an alternate data stream hazard from parsing) is refused first with `AlternateStream`, the
+  fault the scope reports for it; then the portable segment rules apply (`InvalidName` for a trailing dot or space and
+  the forbidden characters, `ReservedName` for a device name).
+
+The public `FsPath` API is unchanged: `ResolveUnder` and `TryResolveUnder` keep the portable rules, and there is no
+`TryResolveUnderNative` (deliberately not offered until a caller needs it).
+
 ##### GetOnDiskCase(string path)
 
 A trusted operation (links in the path are followed) built on the platform primitives from
@@ -94,11 +110,12 @@ All refusals are detected before any I/O and thrown as `PathException` with the 
 - *PathSyntax* - parsing, `PathRules`, and forms
 - *PathNormalizer* - collapsing, composing, and the unresolvable-form check
 - *PathIdentity* - the identity rule for `IsUnder` and the normalization used by `GetOnDiskCase`
-- *PortableName* - segment validation in `ResolveUnder`
+- *PortableName* - segment validation in `ResolveUnder` and `ResolveUnderNative`
 - *PathErrors* - `PathException`, `PathFault`, and `PathDecision`
 - Primitives subsystem (*FileSystemPrimitives*) - `IFileSystemPrimitives.OpenRoot` and `ListNames` for `GetOnDiskCase`
 
 #### Callers
 
 - Policy subsystem (`AccessEvaluator`, `PathWalker`, `RootSet`) - resolution of written paths and lexical containment
+- Writing subsystem (`ScratchDirectory.NativePathOf`) - `ResolveUnderNative`
 - External consumers - the public path operations

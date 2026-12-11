@@ -14,6 +14,8 @@ namespace DemaConsulting.FileScope;
 ///     step is relative to the folder handle that <see cref="ParentWalker"/> verified, so no name is resolved by path
 ///     after the decision. Decisions are returned, not thrown; operating-system errors that are not decisions propagate.
 ///     Thread-safe while the scope's root set is open; concurrent writes of one destination each replace it whole.
+///     <see cref="OpenReplace"/> applies the same destination handling at open time, for an output written entry by
+///     entry.
 /// </remarks>
 internal sealed class OutputWriter
 {
@@ -214,6 +216,106 @@ internal sealed class OutputWriter
             folder.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    ///     Replaces the destination with a new, empty file at open time and returns a stream that writes it.
+    /// </summary>
+    /// <remarks>
+    ///     The destination handling of <see cref="WriteFile"/> without the content and the later commit: reach the folder
+    ///     with missing folders created; refuse a folder or special file at the destination
+    ///     (<see cref="PathFault.NotRegularFile"/>), keeping the permissions of a regular file there on Linux and macOS
+    ///     (less the setuid, setgid, and sticky bits); create <c>.fs-{random}.tmp</c> exclusively; apply the kept
+    ///     permissions; and replace the destination name with the temporary name at once. The previous content leaves
+    ///     the name only when a new, empty, writable file already exists, so any failure before the replacement removes
+    ///     the temporary name, keeps the previous file, and propagates. Where opened names are not pinned and identities
+    ///     come from handles, the destination is then confirmed to hold the new file; that confirmation follows the
+    ///     replacement, so a <see cref="PathFault.Changed"/> refusal from it means the previous file was already replaced.
+    ///     A link or hard link at the
+    ///     destination is replaced as a name; its target, and the other names of a hard-linked file, are never written.
+    ///     Nothing is published later: the content is in the destination from the first flushed byte, so it survives a
+    ///     crash or a missed dispose. A crash between creating the temporary file and replacing the name can leave an
+    ///     empty <c>.fs-*.tmp</c> file, as an atomic write can.
+    /// </remarks>
+    /// <param name="path">The destination as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse a replacement whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     A write-only, seekable stream that owns the new file's handle with the allowed decision (marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with reduced guarantees); or no
+    ///     stream with the refusal: <see cref="PathFault.NotRegularFile"/> for a folder or special file,
+    ///     <see cref="PathFault.Changed"/> when the destination, after the replacement, is not the new file, and
+    ///     <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set and reaching the folder
+    ///     ran with reduced guarantees, in which case nothing is created or replaced.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public (Stream? Stream, PathDecision Decision) OpenReplace(string path, bool refuseReduced)
+    {
+        using var parent = Parents.Reach(path, createMissing: true, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return (null, parent.Decision);
+        }
+
+        var folder = parent.Folder!;
+        var (destination, permissions) = InspectDestination(folder, parent.Name, path);
+        if (!destination.IsAllowed)
+        {
+            return (null, destination);
+        }
+
+        var (temporary, temporaryName, created) = CreateTemporary(folder, permissions is null ? CreatePermissions.Default : CreatePermissions.OwnerOnly, path);
+        if (temporary is null)
+        {
+            return (null, created);
+        }
+
+        var confirm = ConfirmsReplacement;
+        FileIdentity identity = default;
+        try
+        {
+            if (permissions is { } mode)
+            {
+                Primitives.SetPermissions(temporary, mode);
+            }
+
+            if (confirm)
+            {
+                identity = Primitives.GetInfo(temporary).Identity;
+            }
+
+            Primitives.ReplaceName(folder, temporary, temporaryName, parent.Name);
+        }
+        catch
+        {
+            // Close the temporary file first: Windows cannot remove a name that is still held without delete sharing
+            temporary.Dispose();
+            RemoveTemporary(folder, temporaryName);
+            throw;
+        }
+
+        // POSIX renames by name: confirm that the destination is the new file, not an entry swapped in for the
+        // temporary name by another writer of the same folder
+        bool confirmed;
+        try
+        {
+            confirmed = !confirm || NameIs(folder, parent.Name, identity);
+        }
+        catch
+        {
+            // The replacement happened; only the confirmation failed, so close the handle that would otherwise leak
+            temporary.Dispose();
+            throw;
+        }
+
+        if (!confirmed)
+        {
+            temporary.Dispose();
+            return (null, PathDecision.Refuse(PathFault.Changed, path));
+        }
+
+        return (temporary.OpenWriteStream(), PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees));
     }
 
     /// <summary>

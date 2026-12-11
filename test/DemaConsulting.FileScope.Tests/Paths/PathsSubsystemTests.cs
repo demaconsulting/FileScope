@@ -7,6 +7,37 @@ namespace DemaConsulting.FileScope.Tests.Paths;
 public class PathsSubsystemTests
 {
     /// <summary>
+    ///     Validates that relative resolution under native rules follows each platform's naming rules, under both rule
+    ///     sets on every operating system: POSIX accepts a colon name that the portable rules refuse, Windows refuses it
+    ///     as an alternate stream, and both refuse an escape.
+    /// </summary>
+    [Fact]
+    public void PathsSubsystem_ResolveUnderNative_PlatformRules()
+    {
+        // Act / Assert: POSIX rules accept the names that Windows refuses
+        Assert.Equal("/root/a.pdf:2", FsPath.ResolveUnder("/root", "a.pdf:2", PathRules.Posix, checkReserved: false, native: true));
+        Assert.Equal(
+            PathFault.InvalidName,
+            Assert.Throws<PathException>(() => FsPath.ResolveUnder("/root", "a.pdf:2", PathRules.Posix, checkReserved: false)).Fault);
+
+        // Assert: Windows rules refuse the stream name, the trailing dot, and the reserved name
+        Assert.Equal(
+            PathFault.AlternateStream,
+            Assert.Throws<PathException>(() => FsPath.ResolveUnder(@"C:\root", "a.pdf:2", PathRules.Windows, checkReserved: true, native: true)).Fault);
+        Assert.Equal(
+            PathFault.InvalidName,
+            Assert.Throws<PathException>(() => FsPath.ResolveUnder(@"C:\root", "a./b", PathRules.Windows, checkReserved: true, native: true)).Fault);
+        Assert.Equal(
+            PathFault.ReservedName,
+            Assert.Throws<PathException>(() => FsPath.ResolveUnder(@"C:\root", "con.txt", PathRules.Windows, checkReserved: true, native: true)).Fault);
+
+        // Assert: an escape is refused under both
+        Assert.Equal(
+            PathFault.Escapes,
+            Assert.Throws<PathException>(() => FsPath.ResolveUnder("/root", "../x", PathRules.Posix, checkReserved: false, native: true)).Fault);
+    }
+
+    /// <summary>
     ///     Validates that a relative path is resolved against the caller's base, not the process working directory.
     /// </summary>
     [Fact]

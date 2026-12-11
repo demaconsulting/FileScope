@@ -3,7 +3,8 @@
 #### Purpose
 
 `OutputWriter` (internal, `src/DemaConsulting.FileScope/Writing/OutputWriter.cs`) writes outputs atomically (whole or
-streamed), creates files exclusively, and deletes single entries, every change relative to the folder handle that
+streamed), replaces an output at open time, creates files exclusively, and deletes single entries, every change
+relative to the folder handle that
 `ParentWalker` verified.
 Writing a file in place writes through a symbolic link or a hard link at its name, and a killed run leaves a truncated
 output; replacing the name with a complete new file avoids both.
@@ -60,15 +61,44 @@ primitives, for these reasons:
   the POSIX primitives and the managed fallback both receive the cleared bits. On Windows no bits are reported or
   applied, so the rule has no effect there.
 
+**`OpenReplace(string path, bool refuseReduced)`** (requirement `FileScope-Writing-OutputWriter-OpenReplace`) replaces
+the destination when it is opened and returns `(Stream? Stream, PathDecision Decision)`: the steps of `WriteFile`
+without the content and the later commit. `Scope` has already checked the change (read-only scope, link mode, roots).
+
+1. `Parents.Reach(path, createMissing: true, refuseReduced)`; a refusal is returned and nothing is created.
+2. `InspectDestination` as in step 2 of `WriteFile`: a folder or special file is refused with `NotRegularFile`; a
+   regular file's permission bits are kept (Linux and macOS) less the setuid, setgid, and sticky bits; a link or hard
+   link at the name needs nothing, because the name is replaced and the link's target is never written.
+3. `CreateTemporary` creates `.fs-{12 random hex digits}.tmp` exclusively, owner-only when permissions were kept.
+4. Apply the kept permissions to the temporary handle, read its identity where the replacement is confirmed, and
+   `Primitives.ReplaceName(folder, temporary, temporaryName, destinationName)` at once. Any failure before the
+   replacement closes the temporary handle, removes the temporary name (best effort), keeps the previous destination,
+   and propagates.
+5. On POSIX only (`ConfirmsReplacement`), `NameIs` confirms from the destination name's metadata that it holds the new
+   file; otherwise the handle is closed and `Changed` is returned with no stream, as in `WriteFile`. This step follows
+   the replacement, so after a `Changed` the previous file has already been replaced (it is kept only for failures
+   before step 4 completes).
+6. Return `FsHandle.OpenWriteStream()` as the stream: a write-only, seekable `FileStream` that owns the handle, so the
+   caller disposes it, with the allowed decision marked reduced when reaching the folder was.
+
+Nothing is published later, so the content is in the destination from the first flushed byte and survives a crash or a
+missed dispose; no `fsync` happens at open. This is replace-at-open, not in-place truncation (decision C10 holds:
+nothing truncates a file in place): a symbolic link, junction, or hard link at the name is replaced as a name, and its
+target and the other names of a hard-linked file keep their content. This is deliberately different from
+`FileMode.Create`, which writes through links. The returned type is `Stream`, so no public type is added.
+
 **`CreateNew(string path, bool refuseReduced)`** - `Reach` with missing folders created (and `refuseReduced`), then one
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
 entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`.
 
 **`OpenWriteAtomic(string path, bool refuseReduced)`** - steps 1 to 3 of `WriteFile` (reach the folder with missing
-folders created, inspect the destination, create the temporary file), returning an `AtomicWriteStream` that owns the
-verified folder handle and the temporary file's handle, with the allowed decision (marked reduced when reaching the
-folder was); a refusal returns no stream and creates nothing, and a failure after the folder was reached closes it
-before the exception propagates.
+folders created, inspect the destination, create the temporary file), returning an `AtomicWriteStream` (write-only and
+not seekable: `CanSeek` is false and `Position` and `Length` count the bytes written so far; a writer that seeks builds
+its content in memory and uses `WriteFile`) that owns the verified folder handle and the temporary file's handle, with
+the allowed decision (marked reduced when reaching the folder was); a refusal returns no stream and creates nothing,
+and a failure after the folder was reached closes it
+before the exception propagates. The commit happens when the stream is disposed after success, so it suits an output
+written once; an output that must survive a crash uses `OpenReplace`.
 
 **`Publish(folder, temporary, temporaryName, destinationName, permissions, path)`** (internal, called by
 `AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): flush
@@ -109,6 +139,16 @@ and exFAT are among them, and they are not local, so the contained modes refuse 
 rename: `CreateNew` and the temporary file are created with one exclusive create (`O_CREAT | O_EXCL | O_NOFOLLOW` or
 `FILE_CREATE`) and are never renamed over a name that must not exist.
 
+`OpenReplace` renames the temporary file while it is still open and empty, so the rules above apply to the destination
+that is replaced. After the replacement the stream's own handle differs per operating system:
+
+- **Linux and macOS** - `renameat` renames the name, and the handle stays open on the new destination; the identity
+  confirmation (step 5) follows. There is no restriction on other openers.
+- **Windows** - the rename is applied to the open handle with POSIX semantics. The handle holds `DELETE` access (the
+  rename needs it) with share mode read and write, so while the stream is open the file cannot be replaced or deleted,
+  and another process, including the scope's own reads, can open it for reading only when its share mode includes
+  `FileShare.Delete`; otherwise it gets a sharing violation (error 32) until the stream is disposed.
+
 #### Error Handling
 
 Decisions are returned. `AccessDenied` from the primitives, and an `UnauthorizedAccessException` from `StatChild` when
@@ -117,7 +157,10 @@ denied open. Operating-system errors that are not decisions propagate unchanged:
 Windows, a destination another process holds without delete sharing (a sharing violation, error 32; threat model R9),
 and `UnauthorizedAccessException` for a read-only destination on Windows (see *Replace Semantics per Operating
 System*). A failure before the replacement
-leaves the destination unchanged and no temporary file behind.
+leaves the destination unchanged and no temporary file behind; this holds for `OpenReplace` too, where the failure
+propagates and no stream is returned. A crash between creating the temporary file and replacing the name can leave an
+empty `.fs-*.tmp` file beside the destination, as an atomic write can; it is benign and never replaces
+or alters the destination (threat model R20).
 
 #### Dependencies
 
@@ -129,5 +172,5 @@ leaves the destination unchanged and no temporary file behind.
 
 #### Callers
 
-The `Scope` facade, for `WriteFile`, `WriteAllText`, `OpenWriteAtomic`, `Write`, `CreateNew`, `Delete`, and their `Try`
-forms; `AtomicWriteStream`, for `Publish` and `Discard`.
+The `Scope` facade, for `WriteFile`, `WriteAllText`, `OpenWriteAtomic`, `Write`, `CreateNew`, `CreateOrReplace`,
+`Delete`, and their `Try` forms; `AtomicWriteStream`, for `Publish` and `Discard`.

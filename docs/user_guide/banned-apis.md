@@ -37,7 +37,8 @@ Each entry gives the banned symbol, why, and the replacement:
 - `FileInfo`, `DirectoryInfo`, `FileSystemInfo`: report metadata without the scope's decision; use `Scope.GetInfo` and
   `Scope.TryGetInfo`.
 - `FileStream`: opens by path without containment and can truncate a destination in place; use `Scope.OpenRead`,
-  `Scope.OpenWriteAtomic`, `Scope.Write`, and `Scope.CreateNew`.
+  `Scope.OpenWriteAtomic`, `Scope.Write`, `Scope.CreateNew`, and `Scope.CreateOrReplace` (the replacement for the
+  truncating open, `FileMode.Create`, as a log stream: it replaces the destination instead of writing through a link).
 - `Path.GetFullPath` (both overloads): reads the working directory or resolves without a boundary; use `Scope.Resolve`
   or `FsPath.Resolve`.
 - `Path.GetTempPath`, `Path.GetTempFileName`: shared, guessable temporary names; use `ScratchDirectory.Create`.
@@ -47,7 +48,10 @@ Each entry gives the banned symbol, why, and the replacement:
 - `StreamReader` and `StreamWriter` constructors that take a path: open by path, bypassing the scope; open the stream
   with `Scope.OpenRead` or `Scope.Write` and wrap it in the reader or writer.
 
-`FileSystemWatcher` is not banned. The list also contains a commented-out entry for `Environment.CurrentDirectory`,
+`FileSystemWatcher` is not banned. Link creation in tests is covered too: `File.CreateSymbolicLink` and
+`Directory.CreateSymbolicLink` are banned with the rest of `File` and `Directory`, so a test creates links with
+`ScratchDirectory.TryCreateLink` (see *Testing Code That Uses FileScope*). The list also contains a commented-out
+entry for `Environment.CurrentDirectory`,
 because the working directory is hidden state; remove the comment marks in a copy of the list if your tool should read
 it only through `Scope.Trusted()`.
 

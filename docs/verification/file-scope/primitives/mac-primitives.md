@@ -14,7 +14,7 @@ Every test except the pure `ParseStat` layout tests skips itself on any operatin
 (`Assert.SkipUnless`), and every requirement links its test
 with the `macos@` source filter, so the evidence comes from the macOS CI test results only; developer machines on
 Windows and Linux skip these tests. The probe test needs macOS 11 or later. Symbolic links are created through
-`TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing). The HFS+ test
+`TestTree.SymbolicLink`, which calls `Capability.RequireLink` (skip locally, fail in CI when missing). The HFS+ test
 attaches an 8 MB journaled HFS+ disk image with `hdiutil` (no privilege is needed to attach at a folder the user owns)
 through `Support/HfsPlusImage.cs` and detaches it when disposed; it skips (rather than fails) when `hdiutil` is missing
 or cannot create or attach the image, so it is supporting evidence and is not linked to a requirement.

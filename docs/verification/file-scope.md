@@ -264,6 +264,23 @@ safety only, and report their outcome counts.
   written through its scope as text and as a stream, a folder link to the outside and a hard link are created in it,
   `FileExists`, `FolderExists`, and `IsSameFile` give the expected answers (a file is not a folder, the hard link is the
   same file, another file is not), and after disposal the workspace is gone and the outside folder is unchanged.
+- **ReplaceAtOpen**: `FileScope_CreateOrReplace_ExistingLogAndFailedOpen_ReplacedAtOpenOrPreviousKept` - the
+  crash-safe log workflow end to end: an existing log is replaced when the log stream is opened (its entries are
+  visible while writing, without a commit; the test reads through a share that allows deletion, because on Windows the
+  stream's handle holds delete access), a failed open keeps the previous log, and a hard link at the log name is
+  replaced as a name, never written through.
+- **TryExistence**: `FileScope_TryFileExists_RefusedAndMissingPaths_FalseWithDecision` - the non-throwing existence
+  checks answer a missing file, a folder, and a file, and report a refused path as not answered with the fault instead
+  of throwing.
+- **ScratchHelpers**: `FileScope_ScratchHelpers_WriteTextFolder_FullPathsReturned` - the scratch helpers write bytes
+  and text and create a folder, returning full paths that the scope reads back.
+- **NativeScratchPaths**: `FileScope_NativePathOf_ColonName_LegalOnUnixRefusedOnWindows` (one scenario, linked with
+  `windows@`, `ubuntu@`, and `macos@` filters) - a scratch path with a colon in a name, as the page-range name
+  `a.pdf:2` is, resolves and is written on Linux and macOS and is refused as an alternate stream on Windows.
+- **ScratchLinks**: `FileScope_ScratchLinks_AllKinds_CreatedOrUnavailableWithReason` - for every kind of link the
+  workspace probes the machine: a kind it can create is created below the workspace and resolves to its target, and a
+  kind it cannot is reported with a reason and is not one the run requires (so a run with `FILESCOPE_REQUIRE_LINKS=1`
+  fails for a supported kind the machine cannot create); a link that would leave the workspace throws `PathException`.
 
 ### Errors and Packaging
 

@@ -5,11 +5,12 @@ package FileScope_WritingSubsystem {
     public import FileScope_InPlaceRewriter::*;
     public import FileScope_TreeDeleter::*;
     public import FileScope_ScratchDirectory::*;
+    public import FileScope_LinkCreator::*;
     private import FileScope_Interfaces::*;
     private import SoftwareItemMetadata::*;
 
     part def WritingSubsystem {
-        doc /* Every operation that changes the file system: atomic outputs (whole and streamed), exclusive creation, tree deletion, scratch folders, and, planned, in-place rewriting. */
+        doc /* Every operation that changes the file system: atomic outputs (whole and streamed), exclusive creation, tree deletion, scratch folders (with link fixtures for tests), and, planned, in-place rewriting. */
 
         metadata info : SoftwareInfo {
             testFiles = ("test/DemaConsulting.FileScope.Tests/Writing/WritingSubsystemTests.cs");
@@ -26,5 +27,6 @@ package FileScope_WritingSubsystem {
         part inPlaceRewriter : InPlaceRewriter;
         part treeDeleter : TreeDeleter;
         part scratchDirectory : ScratchDirectory;
+        part linkCreator : LinkCreator;
     }
 }

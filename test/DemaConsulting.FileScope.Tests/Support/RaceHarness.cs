@@ -57,7 +57,7 @@ internal static class RaceHarness
         tree.Write("real/f.txt");
         var swap = tree.R("swap");
         var inside = tree.R("real");
-        LinkFactory.CreateJunction(swap, inside);
+        tree.Junction("swap", inside);
         return new Swapper(() => LinkFactory.SetJunction(swap, tree.Outside), () => LinkFactory.SetJunction(swap, inside))
         {
             Mechanism = "junction-target-flip",
@@ -78,7 +78,7 @@ internal static class RaceHarness
     {
         var link = tree.R("hl.txt");
         var secret = tree.O("secret.txt");
-        return new Swapper(() => LinkFactory.CreateHardLink(link, secret), () => File.Delete(link))
+        return new Swapper(() => LinkCreator.TryCreate(LinkKind.HardLink, link, secret, false, out _), () => File.Delete(link))
         {
             Mechanism = "hard-link-flip",
         };

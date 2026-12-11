@@ -23,6 +23,7 @@ sections:
               - FileScope-Policy-Scope-Read
               - FileScope-Policy-Scope-Write
               - FileScope-Policy-Scope-WriteStream
+              - FileScope-Policy-Scope-ReplaceAtOpen
               - FileScope-Policy-Scope-DeleteTree
               - FileScope-Policy-ScopeOptions-LinkMode
             tests:
@@ -258,6 +259,18 @@ sections:
               - FileScope-Policy-Scope-TryForms
             tests:
               - PolicySubsystem_TryForms_SameDecisionAsException
+
+          - id: FileScope-Policy-TryExistence
+            title: >-
+              The Policy subsystem shall answer whether an entry, a file, or a folder exists as an answer plus a
+              decision instead of an exception, so a missing entry is a successful answer of false and an invalid or
+              refused path is reported with its fault.
+            justification: |
+              Decomposes FileScope-System-TryExistence (issue 13).
+            children:
+              - FileScope-Policy-Scope-TryExistence
+            tests:
+              - PolicySubsystem_TryExists_RefusedAndMissing_FalseWithDecision
 
           - id: FileScope-Policy-Listing
             title: >-

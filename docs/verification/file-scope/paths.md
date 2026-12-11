@@ -55,6 +55,10 @@ variables) arrive with their implementation.
   the root, and paths are under the volume roots `C:\` and `/`.
 - `PathsSubsystem_ResolveUnder_EscapeRefusedDotsAccepted` (`FileScope-Paths-ResolveUnder`) - `a..b.txt` is accepted,
   `../x` is refused with `Escapes`, and `/x` with `Rooted`.
+- `PathsSubsystem_ResolveUnderNative_PlatformRules` (`FileScope-Paths-NativeRelative`) - relative resolution under
+  native rules follows each platform's naming rules, under both rule sets on every operating system: the POSIX rules
+  accept a colon name that the portable rules refuse, the Windows rules refuse it as an alternate stream, and both
+  refuse an escape.
 - `PathsSubsystem_PortableName_InvalidNames_Refused` (`FileScope-Paths-PortableName`) - a forbidden character, a
   reserved name with an extension, and a 256-unit name report `InvalidName`, `ReservedName`, and `TooLong`.
 - `PathsSubsystem_PortableName_MapAndCollisions_Deterministic` (`FileScope-Paths-ToPortableName`) - equal input maps

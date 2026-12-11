@@ -281,16 +281,18 @@ public class PathWalkerRaceTests
 
                     try
                     {
+                        bool done;
                         if (operation == PrimitiveOperation.GetRealPath)
                         {
-                            LinkFactory.CreateHardLink(tree.R("hl.txt"), tree.O("secret.txt"));
+                            done = LinkCreator.TryCreate(LinkKind.HardLink, tree.R("hl.txt"), tree.O("secret.txt"), false, out _);
                         }
                         else
                         {
                             File.Delete(tree.R("hl.txt"));
+                            done = true;
                         }
 
-                        steps.Add(operation + ":done");
+                        steps.Add(operation + (done ? ":done" : ":blocked"));
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
@@ -354,7 +356,7 @@ public class PathWalkerRaceTests
                 // The attacker re-creates the inside name just as the stale name is confirmed
                 primitives.NextGetRealPath = _ =>
                 {
-                    LinkFactory.CreateHardLink(tree.R("hl.txt"), tree.O("secret.txt"));
+                    tree.HardLink("hl.txt", tree.O("secret.txt"));
                     return tree.R("hl.txt");
                 };
 
@@ -482,7 +484,7 @@ public class PathWalkerRaceTests
                             }
                             else
                             {
-                                replaced = LinkFactory.TryCreateSymbolicLink(tree.R("a/hl.txt"), tree.O("secret.txt"), false);
+                                replaced = LinkCreator.TryCreate(LinkKind.SymbolicLinkFile, tree.R("a/hl.txt"), tree.O("secret.txt"), false, out _);
                             }
                         }
                     };

@@ -43,11 +43,11 @@ Policy subsystem tests that consume this subsystem:
 The tests run under the standard test runner on the CI matrix: Windows (as administrator, so symbolic links are
 available), Ubuntu with a kernel that provides `openat2`, and macOS 11 or later with `O_NOFOLLOW_ANY`. The subsystem
 tests need no privilege: a folder link is a junction on Windows and a symbolic link elsewhere, and hard links need no
-privilege. Unit tests that need a symbolic link call `Capability.Require`, which skips the test on a developer machine
-without the capability and fails it in CI. Unit tests of one platform skip themselves elsewhere, and their
-requirements carry the `windows@`, `ubuntu@`, or `macos@` source filter, so their evidence is counted only from that
-platform's CI test results. macOS evidence comes from CI only. The TOCTOU spike passed this environment on Windows
-Server 2025, Ubuntu with kernel 7.0, and macOS 26 on Apple Arm64.
+privilege. Unit tests that need a symbolic link call `Capability.RequireLink`, which skips the test on a developer
+machine without the capability and fails it when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI does. Unit tests of one
+platform skip themselves elsewhere, and their requirements carry the `windows@`, `ubuntu@`, or `macos@` source filter,
+so their evidence is counted only from that platform's CI test results. macOS evidence comes from CI only. The TOCTOU
+spike passed this environment on Windows Server 2025, Ubuntu with kernel 7.0, and macOS 26 on Apple Arm64.
 
 ### Acceptance Criteria
 

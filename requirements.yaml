@@ -44,6 +44,7 @@ includes:
   - docs/reqstream/file-scope/writing/atomic-write-stream.yaml
   - docs/reqstream/file-scope/writing/tree-deleter.yaml
   - docs/reqstream/file-scope/writing/scratch-directory.yaml
+  - docs/reqstream/file-scope/writing/link-creator.yaml
   - docs/reqstream/file-scope/platform-requirements.yaml
   - docs/reqstream/ots/tools/xunit.yaml
   - docs/reqstream/ots/tools/apimark.yaml

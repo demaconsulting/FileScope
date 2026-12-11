@@ -12,8 +12,11 @@ their tests one consistent, safe way to work with the file system.
 > in-memory matching) and the Traversal subsystem with `Scope.Glob` (0.1.0-beta.2). The adopter-feedback release
 > (0.1.0-beta.3) delivers the first-adopter additions of the Writing subsystem (streaming atomic writes,
 > `ScratchDirectory`, and `DeleteTree`), real paths and file identity (`FileId` and `IsSameFile`), `Scope.Trusted()`,
-> the `net8.0` and `net9.0` targets, and the banned-API list for adopters. Every other API in this document is planned
-> (see *Implementation Plan*).
+> the `net8.0` and `net9.0` targets, and the banned-API list for adopters. The feedback release on that adopter work
+> (0.1.0-beta.4) adds replace-at-open (`Scope.CreateOrReplace`), the `TryExists`, `TryFileExists`, and `TryFolderExists`
+> forms, `ScratchDirectory.NativePathOf` with the `Write`, `WriteText`, and `CreateFolder` helpers, the link fixtures of
+> the scratch workspace (`LinkKind`, `ScratchDirectory.TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`), and the
+> not-seekable note for `AtomicWriteStream`. Every other API in this document is planned (see *Implementation Plan*).
 
 ## Purpose
 
@@ -39,8 +42,8 @@ This document covers the design of one system, delivered as the NuGet package `D
   - **Primitives (Subsystem)** - handle-based operating-system layer, including file identity
   - **Glob (Subsystem)** - pattern language and in-memory matching
   - **Traversal (Subsystem)** - loop-safe, pruned walks and glob enumeration
-  - **Writing (Subsystem)** - atomic outputs (including streaming writes), exclusive creation, in-place rewriting,
-    link-safe tree deletion, scratch workspaces
+  - **Writing (Subsystem)** - atomic outputs (including streaming writes), replace-at-open, exclusive creation,
+    in-place rewriting, link-safe tree deletion, scratch workspaces
 
 Until a unit is implemented it is described in its subsystem's design, and the unit's own design, requirements, and
 verification files are created with its code. The implemented units have their own design, requirements, and
@@ -88,7 +91,7 @@ src/DemaConsulting.FileScope/
 ├── Glob/             — GlobPattern.cs with GlobOptions.cs, PatternList.cs, PatternSplitter.cs
 ├── Traversal/        — VisitedSet.cs, TreeWalker.cs, GlobEnumerator.cs with GlobResult.cs
 └── Writing/          — ParentWalker.cs, OutputWriter.cs, AtomicWriteStream.cs, TreeDeleter.cs,
-                        ScratchDirectory.cs; InPlaceRewriter (planned)
+                        ScratchDirectory.cs with LinkKind.cs, LinkCreator.cs; InPlaceRewriter (planned)
 
 src/DemaConsulting.FileScope/buildTransitive/
 └── DemaConsulting.FileScope.targets, BannedSymbols.FileScope.txt   — the opt-in banned-API list for adopters
@@ -96,8 +99,8 @@ src/DemaConsulting.FileScope/buildTransitive/
 
 The folder list above is the intended layout; the test project `test/DemaConsulting.FileScope.Tests/` mirrors it.
 There is no separate testing package: the scratch workspace that tests need is `ScratchDirectory` in the core package,
-and the link helpers that tests need are documented snippets (see the *Testing Code That Uses FileScope* chapter of the
-User Guide).
+and so are the link fixtures that tests need (`ScratchDirectory.TryCreateLink`, built on the internal `LinkCreator`; see
+the *Testing Code That Uses FileScope* chapter of the User Guide).
 
 ## Companion Artifact Structure
 
@@ -139,7 +142,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
 - **C9 - Command-line versus configuration patterns**: Command-line patterns replace configuration includes;
   configuration excludes still apply, except to literal names.
 - **C10 - Outputs that are links**: Generated outputs replace a link or hard link; in-place fixers rewrite the resolved
-  target with change detection.
+  target with change detection. Replace-at-open (`Scope.CreateOrReplace`, 0.1.0-beta.4) replaces the name when the file
+  is opened and so follows the same rule; nothing truncates a file in place.
 - **C11 - Environment variables**: `${VAR}` with `$${` escape, undefined or empty is an error, only in documented keys;
   refused for paths in contained modes.
 - **C12 - Shared link-policy option**: `--file-access follow|within|block` with repeatable `--allow-root`; see below.
@@ -229,12 +233,17 @@ The implementation is planned in six right-sized steps, each one pull request wi
 4. **Access rules and configuration** - deny patterns (`ScopeOptions.DenyPatterns`), the shared command-line options
    (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`.
 5. **Remaining writing** (partly done) - `ScratchDirectory`, `DeleteTree`, and streaming atomic writes were delivered in
-   0.1.0-beta.3; `InPlaceRewriter` is still planned.
+   0.1.0-beta.3; replace-at-open (`Scope.CreateOrReplace`), the `Try` existence forms, and the `ScratchDirectory`
+   native names and write helpers followed in 0.1.0-beta.4 (issue #13, the first adopter's feedback on beta.3);
+   `InPlaceRewriter` is still planned.
 6. **Testing package** (dropped by the owner in 0.1.0-beta.3) - no `DemaConsulting.FileScope.Testing` package will be
    published. A temporary workspace is a production need (the self-validation of a tool extracts files to temporary
-   folders), so it lives in the core package as `ScratchDirectory`; link-creation helpers are documented snippets
-   rather than a package, because symbolic links need privileges that IT policy often blocks on Windows developer
-   machines, while junctions and hard links need none and a test can create them in a few lines; permission
+   folders), so it lives in the core package as `ScratchDirectory`. Link creation for tests followed (issue #13, item
+   5) in the same class and the same package: `ScratchDirectory.TryCreateLink` creates hard links, junctions, and
+   symbolic links inside the workspace with operating-system calls and no process, `CanCreateLink` probes the machine,
+   and `IsLinkRequired` implements the skip-locally, fail-in-CI convention (`FILESCOPE_REQUIRE_LINKS`), because symbolic
+   links need privileges that IT policy often blocks on Windows developer machines, while junctions and hard links need
+   none; permission
    helpers are fragile and were dropped. Adoption in TemplateDotNetTool and TemplateDotNetLibrary is still pending.
 
 ## Document Conventions

@@ -14,7 +14,7 @@ Every test except the pure `ParseStat` layout tests skips itself on any operatin
 (`Assert.SkipUnless`), and every requirement links its test
 with the `ubuntu@` source filter, so the evidence comes from the Ubuntu CI test results. The probe test needs a kernel
 of 5.6 or later without a seccomp filter blocking `openat2`, which the CI runners and WSL provide. Symbolic links are
-created through `TestTree.SymbolicLink`, which calls `Capability.Require` (skip locally, fail in CI when missing).
+created through `TestTree.SymbolicLink`, which calls `Capability.RequireLink` (skip locally, fail in CI when missing).
 
 #### Acceptance Criteria
 

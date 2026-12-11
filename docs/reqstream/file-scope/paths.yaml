@@ -177,6 +177,18 @@ sections:
             tests:
               - PathsSubsystem_PortableName_MapAndCollisions_Deterministic
 
+          - id: FileScope-Paths-NativeRelative
+            title: >-
+              The Paths subsystem shall resolve an untrusted relative path under a root with names checked by the
+              platform's own rules on request, accepting a colon name on Linux and macOS and refusing it on Windows,
+              under both rule sets on every operating system.
+            justification: |
+              Decomposes FileScope-System-NativeScratchPaths (issue 13).
+            children:
+              - FileScope-Paths-FsPath-ResolveUnderNative
+            tests:
+              - PathsSubsystem_ResolveUnderNative_PlatformRules
+
           - id: FileScope-Paths-PackageSegment
             title: >-
               The Paths subsystem shall accept a NuGet package identifier or version as a path segment only when it is

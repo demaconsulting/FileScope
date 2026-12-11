@@ -24,17 +24,27 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 💾 **Atomic Outputs**: Writes replace the destination in one step, never through a link or hard link, and create
   missing folders
 - 🌊 **Streaming Atomic Writes**: `OpenWriteAtomic` and `Write` stream large outputs; the old content stays until commit
+- 📝 **Crash-Safe Log Stream**: `CreateOrReplace` replaces the destination when it is opened and returns a normal
+  write stream, so entries written one by one survive a crash
 - ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
   folders
 - 🪢 **Hard-Link Refusal**: Contained scopes won't read, rewrite, or report on a hard-linked file unless allowed
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
-- 🔎 **Existence Checks**: `Exists` (any entry), `FileExists` (regular file), and `FolderExists`
+- 🔎 **Existence Checks**: `Exists` (any entry), `FileExists` (regular file), and `FolderExists`, each with a
+  `Try` form (`TryExists`, `TryFileExists`, `TryFolderExists`) that returns the fault instead of throwing
 - 🛠️ **Trusted Scope for Tools**: `Scope.Trusted()` follows links from the working directory read once; disposal is
   optional
 - 🧹 **Scratch Workspaces and Tree Deletion**: `ScratchDirectory` (a unique temporary workspace for tools and tests)
   and `DeleteTree` never follow a link
+- 🧰 **Scratch Fixture Helpers**: `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create test fixtures
+  and return the full path
+- 🏷️ **Native Scratch Names**: `ScratchDirectory.NativePathOf` applies the platform's own naming rules where
+  `PathOf` applies the portable rules
+- 🔗 **Link Fixtures for Tests**: `ScratchDirectory.TryCreateLink` and `CanCreateLink` create hard links, junctions,
+  and symbolic links inside the scratch folder with no process spawned and no privilege for hard links and junctions;
+  a missing kind comes back as a reason, and `FILESCOPE_REQUIRE_LINKS=1` turns a skip into a failure in CI
 - 🪪 **Real Path and File Identity**: `GetRealPath`, `FileId`, and `IsSameFile` see through links and hard links
 - 🌐 **Glob Patterns**: `*`, `**`, `?`, `[...]`, opt-in `{a,b}`, and ordered `!` excludes, ignoring case by default
 - 🌲 **Loop-Safe Traversal**: Links found while walking aren't entered unless asked; no folder is visited twice

@@ -40,7 +40,7 @@ public class WindowsPrimitivesTests
 
         // Arrange: a junction held open by another handle that shares nothing
         using var tree = new TestTree();
-        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        tree.Junction("j", tree.Outside);
         var primitives = new WindowsPrimitives();
         using var root = primitives.OpenRoot(tree.Root);
         using var exclusive = LinkFactory.HoldExclusively(tree.R("j"));
@@ -59,7 +59,7 @@ public class WindowsPrimitivesTests
 
         // Arrange
         using var tree = new TestTree();
-        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        tree.Junction("j", tree.Outside);
         var primitives = new WindowsPrimitives();
         using var root = primitives.OpenRoot(tree.Root);
 
@@ -98,7 +98,7 @@ public class WindowsPrimitivesTests
 
         // Arrange
         using var tree = new TestTree();
-        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        tree.Junction("j", tree.Outside);
         var primitives = new WindowsPrimitives();
         using var root = primitives.OpenRoot(tree.Root);
 
@@ -199,7 +199,7 @@ public class WindowsPrimitivesTests
         using var tree = new TestTree();
         tree.Write("f.txt");
         tree.Write("d/x.txt");
-        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        tree.Junction("j", tree.Outside);
         var primitives = new WindowsPrimitives();
         using var root = primitives.OpenRoot(tree.Root);
 
@@ -447,7 +447,7 @@ public class WindowsPrimitivesTests
 
         // Arrange
         using var tree = new TestTree();
-        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        tree.Junction("j", tree.Outside);
         tree.Write("full/inner.txt");
         var before = tree.OutsideSnapshot();
         var legacy = new WindowsPrimitives { UseLegacyDisposition = true };
@@ -549,7 +549,7 @@ public class WindowsPrimitivesTests
 
         // Arrange
         using var tree = new TestTree();
-        LinkFactory.CreateJunction(tree.R("j"), tree.Outside);
+        tree.Junction("j", tree.Outside);
         var before = tree.OutsideSnapshot();
         var primitives = new WindowsPrimitives();
         using var root = primitives.OpenRoot(tree.Root);

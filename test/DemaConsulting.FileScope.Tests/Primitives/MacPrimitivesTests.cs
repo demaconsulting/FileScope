@@ -149,7 +149,7 @@ public class MacPrimitivesTests
         var before = primitives.GetInfo(file);
 
         // Act: add a second name and remove it again, so the link count is back where it was
-        LinkFactory.CreateHardLink(tree.R("second.txt"), tree.R("f.txt"));
+        tree.HardLink("second.txt", tree.R("f.txt"));
         File.Delete(tree.R("second.txt"));
         var after = primitives.GetInfo(file);
 

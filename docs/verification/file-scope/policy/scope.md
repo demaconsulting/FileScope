@@ -21,7 +21,8 @@ writer; three kinds of primitives are used:
 The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS. `TestTree` creates a
 unique temporary base folder with a `root` folder (the allowed tree) and an `outside` folder whose files hold the text
 `SECRET`, and removes it afterwards without following links. Folder links are junctions on Windows and symbolic links
-elsewhere; tests that need file symbolic links on Windows are gated by `Capability.cs`. The real-race tests run for a
+elsewhere; tests that need file symbolic links on Windows are gated by `Capability.cs` (`CanCreateLink` and
+`IsLinkRequired`). The real-race tests run for a
 bounded number of attempts on a small tree, so they finish in seconds.
 
 #### Acceptance Criteria
@@ -126,6 +127,38 @@ Each requirement is followed by the tests that verify it.
 - `Scope_Delete_FileLinkFolderMissing_PerMode` - a file and a link to the outside are deleted (the target kept), a
   folder is refused with `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
 
+**FileScope-Policy-Scope-TryExistence** - existence is answered without an exception:
+
+- `Scope_TryFileExists_FileFolderMissing_AnsweredTrueWithMatchingExists` - in every link mode the checks are answered
+  (`true`) for a file, a folder, and a missing entry, with the matching answer for each and an allowed decision.
+- `Scope_TryFileExists_InvalidNameAndRefusals_NotAnsweredFalseWithFault` - on every operating system an invalid name
+  (NUL), a link in a blocking scope, and a path outside the roots are not answered: `false` with the refusal in the
+  decision, the fault of the throwing form.
+- `Scope_TryFileExists_AlternateStreamName_NotAnsweredAlternateStream` (Windows) - a name with a colon, such as the
+  page-range name `a.pdf:1-3`, is not answered with the `AlternateStream` fault.
+- `Scope_TryFileExists_ColonName_AnsweredFalseWhenMissing` (Linux and macOS) - the same name is an ordinary missing
+  file: answered, `false`.
+- `Scope_TryFileExists_HardLinkedInContainedScope_NotAnsweredHardLinkRefused` - a hard-linked file in a contained scope
+  is not answered: `false` with `HardLinkRefused`, as the throwing form refuses it, unless hard links are allowed.
+- `Scope_TryFileExists_MissingBelowReducedFolder_AnsweredFalseKeepsReducedMark` - a missing entry below a folder on a
+  file system not known to be local is answered `false` with the decision marked reduced; a missing entry on the local
+  file system is answered unmarked.
+
+**FileScope-Policy-Scope-ReplaceAtOpen** - a log stream replaces the destination when it is opened:
+
+- `Scope_CreateOrReplace_LogWrittenEntryByEntry_PreviousReplacedAtOpenAndVisibleWhileWriting` - a log written entry by
+  entry replaces the previous file at open time, and each flushed entry is visible to a reader that shares deletion
+  while the stream is still open.
+- `Scope_CreateOrReplace_ReadOnlyOutsideRootsAndLinkBlocked_RefusedPreviousKept` - a read-only scope, a path outside the
+  roots, and a link in the folder chain of a blocking scope are each refused; the previous file and the outside folder
+  are intact.
+- `Scope_TryCreateOrReplace_SameFaultAndMessageAsThrowingForm` - `TryCreateOrReplace` reports the fault and message of
+  the exception of `CreateOrReplace`; a folder at the destination is refused as `NotRegularFile` in both forms.
+- `Scope_CreateOrReplace_ReducedUnreported_RefusedNetworkRefused` - in a scope that reports race safety, a replacement
+  that would cross a file system not known to be local is refused with `NetworkRefused` before any change, and
+  `TryCreateOrReplace` performs it and marks it reduced.
+- `Scope_CreateOrReplace_Stream_WriteOnlyNotReadable` - the returned stream can be written and cannot be read.
+
 **FileScope-Policy-Scope-TrustedFactory** - a trusted scope can be created over the working directory:
 
 - `Scope_Trusted_NoBase_UsesWorkingDirectoryAtCreation` - `Scope.Trusted()` has the normalized working directory as its
@@ -194,8 +227,8 @@ that open the stream through the scope (see its verification design):
 
 **FileScope-Policy-Scope-TryForms** - every operation has a decision-returning form:
 
-- `Scope_TryForms_SameFaultAndMessageAsThrowingForms` - every `Try` form reports the fault and message of the exception
-  of its throwing form.
+- `Scope_TryForms_SameFaultAndMessageAsThrowingForms` - every `Try` form, including `TryCreateOrReplace`, `TryExists`,
+  `TryFileExists`, and `TryFolderExists`, reports the fault and message of the exception of its throwing form.
 - `Scope_CheckAndResolve_LexicalOnly` - `Check` decides on the form and the roots without I/O and is never marked
   reduced, and `Resolve` resolves against the base folder.
 
@@ -224,3 +257,6 @@ that open the stream through the scope (see its verification design):
   outside never makes a write land outside, in both contained modes, with and without the kernel fast path.
 - `ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside` - a real attacker never makes an exclusive
   creation or a deletion change the outside, although the folder and the outside hold a file of the same name.
+- `ScopeRace_CreateOrReplace_FolderSwappedForLinkToOutside_NothingOutsideChanged` - the destination folder of a
+  replacement stream replaced by a link to the outside before it is opened, before the temporary file is created, and
+  before the replacement is refused or opened in the verified folder, never outside (deterministic race injection).

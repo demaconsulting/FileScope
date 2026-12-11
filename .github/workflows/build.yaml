@@ -197,6 +197,9 @@ jobs:
       - name: Test
         env:
           VERSION: ${{ inputs.version }}
+          # Every kind of link the operating system can create must be creatable on the runners (the Windows runner
+          # is an administrator, so symbolic links work): a missing capability is a defect here, not a skip
+          FILESCOPE_REQUIRE_LINKS: "1"
         shell: bash
         run: >
           dotnet test

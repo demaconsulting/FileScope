@@ -21,8 +21,10 @@ disposed. All other scenarios are lexical and need no setup.
 
 #### Acceptance Criteria
 
-The unit passes when all twenty-four tests below pass on every target framework and operating system in the CI matrix,
-each producing the exact expected path, Boolean, decision, or fault, and the temporary trees are removed afterwards.
+The unit passes when all twenty-seven tests below pass on every target framework and operating system in the CI matrix,
+each producing the exact expected path, Boolean, decision, or fault, and the temporary trees are removed afterwards. The
+native-name tests are gated by platform (`ubuntu@` and `macos@` for the accepted names, `windows@` for the refusals);
+the relative and escape test runs everywhere.
 
 #### Test Scenarios
 
@@ -72,6 +74,15 @@ each producing the exact expected path, Boolean, decision, or fault, and the tem
   resolves without it.
 - `FsPath_TryResolveUnder_Escape_ReturnsDecision` - the decision-returning form returns false, a null path, and a
   decision with `Escapes` and the same message as the exception of the throwing form.
+
+##### FileScope-Paths-FsPath-ResolveUnderNative: Native Naming Rules
+
+- `FsPath_ResolveUnderNative_RelativeAndEscapes_ResolvedOrRefused` (every operating system) - a nested relative path is
+  placed under the root, and rooted input and an escape are refused as the portable resolution refuses them.
+- `FsPath_ResolveUnderNative_ColonStarQuestionNames_Accepted` (Linux and macOS) - a colon, a star, and a question mark
+  in a name are accepted, while the portable resolution still refuses a colon name there.
+- `FsPath_ResolveUnderNative_ColonName_RefusedAlternateStream` (Windows) - a colon name is refused with
+  `AlternateStream`, a trailing dot with `InvalidName`, and a reserved device name with `ReservedName`.
 
 ##### FileScope-Paths-FsPath-OnDiskCase: On-Disk Spelling
 

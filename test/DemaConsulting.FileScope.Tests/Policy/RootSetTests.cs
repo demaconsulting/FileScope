@@ -14,7 +14,7 @@ public class RootSetTests
     {
         // Arrange: base/alias is a link to base/root
         using var tree = new TestTree();
-        LinkFactory.CreateFolderLink(Path.Join(tree.Base, "alias"), tree.Root);
+        TestTree.CreateFolderLink(Path.Join(tree.Base, "alias"), tree.Root);
 
         // Act
         using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Base, ["alias"], LinkMode.Block, false);

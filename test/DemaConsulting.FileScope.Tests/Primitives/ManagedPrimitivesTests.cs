@@ -226,7 +226,7 @@ public class ManagedPrimitivesTests
         Assert.Equal(OperatingSystem.IsWindows(), file1?.Permissions is null);
         Assert.Equal(EntryKind.Folder, folder?.Kind);
         Assert.Null(missing);
-        if (LinkFactory.CanCreateSymbolicLinks)
+        if (tree.Scratch.CanCreateLink(LinkKind.SymbolicLinkFile, out _))
         {
             tree.SymbolicLink("l", tree.O("secret.txt"));
             Assert.Equal(EntryKind.Link, primitives.StatChild(root, "l")?.Kind);

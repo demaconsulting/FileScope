@@ -286,14 +286,37 @@ public static class FsPath
     }
 
     /// <summary>
+    ///     Resolves an untrusted relative path under a root, checking each name by the platform's own naming rules
+    ///     instead of the portable rules of <see cref="ResolveUnder(string, string)"/>.
+    /// </summary>
+    /// <remarks>
+    ///     The same relative-form and escape refusals as <see cref="ResolveUnder(string, string)"/>. On Linux and macOS
+    ///     every name that is not empty or NUL is accepted (<c>a.pdf:2</c>, <c>a*b</c>, <c>a?</c>). On Windows a colon in a
+    ///     name is refused with <see cref="PathFault.AlternateStream"/>, as the scope refuses it, and the other Windows
+    ///     rules apply: a trailing dot or space and the forbidden characters (<see cref="PathFault.InvalidName"/>) and
+    ///     reserved device names (<see cref="PathFault.ReservedName"/>).
+    /// </remarks>
+    /// <param name="root">The fully qualified root folder. Must not be null.</param>
+    /// <param name="untrustedRelative">The relative path to resolve. Must not be null.</param>
+    /// <returns>The normalized, fully qualified path under the root.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="PathException">Thrown as <see cref="ResolveUnder(string, string)"/> does, with the native name faults above.</exception>
+    internal static string ResolveUnderNative(string root, string untrustedRelative) =>
+        ResolveUnder(root, untrustedRelative, PathRules.Current, checkReserved: true, native: true);
+
+    /// <summary>
     ///     Resolves an untrusted relative path under a root under explicit rules (see <see cref="ResolveUnder(string, string)"/>).
     /// </summary>
     /// <param name="root">The fully qualified root folder. Must not be null.</param>
     /// <param name="untrustedRelative">The relative path. Must not be null.</param>
     /// <param name="rules">The lexical rules.</param>
     /// <param name="checkReserved">True to refuse reserved device names.</param>
+    /// <param name="native">
+    ///     True to check each name by the platform's own rules (see <see cref="ResolveUnderNative"/>) instead of the
+    ///     portable rules.
+    /// </param>
     /// <returns>The normalized, fully qualified path under the root.</returns>
-    internal static string ResolveUnder(string root, string untrustedRelative, PathRules rules, bool checkReserved)
+    internal static string ResolveUnder(string root, string untrustedRelative, PathRules rules, bool checkReserved, bool native = false)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(untrustedRelative);
@@ -307,11 +330,24 @@ public static class FsPath
         }
 
         // Every name must be valid; '.' and '..' are decided by the escape check below
-        foreach (var segment in relative.Segments)
+        if (native && !rules.IsWindows)
         {
-            if (segment is not ("." or "..") && !PortableName.IsValid(segment, checkReserved, out var fault))
+            // Linux and macOS accept every name that is not empty or NUL, which the parse above already refused
+        }
+        else
+        {
+            // Under the native Windows rules a colon is an alternate data stream, the fault the scope reports for it
+            if (native && (relative.Hazards & PathHazards.AlternateStream) != 0)
             {
-                throw new PathException(fault, untrustedRelative);
+                throw new PathException(PathFault.AlternateStream, untrustedRelative);
+            }
+
+            foreach (var segment in relative.Segments)
+            {
+                if (segment is not ("." or "..") && !PortableName.IsValid(segment, checkReserved, out var fault))
+                {
+                    throw new PathException(fault, untrustedRelative);
+                }
             }
         }
 

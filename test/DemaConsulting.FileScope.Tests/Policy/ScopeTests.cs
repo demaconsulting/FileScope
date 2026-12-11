@@ -572,14 +572,19 @@ public class ScopeTests
         scope.TryWriteAllText(path, "X", out var d7);
         scope.TryCreateNew(path, out _, out var d8);
         scope.TryDelete(path, out var d9);
-        decisions.AddRange([d1, d2, d3, d4, d5, d6, d7, d8, d9]);
+        scope.TryCreateOrReplace(path, out _, out var d10);
+        scope.TryExists(path, out _, out var d11);
+        scope.TryFileExists(path, out _, out var d12);
+        scope.TryFolderExists(path, out _, out var d13);
+        decisions.AddRange([d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13]);
 
         // Act
         var errors = new Action[]
         {
             () => scope.OpenRead(path), () => scope.ReadAllBytes(path), () => scope.ReadAllText(path), () => scope.List(path),
             () => scope.GetInfo(path), () => scope.WriteFile(path, "X"u8), () => scope.WriteAllText(path, "X"),
-            () => scope.CreateNew(path), () => scope.Delete(path),
+            () => scope.CreateNew(path), () => scope.Delete(path), () => scope.CreateOrReplace(path),
+            () => scope.Exists(path), () => scope.FileExists(path), () => scope.FolderExists(path),
         }.Select(action => Assert.Throws<PathAccessException>(action)).ToList();
 
         // Assert
@@ -962,6 +967,311 @@ public class ScopeTests
             Assert.True(scope.Exists("dir"), mode.ToString());
             Assert.False(scope.Exists("missing"), mode.ToString());
         }
+    }
+
+    /// <summary>
+    ///     Validates that a log written entry by entry through CreateOrReplace replaces the previous file at open time
+    ///     and that each flushed entry is visible to a reader that shares deletion while the stream is still open.
+    /// </summary>
+    [Fact]
+    public void Scope_CreateOrReplace_LogWrittenEntryByEntry_PreviousReplacedAtOpenAndVisibleWhileWriting()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("logs/run.log", "PREVIOUS-RUN-LOG");
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            using var stream = scope.CreateOrReplace("logs/run.log");
+            var lengthAtOpen = new FileInfo(tree.R("logs/run.log")).Length;
+            using var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+            writer.WriteLine("entry 1");
+            var afterFirst = ScopeTestExtensions.ReadShared(tree.R("logs/run.log"));
+            writer.WriteLine("entry 2");
+            var afterSecond = ScopeTestExtensions.ReadShared(tree.R("logs/run.log"));
+
+            // Assert
+            Assert.Equal(0, lengthAtOpen);
+            Assert.Equal("entry 1" + writer.NewLine, afterFirst);
+            Assert.Equal("entry 1" + writer.NewLine + "entry 2" + writer.NewLine, afterSecond);
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that CreateOrReplace refuses a read-only scope, a path outside the roots, and a link in the folder
+    ///     chain of a blocking scope, and that every refusal leaves the previous file and the outside folder intact.
+    /// </summary>
+    [Fact]
+    public void Scope_CreateOrReplace_ReadOnlyOutsideRootsAndLinkBlocked_RefusedPreviousKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.log", "PREVIOUS");
+        tree.FolderLink("link", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var readOnly = tree.OpenScope(LinkMode.Block, readOnly: true);
+        using var blocking = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var denied = Assert.Throws<PathAccessException>(() => readOnly.CreateOrReplace("f.log"));
+        var outside = Assert.Throws<PathAccessException>(() => blocking.CreateOrReplace("../outside/f.log"));
+        var linked = blocking.TryCreateOrReplace("link/secret.txt", out var linkedStream, out var linkedDecision);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, denied.Fault);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.False(linked);
+        Assert.Null(linkedStream);
+        Assert.Equal(PathFault.LinkRefused, linkedDecision.Fault);
+        Assert.Equal("PREVIOUS", File.ReadAllText(tree.R("f.log")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that TryCreateOrReplace reports the same fault and message as the exception of CreateOrReplace, and
+    ///     that a folder at the destination is refused as not a regular file in both forms.
+    /// </summary>
+    [Fact]
+    public void Scope_TryCreateOrReplace_SameFaultAndMessageAsThrowingForm()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("d/x.txt");
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var tried = scope.TryCreateOrReplace("d", out var stream, out var decision);
+        var error = Assert.Throws<PathAccessException>(() => scope.CreateOrReplace("d"));
+
+        // Assert
+        Assert.False(tried);
+        Assert.Null(stream);
+        Assert.Equal(PathFault.NotRegularFile, decision.Fault);
+        Assert.Equal(decision.Fault, error.Fault);
+        Assert.Equal(decision.Message, error.Message);
+        Assert.True(File.Exists(tree.R("d/x.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that in a scope that reports race safety CreateOrReplace refuses, before any change, a replacement
+    ///     that would cross a file system not known to be local, and that TryCreateOrReplace performs it and marks it
+    ///     reduced.
+    /// </summary>
+    [Fact]
+    public void Scope_CreateOrReplace_ReducedUnreported_RefusedNetworkRefused()
+    {
+        // Arrange: root/mnt and everything below it is on an unknown file system, with the opt-in
+        using var tree = new TestTree();
+        tree.Write("mnt/f.log", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform) { MapLocality = UnknownBelow(mnt) };
+        using var scope = tree.OpenScope(LinkMode.Block, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        var error = Assert.Throws<PathAccessException>(() => scope.CreateOrReplace("mnt/f.log"));
+        var unchanged = File.ReadAllText(tree.R("mnt/f.log"));
+        var tried = scope.TryCreateOrReplace("mnt/f.log", out var stream, out var decision);
+        stream?.Dispose();
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, error.Fault);
+        Assert.Equal("OLD", unchanged);
+        Assert.True(tried);
+        Assert.True(decision.IsAllowed && decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Validates that the stream CreateOrReplace returns is write-only: it can be written and cannot be read.
+    /// </summary>
+    [Fact]
+    public void Scope_CreateOrReplace_Stream_WriteOnlyNotReadable()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        using var stream = scope.CreateOrReplace("w.log");
+
+        // Assert
+        Assert.True(stream.CanWrite);
+        Assert.False(stream.CanRead);
+    }
+
+    /// <summary>
+    ///     Validates that the Try existence checks answer true for a question that ran, with the matching answer for a
+    ///     file, a folder, and a missing entry, in every link mode.
+    /// </summary>
+    [Fact]
+    public void Scope_TryFileExists_FileFolderMissing_AnsweredTrueWithMatchingExists()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a.txt");
+            tree.Folder("dir");
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var file = scope.TryFileExists("a.txt", out var fileExists, out var fileDecision);
+            var fileAsFolder = scope.TryFolderExists("a.txt", out var fileIsFolder, out _);
+            var folder = scope.TryFolderExists("dir", out var folderExists, out _);
+            var folderAsFile = scope.TryFileExists("dir", out var folderIsFile, out _);
+            var missing = scope.TryFileExists("missing.txt", out var missingExists, out var missingDecision);
+            var anyFile = scope.TryExists("a.txt", out var anyFileExists, out _);
+            var anyFolder = scope.TryExists("dir", out var anyFolderExists, out _);
+            var anyMissing = scope.TryExists("missing", out var anyMissingExists, out _);
+
+            // Assert
+            var name = mode.ToString();
+            Assert.True(file && fileAsFolder && folder && folderAsFile && missing && anyFile && anyFolder && anyMissing, name);
+            Assert.True(fileExists, name);
+            Assert.True(fileDecision.IsAllowed, name);
+            Assert.False(fileIsFolder, name);
+            Assert.True(folderExists, name);
+            Assert.False(folderIsFile, name);
+            Assert.False(missingExists, name);
+            Assert.True(missingDecision.IsAllowed, name);
+            Assert.True(anyFileExists, name);
+            Assert.True(anyFolderExists, name);
+            Assert.False(anyMissingExists, name);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that on every operating system an invalid name (NUL), a link in a blocking scope, and a path outside
+    ///     the roots are not answered: false with the refusal in the decision, the same fault as the throwing form.
+    /// </summary>
+    [Fact]
+    public void Scope_TryFileExists_InvalidNameAndRefusals_NotAnsweredFalseWithFault()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("link", tree.Outside);
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var invalid = scope.TryFileExists("bad\0name.pdf", out var invalidExists, out var invalidDecision);
+        var linked = scope.TryFileExists("link/secret.txt", out var linkedExists, out var linkedDecision);
+        var outside = scope.TryExists("../outside/secret.txt", out var outsideExists, out var outsideDecision);
+        var thrown = Assert.Throws<PathAccessException>(() => scope.FileExists("link/secret.txt"));
+
+        // Assert
+        Assert.False(invalid);
+        Assert.False(invalidExists);
+        Assert.Equal(PathFault.InvalidName, invalidDecision.Fault);
+        Assert.False(linked);
+        Assert.False(linkedExists);
+        Assert.Equal(PathFault.LinkRefused, linkedDecision.Fault);
+        Assert.Equal(thrown.Fault, linkedDecision.Fault);
+        Assert.False(outside);
+        Assert.False(outsideExists);
+        Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a name with a colon and a page range such as "a.pdf:1-3" is not answered on Windows, where it
+    ///     names an alternate data stream (Windows only).
+    /// </summary>
+    [Fact]
+    public void Scope_TryFileExists_AlternateStreamName_NotAnsweredAlternateStream()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "a colon names an alternate data stream on Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.pdf");
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var answered = scope.TryFileExists("a.pdf:1-3", out var exists, out var decision);
+
+        // Assert
+        Assert.False(answered);
+        Assert.False(exists);
+        Assert.Equal(PathFault.AlternateStream, decision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a name with a colon and a page range such as "a.pdf:1-3" is an ordinary missing file on Linux and
+    ///     macOS: answered, false (Linux and macOS only).
+    /// </summary>
+    [Fact]
+    public void Scope_TryFileExists_ColonName_AnsweredFalseWhenMissing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a colon is an ordinary name character on Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.pdf");
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var answered = scope.TryFileExists("a.pdf:1-3", out var exists, out var decision);
+
+        // Assert
+        Assert.True(answered);
+        Assert.False(exists);
+        Assert.True(decision.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a hard-linked file in a contained scope is not answered: false with HardLinkRefused, as the
+    ///     throwing form refuses it, unless hard links are allowed.
+    /// </summary>
+    [Fact]
+    public void Scope_TryFileExists_HardLinkedInContainedScope_NotAnsweredHardLinkRefused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var answered = scope.TryFileExists("hl.txt", out var exists, out var decision);
+        var thrown = Assert.Throws<PathAccessException>(() => scope.FileExists("hl.txt"));
+
+        // Assert
+        Assert.False(answered);
+        Assert.False(exists);
+        Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, thrown.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a missing entry below a folder on a file system not known to be local is answered false with
+    ///     the reduced mark kept, and that a missing entry on the local file system is answered unmarked.
+    /// </summary>
+    [Fact]
+    public void Scope_TryFileExists_MissingBelowReducedFolder_AnsweredFalseKeepsReducedMark()
+    {
+        // Arrange: root/mnt and everything below it is on an unknown file system, with the opt-in
+        using var tree = new TestTree();
+        tree.Write("mnt/f.txt", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform) { MapLocality = UnknownBelow(tree.R("mnt")) };
+        using var scope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        var file = scope.TryFileExists("mnt/missing.txt", out var fileExists, out var fileDecision);
+        var any = scope.TryExists("mnt/deeper/missing", out var anyExists, out var anyDecision);
+        var folder = scope.TryFolderExists("mnt/missing", out var folderExists, out var folderDecision);
+        var local = scope.TryFileExists("missing.txt", out var localExists, out var localDecision);
+
+        // Assert
+        Assert.True(file && any && folder && local);
+        Assert.False(fileExists || anyExists || folderExists || localExists);
+        Assert.True(fileDecision.IsAllowed && fileDecision.ReducedGuarantees);
+        Assert.True(anyDecision.IsAllowed && anyDecision.ReducedGuarantees);
+        Assert.True(folderDecision.IsAllowed && folderDecision.ReducedGuarantees);
+        Assert.True(localDecision.IsAllowed && !localDecision.ReducedGuarantees);
     }
 
     /// <summary>

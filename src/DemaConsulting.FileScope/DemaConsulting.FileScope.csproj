@@ -91,7 +91,7 @@ if (!workspace.TryReadAllText(requestedPath, out var content, out var decision))
 }
 ```
 
-Where to start: `Scope` (trusted and contained scopes and their operations), `ScopeOptions` (reduced-guarantee opt-ins), `PathDecision` and `PathFault` (why an operation was refused), `FsPath` (joining, normalizing and resolving paths), and `PatternList`, `GlobOptions` and `GlobResult` (selecting files with glob patterns, on disk or in memory), `ScratchDirectory` (a unique temporary folder), and `PathIdentity` and `FileId` (comparing paths and files).</ApiMarkLibraryDescription>
+Where to start: `Scope` (trusted and contained scopes and their operations), `ScopeOptions` (reduced-guarantee opt-ins), `PathDecision` and `PathFault` (why an operation was refused), `FsPath` (joining, normalizing and resolving paths), and `PatternList`, `GlobOptions` and `GlobResult` (selecting files with glob patterns, on disk or in memory), `ScratchDirectory` (a unique temporary folder, with `TryCreateLink`, `CanCreateLink` and `LinkKind` for link fixtures in tests), and `PathIdentity` and `FileId` (comparing paths and files).</ApiMarkLibraryDescription>
     <ApiMarkEnforceDocs>Public</ApiMarkEnforceDocs>
     <ApiMarkEnforceDocsSeverity>Error</ApiMarkEnforceDocsSeverity>
   </PropertyGroup>

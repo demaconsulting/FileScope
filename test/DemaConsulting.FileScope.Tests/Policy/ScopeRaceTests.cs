@@ -67,6 +67,52 @@ public class ScopeRaceTests
     }
 
     /// <summary>
+    ///     Validates that the destination folder of a replacement stream replaced by a link to the outside at each step of
+    ///     the open (before it is opened, before the temporary file is created, before the replacement) is refused or
+    ///     opened in the folder that was verified, never outside (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_CreateOrReplace_FolderSwappedForLinkToOutside_NothingOutsideChanged()
+    {
+        var hooks = new (PrimitiveOperation Operation, string? Argument)[]
+        {
+            (PrimitiveOperation.KernelResolve, null), (PrimitiveOperation.OpenChild, "a"), (PrimitiveOperation.CreateFile, null),
+            (PrimitiveOperation.ReplaceName, null),
+        };
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var hook in hooks)
+                {
+                    // Arrange: root/a is moved away and replaced by a link to the outside at the hook
+                    using var tree = new TestTree();
+                    tree.Write("a/keep.txt");
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, hook, () => SwapForLink(tree, "a"));
+
+                    // Act
+                    var opened = scope.TryCreateOrReplace("a/out.log", out var stream, out var decision);
+                    if (stream is not null)
+                    {
+                        stream.Write("W"u8);
+                        stream.Dispose();
+                    }
+
+                    // Assert
+                    var label = $"{name}/{mode} at {hook.Operation}({hook.Argument}): {opened} {decision.Fault}";
+                    _output.WriteLine(label);
+                    Assert.Contains(opened ? "written" : "refused:" + decision.Fault, SafeOutcomes);
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a link to the outside planted at the final name just before an exclusive creation is reported as
     ///     existing and never followed (deterministic race injection).
     /// </summary>
