@@ -2,8 +2,9 @@
 # Subsystem Requirements for Writing
 #
 # The Writing subsystem owns every operation that changes the file system. This release implements
-# atomic outputs, exclusive creation, and single deletion relative to a verified folder handle; in-place
-# rewriting, tree deletion, and scratch folders are added with the pull requests that implement them.
+# atomic outputs (whole and streamed), exclusive creation, single and tree deletion, and scratch folders
+# relative to a verified folder handle; in-place rewriting is added with the pull request that
+# implements it.
 
 sections:
   - title: FileScope Requirements
@@ -70,11 +71,63 @@ sections:
               The Writing subsystem shall delete one file or link by name relative to its verified folder, removing a
               link itself and never its target, and refuse a folder with the NotRegularFile fault.
             justification: |
-              Decomposes FileScope-System-DeleteEntry. Recursive deletion is the planned tree deleter's.
+              Decomposes FileScope-System-DeleteEntry. Recursive deletion is the tree deletion's
+              (FileScope-Writing-TreeDeletion).
             children:
               - FileScope-Writing-OutputWriter-Delete
             tests:
               - WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept
+
+          - id: FileScope-Writing-StreamingWrite
+            title: >-
+              The Writing subsystem shall write an output from a stream into a temporary file in the destination
+              folder and replace the destination in one step only when the write is committed, leaving the destination
+              as it was, and no temporary file, when the stream is disposed without a commit.
+            justification: |
+              Decomposes FileScope-System-AtomicOutputs for outputs too large to hold in memory, and for logs that must
+              not be lost when an overwrite fails midway (decision C10; issue 11). There is deliberately no stream that
+              truncates the destination in place.
+            children:
+              - FileScope-Writing-AtomicWriteStream-Commit
+              - FileScope-Writing-AtomicWriteStream-Discard
+              - FileScope-Writing-AtomicWriteStream-Contract
+              - FileScope-Writing-AtomicWriteStream-Open
+              - FileScope-Writing-OutputWriter-OpenWriteAtomic
+            tests:
+              - WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe
+
+          - id: FileScope-Writing-TreeDeletion
+            title: >-
+              The Writing subsystem shall delete a file, a link, or a folder tree relative to its verified folder,
+              entering folders without following links and removing a link inside the tree as the link, so that the
+              target of a link is never listed or touched.
+            justification: |
+              Decomposes FileScope-System-DeleteTree: tools remove work folders and agent hosts remove workspaces,
+              and a recursive delete that follows a link removes content the user never granted.
+            children:
+              - FileScope-Writing-TreeDeleter-DeleteTree
+              - FileScope-Writing-TreeDeleter-Links
+              - FileScope-Writing-TreeDeleter-Refusals
+            tests:
+              - WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe
+
+          - id: FileScope-Writing-ScratchWorkspace
+            title: >-
+              The Writing subsystem shall provide a unique scratch folder under the system temporary folder that is
+              deleted, without following links, when it is disposed, never throws on disposal, and can be kept for
+              inspection.
+            justification: |
+              Decomposes FileScope-System-ScratchWorkspace. The one integration test of this unit uses the public
+              scratch workspace of the system test, because the unit has no other collaborator in the subsystem than
+              the tree deletion.
+            children:
+              - FileScope-Writing-ScratchDirectory-Create
+              - FileScope-Writing-ScratchDirectory-Workspace
+              - FileScope-Writing-ScratchDirectory-Dispose
+              - FileScope-Writing-ScratchDirectory-NeverThrows
+              - FileScope-Writing-ScratchDirectory-KeepTemp
+            tests:
+              - FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept
 
           - id: FileScope-Writing-RefuseReduced
             title: >-

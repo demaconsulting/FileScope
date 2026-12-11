@@ -128,6 +128,25 @@ sections:
                   - "ubuntu@PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept"
                   - "macos@PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept"
 
+              - id: FileScope-Primitives-PosixPrimitives-DeleteTreeEntry
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall remove one name of a tree being deleted beneath the
+                  open folder: a file or a symbolic link itself, or a folder with unlinkat and AT_REMOVEDIR, reporting a
+                  folder that still has entries as a folder without removing it and a missing name as missing, never
+                  following a link.
+                justification: |
+                  The tree deletion empties a folder and then removes it; AT_REMOVEDIR fails for a folder that has
+                  entries and never follows a link, so a link inside the tree is removed as the link and its target is
+                  never touched. The tests drive the primitive through the tree deleter on the real platform
+                  primitives.
+                tests:
+                  - "ubuntu@TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept"
+                  - "macos@TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept"
+                  - "ubuntu@TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept"
+                  - "macos@TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept"
+                  - "ubuntu@TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept"
+                  - "macos@TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept"
+
               - id: FileScope-Primitives-PosixPrimitives-Permissions
                 title: >-
                   On Linux and macOS the PosixPrimitives unit shall read the permission bits of an open handle with

@@ -77,7 +77,10 @@ only for a positively identified local file system.
 folder was removed), or `AccessDenied`. `CreateFolder` does the same for a folder without opening it, so the caller
 reaches it again without following a link. `ReplaceName(folder, source, sourceName, destinationName)` replaces the
 destination name with the source entry of the same folder in one step, as a name. `DeleteChild(folder, name)` removes
-one name without following it and reports `IsFolder` for a folder that is not a link. `GetPermissions` and
+one name without following it and reports `IsFolder` for a folder that is not a link. `DeleteTreeEntry(folder, name)`
+is the removal step of the tree deletion: it removes a file, a link (as the link, never its target), or a folder that
+is empty, ignores the read-only attribute on Windows, reports `IsFolder` for a folder that still has entries (nothing
+is removed), and reports `NotFound` for a missing name. `GetPermissions` and
 `SetPermissions` read and set the permission bits (Linux and macOS). `StatChild(folder, name)` reports the
 `ChildMetadata(Kind, Identity, Permissions)` of a name without opening the entry for reading and without following a
 link (`null` for a missing name, `UnauthorizedAccessException` when the metadata is denied), so an output's destination

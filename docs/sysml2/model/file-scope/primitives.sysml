@@ -5,6 +5,7 @@ package FileScope_PrimitivesSubsystem {
     public import FileScope_LinuxPrimitives::*;
     public import FileScope_MacPrimitives::*;
     public import FileScope_ManagedPrimitives::*;
+    public import FileScope_FileId::*;
     private import FileScope_Interfaces::*;
     private import SoftwareItemMetadata::*;
 
@@ -26,5 +27,6 @@ package FileScope_PrimitivesSubsystem {
         part linuxPrimitives : LinuxPrimitives;
         part macPrimitives : MacPrimitives;
         part managedPrimitives : ManagedPrimitives;
+        part fileId : FileId;
     }
 }

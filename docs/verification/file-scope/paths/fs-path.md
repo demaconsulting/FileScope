@@ -15,7 +15,7 @@ cannot hold. A few tests call the public methods to verify that they use the rul
 #### Test Environment
 
 The file-system scenarios create a temporary tree with `TestTree` and use the `ScriptedPrimitives` fake, both from the
-local test support folder `test/DemaConsulting.FileScope.Tests/Support/` (until the FileScope.Testing package exists).
+local test support folder `test/DemaConsulting.FileScope.Tests/Support/`.
 The tree is created under the system temporary folder, uses the real spelling of its base folder, and is removed when
 disposed. All other scenarios are lexical and need no setup.
 

@@ -2,8 +2,9 @@
 
 #### Purpose
 
-`OutputWriter` (internal, `src/DemaConsulting.FileScope/Writing/OutputWriter.cs`) writes outputs atomically, creates
-files exclusively, and deletes single entries, every change relative to the folder handle that `ParentWalker` verified.
+`OutputWriter` (internal, `src/DemaConsulting.FileScope/Writing/OutputWriter.cs`) writes outputs atomically (whole or
+streamed), creates files exclusively, and deletes single entries, every change relative to the folder handle that
+`ParentWalker` verified.
 Writing a file in place writes through a symbolic link or a hard link at its name, and a killed run leaves a truncated
 output; replacing the name with a complete new file avoids both.
 
@@ -63,6 +64,23 @@ primitives, for these reasons:
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
 entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`.
 
+**`OpenWriteAtomic(string path, bool refuseReduced)`** - steps 1 to 3 of `WriteFile` (reach the folder with missing
+folders created, inspect the destination, create the temporary file), returning an `AtomicWriteStream` that owns the
+verified folder handle and the temporary file's handle, with the allowed decision (marked reduced when reaching the
+folder was); a refusal returns no stream and creates nothing, and a failure after the folder was reached closes it
+before the exception propagates.
+
+**`Publish(folder, temporary, temporaryName, destinationName, permissions, path)`** (internal, called by
+`AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): flush
+the temporary file to storage (`RandomAccess.FlushToDisk`), apply the kept permissions, read the temporary file's
+identity where the replacement is confirmed, and `ReplaceName` it over the destination; on any failure close the
+temporary handle, remove the temporary name (best effort), and rethrow; otherwise close the temporary handle and confirm
+the destination as in step 5, returning `Changed` when it does not hold the written file. The folder handle stays with
+the caller.
+
+**`Discard(folder, temporary, temporaryName)`** (internal) - close the temporary file, then remove its name (best
+effort); the destination is never touched.
+
 **`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`), then
 `DeleteChild` of the final name: `Done` is allowed, `IsFolder` is `NotRegularFile`, and `NotFound` is `NotFound`. A link
 is removed as the link and a hard link removes only that name.
@@ -103,12 +121,13 @@ leaves the destination unchanged and no temporary file behind.
 
 #### Dependencies
 
-- **Writing** - `ParentWalker` and `ParentResult`.
+- **Writing** - `ParentWalker` and `ParentResult`; `AtomicWriteStream`, which `OpenWriteAtomic` creates.
 - **Paths** - `PathDecision`, `PathFault`.
 - **Primitives** - `StatChild`, `GetInfo`, `SetPermissions`, `CreateFile`, `ReplaceName`,
   `DeleteChild`, `OpenedNamesPinned`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`WriteAndFlush`,
-  `OpenWriteStream`).
+  `OpenWriteStream`, `Native`).
 
 #### Callers
 
-The `Scope` facade, for `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, and their `Try` forms.
+The `Scope` facade, for `WriteFile`, `WriteAllText`, `OpenWriteAtomic`, `Write`, `CreateNew`, `Delete`, and their `Try`
+forms; `AtomicWriteStream`, for `Publish` and `Discard`.

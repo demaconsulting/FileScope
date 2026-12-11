@@ -4,28 +4,34 @@
 
 ### Overview
 
-The Writing subsystem owns every operation that changes the file system: atomic output replacement, exclusive
-creation, in-place rewriting for fix options, tree deletion, and scratch folders. In the contained modes it performs
-every change relative to a folder handle that was reached by a checked, no-follow walk from a root.
+The Writing subsystem owns every operation that changes the file system: atomic output replacement (whole and
+streamed), exclusive creation, in-place rewriting for fix options, tree deletion, and scratch folders. In the contained
+modes it performs every change relative to a folder handle that was reached by a checked, no-follow walk from a root.
 
-It contains these units; the first two are implemented, the rest are planned:
+It contains these units; all but `InPlaceRewriter` are implemented:
 
 - **ParentWalker** (implemented) - reaches and creates the parent folder of a target
-- **OutputWriter** (implemented) - atomic replace, exclusive creation, and single deletion
+- **OutputWriter** (implemented) - atomic replace, streaming atomic write, exclusive creation, and single deletion
+- **AtomicWriteStream** (implemented) - the public write-only stream of a streaming atomic write
+- **TreeDeleter** (implemented) - link-safe recursive deletion
+- **ScratchDirectory** (implemented) - unique temporary folders that are deleted without following links
 - **InPlaceRewriter** (planned) - rewriting the resolved target of a fix option
-- **TreeDeleter** (planned) - link-safe recursive deletion
-- **ScratchDirectory** (planned) - owner-only temporary folders
 
 ### Interfaces
 
-- **Exposes** the writing operations of `Scope` (`WriteFile`, `WriteAllText`, `CreateNew`, `Delete` and their `Try`
-  forms) today; `ScratchDirectory`, `ReplaceInPlace`, and `DeleteTree` are planned.
+- **Exposes** the writing operations of `Scope` (`WriteFile`, `WriteAllText`, `Write(path, Action<Stream>)`,
+  `OpenWriteAtomic`, `CreateNew`, `Delete`, `DeleteTree`, and their `Try` forms), the public types `AtomicWriteStream`
+  and `ScratchDirectory`; `ReplaceInPlace` is planned. There is deliberately no stream that truncates a destination in
+  place and no public `Move` or `Replace` (decision C10): such operations write through a link or hard link at the
+  destination, or leave a truncated output when the run is killed.
 - **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced)`, returning a `ParentResult` with
-  the open parent folder handle, the final name, and the decision; and `OutputWriter.WriteFile(path, content,
-  refuseReduced)`, `OutputWriter.CreateNew(path, refuseReduced)`, and `OutputWriter.Delete(path, refuseReduced)`, which
-  return decisions (and, for `CreateNew`, a stream) for `Scope`.
-- **Consumes** Policy (`PathWalker`, which carries `RootSet` and `AccessEvaluator`), Paths (faults, `PortableName`),
-  and the primitives.
+  the open parent folder handle, the final name, and the decision; `OutputWriter.WriteFile(path, content,
+  refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`, `OutputWriter.CreateNew(path, refuseReduced)`,
+  and `OutputWriter.Delete(path, refuseReduced)`, which return decisions (and, for the last two openers, a stream) for
+  `Scope`; `OutputWriter.Publish` and `OutputWriter.Discard`, which `AtomicWriteStream` calls; and
+  `TreeDeleter.DeleteTree(path, refuseReduced)`, which returns a decision for `Scope`.
+- **Consumes** Policy (`PathWalker`, which carries `RootSet` and `AccessEvaluator`), Paths (faults, `PortableName`,
+  `FsPath`), and the primitives.
 
 ### Design
 
@@ -86,19 +92,41 @@ below.
 
 The user's file is rewritten, the link that pointed to it stays a link, and edits made after the read are never lost.
 
+#### AtomicWriteStream
+
+`OpenWriteAtomic(path)` runs the steps of `OutputWriter` up to the temporary file (steps 1 to 3 above) and returns a
+write-only stream over `.fs-{random}.tmp` that owns the verified folder handle and the temporary file's handle. The
+stream buffers a small amount and writes the temporary file through its handle. `Commit` is the rest of the atomic
+write: flush the content to storage, apply the kept permissions, replace the destination name with the temporary name in
+one step, and confirm the replacement (steps 4, 5, 6, and 8 above), then close the folder. Disposing the stream without
+a commit, or a failed write or commit, discards it: the temporary file is closed and its name removed, so the previous
+content of the destination is intact. `Scope.Write(path, action)` opens the stream, calls the action, and commits when
+the action returns; an action that throws leaves the destination as it was.
+
 #### TreeDeleter
 
-Deletes depth-first from an open folder handle: each entry is opened beneath its parent without following; a link is
-deleted as a link; a folder is emptied recursively and then deleted; a file is deleted, after clearing its read-only
-attribute on Windows (only entries inside the tree are touched, because nothing is followed). On Windows a sharing
-violation is retried a small, fixed number of times before it is reported. A missing entry is not an error, so two
-concurrent deletions do not fail each other.
+`DeleteTree(path)` reaches the parent of the target without creating folders and deletes the final name depth-first
+relative to open folder handles. Each folder is entered by opening its name without following links
+(`OpenChild(ReadFolder)`); a link is not entered and is removed as a link with `DeleteTreeEntry`, so its target is
+never listed or touched. A folder is emptied recursively (listing it with `ListNames`, up to a bounded number of rounds
+while entries keep appearing, then `Changed`) and then removed after its own handle is closed; a file is removed, on
+Windows also when it is read-only (only entries inside the tree are touched, because nothing is followed). Every
+removal is `IFileSystemPrimitives.DeleteTreeEntry`. The deleter refuses to enter a folder that is on another mounted
+file system than its parent with `MountCrossing` (entries before it may already be removed), and a tree deeper than a
+fixed limit with `Changed`. On Windows a sharing violation is retried a small, fixed number of times before it is
+reported. A missing entry inside the tree is not an error, so two concurrent deletions do not fail each other; a missing
+target is `NotFound`.
 
 #### ScratchDirectory
 
 `Create(prefix)` uses `Directory.CreateTempSubdirectory(prefix)`, which creates a unique folder under the system
-temporary folder with owner-only permissions on Linux and macOS, and never the working directory. `Dispose` deletes it
-with `TreeDeleter` and does not throw; `Delete()` does the same and reports failures for callers that need to know.
+temporary folder with owner-only permissions on Linux and macOS, and never the working directory. `Scope` is a trusted
+scope over the folder, created on first use and owned by the object, so a tool or a test writes and reads the workspace
+with relative paths; `PathOf(relative)` resolves a path below the folder and refuses one that escapes it. `Delete()`
+removes the folder with `TreeDeleter` through a trusted scope over its parent, ignores `DEMA_KEEP_TEMP`, succeeds for a
+folder that is already gone, and reports failures. `Dispose` does the same unless the environment variable
+`DEMA_KEEP_TEMP` is `1`, and never throws, so a cleanup problem cannot hide the failure of the code that used the
+folder.
 
 #### Deviations from the Approved Design
 
@@ -108,7 +136,11 @@ with `TreeDeleter` and does not throw; `Delete()` does the same and reports fail
   it then receives; a temporary file for a new output gets the default permissions it would get anyway, because no
   race-free way to read the umask exists on macOS.
 - **Single deletion** - `OutputWriter.Delete` removes one file or link with the same reach-the-parent-then-act pattern;
-  recursive deletion stays with the planned `TreeDeleter`, which will reuse `DeleteChild`.
+  recursive deletion is `TreeDeleter`'s, which uses the separate primitive `DeleteTreeEntry` because it must also remove
+  empty folders and, on Windows, read-only files, which `DeleteChild` refuses.
+- **No in-place truncating stream** - the approved design's streaming output is the atomic `AtomicWriteStream`; a
+  stream that truncates the destination (the `File.Create` replacement) is not offered, because it writes through links
+  and hard links and leaves a truncated file when the run is killed (decision C10).
 - **Post-rename confirmation** - added for Linux and macOS, whose `renameat` names the source again; Windows renames the
   open handle. It is skipped on the name-based fallback, whose path-derived identity cannot follow a rename, and whose
   contained writes are reported reduced.

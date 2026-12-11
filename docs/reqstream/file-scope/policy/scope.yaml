@@ -134,6 +134,95 @@ sections:
                   - Scope_CreateNew_NewExistingAndLink_CreatedOrExists
                   - Scope_Delete_FileLinkFolderMissing_PerMode
 
+              - id: FileScope-Policy-Scope-TrustedFactory
+                title: >-
+                  The Scope unit shall create a trusted scope without a base folder argument whose base folder is the
+                  process working directory at the moment of creation, read once, shall not change the working
+                  directory, and shall need no disposal because the trusted scope holds no operating-system handles.
+                justification: |
+                  A command-line tool reads the working directory in one place, at the start of the run, and a later
+                  change of the working directory must not move its scope; adopters whose analyzers flag an undisposed
+                  scope can still dispose it at no cost (issue 11).
+                tests:
+                  - Scope_Trusted_NoBase_UsesWorkingDirectoryAtCreation
+                  - Scope_Trusted_NotDisposed_HoldsNoHandles
+
+              - id: FileScope-Policy-Scope-EntryKinds
+                title: >-
+                  The Scope unit shall report whether a path names a regular file and whether it names a folder,
+                  after following links as the link mode allows, as false for a missing entry and for an entry of the
+                  other kind, with the refusals of the existence check.
+                justification: |
+                  "Is this an input file?" is the question tools ask; the existence check is true for a folder too
+                  (issue 11).
+                tests:
+                  - Scope_FileExists_FileFolderAndMissing_OnlyTheMatchingKindIsTrue
+
+              - id: FileScope-Policy-Scope-RealPath
+                title: >-
+                  The Scope unit shall report the real path of an entry that may not exist yet, with links resolved and
+                  names in their on-disk case: for a missing entry the real path of the nearest existing folder above it
+                  followed by the missing names as written, so two names for one future output compare equal, refusing
+                  a path outside the roots, and reporting a path with no existing folder above it as missing.
+                justification: |
+                  A tool refuses "the output is the input" before it writes the output, when only the input exists
+                  (issue 11); the real path of a missing leaf behind a folder link must be the link target's.
+                tests:
+                  - Scope_TryGetRealPath_MissingLeafBehindFolderLink_ResolvesLinkKeepsMissingNames
+                  - Scope_TryGetRealPath_OutsideRootsAndNothingExists_Refused
+
+              - id: FileScope-Policy-Scope-SameFile
+                title: >-
+                  The Scope unit shall report the file identity of every entry it reports metadata for and decide
+                  whether two existing paths name the same file or folder by comparing identities, so two hard links of
+                  one file are the same file, refusing in the within and block modes a hard-linked file unless hard
+                  links are allowed and reporting a missing path as missing.
+                justification: |
+                  Real paths cannot recognize two hard links of one file; the contained modes keep the hard-link refusal
+                  for every metadata query, so the comparison cannot be used to probe hard links (issue 11).
+                tests:
+                  - Scope_IsSameFile_HardLinksAndDifferentFiles_ComparedByIdentity
+                  - Scope_TryIsSameFile_ContainedHardLinkAndMissing_RefusedUnlessAllowed
+
+              - id: FileScope-Policy-Scope-WriteStream
+                title: >-
+                  The Scope unit shall offer a streaming atomic write of an output, as a stream that is committed and
+                  as a callback that writes to a stream, replacing the destination when the callback returns and
+                  leaving it as it was when the callback throws, applying the link mode and refusing a read-only
+                  scope, and shall offer no stream that writes the destination in place.
+                justification: |
+                  Large outputs and logs are written in pieces without losing the previous content when the write fails
+                  (issue 11); a stream that truncates the destination writes through links and hard links (decision
+                  C10).
+                tests:
+                  - AtomicWriteStream_Write_CallbackThrows_OldContentIntact
+                  - AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough
+                  - AtomicWriteStream_Open_ReadOnlyScope_Refused
+
+              - id: FileScope-Policy-Scope-DeleteTree
+                title: >-
+                  The Scope unit shall delete a file, a link, or a folder tree through the Writing subsystem in every
+                  link mode, refusing a missing path with the NotFound fault, a path outside the roots and a root
+                  itself in the contained modes, and every deletion in a read-only scope, without removing anything
+                  when it refuses.
+                justification: |
+                  Tools remove work folders; the facade applies the same rules to a tree as to a single deletion, and a
+                  scope must not be able to delete its own root.
+                tests:
+                  - Scope_DeleteTree_FolderTree_RemovedRefusedWhereNotAllowed
+                  - Scope_DeleteTree_OutsideRootsAndRoot_RefusedNothingRemoved
+
+              - id: FileScope-Policy-Scope-Errors
+                title: >-
+                  The Scope unit shall report a missing entry as a FileNotFoundException whose FileName is the path as
+                  the caller wrote it and whose message is the shared message of the fault, and shall carry the fault
+                  and the input as written on every refusal exception and decision.
+                justification: |
+                  Tools print the message as their own error and branch on the fault; the file name and the input must
+                  be what the user typed, not a resolved path (FileScope-System-ErrorTypes).
+                tests:
+                  - Scope_Errors_MissingAndRefused_FileNameFaultAndInputAsWritten
+
               - id: FileScope-Policy-Scope-ReadOnly
                 title: >-
                   The Scope unit shall refuse every write, creation, and deletion of a read-only scope with the Denied

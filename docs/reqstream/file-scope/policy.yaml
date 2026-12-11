@@ -22,6 +22,8 @@ sections:
               - FileScope-Policy-AccessEvaluator-Links
               - FileScope-Policy-Scope-Read
               - FileScope-Policy-Scope-Write
+              - FileScope-Policy-Scope-WriteStream
+              - FileScope-Policy-Scope-DeleteTree
               - FileScope-Policy-ScopeOptions-LinkMode
             tests:
               - PolicySubsystem_LinkModes_LinkToOutside_AppliedToEveryIntent
@@ -213,6 +215,7 @@ sections:
               - FileScope-Policy-PathWalker-Errors
               - FileScope-Paths-PathErrors-Message
               - FileScope-Policy-Scope-Dispose
+              - FileScope-Policy-Scope-Errors
             tests:
               - PolicySubsystem_Denials_ReportFaultInputMessageAndHint
 
@@ -221,9 +224,11 @@ sections:
               The Policy subsystem shall create a scope in the follow mode with no enforced roots when the caller
               selects no mode.
             justification: |
-              Decomposes FileScope-System-TrustedDefault.
+              Decomposes FileScope-System-TrustedDefault. A tool that wants the working directory as its base asks for
+              it once, when it creates the trusted scope (FileScope-System-ExplicitBase).
             children:
               - FileScope-Policy-Scope-TrustedDefault
+              - FileScope-Policy-Scope-TrustedFactory
               - FileScope-Policy-ScopeOptions-Defaults
             tests:
               - PolicySubsystem_TrustedDefault_FollowsLinksWithoutRoots
@@ -268,12 +273,17 @@ sections:
 
           - id: FileScope-Policy-Metadata
             title: >-
-              The Policy subsystem shall report whether an entry exists and its kind, length, last write time, and link
-              count from the handle of the entry opened for its facts under the link mode.
+              The Policy subsystem shall report whether an entry exists and its kind, length, last write time, file
+              identity, and link count from the handle of the entry opened for its facts under the link mode, tell
+              files from folders, decide whether two paths name the same file by identity, and resolve the real path
+              of an entry that may not exist yet.
             justification: |
-              Decomposes FileScope-System-EntryMetadata.
+              Decomposes FileScope-System-EntryMetadata and FileScope-System-FileIdentity.
             children:
               - FileScope-Policy-Scope-Metadata
+              - FileScope-Policy-Scope-EntryKinds
+              - FileScope-Policy-Scope-RealPath
+              - FileScope-Policy-Scope-SameFile
             tests:
               - PolicySubsystem_Metadata_DecidedOnOpenedHandle
 

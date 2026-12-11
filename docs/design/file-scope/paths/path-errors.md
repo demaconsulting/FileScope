@@ -78,6 +78,17 @@ Builds `{what}.` or `{what}; {hint}.`, where `{what}` names the fault with the i
 hint is replaced with `?`, so a newline in a file name cannot forge a second output line. The default fix of
 `DriveRelative` is built from the input (a separator inserted after the drive designator).
 
+##### Documented Error Guarantees
+
+The catalog is the single source of every message, and what the user guide's command-line contract shows is what the
+catalog produces: tools print `Error: ` followed by the message of the decision or the exception. The guarantees a tool
+may rely on are these: a missing entry is a `FileNotFoundException` whose `FileName` is the input as written and whose
+message is the catalog text of `NotFound` (see `PathDecision.ToException()`); every refusal exception and every
+decision carries its `Fault` and its `Input` as written; the exception and the decision of one refusal have the same
+message. The messages of the faults the contract shows (`DriveRelative`, `OutsideRoots`, `LinkRefused`, `NotFound`, and
+`HardLinkRefused`) are verified verbatim, so a change of the catalog text that would make the documented lines wrong
+fails a test.
+
 ##### PathMessages.IsInputFault(fault)
 
 True for the faults that describe the written input: `Rooted`, `Escapes`, `DriveRelative`, `RootRelative`,

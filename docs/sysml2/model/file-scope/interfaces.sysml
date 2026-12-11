@@ -1,7 +1,7 @@
 // Interface (port) definitions of the FileScope systems. This file is a small cohesive namespace of
 // port definitions shared by the system, subsystem, and unit files; it is not a software item.
 package FileScope_Interfaces {
-    doc /* Port definitions for the public and internal interfaces of FileScope and FileScope.Testing. */
+    doc /* Port definitions for the public and internal interfaces of FileScope. */
 
     port def PathApi {
         doc /* Public static path operations: FsPath, PathIdentity, PortableName, ConfigLocator, VariableExpander. */
@@ -21,9 +21,5 @@ package FileScope_Interfaces {
 
     port def PrimitivesApi {
         doc /* Internal handle-based operating-system interface; substitutable in tests to inject races. */
-    }
-
-    port def TestingApi {
-        doc /* Public helpers of the FileScope.Testing package. */
     }
 }

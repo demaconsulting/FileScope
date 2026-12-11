@@ -47,11 +47,14 @@ sections:
           - id: FileScope-Primitives-FileFacts
             title: >-
               The Primitives subsystem shall report for an open handle its kind (regular file, folder, link, or
-              other), its hard-link count, its file-system identity, the locality of the file system that holds it,
+              other), its hard-link count, its file-system identity (also available to callers as a public file
+              identity that is equal for every hard link of a file), the locality of the file system that holds it,
               whether the name it was opened by has been removed, its length, and its last write time.
             justification: |
               Decomposes FileScope-System-HardLinks; identity also serves cycle detection. The length and the last
-              write time also decompose FileScope-System-EntryMetadata, which reports them from the opened handle.
+              write time also decompose FileScope-System-EntryMetadata, which reports them from the opened handle. The
+              public identity decomposes FileScope-System-FileIdentity: two paths of one file are recognized by
+              identity, never by name.
             children:
               - FileScope-Primitives-PosixPrimitives-Facts
               - FileScope-Primitives-PosixPrimitives-Permissions
@@ -59,6 +62,8 @@ sections:
               - FileScope-Primitives-ManagedPrimitives-Facts
               - FileScope-Primitives-LinuxPrimitives-StatLayout
               - FileScope-Primitives-MacPrimitives-StatLayout
+              - FileScope-Primitives-FileId-Identity
+              - FileScope-Primitives-FileId-Unavailable
             tests:
               - PrimitivesSubsystem_GetInfo_HardLinkedFile_ReportsKindCountIdentity
               - PrimitivesSubsystem_GetInfo_File_ReportsLengthAndLastWriteTime
@@ -223,12 +228,18 @@ sections:
           - id: FileScope-Primitives-DeleteBeneath
             title: >-
               The Primitives subsystem shall remove a named entry beneath an open folder, removing a link itself and
-              never its target.
+              never its target, and, for the deletion of a tree, also remove an empty folder and, on Windows, a
+              read-only file, reporting a folder that still has entries without removing it.
             justification: |
-              Decomposes FileScope-System-DeleteEntry; the planned tree deletion will reuse it.
+              Decomposes FileScope-System-DeleteEntry. The tree deletion (FileScope-System-DeleteTree) removes every
+              name of a tree through the same handle-relative step, which must also remove the folders it has emptied
+              and must not stop at a read-only file inside the tree.
             children:
               - FileScope-Primitives-PosixPrimitives-Delete
+              - FileScope-Primitives-PosixPrimitives-DeleteTreeEntry
               - FileScope-Primitives-WindowsPrimitives-Delete
+              - FileScope-Primitives-WindowsPrimitives-DeleteTreeEntry
               - FileScope-Primitives-ManagedPrimitives-WriteSide
+              - FileScope-Primitives-FileSystemPrimitives-DeleteTreeEntry
             tests:
               - PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept

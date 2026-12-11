@@ -5,7 +5,7 @@ package FileScope_OutputWriter {
     private import SoftwareItemMetadata::*;
 
     part def OutputWriter {
-        doc /* Writes outputs by temporary file and one-step replace, creates new files exclusively, and deletes single entries, all relative to the verified folder handle. */
+        doc /* Writes outputs by temporary file and one-step replace (whole, or streamed through an AtomicWriteStream that it opens, publishes, and discards), creates new files exclusively, and deletes single entries, all relative to the verified folder handle. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Writing/OutputWriter.cs");

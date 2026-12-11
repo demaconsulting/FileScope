@@ -41,8 +41,9 @@ The subsystems collaborate as follows:
   paths and on handle facts.
 - **Traversal** walks from the literal base of each pattern, enters folders by handle, prunes, applies the link mode,
   and returns deterministic results with diagnostics.
-- **Writing** reaches the target folder by a handle-relative walk and performs atomic replace, exclusive creation,
-  in-place rewriting, and deletion relative to that folder.
+- **Writing** reaches the target folder by a handle-relative walk and performs atomic replace (whole or streamed),
+  exclusive creation, tree deletion, and deletion relative to that folder, and provides scratch folders; in-place
+  rewriting is planned.
 
 ## External Interfaces
 
@@ -50,10 +51,11 @@ The public API lives in the namespace `DemaConsulting.FileScope`. The sketch bel
 it is a design sketch, not the final declaration. The Paths types (`PathForm`, `FsPath`, `PathIdentity`,
 `PortableName`), the error types (`PathFault`, `PathException`, `PathAccessException`, `PathDecision`), and the scope
 types (`LinkMode`, `ScopeAccess`, `ScopeOptions`, `Scope`, `ScopedFile`, `ScopedListing`, `ScopedEntry`,
-`ScopedEntryInfo`, and `EntryKind`), and the glob types (`GlobOptions`, `GlobPattern`, `PatternList`, `GlobResult`,
-`GlobMatch`, `PathDiagnostic`, and `PathDiagnosticKind`) are implemented as sketched, with the deviations listed after
-each sketch; members marked *planned* in the sketch, `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and
-the Writing types below are planned.
+`ScopedEntryInfo`, and `EntryKind`), the glob types (`GlobOptions`, `GlobPattern`, `PatternList`, `GlobResult`,
+`GlobMatch`, `PathDiagnostic`, and `PathDiagnosticKind`), `FileId`, `AtomicWriteStream`, and `ScratchDirectory` are
+implemented as sketched, with the deviations listed after
+each sketch; members marked *planned* in the sketch, `FileAccessCommandLine`, `ConfigLocator`, and `VariableExpander`
+are planned.
 
 ### Scope and Policy
 
@@ -76,6 +78,7 @@ public sealed record ScopeOptions
 public sealed class Scope : IDisposable
 {
     public static Scope Trusted(string baseDirectory);
+    public static Scope Trusted();                           // base: the working directory, read once at creation
     public static Scope Contained(string baseDirectory, IEnumerable<string> roots, LinkMode linkMode = LinkMode.Block);
     public static Scope Create(ScopeOptions options);
 
@@ -95,16 +98,22 @@ public sealed class Scope : IDisposable
     public string ReadAllText(string path);
     public ScopedListing List(string folder);                // not recursive; sorted by ordinal name
     public bool Exists(string path);                         // false only for NotFound; other refusals throw
+    public bool FileExists(string path);                     // a regular file only
+    public bool FolderExists(string path);                   // a folder only
     public ScopedEntryInfo GetInfo(string path);             // contained: a hard-linked file throws HardLinkRefused
+    public string GetRealPath(string path);                  // the entry may not exist yet: nearest real folder + names
+    public bool IsSameFile(string first, string second);     // by FileId, so two hard links of one file match
 
     public GlobResult Glob(PatternList patterns, GlobOptions? options = null);   // refusals are diagnostics
 
     public void WriteFile(string path, ReadOnlySpan<byte> content);
     public void WriteAllText(string path, string text);
+    public AtomicWriteStream OpenWriteAtomic(string path);   // streamed atomic write: Commit, then Dispose
+    public void Write(string path, Action<Stream> write);    // the destination is replaced when the action returns
     public Stream CreateNew(string path);
     public void Delete(string path);                         // one file or link
+    public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);  // planned
-    public void DeleteTree(string path);                     // planned
     // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).
 }
 
@@ -260,9 +269,37 @@ call; `GlobResult.ReducedGuarantees` reports a reduced decision; `PathDiagnostic
 ```csharp
 public sealed class ScratchDirectory : IDisposable
 {
-    public static ScratchDirectory Create(string prefix);
+    public static ScratchDirectory Create(string? prefix = null);
     public string Path { get; }
+    public Scope Scope { get; }                              // trusted scope over the folder; owned by this object
+    public string PathOf(string relativePath);               // below the folder; an escaping path is refused
+    public void Delete();                                    // reports failures; ignores DEMA_KEEP_TEMP
+    public void Dispose();                                   // never throws; DEMA_KEEP_TEMP=1 keeps the folder
 }
+
+public sealed class AtomicWriteStream : Stream               // write-only, not seekable
+{
+    public string DestinationPath { get; }
+    public bool ReducedGuarantees { get; }
+    public bool IsCommitted { get; }
+    public void Commit();                                    // flush, keep permissions, replace the name, confirm
+    // Dispose without Commit discards the temporary file; the destination keeps its old content.
+}
+```
+
+There is deliberately no stream that truncates the destination in place and no public `Move` or `Replace` (decision
+C10): they write through links and hard links and leave a truncated output when the run is killed.
+
+### Primitives
+
+```csharp
+public readonly record struct FileId(ulong Volume, UInt128 Index)    // volume+file index, or device+inode
+{
+    public static bool TryGet(string fullyQualifiedPath, out FileId id);              // follows links; no policy
+    public static bool IsSameFile(string firstFullyQualifiedPath, string secondFullyQualifiedPath);
+}
+
+// ScopedEntryInfo (a result of Scope.GetInfo) also carries: public FileId FileId { get; init; }
 ```
 
 ### Errors
@@ -317,13 +354,18 @@ public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEnt
 
 ## Dependencies
 
-FileScope has no runtime OTS items and no Shared Packages. It is implemented against the .NET Base Class Library and,
-in the Primitives subsystem, against operating-system libraries through P/Invoke (`kernel32` and `ntdll` on Windows,
-`libc` on Linux and macOS), which are part of the platform rather than shipped dependencies. Its package references
-(analyzers, SourceLink, SBOM generation, the banned-API analyzer, and ApiMark) are private build-time assets that do not
-flow to consumers. ApiMark generates the Markdown API reference shipped in the package's `api/` folder from the XML
-documentation comments; the namespace page comes from the internal `NamespaceDoc` class in `NamespaceDoc.cs`. The OTS
-tools that build, test, and document the library never ship; they are described in *OTS Integration Design*.
+FileScope has no runtime OTS items and no Shared Packages. It is implemented against the .NET Base Class Library and, in
+the Primitives subsystem, against operating-system libraries through P/Invoke (`kernel32` and `ntdll` on Windows, `libc`
+on Linux and macOS), which are part of the platform rather than shipped dependencies. Its package references (analyzers,
+SourceLink, SBOM generation, the banned-API analyzer, and ApiMark) are private build-time assets that do not flow to
+consumers. ApiMark generates the Markdown API reference shipped in the package's `api/` folder from the XML
+documentation comments; the namespace page comes from the internal `NamespaceDoc` class in `NamespaceDoc.cs`. The
+package also ships an opt-in banned-API list for adopters under `buildTransitive/`: the `.targets` file
+`DemaConsulting.FileScope.targets` adds `BannedSymbols.FileScope.txt` to the consuming project's analyzer inputs when
+the project sets `FileScopeBannedApis` to `true`, so the banned-API analyzer the project references reports every use of
+the `System.IO` file-system APIs that FileScope replaces; it adds nothing to a project that does not opt in and no
+package dependency. The OTS tools that build, test, and document the library never ship; they are described in *OTS
+Integration Design*.
 
 The unit-level dependencies are recorded in the SysML2 model as `dependency` statements and shown per subsystem in the
 subsystem designs; `sysml2tools query dependencies --element FileScope::FileScopeSystem` lists them.
@@ -393,12 +435,28 @@ and the following segregation controls the security risks identified in the *Thr
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
 handle (a link is removed itself, never its target).
 
+**Streaming write** (`Scope.OpenWriteAtomic`, `Scope.Write`) runs the decision, reach, and temporary-file steps of the
+output write and returns an `AtomicWriteStream`; the content is written to the temporary file in pieces, and the commit
+(at the end of `Write`'s action, or an explicit `Commit`) flushes it, replaces the destination name, and confirms it. A
+stream disposed without a commit, or a failing action, removes the temporary file and leaves the destination as it was.
+
+**Tree deletion** (`Scope.DeleteTree`) reaches the parent folder without creating folders and removes the target
+depth-first relative to open folder handles: every folder is entered by a no-follow open, every file or link is removed
+by name (a link as the link), and the folder itself last. A folder on another mounted file system is refused with
+`MountCrossing`.
+
+**Scratch workspace** (`ScratchDirectory`) creates a unique folder under the system temporary folder and deletes it with
+the same tree deletion when disposed, unless `DEMA_KEEP_TEMP` is `1`.
+
 ## Design Constraints
 
 ### Platform Support
 
-The library is supported on Windows, Linux, and macOS and targets `net10.0` and `net11.0` (decision D3, see
-*Decisions*).
+The library is supported on Windows, Linux, and macOS and targets `net8.0`, `net9.0`, `net10.0`, and `net11.0` (decision
+D3, widened since the first beta; see *Decisions*). One source tree serves every target: the only polyfill is
+`OrderedDictionary` (.NET 9 and later), which the glob result code replaces with `Dictionary` on `net8.0` through a
+`CountMap` alias (a dictionary that nothing is removed from enumerates in insertion order, which is the order the maps
+guarantee). The test project targets the same four frameworks.
 
 ### Cross-Platform Strategy
 

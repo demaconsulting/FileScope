@@ -1,19 +1,23 @@
 package FileScope_ScratchDirectory {
-    private import FileScope_TreeDeleter::TreeDeleter;
-    private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
+    private import FileScope_Scope::Scope;
+    private import FileScope_FsPath::FsPath;
     private import SoftwareItemMetadata::*;
 
     part def ScratchDirectory {
-        doc /* A unique owner-only folder under the system temporary folder, deleted as a tree on disposal. (Planned; documented in the Writing subsystem design until it is implemented.) */
+        doc /* A unique folder under the system temporary folder with a trusted scope and relative-path resolver over it, deleted as a tree without following links on disposal (never throwing, and kept when DEMA_KEEP_TEMP is 1). */
 
         metadata info : SoftwareInfo {
-            designFiles = ("docs/design/file-scope/writing.md");
-            verificationFiles = ("docs/verification/file-scope/writing.md");
-            requirementFiles = ("docs/reqstream/file-scope/writing.yaml");
+            sourceFiles = ("src/DemaConsulting.FileScope/Writing/ScratchDirectory.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/Writing/ScratchDirectoryTests.cs");
+            designFiles = ("docs/design/file-scope/writing/scratch-directory.md");
+            verificationFiles = ("docs/verification/file-scope/writing/scratch-directory.md");
+            requirementFiles = ("docs/reqstream/file-scope/writing/scratch-directory.yaml");
         }
     }
 
-    // Collaborators used to reach folders safely and change them.
-    dependency ScratchDirectory to TreeDeleter;
-    dependency ScratchDirectory to FileSystemPrimitives;
+    // The scope that serves as the workspace and deletes the folder through the tree deleter.
+    dependency ScratchDirectory to Scope;
+
+    // Resolving a relative path below the folder.
+    dependency ScratchDirectory to FsPath;
 }

@@ -1,0 +1,65 @@
+---
+# Software Unit Requirements for ScratchDirectory
+#
+# These requirements describe the design-level behavior of the ScratchDirectory unit of the Writing
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Writing Requirements
+        sections:
+          - title: ScratchDirectory Requirements
+            requirements:
+              - id: FileScope-Writing-ScratchDirectory-Create
+                title: >-
+                  The ScratchDirectory unit shall create a new, empty, unique folder under the system temporary folder,
+                  named with the given prefix, and refuse a prefix that is a path with an ArgumentException.
+                justification: |
+                  Self-validation and tests need a workspace that never collides with another run and never lies in the
+                  working directory.
+                tests:
+                  - ScratchDirectory_Create_TwoFolders_UniqueEmptyUnderTemporaryFolder
+                  - ScratchDirectory_Create_PrefixWithSeparator_ThrowsArgumentException
+
+              - id: FileScope-Writing-ScratchDirectory-Workspace
+                title: >-
+                  The ScratchDirectory unit shall offer a scope whose base folder is the scratch folder, so relative
+                  paths resolve below it, and a path resolver that refuses a path that would leave the folder.
+                justification: |
+                  A tool or test writes, reads, and lists its workspace with relative paths through the library's own
+                  operations, and a workspace path never escapes the workspace.
+                tests:
+                  - ScratchDirectory_ScopeAndPathOf_WorkspaceRootedAtFolder
+
+              - id: FileScope-Writing-ScratchDirectory-Dispose
+                title: >-
+                  On disposal the ScratchDirectory unit shall delete the folder and everything in it without following
+                  links, so a link inside it is removed as the link and its target keeps its files, and an explicit
+                  deletion of a folder that is already gone shall succeed.
+                justification: |
+                  Cleanup with a recursive Directory.Delete follows junctions on some platforms and fails on others, and
+                  a repeated cleanup must not be an error.
+                tests:
+                  - ScratchDirectory_Dispose_TreeWithFolderLink_RemovedTargetKept
+                  - ScratchDirectory_Delete_CalledTwiceThenDisposed_Succeeds
+
+              - id: FileScope-Writing-ScratchDirectory-NeverThrows
+                title: >-
+                  Disposing a ScratchDirectory shall never throw when the folder cannot be removed, while an explicit
+                  deletion shall report the failure.
+                justification: |
+                  A cleanup problem must not hide the failure of the code that used the folder, and a caller that needs
+                  to know can ask for the failure.
+                tests:
+                  - "windows@ScratchDirectory_Dispose_FolderHeldOpen_NeverThrows"
+
+              - id: FileScope-Writing-ScratchDirectory-KeepTemp
+                title: >-
+                  When the environment variable DEMA_KEEP_TEMP is 1, disposing a ScratchDirectory shall keep the
+                  folder, and an explicit deletion shall still remove it.
+                justification: |
+                  Inspecting what a failed run left behind needs the folder; an explicit deletion is an explicit
+                  request.
+                tests:
+                  - ScratchDirectory_Dispose_KeepVariableSet_FolderKeptUntilDeleted

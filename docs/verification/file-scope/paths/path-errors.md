@@ -15,7 +15,7 @@ No setup beyond the standard test runner; the unit performs no I/O.
 
 #### Acceptance Criteria
 
-The unit passes when all eight tests below pass on every target framework and operating system in the CI matrix,
+The unit passes when all tests below pass on every target framework and operating system in the CI matrix,
 including the template check for every `PathFault` value.
 
 #### Test Scenarios
@@ -55,3 +55,13 @@ including the template check for every `PathFault` value.
 - `PathErrors_RefuseUnreported_NetworkRefusedNamingTryForm` - the refusal of an unreported reduced operation is a
   `NetworkRefused` decision that is not allowed and not marked, quotes the input, has a hint that names the `Try` form,
   and maps to a `PathAccessException` with the same message.
+
+##### FileScope-Paths-PathErrors-Contract: Documented Messages
+
+- `PathErrors_Messages_MatchCommandLineContractExamples` - the messages of the five faults the command-line contract
+  shows (`DriveRelative` for `C:docs/*.md`, `OutsideRoots` for `../secret.txt`, `LinkRefused` for `docs/shared`,
+  `NotFound` for `docs/missing.md`, and `HardLinkRefused` for `notes.md`) equal the documented lines character for
+  character.
+- `PathErrors_ToException_MapsFaultCategory` - a refused `NotFound` decision maps to a `FileNotFoundException` (see
+  above). That its `FileName` is the path as written is verified through the scope that raises it, in
+  `Scope_Errors_MissingAndRefused_FileNameFaultAndInputAsWritten` (see *Scope*).

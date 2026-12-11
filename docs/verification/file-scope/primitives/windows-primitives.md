@@ -93,6 +93,14 @@ supplementary network test passes or skips.
     kept.
   - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` (Windows) - a folder is reported as
     `IsFolder`.
+- `FileScope-Primitives-WindowsPrimitives-DeleteTreeEntry`:
+  - `TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept` (Windows) - empty and emptied folders are removed, so
+    the tree is gone and a sibling file is kept.
+  - `TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept` (Windows) - a junction inside the tree is
+    removed as the link and the outside folder keeps its files.
+  - `TreeDeleter_DeleteTree_FileAndReadOnlyFile_Removed` (Windows) - a read-only file inside the tree is removed, the
+    deletion ignoring the attribute. The tests are those of `TreeDeleter`, which call the primitive through the
+    platform implementation; the unit has no test that calls `DeleteTreeEntry` directly.
 - `FileScope-Primitives-WindowsPrimitives-NameMetadata`:
   - `WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity` - a file held open by another stream without
     any sharing is reported as `File` with the identity of its opened handle and no permission bits, because the

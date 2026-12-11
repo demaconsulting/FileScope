@@ -16,7 +16,7 @@ the `ScriptedPrimitives` fake, which supplies a folder listing that a case-insen
 ### Test Environment
 
 The file-system scenarios use temporary trees (`TestTree`) and the `ScriptedPrimitives` fake from the local test
-support folder `test/DemaConsulting.FileScope.Tests/Support/` until the FileScope.Testing package exists; the trees
+support folder `test/DemaConsulting.FileScope.Tests/Support/`, which holds the local test support; the trees
 are created under the system temporary folder and removed when disposed. The lexical units take the rules as a
 parameter, so both rule sets run on every operating system without further setup.
 

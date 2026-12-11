@@ -68,3 +68,17 @@ sections:
                   and flushed before its name replaces an output so a crash never publishes a partial file.
                 tests:
                   - FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry
+
+              - id: FileScope-Primitives-FileSystemPrimitives-DeleteTreeEntry
+                title: >-
+                  The FileSystemPrimitives unit shall define the removal of one name of a tree being deleted beneath an
+                  open folder, which removes a file, a link itself, or an empty folder, reports a folder that still has
+                  entries as a folder without removing it and a missing name as missing, and on Windows ignores the
+                  read-only attribute.
+                justification: |
+                  The tree deletion needs one removal step that also removes the folders it has emptied, which the
+                  removal of a single file or link refuses, and that does not stop at a read-only file inside the tree.
+                  The tests drive the operation through the tree deleter over the real platform primitives.
+                tests:
+                  - TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept
+                  - TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized

@@ -46,16 +46,18 @@ in (decision D5).
   the policy cannot check mount boundaries on these primitives (threat model R3 and R11).
 
 **Write side** - by joined path: `CreateFile` uses `File.OpenHandle` with `FileMode.CreateNew` and sharing deletion (so
-the name can be replaced while held), reporting an existing name, including a dangling link, as `Exists`;
-`CreateFolder` uses `Directory.CreateDirectory` after checking that the folder exists and the name does not;
-`ReplaceName` uses `File.Move` with overwrite; `DeleteChild` removes a link with `Directory.Delete` (a folder link on
-Windows) or `File.Delete`, never its target, and reports a folder as `IsFolder`; `GetPermissions` and
-`SetPermissions` use `File.GetUnixFileMode` and `File.SetUnixFileMode` (nothing on Windows). `StatChild` reports a link
-(`LinkTarget` set) as `Link` without an identity, a missing name as `null`, and any other entry with its kind, its
-path-derived identity, and, outside Windows, `File.GetUnixFileMode` of the path. Every change names the
-folder again, so a folder swapped for a link after the walk redirects it (R11). The identity follows the path, so after
-`ReplaceName` the moved file reports the identity of its new name. The unit reports no `HandleIdentity`, and callers do
-not compare identities across a rename.
+the name can be replaced while held), reporting an existing name, including a dangling link, as `Exists`; `CreateFolder`
+uses `Directory.CreateDirectory` after checking that the folder exists and the name does not; `ReplaceName` uses
+`File.Move` with overwrite; `DeleteChild` removes a link with `Directory.Delete` (a folder link on Windows) or
+`File.Delete`, never its target, and reports a folder as `IsFolder`; `DeleteTreeEntry` reports a missing name as
+`NotFound`, removes a link, a file (clearing the read-only attribute of the file itself first on Windows), or an empty
+folder (`Directory.Delete` without recursion), and reports a folder that still has entries as `IsFolder`;
+`GetPermissions` and `SetPermissions` use `File.GetUnixFileMode` and `File.SetUnixFileMode` (nothing on Windows).
+`StatChild` reports a link (`LinkTarget` set) as `Link` without an identity, a missing name as `null`, and any other
+entry with its kind, its path-derived identity, and, outside Windows, `File.GetUnixFileMode` of the path. Every change
+names the folder again, so a folder swapped for a link after the walk redirects it (R11). The identity follows the path,
+so after `ReplaceName` the moved file reports the identity of its new name. The unit reports no `HandleIdentity`, and
+callers do not compare identities across a rename.
 
 #### Limitations
 

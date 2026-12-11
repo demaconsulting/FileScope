@@ -148,6 +148,21 @@ sections:
                   - "windows@WindowsPrimitives_ReplaceAndDelete_HeldOrReadOnly_Refused"
                   - "windows@PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept"
 
+              - id: FileScope-Primitives-WindowsPrimitives-DeleteTreeEntry
+                title: >-
+                  On Windows the WindowsPrimitives unit shall remove one name of a tree being deleted beneath the open
+                  folder through a handle opened with DELETE and FILE_OPEN_REPARSE_POINT: a file (also a read-only one,
+                  the deletion ignoring the read-only attribute), a junction or symbolic link itself, or a folder,
+                  reporting a folder that still has entries as a folder without removing it.
+                justification: |
+                  A read-only file inside a tree must not stop its deletion, and only entries inside the tree are
+                  touched because nothing is followed; the decision and the deletion use one handle. The tests drive
+                  the primitive through the tree deleter on the real platform primitives.
+                tests:
+                  - "windows@TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept"
+                  - "windows@TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept"
+                  - "windows@TreeDeleter_DeleteTree_FileAndReadOnlyFile_Removed"
+
               - id: FileScope-Primitives-WindowsPrimitives-NameMetadata
                 title: >-
                   On Windows the WindowsPrimitives unit shall report the kind and identity of a name relative to an open

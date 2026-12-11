@@ -118,9 +118,26 @@ sections:
                   link itself, and refuse a folder with the NotRegularFile fault and a missing entry with the NotFound
                   fault.
                 justification: |
-                  Deleting a link never touches its target; recursive deletion is the planned tree deleter's.
+                  Deleting a link never touches its target; recursive deletion is the tree deleter's.
                 tests:
                   - OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept
+
+              - id: FileScope-Writing-OutputWriter-OpenWriteAtomic
+                title: >-
+                  The OutputWriter unit shall open a streaming atomic write by creating the temporary file
+                  exclusively in the verified destination folder (creating missing folders) without touching the
+                  destination, hand the open temporary file and the folder to the stream, and later publish it with
+                  the guarantees of an atomic replace or discard it, refusing a folder or special file at the
+                  destination with the NotRegularFile fault.
+                justification: |
+                  The streaming form of an atomic write must give the same guarantees as the whole-file write
+                  (FileScope-Writing-OutputWriter-AtomicReplace) without holding the content in memory. The unit tests
+                  of the stream drive the opening, publishing, and discarding through the scope.
+                tests:
+                  - AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries
+                  - AtomicWriteStream_Dispose_WithoutCommit_DestinationIntactNoTemporaries
+                  - AtomicWriteStream_Open_FolderAtDestinationAndMissingFolders_RefusedAndCreated
+                  - AtomicWriteStream_Commit_ReplaceFails_TemporaryRemovedDestinationKept
 
               - id: FileScope-Writing-OutputWriter-RefuseReduced
                 title: >-

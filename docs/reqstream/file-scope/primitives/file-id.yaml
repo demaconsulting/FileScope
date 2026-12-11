@@ -1,0 +1,38 @@
+---
+# Software Unit Requirements for FileId
+#
+# These requirements describe the design-level behavior of the FileId unit of the Primitives
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Primitives Requirements
+        sections:
+          - title: FileId Requirements
+            requirements:
+              - id: FileScope-Primitives-FileId-Identity
+                title: >-
+                  The FileId unit shall read the identity of the entry a fully qualified path names, following links,
+                  such that two hard links of one file, and a folder link and its target, have equal identities and
+                  different files have different identities, and shall decide whether two paths name the same file by
+                  comparing them.
+                justification: |
+                  Two hard links of one file have different real paths, so a tool that must refuse "the output is the
+                  input" or detect an aliased file compares identities (issue 11). The identity is the volume and file
+                  index on Windows and the device and inode on Linux and macOS.
+                tests:
+                  - FileId_TryGet_HardLinks_SameIdentity
+                  - FileId_TryGet_FolderLink_SameAsTarget
+                  - FileId_ToString_VolumeAndIndexInHexadecimal
+
+              - id: FileScope-Primitives-FileId-Unavailable
+                title: >-
+                  The FileId unit shall report no identity, and never the same file as another path, for a path that
+                  does not exist or cannot be opened, and shall refuse a null path or a path that is not fully
+                  qualified.
+                justification: |
+                  A comparison with a missing entry must not report a match, and a relative path would depend on the
+                  working directory, which the library never uses unless the caller asks for it.
+                tests:
+                  - FileId_TryGet_MissingAndInvalidPaths_FalseOrThrows

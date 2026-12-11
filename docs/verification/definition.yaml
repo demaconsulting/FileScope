@@ -26,6 +26,7 @@ input-files:
   - docs/verification/file-scope/primitives/mac-primitives.md
   - docs/verification/file-scope/primitives/windows-primitives.md
   - docs/verification/file-scope/primitives/managed-primitives.md
+  - docs/verification/file-scope/primitives/file-id.md
   - docs/verification/file-scope/glob.md
   - docs/verification/file-scope/glob/glob-pattern.md
   - docs/verification/file-scope/glob/pattern-list.md
@@ -37,7 +38,9 @@ input-files:
   - docs/verification/file-scope/writing.md
   - docs/verification/file-scope/writing/parent-walker.md
   - docs/verification/file-scope/writing/output-writer.md
-  - docs/verification/file-scope-testing.md
+  - docs/verification/file-scope/writing/atomic-write-stream.md
+  - docs/verification/file-scope/writing/tree-deleter.md
+  - docs/verification/file-scope/writing/scratch-directory.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/apimark.md
   - docs/verification/ots/tools/buildmark.md
