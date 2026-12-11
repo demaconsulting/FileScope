@@ -1,41 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="500" viewBox="0 0 960 500" font-family="Segoe UI, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500" font-family="Segoe UI, Arial, sans-serif">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect x="14" y="16" width="935" height="475" rx="28" fill="#d5dce6"/>
-  <rect x="10" y="10" width="935" height="475" rx="28" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <rect x="14" y="16" width="775" height="475" rx="28" fill="#d5dce6"/>
+  <rect x="10" y="10" width="775" height="475" rx="28" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
 
-  <g transform="translate(30,30)">
+  <g transform="translate(-130,30)">
     <!-- Callers -->
     <g text-anchor="middle">
-      <rect x="0" y="0" width="140" height="60" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
-      <text x="70" y="25" font-size="15" font-weight="600" fill="#92400e">Tests</text>
-      <text x="70" y="45" font-size="11" fill="#92400e">Workspaces, fixtures, links</text>
+      <rect x="170" y="0" width="166" height="60" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+      <text x="253" y="25" font-size="15" font-weight="600" fill="#92400e">Tests</text>
+      <text x="253" y="45" font-size="11" fill="#92400e">Scratch workspaces, links</text>
 
-      <rect x="170" y="0" width="250" height="60" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
-      <text x="295" y="25" font-size="15" font-weight="600" fill="#92400e">Command-line tools</text>
-      <text x="295" y="45" font-size="11" fill="#92400e">Paths and options typed by the user; follow</text>
+      <rect x="347" y="0" width="166" height="60" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+      <text x="430" y="25" font-size="15" font-weight="600" fill="#92400e">Command-line tools</text>
+      <text x="430" y="45" font-size="11" fill="#92400e">User-typed paths; follow</text>
 
-      <rect x="440" y="0" width="250" height="60" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
-      <text x="565" y="25" font-size="15" font-weight="600" fill="#92400e">Agent hosts</text>
-      <text x="565" y="45" font-size="11" fill="#92400e">Paths asked for by a model; within or block</text>
+      <rect x="524" y="0" width="166" height="60" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+      <text x="607" y="25" font-size="15" font-weight="600" fill="#92400e">Agent hosts</text>
+      <text x="607" y="45" font-size="11" fill="#92400e">Model paths; within or block</text>
     </g>
-    <line x1="70" y1="64" x2="70" y2="156" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
-    <line x1="295" y1="64" x2="295" y2="100" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
-    <line x1="565" y1="64" x2="565" y2="100" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
-
-    <!-- Testing package -->
-    <rect x="0" y="160" width="140" height="120" rx="12" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
-    <g text-anchor="middle">
-      <text x="70" y="184" font-size="13" font-weight="600" fill="#9a3412">FileScope.Testing</text>
-      <text x="70" y="208" font-size="11" fill="#7c2d12">TempWorkspace</text>
-      <text x="70" y="226" font-size="11" fill="#7c2d12">Fixtures, TestPaths</text>
-      <text x="70" y="244" font-size="11" fill="#7c2d12">LinkFactory</text>
-      <text x="70" y="262" font-size="11" fill="#7c2d12">CliRunner</text>
-    </g>
-    <line x1="144" y1="220" x2="166" y2="220" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+    <line x1="253" y1="64" x2="253" y2="100" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+    <line x1="430" y1="64" x2="430" y2="100" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+    <line x1="607" y1="64" x2="607" y2="100" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
 
     <!-- Library -->
     <rect x="170" y="104" width="520" height="236" rx="14" fill="#f8fafc" stroke="#2563eb" stroke-width="2" stroke-dasharray="8 5"/>
@@ -59,7 +48,7 @@
       <text x="308" y="246">Loop-safe, pruned walks</text>
       <rect x="436" y="206" width="233" height="52" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
       <text x="552" y="228" font-size="14" font-weight="600" fill="#4c1d95">Writing</text>
-      <text x="552" y="246">Atomic outputs, safe deletes</text>
+      <text x="552" y="246">Atomic outputs, scratch, deletes</text>
     </g>
 
     <g font-size="11" fill="#1e40af" text-anchor="middle">

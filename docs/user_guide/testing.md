@@ -1,96 +1,225 @@
-# Testing Package
+# Testing Code That Uses FileScope
 
-`DemaConsulting.FileScope.Testing` collects the helpers that tests of DEMA Consulting tools copy today. It depends only
-on the core package and on no test framework: where a capability may be missing (for example symbolic links on Windows
-without Developer Mode), the helper offers a `Try...` method that returns `false`, and the test decides whether to skip
-or fail. The examples use the **planned API**.
+Tests of a tool or a library that uses FileScope need three things: a folder to work in, now and then a link to test
+how the code handles it, and a way to keep requirement evidence when the machine cannot create that link. FileScope
+ships the first as `ScratchDirectory` in the core package. There is no separate testing package: link helpers are a few
+lines that each test project keeps locally, because creating symbolic links needs a privilege that IT policy often
+blocks on Windows developer machines, and junctions and hard links need none. This chapter shows the snippets and how
+to keep requirement tracking honest. The examples use xUnit v3; any test framework works.
 
-## Temporary Workspaces
+## A Scratch Directory as the Test Workspace
 
 ```csharp
-using DemaConsulting.FileScope.Testing;
+using DemaConsulting.FileScope;
 
-using var workspace = TempWorkspace.Create(markers: WorkspaceMarkers.GitRepository);
-workspace.Write("docs/guide.md", "# Guide");
+using var workspace = ScratchDirectory.Create("my-test-");
+workspace.Scope.WriteAllText("docs/guide.md", "# Guide");
 var guide = workspace.PathOf("docs/guide.md");
+
+var exitCode = Tool.Run(["--input", guide]);
+Assert.Equal(0, exitCode);
 ```
 
-A workspace is a new folder under the system temporary folder, unique for each instance, readable only by the current
-user on Linux and macOS, and safe to use from tests that run in parallel. It never changes the working directory.
-Disposal removes the folder without entering links and never throws, so a cleanup problem cannot hide the real test
-failure. Setting the environment variable `DEMA_KEEP_TEMP=1` keeps the folder for inspection.
+`ScratchDirectory.Create` makes a new folder under the system temporary folder. Its name is unique, so tests that run
+in parallel do not collide, and on Linux and macOS only the current user can read it. The optional prefix makes the
+folder recognizable when you look for it. The class never changes the working directory.
 
-## Temporary Files With an Extension
+- `Path` is the fully qualified path of the folder.
+- `Scope` is a trusted scope whose base is the folder, so a test writes and reads the workspace with relative paths
+  (`WriteAllText`, `ReadAllText`, `List`, and the rest). The scratch directory owns the scope: do not dispose it.
+- `PathOf(relative)` returns the fully qualified path of a relative path below the folder, written with `/`, and
+  refuses a rooted path or one that leaves the folder with a `PathException`.
+
+To check that the code under test stays inside its workspace, create a contained scope over the folder and give that
+scope to the code:
 
 ```csharp
-using var file = TempFile.Create(".yaml", "key: value");
-RunTool(file.Path);
+using var contained = Scope.Contained(workspace.Path, ["."], LinkMode.Within);
 ```
 
-No extra base file is left behind.
+### Cleanup
 
-## Joining Paths in Tests
+Disposing the scratch directory removes the folder with `DeleteTree`, so a symbolic link or junction inside it is
+removed as the link and its target is left alone. Disposal never throws, so a cleanup problem (a file that another
+process still holds, for example) cannot hide the real test failure. A test that must learn whether the folder was
+removed calls `Delete()`, which throws on failure.
 
-```csharp
-var expected = TestPaths.Join(workspace.Root, "docs", "guide.md");
-```
+To look at what a failed run left behind, set the environment variable `DEMA_KEEP_TEMP=1`: disposal then keeps the
+folder. An explicit `Delete()` ignores the variable, because it is an explicit request.
 
-`TestPaths.Join` has the semantics of `FsPath.Join` and is the replacement for `Path.Combine` in tests, so tests need no
-code-scanning exclusions.
+## Creating Links in Tests
 
-## Locating Fixtures and the Repository
+Tests of link handling need links. Keep a small `LinkHelper` class in the test project. Choose the kind of link that
+needs the fewest privileges, in this order: hard links and junctions (no privilege on Windows), then symbolic links.
 
-```csharp
-var sample = Fixtures.TestData("models", "sample.yaml");         // under the test output folder's TestData
-var repository = Fixtures.RepositoryRoot(".git", "*.slnx");       // walks up from the test output folder
-```
-
-## Creating Links, Junctions, and Hard Links
+### Symbolic Links
 
 ```csharp
-if (!LinkFactory.TryCreateJunction(workspace.PathOf("link"), outsideFolder))
+internal static class LinkHelper
 {
-    Assert.Skip("Junctions are not available on this platform.");
+    public static bool TryCreateSymbolicLink(string link, string target, bool folder)
+    {
+        try
+        {
+            if (folder)
+            {
+                Directory.CreateSymbolicLink(link, target);
+            }
+            else
+            {
+                File.CreateSymbolicLink(link, target);
+            }
+
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;      // for example a link that already exists, or an unsupported file system
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;      // Windows without Developer Mode or elevation
+        }
+    }
+}
+```
+
+On Linux and macOS this always works. On Windows it needs Developer Mode or an elevated process, so treat `false` as
+"not available here" (see *Skipping Link Tests* below).
+
+### Junctions
+
+A junction is a Windows folder link that any account can create. The simplest dependency-free way is the `mklink /J`
+command of `cmd.exe`:
+
+```csharp
+public static bool TryCreateJunction(string link, string targetFolder)
+{
+    if (!OperatingSystem.IsWindows())
+    {
+        return false;
+    }
+
+    var start = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{targetFolder}\"")
+    {
+        CreateNoWindow = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+    };
+
+    using var process = Process.Start(start)!;
+    process.StandardOutput.ReadToEnd();
+    process.StandardError.ReadToEnd();
+    process.WaitForExit();
+    return process.ExitCode == 0;
+}
+```
+
+Be aware that this starts a process for every junction, which is slow when a test creates many and may be blocked on a
+locked-down machine. Creating the reparse point directly (`CreateFileW` on an empty folder, then `DeviceIoControl` with
+`FSCTL_SET_REPARSE_POINT` and a mount-point reparse buffer) avoids the process but takes about 40 lines of interop. The
+`LinkFactory` class in FileScope's own test project, `test/DemaConsulting.FileScope.Tests/Support/LinkFactory.cs`, is
+a worked reference of that approach, and of the hard-link and named-pipe interop as well.
+
+### Hard Links
+
+Hard links need no privilege, but the base class library has no API for them, so a few lines of interop are needed:
+
+```csharp
+using System.Runtime.InteropServices;
+
+internal static partial class HardLinkHelper
+{
+    public static bool TryCreate(string link, string existingFile) =>
+        OperatingSystem.IsWindows()
+            ? CreateHardLinkW(link, existingFile, 0) != 0
+            : Link(existingFile, link) == 0;
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW",
+        StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    private static partial int CreateHardLinkW(string link, string existing, nint security);
+
+    [LibraryImport("libc", EntryPoint = "link",
+        StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int Link(string existing, string link);
+}
+```
+
+`LibraryImport` needs `<AllowUnsafeBlocks>true</AllowUnsafeBlocks>` in the test project. Both names must be on one
+volume, and the target must be a file. `TryCreate` returns `false` when the operating system refuses.
+
+## Skipping Link Tests
+
+A test that needs a link kind the machine cannot create should skip on a developer machine, where the missing right is
+an environment fact, and fail in CI, where a skip would silently lose evidence. A small helper decides:
+
+```csharp
+internal static class Capability
+{
+    public static void Require(bool available, string reason)
+    {
+        if (available)
+        {
+            return;
+        }
+
+        if (Environment.GetEnvironmentVariable("CI") == "true")
+        {
+            Assert.Fail(reason);       // CI runners provide the capability; a missing one is a defect
+        }
+
+        Assert.Skip(reason);           // xUnit v3; use Assert.Inconclusive in MSTest
+    }
 }
 
-var cycleLink = LinkFactory.CreateCycle(workspace.PathOf("loop"));
-var canSymlink = LinkFactory.CanCreateSymbolicLinks;
-LinkFactory.TryCreateHardLink(workspace.PathOf("alias.txt"), outsideFile);
-```
-
-On Windows, junctions are created without administrator rights and without starting `cmd`. Symbolic links need Developer
-Mode or elevation on Windows; `CanCreateSymbolicLinks` reports whether they are available.
-
-## Read-Only and Unreadable Files
-
-```csharp
-using (Permissions.MakeUnreadable(workspace.PathOf("secret.txt")))
+[Fact]
+public void Read_SymbolicLinkToOutside_Refused()
 {
-    var result = RunTool("secret.txt");
-}   // the original permissions are restored here
+    using var workspace = ScratchDirectory.Create("my-test-");
+    var outside = workspace.PathOf("outside");
+    Directory.CreateDirectory(outside);
+
+    Capability.Require(
+        LinkHelper.TryCreateSymbolicLink(workspace.PathOf("inside/link"), outside, folder: true),
+        "Symbolic links need Developer Mode or elevation on Windows.");
+
+    // ... assert the refusal
+}
 ```
 
-On Linux and macOS this changes the file mode; on Windows it adds an access-control entry that denies the current user.
+GitHub Actions sets `CI=true`, and the Windows runners are administrators, so symbolic-link tests run there. See
+*Platform Notes* for the rules per operating system.
 
-## Running a Tool Out of Process
+## Skip-Proof Requirements
+
+Requirement-tracking tools such as ReqStream count a skipped test as *not executed*. A requirement that lists only a
+symbolic-link test therefore fails on a Windows account without symbolic-link rights, even though nothing is wrong.
+Map each requirement to at least one test that always runs:
+
+- Prefer a link kind that is always available: junctions and hard links on Windows (no privilege), symbolic links and
+  hard links on Linux and macOS.
+- List the always-run test, not the skippable one, in the requirement, and list a symbolic-link test as additional
+  evidence.
+- Keep the skippable test: it proves the same behavior for the link kind that is most common in practice.
 
 ```csharp
-var result = CliRunner.Run(
-    toolPath,
-    ["--config", "tool.yaml"],
-    workingDirectory: workspace.Root,
-    timeout: TimeSpan.FromMinutes(2));
+[Fact]
+public void Read_LinkToOutside_Refused()   // always runs: a junction on Windows, a symbolic link elsewhere
+{
+    using var workspace = ScratchDirectory.Create("my-test-");
+    var outside = workspace.PathOf("outside");
+    Directory.CreateDirectory(outside);
+    var link = workspace.PathOf("inside/link");
+    Directory.CreateDirectory(workspace.PathOf("inside"));
 
-Assert.Equal(0, result.ExitCode);
-Assert.Contains("Done", result.Output);
+    var made = OperatingSystem.IsWindows()
+        ? LinkHelper.TryCreateJunction(link, outside)
+        : LinkHelper.TryCreateSymbolicLink(link, outside, folder: true);
+    Assert.True(made);
+
+    // ... assert the refusal
+}
 ```
 
-The child process gets an explicit working directory, so the test process's working directory is never changed.
-
-## Long and Special Paths
-
-```csharp
-var deep = LongPath.Create(workspace.Root, minimumLength: 300);
-var extended = SpecialPaths.ExtendedLength(deep);       // \\?\C:\...
-var network = SpecialPaths.LocalUnc(workspace.Root);    // \\localhost\C$\... on Windows
-```
+Here the junction test fails, instead of skipping, if the link cannot be created, so a missing capability can never
+look like a pass. The symbolic-link test of the previous section is then extra evidence for the same requirement.

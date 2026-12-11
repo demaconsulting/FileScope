@@ -9,7 +9,11 @@ input-files:
   - docs/user_guide/concepts.md
   - docs/user_guide/cli-contract.md
   - docs/user_guide/usage.md
+  - docs/user_guide/banned-apis.md
   - docs/user_guide/testing.md
+  - docs/user_guide/platform-notes.md
+  - docs/user_guide/features.md
+  - docs/user_guide/stability.md
 template: template.html
 table-of-contents: true
 number-sections: true

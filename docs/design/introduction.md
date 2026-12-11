@@ -1,16 +1,19 @@
 # Introduction
 
 This document provides the design for FileScope, a dependency-free .NET library that gives tools, agent hosts, and
-their tests one consistent, safe way to work with the file system, and for its companion testing package.
+their tests one consistent, safe way to work with the file system.
 
 > **Status: design approved, partially implemented.** The owner decided the design's decisions on 2026-12-04 (see
 > *Decisions*). The first implementation step delivered the Paths subsystem (without `ConfigLocator` and
 > `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem.
 > The second step delivered the public `Scope` facade with `ScopeOptions` (the Policy subsystem except
 > `FileAccessCommandLine`), the write side of the Primitives subsystem, and the `ParentWalker` and `OutputWriter` units
-> of the Writing subsystem. The third step delivers the Glob subsystem (glob patterns, ordered pattern lists, and
-> in-memory matching) and the Traversal subsystem with `Scope.Glob`. Every other API in this document is planned (see
-> *Implementation Plan*).
+> of the Writing subsystem. The third step delivered the Glob subsystem (glob patterns, ordered pattern lists, and
+> in-memory matching) and the Traversal subsystem with `Scope.Glob` (0.1.0-beta.2). The adopter-feedback release
+> (0.1.0-beta.3) delivers the first-adopter additions of the Writing subsystem (streaming atomic writes,
+> `ScratchDirectory`, and `DeleteTree`), real paths and file identity (`FileId` and `IsSameFile`), `Scope.Trusted()`,
+> the `net8.0` and `net9.0` targets, and the banned-API list for adopters. Every other API in this document is planned
+> (see *Implementation Plan*).
 
 ## Purpose
 
@@ -28,17 +31,16 @@ This document is intended for:
 
 ## Scope
 
-This document covers the design of two systems, each delivered as its own NuGet package:
+This document covers the design of one system, delivered as the NuGet package `DemaConsulting.FileScope`:
 
 - **FileScope (System)**, package `DemaConsulting.FileScope`:
   - **Paths (Subsystem)** - lexical path model, resolution, identity, portable names, configuration discovery
   - **Policy (Subsystem)** - scopes, roots, link modes, access decisions, the shared command-line options
-  - **Primitives (Subsystem)** - handle-based operating-system layer
+  - **Primitives (Subsystem)** - handle-based operating-system layer, including file identity
   - **Glob (Subsystem)** - pattern language and in-memory matching
   - **Traversal (Subsystem)** - loop-safe, pruned walks and glob enumeration
-  - **Writing (Subsystem)** - atomic outputs, exclusive creation, in-place rewriting, deletion, scratch folders
-- **FileScopeTesting (System)**, package `DemaConsulting.FileScope.Testing` - temporary workspaces, fixtures, link
-  factories, permissions, and an out-of-process runner for tests
+  - **Writing (Subsystem)** - atomic outputs (including streaming writes), exclusive creation, in-place rewriting,
+    link-safe tree deletion, scratch workspaces
 
 Until a unit is implemented it is described in its subsystem's design, and the unit's own design, requirements, and
 verification files are created with its code. The implemented units have their own design, requirements, and
@@ -69,8 +71,7 @@ The diagram below complements the structure view by showing the libraries in the
 what they return, and how they reach the file system.
 
 ![FileScope in context: command-line tools, agent hosts, and tests call the FileScope library, whose Paths, Glob,
-Policy, Traversal, and Writing subsystems reach the file system through a handle-based Primitives layer; tests also use
-the FileScope.Testing package](architecture.svg)
+Policy, Traversal, and Writing subsystems reach the file system through a Primitives layer](architecture.svg)
 
 ## Folder Layout
 
@@ -83,15 +84,20 @@ src/DemaConsulting.FileScope/
 ├── Policy/           — ScopeOptions.cs and LinkMode.cs, RootSet.cs, AccessEvaluator.cs, PathWalker.cs, Scope.cs
 │                       with ScopedFile.cs and ScopedEntry.cs; FileAccessCommandLine.cs (planned)
 ├── Primitives/       — FileSystemPrimitives.cs, PosixPrimitives.cs, WindowsPrimitives.cs, LinuxPrimitives.cs,
-│                       MacPrimitives.cs, ManagedPrimitives.cs
+│                       MacPrimitives.cs, ManagedPrimitives.cs, FileId.cs
 ├── Glob/             — GlobPattern.cs with GlobOptions.cs, PatternList.cs, PatternSplitter.cs
 ├── Traversal/        — VisitedSet.cs, TreeWalker.cs, GlobEnumerator.cs with GlobResult.cs
-└── Writing/          — ParentWalker.cs, OutputWriter.cs; InPlaceRewriter, TreeDeleter, ScratchDirectory (planned)
+└── Writing/          — ParentWalker.cs, OutputWriter.cs, AtomicWriteStream.cs, TreeDeleter.cs,
+                        ScratchDirectory.cs; InPlaceRewriter (planned)
 
-src/DemaConsulting.FileScope.Testing/
-└── TempWorkspace.cs, TempFile.cs, TestPaths.cs, Fixtures.cs, LinkFactory.cs, Permissions.cs, CliRunner.cs,
-    LongPath.cs
+src/DemaConsulting.FileScope/buildTransitive/
+└── DemaConsulting.FileScope.targets, BannedSymbols.FileScope.txt   — the opt-in banned-API list for adopters
 ```
+
+The folder list above is the intended layout; the test project `test/DemaConsulting.FileScope.Tests/` mirrors it.
+There is no separate testing package: the scratch workspace that tests need is `ScratchDirectory` in the core package,
+and the link helpers that tests need are documented snippets (see the *Testing Code That Uses FileScope* chapter of the
+User Guide).
 
 ## Companion Artifact Structure
 
@@ -103,8 +109,7 @@ Each software item has corresponding artifacts in parallel directory trees:
 - Source code: `src/{System}/.../{Item}.cs` (PascalCase for C#)
 - Tests: `test/{System}.Tests/.../{Item}Tests.cs` (PascalCase for C#); subsystem tests are
   `test/{System}.Tests/{Subsystem}/{Subsystem}SubsystemTests.cs`, and local test support (temporary trees, link
-  factories, fault-injecting primitives, race harness) is in `test/{System}.Tests/Support/` until the testing package
-  exists
+  factories, fault-injecting primitives, race harness) is in `test/{System}.Tests/Support/`
 - SysML2 model: `docs/sysml2/model/{system}/.../{item}.sysml` (kebab-case)
 - Review-sets: defined in `.reviewmark.yaml`
 
@@ -141,7 +146,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
 - **D2 - Hard links in contained modes**: Reading, rewriting in place, or reporting the metadata or existence of a file
   with more than one hard link is refused.
-- **D3 - Target frameworks**: `net10.0;net11.0` only; see below.
+- **D3 - Target frameworks**: `net10.0;net11.0` at the start, `net8.0;net9.0;net10.0;net11.0` since 0.1.0-beta.3; see
+  below.
 - **D4 to D7**: CodeQL `cs/path-combine`, fail closed, internal primitives, and requirements with their
   implementation; see below.
 
@@ -183,6 +189,10 @@ source-generated `LibraryImport` interop, spans, and the link APIs of `System.IO
 > (`net8.0;net9.0;net10.0;net11.0`), AgentKit (`net8.0;net9.0;net10.0`), and HelpCards (`net8.0` to `net11.0`) - adopt
 > FileScope after moving to `net10.0`, or FileScope adds an older target then, which is a non-breaking change.
 
+**Update (0.1.0-beta.3):** the core package and its test project now also target `net8.0` and `net9.0`. The owner policy
+allowed adding older targets later as a non-breaking change, and the first adopter's feedback (issue #11) asked for it.
+The multi-targeting needed only one polyfill: `OrderedDictionary` (new in .NET 9) is replaced on the older targets.
+
 ### D4 to D7 - Formerly Open Items
 
 The owner decided the remaining open items on 2026-12-04:
@@ -212,15 +222,20 @@ The implementation is planned in six right-sized steps, each one pull request wi
    facade and `ScopeOptions` with read-only scopes and the try forms, the fail-closed decision at scope creation,
    per-operation reporting of reduced guarantees, the write side of the Primitives subsystem, and the `ParentWalker`
    and `OutputWriter` units of the Writing subsystem (atomic outputs, exclusive creation, and single-entry deletion).
-3. **Glob and traversal** (this step) - the Glob subsystem (pattern language, ordered pattern lists, in-memory
+3. **Glob and traversal** (done) - the Glob subsystem (pattern language, ordered pattern lists, in-memory
    matching, and the ReviewMark-derived conformance suite) and the Traversal subsystem with `Scope.Glob`
    (handle-based, loop-safe walks with a depth limit, decisions on every folder and matched file, and deterministic
    results with diagnostics).
 4. **Access rules and configuration** - deny patterns (`ScopeOptions.DenyPatterns`), the shared command-line options
    (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`.
-5. **Remaining writing** - `InPlaceRewriter`, `TreeDeleter`, and `ScratchDirectory`.
-6. **Testing package** - the FileScope.Testing system, then adoption in TemplateDotNetTool and
-   TemplateDotNetLibrary.
+5. **Remaining writing** (partly done) - `ScratchDirectory`, `DeleteTree`, and streaming atomic writes were delivered in
+   0.1.0-beta.3; `InPlaceRewriter` is still planned.
+6. **Testing package** (dropped by the owner in 0.1.0-beta.3) - no `DemaConsulting.FileScope.Testing` package will be
+   published. A temporary workspace is a production need (the self-validation of a tool extracts files to temporary
+   folders), so it lives in the core package as `ScratchDirectory`; link-creation helpers are documented snippets
+   rather than a package, because symbolic links need privileges that IT policy often blocks on Windows developer
+   machines, while junctions and hard links need none and a test can create them in a few lines; permission
+   helpers are fragile and were dropped. Adoption in TemplateDotNetTool and TemplateDotNetLibrary is still pending.
 
 ## Document Conventions
 

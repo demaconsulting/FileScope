@@ -1,23 +1,32 @@
 # Usage
 
-The examples in this chapter use the available API - `FsPath`, `PathIdentity`, `PortableName`, the error types,
-`Scope` with `ScopeOptions`, and the glob types `PatternList`, `GlobPattern`, `GlobOptions`, and `GlobResult` - unless
-their heading is marked **(planned)**. Planned examples use the command-line helper `FileAccessCommandLine`,
-`VariableExpander`, `ReplaceInPlace`, `DeleteTree`, or `ScratchDirectory`; their names and signatures may change before
-the first release, and the FileScope Software Design document holds the current API sketch.
+The examples in this chapter use the available API - `FsPath`, `PathIdentity`, `FileId`, `PortableName`, the error
+types,
+`Scope` with `ScopeOptions`, the glob types `PatternList`, `GlobPattern`, `GlobOptions`, and `GlobResult`, and
+`ScratchDirectory` - unless their heading is marked **(planned)**. Planned examples use the command-line helper
+`FileAccessCommandLine`, `VariableExpander`, or `ReplaceInPlace`; their names and signatures may change before the first
+stable release, and the FileScope Software Design document holds the current API sketch.
 
 ## Resolving Command-Line Paths in a Tool
 
 A command-line tool creates one scope for its run. Without options the scope is trusted (`follow`), which is the
-behavior of DEMA Consulting tools today:
+behavior of DEMA Consulting tools today. `Scope.Trusted()` takes the process working directory once, when the scope is
+created, as the base folder; `Scope.Trusted(baseDirectory)` resolves relative paths against the fully qualified folder
+you give it instead (for example the folder of a `--dir` option):
 
 ```csharp
 using DemaConsulting.FileScope;
 
-using var scope = Scope.Trusted(Environment.CurrentDirectory);
+var scope = Scope.Trusted();            // base: Environment.CurrentDirectory, read once here
 var input = scope.Resolve(args[0]);     // relative to the scope's base folder, never the process working directory
 var text = scope.ReadAllText(args[0]);
+
+var other = Scope.Trusted(optionDirectory);   // base: the folder the tool's own option named
 ```
+
+A trusted scope holds no handles, so disposing it is optional (an analyzer may still flag an undisposed `IDisposable`,
+and `using var scope = Scope.Trusted();` is always correct). A contained scope holds its roots open and must be
+disposed.
 
 ## Joining and Resolving Paths
 
@@ -104,7 +113,7 @@ A wildcard-free pattern names one file, and a tool decides whether a missing one
 var result = scope.Glob(PatternList.Of("requirements.yaml", "docs/**/*.yaml"));
 foreach (var missing in result.MissingLiterals)
 {
-    Console.Error.WriteLine($"Error: The file '{missing}' does not exist.");
+    Console.Error.WriteLine($"Error: Path '{missing}' does not exist.");
 }
 
 if (result.MatchCounts["docs/**/*.yaml"] == 0)
@@ -179,17 +188,58 @@ foreach (var entry in scope.List("docs"))
     Console.WriteLine($"{entry.Name} ({entry.Kind})");   // a link is reported as Link and not followed
 }
 
-if (scope.Exists("reports/summary.md"))
+if (scope.FileExists("reports/summary.md"))
 {
     var info = scope.GetInfo("reports/summary.md");
-    Console.WriteLine($"{info.Length} bytes, written {info.LastWriteTimeUtc:u}");
+    Console.WriteLine($"{info.Length} bytes, written {info.LastWriteTimeUtc:u}, real path {info.FinalPath}");
+}
+
+var hasLogFolder = scope.FolderExists("logs");   // true only for an existing folder
+var anything = scope.Exists("logs/latest");      // true for any kind of entry: file, folder, or link target
+```
+
+The listing is sorted by name and is not recursive. `FileExists` is true only for an existing regular file: it is false
+for a missing path, a folder, or another kind of entry such as a device or a pipe, so a tool needs no
+`info.Kind == EntryKind.File` check. `FolderExists` is true only for an existing folder, and `Exists` is true for an
+entry of any kind. `Exists` returns false only when the entry is missing, and `FileExists` and `FolderExists` also
+return false for an entry of another kind; a path the scope refuses
+(for example through a link to outside the roots) throws, so a refusal is never mistaken for absence. In
+a contained scope a file with more than one hard link is refused: `GetInfo`, `Exists`, and `FileExists` throw
+`PathAccessException` with `HardLinkRefused` unless `AllowHardLinks` is set.
+
+`ScopedEntryInfo.FinalPath` is the real path the operating system reports for the opened entry: links such as
+junctions are resolved, and the case is the on-disk spelling (`REAL/A.PDF` and `junction/a.pdf` both report
+`...\real\a.pdf`). In the `follow` mode, if the platform reports no real path (some network or userspace file
+systems), the lexically resolved path - the base plus the path as written, normalized - is returned instead.
+
+## Real Paths and Same-File Checks
+
+A tool that must refuse an output equal to an input, also through links, needs the real path of a file that may not
+exist yet, and a way to tell two hard links apart from two files:
+
+```csharp
+// The real path of a possibly missing leaf: the nearest existing ancestor's real path plus the missing names
+var realOutput = scope.GetRealPath("out/report.md");
+
+// Same file, also through links and hard links; a missing path is a NotFound fault
+if (scope.IsSameFile(inputPath, outputPath))
+{
+    throw new InvalidOperationException("The output must not be the input.");
+}
+
+// The Try forms return the fault instead of throwing
+if (scope.TryGetRealPath(path, out var real, out var decision) && scope.TryIsSameFile(a, b, out var same, out _))
+{
+    Console.WriteLine($"{real}: {same}");
 }
 ```
 
-The listing is sorted by name and is not recursive. `Exists` returns false only when the entry is missing; a path the
-scope refuses (for example through a link to outside the roots) throws, so a refusal is never mistaken for absence. In
-a contained scope a file with more than one hard link is refused: `GetInfo` and `Exists` throw `PathAccessException`
-with `HardLinkRefused` unless `AllowHardLinks` is set.
+`GetRealPath` resolves links and reports the on-disk case; a dangling link at the end of the path is reported by its own
+name. `ScopedEntryInfo.FileId` is the identity of the entry: a `FileId` has a `Volume` and an `Index` (the volume serial
+number and file index on Windows, the device and inode on Linux and macOS), and the hard links of one file share it.
+Contained scopes refuse a hard-linked file in `IsSameFile` unless `AllowHardLinks` is set. Without a scope, and for
+fully qualified paths only, `FileId.TryGet(path, out var id)` and `FileId.IsSameFile(a, b)` follow
+links the way the operating system does.
 
 ## Writing a Report
 
@@ -198,7 +248,8 @@ scope.WriteAllText("reports/summary.md", markdown);      // UTF-8 without a byte
 scope.WriteFile("reports/summary.bin", bytes);
 ```
 
-Missing parent folders are created, and the report is written to a new temporary file in the destination folder that
+Missing parent folders are created (also by `CreateNew` and the streaming writes below), and the report is written to a
+new temporary file in the destination folder that
 then replaces the destination in one step: a reader sees the old or the new content, a killed run leaves the old
 content, and a link or hard link at the destination is replaced, never written through. On Linux and macOS the
 replaced output keeps the permission bits of the file it replaces, except the setuid, setgid, and sticky bits, which are
@@ -211,6 +262,37 @@ program keeps reading the old content. Windows does the same when the program sh
 fails with `IOException` (a sharing violation) and the old content stays. A read-only output is refused on Windows
 with `UnauthorizedAccessException`; on Linux and macOS it is replaced and keeps its permissions (less the setuid,
 setgid, and sticky bits).
+
+## Writing a Large Output as a Stream
+
+`WriteFile` takes the whole content as a span. An output that should not be held in memory twice (a large PDF, an
+archive) is streamed into the same temporary file instead, and replaces the destination only when the writer says so:
+
+```csharp
+// Commit when the action returns; discard the temporary file when it throws
+scope.Write("reports/large.pdf", stream => document.Save(stream));
+
+// Or hold the stream yourself: Dispose without Commit discards, and the old content stays
+using (var output = scope.OpenWriteAtomic("reports/large.pdf"))
+{
+    document.Save(output);
+    output.Commit();   // flush to storage, then replace the destination in one step
+}
+
+// Try forms return the decision instead of throwing
+if (!scope.TryWrite("reports/large.pdf", s => document.Save(s), out var decision))
+{
+    Console.Error.WriteLine($"Error: {decision.Message}");
+}
+```
+
+`AtomicWriteStream` is write-only and not seekable (a writer that needs to seek writes to a `MemoryStream` or a
+scratch file first). The commit gives the same guarantees as `WriteFile`: a link or hard link at the destination is
+replaced, never written through, and on Linux and macOS the permission bits are kept. If opening or writing fails, the
+old content is intact. There is deliberately no stream that truncates the destination in place: it would write through
+links and hard links. An output that must keep its previous content until the new one is complete uses
+`OpenWriteAtomic` or `Write`, which also replace a delete-and-`CreateNew` sequence that loses the old content when
+the second step fails. There is no public move or replace operation; `OpenWriteAtomic` and `Write` cover those uses.
 
 ## Fixing a File in Place (planned)
 
@@ -250,7 +332,8 @@ using (file)
 
 The decision is made on the file that was opened, so a link planted between the request and the open cannot redirect
 the read. Each read, listing, metadata query, write, creation, and deletion has a `Try` form (`TryReadAllText`,
-`TryList`, `TryGetInfo`, `TryWriteFile`, `TryCreateNew`, `TryDelete`, and the others) that returns the decision
+`TryList`, `TryGetInfo`, `TryWriteFile`, `TryOpenWriteAtomic`, `TryWrite`, `TryCreateNew`, `TryDelete`, `TryDeleteTree`,
+`TryGetRealPath`, `TryIsSameFile`, and the others) that returns the decision
 instead of throwing it; `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
 throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
 Deny patterns that exclude subtrees such as `.git` from the roots are planned for a later step.
@@ -302,6 +385,8 @@ folder is itself a root. The name-based fallback cannot compare mounts (see *Con
 using var stream = scope.CreateNew("notes/today.md");   // fails with Exists if the name exists; no check-then-write
 ```
 
+Like the atomic writes, `CreateNew` creates the missing parent folders.
+
 ## Deleting a File or Link
 
 ```csharp
@@ -310,18 +395,45 @@ scope.Delete("artifacts/old-report.md");   // a link is removed itself, never it
 
 `Delete` removes one file or link; a folder is refused.
 
-## Deleting a Folder Tree (planned)
+## Deleting a Folder Tree
 
 ```csharp
 scope.DeleteTree("artifacts");   // removes links as links, never enters them
 ```
 
-## Temporary Work (planned)
+`DeleteTree` never follows a link: a symbolic link or Windows junction inside the tree is removed as a link and its
+target is untouched. It clears the read-only attribute on Windows where needed. A missing entry at the top is
+`NotFound` (`TryDeleteTree` returns it); a missing entry found inside the tree is ignored. A read-only scope refuses it,
+and a contained scope refuses a path outside the roots.
+
+## Temporary Work
 
 ```csharp
 using var scratch = ScratchDirectory.Create("reqstream-validate");
-File.WriteAllText(FsPath.Join(scratch.Path, "input.yaml"), yaml);
+scope.WriteAllText(FsPath.Join(scratch.Path, "input.yaml"), yaml);
 ```
 
-The folder is created under the system temporary folder, readable only by the current user on Linux and macOS, and
-removed when disposed.
+`ScratchDirectory.Create(prefix)` creates a unique folder under the system temporary folder, readable only by the
+current user on Linux and macOS. `Dispose` removes the tree without following links and never throws, so a cleanup
+problem cannot hide the real failure; `Delete()` removes it and throws on failure. Setting the environment variable
+`DEMA_KEEP_TEMP=1` keeps the folder for inspection.
+
+## Adopting FileScope in a Tool
+
+A tool that adopts FileScope routes every file and path access through it. The practical rules:
+
+- **One `Scope` per run**: create it once at startup (`Scope.Trusted()` for the tool's own use, `Scope.Contained(...)`
+  for a boundary) and pass it to the code that needs files, instead of creating scopes per call.
+- **Catch what you can say better**: `PathException`, `PathAccessException`, and `FileNotFoundException` are the
+  existing .NET exception types; print the message, or wrap it with the tool's own wording and use `Fault` and `Input`
+  (see *Messages and Exit Codes* in the command-line contract).
+- **Outputs**: `WriteAllText` and `WriteFile` for small content, `Write` or `OpenWriteAtomic` for streams, `CreateNew`
+  where a name must not exist yet; all create missing folders and never write through a link.
+- **Same-file refusal**: `Scope.IsSameFile(input, output)` instead of comparing real paths by hand.
+- **Temporary folders**: `ScratchDirectory` and `Scope.DeleteTree`, not `Directory.CreateTempSubdirectory` and
+  `Directory.Delete`.
+- **Keep the old APIs out**: enable the banned-API list (see *Banned APIs*) so new code cannot bypass FileScope, and
+  collect any remaining gap in one small class that suppresses the rule.
+- **Tests**: use `ScratchDirectory` as the workspace (see *Testing Code That Uses FileScope*), and map each
+  requirement to a test that always runs.
+- **Release status**: FileScope is in beta, so a package that depends on it stays prerelease (see *Release Status*).

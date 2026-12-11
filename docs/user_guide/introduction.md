@@ -5,21 +5,22 @@ program describes the folders it may use and how symbolic links and junctions ar
 selects files with glob patterns, opens files, and writes outputs under that description.
 
 The diagram below shows the three kinds of callers and what each one uses. Command-line tools pass the paths and options
-their user typed, agent hosts pass the paths that a language model asked for, and tests use the companion testing
-package to build workspaces, fixtures, and links.
+their user typed, agent hosts pass the paths that a language model asked for, and tests use `ScratchDirectory` as a
+temporary workspace.
 
 ![FileScope in context: command-line tools, agent hosts, and tests call the FileScope library, which resolves paths,
 matches globs, applies the access policy, and reads and writes the file system through a handle-based operating-system
-layer; tests also use the FileScope.Testing package](architecture.svg)
+layer](architecture.svg)
 
-> **Status: partially implemented.** This guide describes the behavior and API decided on 2026-12-04. The path API
-> (`FsPath`, `PathIdentity`, `PortableName`, and the error types `PathFault`, `PathException`, `PathAccessException`,
-> and `PathDecision`) and the scope API (`Scope`, `ScopeOptions`, `LinkMode`, and the results `ScopedFile`,
-> `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, writing, exclusive creation,
-> and deletion are available, and so is the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob`
-> with `GlobResult`, `GlobMatch`, and `PathDiagnostic`). The code samples that use deny patterns, in-place rewriting,
-> recursive deletion, scratch folders, the command-line helper, and the testing package are planned API and are marked
-> as such.
+> **Status: beta.** FileScope ships prerelease versions, and a package that depends on it must stay prerelease too (see
+> *Release Status and the Path to a Stable Version*). This guide describes the behavior and API decided on 2026-12-04.
+> The path API (`FsPath`, `PathIdentity`, `FileId`, `PortableName`, and the error types `PathFault`, `PathException`,
+> `PathAccessException`, and `PathDecision`), the scope API (`Scope`, `ScopeOptions`, `LinkMode`, and the results
+> `ScopedFile`, `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, real paths, file
+> identity, writing (atomic and streaming), exclusive creation, and deletion (single entries and trees),
+> `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob` with `GlobResult`,
+> `GlobMatch`, and `PathDiagnostic`) are available. The code samples that use deny patterns,
+> in-place rewriting, the command-line helper, and `VariableExpander` are planned API and are marked as such.
 
 ## Purpose
 
@@ -39,8 +40,10 @@ This user guide covers:
 - The path forms FileScope accepts and refuses
 - The glob pattern language and the order and form of its results
 - The command-line options and messages a tool inherits
-- API examples for tools, agent hosts, and tests (planned parts marked)
-- The companion `DemaConsulting.FileScope.Testing` package (planned)
+- API examples for tools, agent hosts, and tests (planned parts marked), and adopting FileScope in a tool
+- The opt-in banned-API list that keeps an adopting project from bypassing FileScope
+- Testing code that uses FileScope: the scratch workspace and creating links in tests
+- Platform notes, the advertised features with stable identifiers, and the release status
 
 It does not cover the internal design, which is in the FileScope Software Design document, or the threat model, which is
 part of that document.
@@ -65,17 +68,11 @@ which ensures compliance evidence is generated automatically on every CI run.
 
 # Installation
 
-FileScope requires .NET 10 or later: the package targets .NET 10 and .NET 11. Install the library using the .NET CLI:
+FileScope requires .NET 8 or later: the package targets .NET 8, 9, 10, and 11. Install the library using the .NET CLI
+(FileScope is in beta, so a prerelease version may need `--prerelease`):
 
 ```bash
-dotnet add package DemaConsulting.FileScope
+dotnet add package DemaConsulting.FileScope --prerelease
 ```
 
-Test projects will also add the companion testing package (planned; not yet published):
-
-```bash
-dotnet add package DemaConsulting.FileScope.Testing
-```
-
-The library depends only on the .NET Base Class Library. The planned testing package will depend on the core package
-and on no test framework, so it will work with xUnit, MSTest, and NUnit alike.
+The library depends only on the .NET Base Class Library, and works with xUnit, MSTest, and NUnit alike in tests.

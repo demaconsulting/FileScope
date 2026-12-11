@@ -47,7 +47,7 @@ We follow a standard GitHub workflow for contributions:
 
 ### Prerequisites
 
-- [.NET SDK][dotnet-download] 11.0 (required to build both target frameworks, `net10.0` and `net11.0`)
+- [.NET SDK][dotnet-download] 11.0 (required to build all target frameworks, `net8.0` to `net11.0`)
 - .NET 10.0 runtime (or SDK) to run the `net10.0` tests
 - Git
 - A code editor (Visual Studio, VS Code, or Rider recommended)
@@ -285,8 +285,11 @@ Releases are managed by project maintainers. The process includes:
 1. Version bump in project files
 2. Tag the release in Git
 3. Build and test across all supported platforms
-4. Publish NuGet package
+4. Publish the NuGet package (`DemaConsulting.FileScope`)
 5. Create GitHub release with artifacts and release notes
+
+FileScope releases are prerelease (beta) versions until the public API settles; the user guide chapter *Release Status
+and the Path to a Stable Version* explains why packages that depend on FileScope must stay prerelease too.
 
 ## Getting Help
 

@@ -1,0 +1,63 @@
+# Platform Notes
+
+This chapter collects what differs between Windows, Linux, and macOS, what an operation costs, and which of these
+behaviors the continuous-integration tests check. CI runs the full test suite on Windows, Linux, and macOS; "covered"
+below means a test of that behavior runs there, and "documented only" means the behavior follows from the design and the
+operating system's documentation but no test exercises it.
+
+## Windows
+
+**Symbolic links need a privilege.** Creating a symbolic link on Windows needs Developer Mode or an elevated process.
+Junctions and hard links need neither. FileScope reads and follows symbolic links of any origin without a privilege;
+only creating them is restricted, which matters to tests. FileScope ships no helper package for this: a test that needs
+a symbolic link creates it with `File.CreateSymbolicLink` and skips locally when that fails, while junctions and hard
+links work on a default account (see *Testing Code That Uses FileScope*, *Skip-Proof Requirements*). The CI runner is
+an administrator, so the symbolic-link tests run there; on a default developer account they skip. The privilege rule is
+documented only.
+
+**Links and mounts.** A junction is treated as a link, so `block` refuses it and `within` allows it only when its target
+is under a root. A volume mounted inside a root is a junction-like mount point and is refused the same way (see
+*Concepts*, *Mount Boundaries*). Covered.
+
+## Cost of Existence and Metadata Checks
+
+`Exists`, `FileExists`, `FolderExists`, `TryGetInfo`, and `GetInfo` are I/O: each call opens one handle for the entry
+and closes it. In a contained scope the call also walks each path segment from a root handle, so a deep path costs more
+than a shallow one. Helpers that check an output before writing (the `RequireOutput` style of tool helper) do two or
+three such calls per path. That is fine for a command-line tool that handles a few paths.
+
+For thousands of paths, prefer `Glob` or `List`, which walk each folder once and return many entries, and cache the
+results instead of asking again. No measurement is claimed here; measure a tool's own workload before optimizing.
+
+## Linux and macOS
+
+**Permissions on atomic replace.** An output that replaces an existing file keeps the permission bits of the file it
+replaces, except the setuid, setgid, and sticky bits, which are cleared, so new content never runs with the old file's
+owner or group. This works even when the program cannot read the old file; if the operating system denies reading even
+the permissions, the write throws `UnauthorizedAccessException` and changes nothing. Covered: the writing tests check
+that the permissions are kept, including for an unreadable destination, and that the special bits are cleared (the
+latter with injected metadata, on every platform).
+
+**Mount crossing.** In the contained modes a folder or file on another mounted local file system inside a root is
+refused with `MountCrossing`, also when reduced guarantees are accepted, unless the mounted folder is itself a root. On
+macOS the System and Data volumes are joined by firmlinks, so use a folder on the Data volume as a root. Covered where
+the CI machine has a local mount directly below a local folder (the tests skip otherwise); the `/proc` and `/dev`
+mounts, which every Linux runner has, are covered through the file-system classification.
+
+**macOS case and Unicode.** The default macOS file system ignores case and stores names in a decomposed Unicode form.
+FileScope compares paths ignoring case on Windows and macOS and exactly on Linux, and `PathIdentity` normalizes Unicode
+for the case-insensitive rule, so a composed and a decomposed spelling of one name are the same path. Covered by the
+`PathIdentity` and glob tests on every platform; the behavior of a real case-sensitive APFS volume is documented only.
+
+**Network and unknown file systems.** In the contained modes a root, folder, or file on a network share, a FUSE file
+system, overlayfs, the FAT family, HFS+, or any file system whose type cannot be read is refused with `NetworkRefused`
+unless `AcceptReducedGuarantees` is set; the result then reports `ReducedGuarantees` (see *Concepts*, *Local File
+Systems*). Covered: the classification and the refusal are tested with injected file-system types and with a real HFS+
+image on macOS where the runner can create one. Documented only: a real NFS, SMB, or FUSE mount, which CI does not
+provide.
+
+**FUSE and other userspace file systems.** A file system run by a program reports whatever that program says about hard
+links and names, so FileScope cannot give the contained-mode guarantees on it. It is refused by default, and with
+`AcceptReducedGuarantees` it is used with the report. In the `follow` mode no guarantee is promised, and the real path
+of an entry on such a file system may be unavailable, in which case the lexically resolved path is used (see *Concepts*,
+*Real Paths and File Identity*). Documented only.

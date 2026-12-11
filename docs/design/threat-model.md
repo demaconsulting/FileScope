@@ -2,7 +2,7 @@
 
 This chapter identifies what FileScope protects, from whom, and how. It drives the design of the Policy, Primitives,
 Traversal, and Writing subsystems, and it states the risks that remain. The model covers the FileScope library; the
-FileScope.Testing package runs only inside test processes and is out of scope.
+FileScope library; its test projects are out of scope.
 
 ## Assets
 
