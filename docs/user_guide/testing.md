@@ -126,8 +126,8 @@ var made = workspace.TryCreateLink(
 - The missing folders that hold the link are created. The link name must not exist yet, a dangling link included.
 - A refusal the operating system may legitimately make comes back as `false` with a non-empty `reason`, never as an
   exception: no privilege, an unsupported file system, an unsupported kind (a junction off Windows), a name that
-  exists, or a hard-link target that is not an existing file. On failure nothing is left behind and `fullLinkPath` is
-  empty. A `null` argument or an undefined `LinkKind` still throws.
+  exists, or a hard-link target that is not an existing file. On failure no link is left behind (the folders created
+  to hold it may remain) and `fullLinkPath` is empty. A `null` argument or an undefined `LinkKind` still throws.
 - On success `fullLinkPath` is the link's full path and `reason` is empty.
 - A **hard link** needs an existing file. A **junction** or a **symbolic link** may point to a target that does not
   exist yet, which is what a loop fixture needs: create `a` pointing to `b`, then `b` pointing to `a`.

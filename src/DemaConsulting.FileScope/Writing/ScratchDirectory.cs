@@ -239,7 +239,7 @@ public sealed class ScratchDirectory : IDisposable
     /// <param name="targetRelative">The target below the folder. Must not be null.</param>
     /// <param name="fullLinkPath">The full path of the link when it was created; empty otherwise.</param>
     /// <param name="reason">Why the link was not created; empty when it was.</param>
-    /// <returns>True when the link was created; false when it was not, and nothing is left.</returns>
+    /// <returns>True when the link was created; false when it was not, and no link is left (folders made to hold it may remain).</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="linkRelative"/> or <paramref name="targetRelative"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="kind"/> is not a defined value.</exception>
     /// <exception cref="PathException">Thrown when a path is rooted or escapes the folder.</exception>
@@ -264,7 +264,7 @@ public sealed class ScratchDirectory : IDisposable
     /// <param name="relativeTarget">True for a symbolic link to store its target relative to the link's folder.</param>
     /// <param name="fullLinkPath">The full path of the link when it was created; empty otherwise.</param>
     /// <param name="reason">Why the link was not created; empty when it was.</param>
-    /// <returns>True when the link was created; false when it was not, and nothing is left.</returns>
+    /// <returns>True when the link was created; false when it was not, and no link is left (folders made to hold it may remain).</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="linkRelative"/> or <paramref name="targetRelative"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="kind"/> is not a defined value.</exception>
     /// <exception cref="PathException">Thrown when a path is rooted or escapes the folder.</exception>

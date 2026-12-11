@@ -295,7 +295,19 @@ internal sealed class OutputWriter
 
         // POSIX renames by name: confirm that the destination is the new file, not an entry swapped in for the
         // temporary name by another writer of the same folder
-        if (confirm && !NameIs(folder, parent.Name, identity))
+        bool confirmed;
+        try
+        {
+            confirmed = !confirm || NameIs(folder, parent.Name, identity);
+        }
+        catch
+        {
+            // The replacement happened; only the confirmation failed, so close the handle that would otherwise leak
+            temporary.Dispose();
+            throw;
+        }
+
+        if (!confirmed)
         {
             temporary.Dispose();
             return (null, PathDecision.Refuse(PathFault.Changed, path));
