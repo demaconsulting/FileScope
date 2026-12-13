@@ -24,12 +24,17 @@ sections:
                 title: >-
                   In the contained modes the AccessEvaluator unit shall refuse a written short-name segment with
                   ShortName and a trailing dot or space with InvalidName, and in block mode refuse an opened entry
-                  whose real path spells other names than requested with ShortName.
+                  whose real path spells other names than requested with ShortName when the first differing requested
+                  segment is a written short name, and with Changed otherwise (a rename or exchange), and with Changed
+                  whenever the requested names were read from a folder listing.
                 justification: |
-                  An alias reaches content under a spelling other than the one checked.
+                  An alias reaches content under a spelling other than the one checked, while a different spelling of
+                  a name that is not an alias means the entry or a folder above it was renamed or exchanged after the
+                  walk opened it. Both are refused; the fault names the cause, and the two walks share one rule.
                 tests:
                   - AccessEvaluator_CheckWritten_NameHazards_ContainedOnly
                   - AccessEvaluator_CheckOpened_BlockAlias_RefusedAsShortName
+                  - AccessEvaluator_CheckOpened_BlockRenamed_RefusedChanged
 
               - id: FileScope-Policy-AccessEvaluator-OutsideRoots
                 title: >-

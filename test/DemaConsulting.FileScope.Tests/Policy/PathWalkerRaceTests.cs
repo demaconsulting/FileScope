@@ -60,8 +60,9 @@ public class PathWalkerRaceTests
 
     /// <summary>
     ///     Validates that a parent folder swapped for a link after the walker opened it does not redirect the walk:
-    ///     the held handle still names the original folder, which within mode reads and block mode refuses as an alias
-    ///     because its real path changed (deterministic race injection on the component walk).
+    ///     the held handle still names the original folder, which within mode reads and block mode refuses as changed
+    ///     because its real path no longer spells the requested names (deterministic race injection on the component
+    ///     walk).
     /// </summary>
     [Fact]
     public void PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder()
@@ -96,10 +97,10 @@ public class PathWalkerRaceTests
             var outcome = scope.Outcome("swap/f.txt");
 
             // Assert: the original folder's file is read whether the swap happened or the handle pinned the folder; in
-            // block mode a moved folder makes the real path spell other names, which is refused as an alias
+            // block mode a moved folder makes the real path spell other names, which is refused as changed
             _output.WriteLine($"{mode}: swapped={swapped} pinned={pinned} outcome={outcome}");
             Assert.True(swapped || pinned, $"{mode}: injection point not reached");
-            var expected = mode == LinkMode.Block && swapped ? "refused:ShortName" : "read:INSIDE";
+            var expected = mode == LinkMode.Block && swapped ? "refused:Changed" : "read:INSIDE";
             Assert.Equal(expected, outcome);
         }
     }

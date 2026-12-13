@@ -1846,12 +1846,11 @@ public partial class FileScopeTests
 
         var outcome = scope.Outcome(path);
         var label = $"{mode} at {hook.Operation}({hook.Argument}): {outcome}";
-        // A block-mode read of an entry renamed after it was opened is refused as an alias (its real path no longer spells
-        // the requested names), and an entry whose name was removed after it was opened is refused as changed; every
-        // outcome other than the original content is a refusal
+        // A block-mode read of an entry renamed after it was opened is refused as changed (its real path no longer spells
+        // the requested names), and so is an entry whose name was removed after it was opened; every outcome other than
+        // the original content is a refusal
         Assert.True(
-            outcome is "read:INSIDE" or "refused:OutsideRoots" or "refused:LinkRefused" or "refused:NotFound" or "refused:ShortName" or
-                "refused:Changed",
+            outcome is "read:INSIDE" or "refused:OutsideRoots" or "refused:LinkRefused" or "refused:NotFound" or "refused:Changed",
             label);
         Assert.Equal(before, tree.OutsideSnapshot());
         Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));

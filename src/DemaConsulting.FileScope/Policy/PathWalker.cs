@@ -179,7 +179,7 @@ internal sealed class PathWalker
         // The root itself is reopened, so the caller always owns the returned handle
         if (relative.Count == 0)
         {
-            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced, crossed: false);
+            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced, crossed: false, requestedFromListing: false);
         }
 
         // The kernel fast path may open, refuse, or defer; it never widens access, and it never crosses a mount (Linux
@@ -194,7 +194,7 @@ internal sealed class PathWalker
                 case KernelStatus.Opened:
                     {
                         var crossed = fast.Handle!.CloseOnFailure(handle => Crosses(root.Handle, handle));
-                        return Decide(fast.Handle, root, relative, intent, input, reduced, crossed);
+                        return Decide(fast.Handle, root, relative, intent, input, reduced, crossed, requestedFromListing: false);
                     }
                 case KernelStatus.Refused:
                     return WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input));
@@ -206,7 +206,7 @@ internal sealed class PathWalker
         var walk = Walk(root, relative, intent, input);
         return walk.Handle is null
             ? WalkResult.Refused(walk.Decision)
-            : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees, walk.Crossed);
+            : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees, walk.Crossed, requestedFromListing: false);
     }
 
     /// <summary>
@@ -220,9 +220,11 @@ internal sealed class PathWalker
     ///     as <see cref="Resolve"/> decides the end of a walk (kind, file-system locality, mount boundary, settled name
     ///     confirmation, real path under a root, hard links, and in the block mode the spelling), so a child decision
     ///     cannot be weaker than a path decision; a child on another local mount than the folder (a mount point inside
-    ///     the walked tree) is refused with <see cref="PathFault.MountCrossing"/> unless it is itself a held root. In the block mode a child whose real path no longer spells its requested names is refused with
-    ///     <see cref="PathFault.Changed"/> rather than <see cref="PathFault.ShortName"/>, because the names come from the
-    ///     folder's own listing: the entry or a folder above it was renamed or exchanged. A walk from a root that is not
+    ///     the walked tree) is refused with <see cref="PathFault.MountCrossing"/> unless it is itself a held root. The
+    ///     spelling is classified by <see cref="AccessEvaluator.CheckOpened"/> exactly as for a path walk, except that
+    ///     the names come from the folder's own listing (<c>requestedFromListing</c>): in the block mode a child whose
+    ///     real path no longer spells its requested names is refused with <see cref="PathFault.Changed"/>, never
+    ///     <see cref="PathFault.ShortName"/>, because the entry or a folder above it was renamed or exchanged. A walk from a root that is not
     ///     local, or on the name-based fallback, is marked reduced.
     /// </remarks>
     /// <param name="folder">The held folder; it stays owned by the caller.</param>
@@ -260,7 +262,7 @@ internal sealed class PathWalker
             // The child must be on its folder's mount unless it is a held root (decided after its locality)
             var crossed = child.Handle!.CloseOnFailure(handle => Crosses(folder, handle));
             var reduced = root is not null && StartsReduced(root);
-            return (child.Status, AsChanged(Decide(child.Handle, root, requested, intent, input, reduced, crossed), input));
+            return (child.Status, Decide(child.Handle, root, requested, intent, input, reduced, crossed, requestedFromListing: true));
         }
 
         return child.Status switch
@@ -302,23 +304,6 @@ internal sealed class PathWalker
 
         return !Roots.IsRoot(Primitives.GetInfo(entry).Identity);
     }
-
-    /// <summary>
-    ///     Maps a block-mode spelling refusal of a listed child to <see cref="PathFault.Changed"/>.
-    /// </summary>
-    /// <remarks>
-    ///     The requested names of a child come from the held folder's own listing and from a base the path walk already
-    ///     checked, so a real path that no longer spells them means the entry or a folder above it was renamed or
-    ///     exchanged after it was listed or opened, not that an alias (such as a short name) reached it. The refused
-    ///     handle has already been closed when the decision was made.
-    /// </remarks>
-    /// <param name="result">The decided result.</param>
-    /// <param name="input">The path of the child as reported to the caller.</param>
-    /// <returns>The result, with a <see cref="PathFault.ShortName"/> refusal reported as <see cref="PathFault.Changed"/>.</returns>
-    private static WalkResult AsChanged(WalkResult result, string input) =>
-        result.Decision.Fault == PathFault.ShortName
-            ? WalkResult.Refused(PathDecision.Refuse(PathFault.Changed, input))
-            : result;
 
     /// <summary>
     ///     Decides whether a contained walk from a root runs with reduced guarantees before it opens anything.
@@ -364,7 +349,7 @@ internal sealed class PathWalker
             return WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input));
         }
 
-        return Decide(handle, null, null, intent, input, reduced: false, crossed: false);
+        return Decide(handle, null, null, intent, input, reduced: false, crossed: false, requestedFromListing: false);
     }
 
     /// <summary>
@@ -392,6 +377,11 @@ internal sealed class PathWalker
     ///     True when the handle is on another mount than the folder it was opened from and is not a held root (see
     ///     <see cref="Crosses"/>); decided after the entry's locality.
     /// </param>
+    /// <param name="requestedFromListing">
+    ///     True when the requested segments are names read from a folder listing (see <see cref="OpenChild"/>), so a
+    ///     spelling mismatch is a rename, never an alias; passed to <see cref="AccessEvaluator.CheckOpened"/>, which
+    ///     classifies a block-mode mismatch as <see cref="PathFault.Changed"/> or <see cref="PathFault.ShortName"/>.
+    /// </param>
     /// <returns>The result.</returns>
     private WalkResult Decide(
         FsHandle handle,
@@ -400,7 +390,8 @@ internal sealed class PathWalker
         OpenIntent intent,
         string input,
         bool reduced,
-        bool crossed)
+        bool crossed,
+        bool requestedFromListing)
     {
         try
         {
@@ -428,7 +419,7 @@ internal sealed class PathWalker
 
             if (decision.IsAllowed)
             {
-                decision = Evaluator.CheckOpened(facts, realPath, root, requested, intent, input);
+                decision = Evaluator.CheckOpened(facts, realPath, root, requested, intent, input, requestedFromListing);
             }
 
             if (!decision.IsAllowed)

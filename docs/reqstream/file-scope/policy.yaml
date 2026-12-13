@@ -129,6 +129,7 @@ sections:
               - FileScope-Policy-AccessEvaluator-Unverified
               - FileScope-Policy-AccessEvaluator-Unchanged
               - FileScope-Policy-PathWalker-OpenChild
+              - FileScope-Policy-PathWalker-RenamedAfterOpen
             tests:
               - PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased
 

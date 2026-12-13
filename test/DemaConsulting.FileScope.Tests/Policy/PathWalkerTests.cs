@@ -673,6 +673,138 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a listed folder whose name has the short-name shape and that is reported as renamed after it
+    ///     was opened is still refused with Changed in the block mode, because a name read from a listing is never an
+    ///     alias, with no handle leaked.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_ListedShortShapedNameRenamed_RefusedChanged()
+    {
+        // Arrange: report 'ABC~1' at the real path of 'moved', as a rename after the open would
+        using var tree = new TestTree();
+        tree.Write("ABC~1/a.txt");
+        tree.Write("moved/b.txt");
+        var shaped = tree.R("ABC~1");
+        var moved = tree.R("moved");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapRealPath = real => Remap(real, shaped, moved),
+        };
+        using var block = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        WalkResult result;
+        ChildStatus status;
+        using (var folder = block.Walker.Open(".", OpenIntent.ReadFolder))
+        {
+            (status, result) = block.Walker.OpenChild(folder, block.Roots.Roots[0], ["ABC~1"], "ABC~1", OpenIntent.ReadFolder, "ABC~1");
+        }
+
+        // Assert
+        Assert.Equal(ChildStatus.Opened, status);
+        Assert.Equal(PathFault.Changed, result.Decision.Fault);
+        Assert.Null(result.Handle);
+        Assert.Empty(primitives.Leaked(block.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that a folder reported as renamed after the path walk opened it (the leaf, or a folder above it)
+    ///     is refused with Changed in the block mode, with no handle leaked, and allowed in the within mode, which has no
+    ///     spelling check, with and without the kernel fast path.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FolderRenamedAfterOpen_RefusedChanged()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            // Arrange: report 'sub/inner' (then 'sub') at the real path of 'moved', as a rename after the open would
+            using var tree = new TestTree();
+            tree.Write("sub/inner/a.txt");
+            tree.Write("moved/b.txt");
+            var leaf = tree.R("sub/inner");
+            var ancestor = tree.R("sub");
+            var moved = tree.R("moved");
+            var leafRenamed = new FaultInjectingPrimitives(platform) { MapRealPath = real => Remap(real, leaf, moved) };
+            var ancestorRenamed = new FaultInjectingPrimitives(platform) { MapRealPath = real => Remap(real, ancestor, moved) };
+            using var leafBlock = tree.Open(LinkMode.Block, leafRenamed, fast);
+            using var ancestorBlock = tree.Open(LinkMode.Block, ancestorRenamed, fast);
+            using var leafWithin = tree.Open(LinkMode.Within, leafRenamed, fast);
+
+            // Act
+            var leafResult = leafBlock.Walker.TryOpen("sub/inner", OpenIntent.ReadFolder);
+            var ancestorResult = ancestorBlock.Walker.TryOpen("sub/inner", OpenIntent.ReadFolder);
+            var withinResult = leafWithin.Walker.TryOpen("sub/inner", OpenIntent.ReadFolder);
+            withinResult.Handle?.Dispose();
+
+            // Assert
+            Assert.True(leafResult.Decision.Fault == PathFault.Changed, $"{name}: leaf {leafResult.Decision.Fault}");
+            Assert.Null(leafResult.Handle);
+            Assert.True(ancestorResult.Decision.Fault == PathFault.Changed, $"{name}: ancestor {ancestorResult.Decision.Fault}");
+            Assert.Null(ancestorResult.Handle);
+            Assert.True(withinResult.Decision.IsAllowed, $"{name}: within {withinResult.Decision.Fault}");
+            Assert.Empty(leafRenamed.Leaked(leafBlock.Roots.Roots[0].Handle, leafWithin.Roots.Roots[0].Handle));
+            Assert.Empty(ancestorRenamed.Leaked(ancestorBlock.Roots.Roots[0].Handle));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a path walk whose written segment has the short-name shape and whose opened folder is another
+    ///     name is refused with ShortName in the block mode (an alias reached it), with no handle leaked, on every
+    ///     operating system (the alias is simulated by reporting the real path of the long-named folder).
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_AliasShapedSegment_RefusedShortName()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            // Arrange: report the folder literally named 'ALIAS~1' at the real path of 'LongFolderName'
+            using var tree = new TestTree();
+            tree.Write("ALIAS~1/a.txt");
+            tree.Write("LongFolderName/a.txt");
+            var shaped = tree.R("ALIAS~1");
+            var primitives = new FaultInjectingPrimitives(platform)
+            {
+                MapRealPath = real => Remap(real, shaped, tree.R("LongFolderName")),
+            };
+            using var scope = tree.Open(LinkMode.Block, primitives, fast);
+
+            // Act: Resolve bypasses the lexical check of the written path, so the spelling check decides
+            var result = scope.Walker.Resolve(scope.Roots.Roots[0], ["ALIAS~1"], OpenIntent.ReadFolder, "ALIAS~1");
+
+            // Assert
+            Assert.True(result.Decision.Fault == PathFault.ShortName, $"{name}: {result.Decision.Fault}");
+            Assert.Null(result.Handle);
+            Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a real 8.3 short name of a folder, handed to the walk directly, is refused with ShortName in
+    ///     the block mode, because the handle's real path spells the long name.
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_RealShortName_RefusedShortName()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "short names");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("LongFolderName/f.txt");
+        Assert.SkipUnless(Directory.Exists(tree.R("LONGFO~1")), "8.3 short names are disabled");
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            using var scope = tree.Open(LinkMode.Block, platform, fast);
+
+            // Act
+            var result = scope.Walker.Resolve(scope.Roots.Roots[0], ["LONGFO~1"], OpenIntent.ReadFolder, "LONGFO~1");
+
+            // Assert
+            Assert.True(result.Decision.Fault == PathFault.ShortName, $"{name}: {result.Decision.Fault}");
+            Assert.Null(result.Handle);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a folder not on a known local file system opened relative to a held folder is refused without
     ///     the opt-in and allowed and marked reduced with it.
     /// </summary>
@@ -1093,6 +1225,30 @@ public class PathWalkerTests
 
         Assert.True(failures.Count == 0, $"'{path}' expected an allowed read marked reduced but: {string.Join("; ", failures)}");
     }
+    /// <summary>
+    ///     Reports a real path below a folder as below another folder, as a rename of the first folder would.
+    /// </summary>
+    /// <param name="real">The real path the primitives report.</param>
+    /// <param name="from">The folder that is reported as renamed.</param>
+    /// <param name="to">The folder it is reported as renamed to.</param>
+    /// <returns>The remapped real path, or <paramref name="real"/> when it is not at or below <paramref name="from"/>.</returns>
+    private static string? Remap(string? real, string from, string to)
+    {
+        if (real is null)
+        {
+            return null;
+        }
+
+        if (PathIdentity.Comparer.Equals(real, from))
+        {
+            return to;
+        }
+
+        return real.StartsWith(from + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            ? to + real[from.Length..]
+            : real;
+    }
+
     /// <summary>
     ///     Expects the same outcome for a path in a mode over every primitives row.
     /// </summary>

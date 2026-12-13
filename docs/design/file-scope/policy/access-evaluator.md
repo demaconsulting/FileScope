@@ -78,7 +78,7 @@ link count of one: a contained mode, `AllowHardLinks` not set, a regular file wi
 would be changed by a second link hidden by a removal in progress.
 
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
-intent, string input)`** - decides on the facts of an open handle, in this order:
+intent, string input, bool requestedFromListing = false)`** - decides on the facts of an open handle, in this order:
 
 1. Kind against intent, in every mode: `ReadFile` and `WriteFile` need a regular file (`NotRegularFile` otherwise, since
    reading a device or pipe can block a tool forever); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
@@ -100,7 +100,16 @@ intent, string input)`** - decides on the facts of an open handle, in this order
    `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are those of
    a file that may lie outside every root.
 7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
-   requested segments ignoring case and Unicode normalization; otherwise `ShortName` (an alias reached the entry).
+   requested segments ignoring case and Unicode normalization; otherwise the entry is refused, and the fault names the
+   cause (one rule shared by the path walk and the recursive walk). When the first differing requested segment has the
+   short-name shape (`PathSyntax.IsShortNameShape`, on every operating system, so a short-name file system mounted on
+   another operating system keeps the fault) and the requested names were written by the caller
+   (`requestedFromListing` is false), an alias reached the entry: `ShortName`. Every other mismatch, including a
+   different number of segments, means the entry or a folder above it was renamed or exchanged after the walk opened
+   it: `Changed`. Names read from a folder listing (`requestedFromListing` true) are never aliases, so a mismatch is
+   always `Changed`. Both faults refuse, so the classification adds no allow path. A requested name that is
+   literally short-name-shaped and was renamed is still reported as `ShortName` (the documented residual); a genuine
+   alias is also refused lexically, before any I/O, by `CheckWritten`.
 
 #### Error Handling
 

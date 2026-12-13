@@ -77,9 +77,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name
   is opened, and before the facts and real path of the opened handle are read - in the within and block modes; the
   read is refused or returns the original content, the outside is unchanged, and no handle leaks. A swap after the
-  entry was opened leaves the handle on the original entry; in block mode its changed real path is then refused as an
-  alias (`ShortName`), and on Linux a final file removed after it was opened is refused as `Changed`; both are false
-  refusals rather than escapes.
+  entry was opened leaves the handle on the original entry; in block mode its changed real path is then refused as
+  changed (`Changed`, a rename rather than an alias), and on Linux a final file removed after it was opened is also
+  refused as `Changed`; both are false refusals rather than escapes.
   `FileScope_ContainedRead_ConcurrentDirectorySwap_NeverReadsOutside` runs a real attacker thread (atomic exchange on
   Linux and macOS, rename cycle on Windows) while the scope reads in a loop.
 - **RaceSafeWrites**: `FileScope_ContainedWrite_FolderLinkToOutside_RefusedNothingChanged` - a write, an exclusive

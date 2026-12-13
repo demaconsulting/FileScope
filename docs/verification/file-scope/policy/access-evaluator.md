@@ -37,7 +37,11 @@ Each requirement is followed by the tests that verify it.
   `file.` with `InvalidName`; a follow scope allows the short name.
 - `AccessEvaluator_CheckOpened_BlockAlias_RefusedAsShortName` - in block mode an entry whose real name differs from the
   request only in case is allowed, and the same entry requested by its 8.3 short-name alias is refused with
-  `ShortName`.
+  `ShortName`; the same short-name-shaped name read from a folder listing (`requestedFromListing`) is refused with
+  `Changed`.
+- `AccessEvaluator_CheckOpened_BlockRenamed_RefusedChanged` - in block mode, under Windows and POSIX rules, an entry
+  whose real path spells another name than requested (none short-name-shaped), or another number of segments, is
+  refused with `Changed`; a case variant is still allowed.
 
 **FileScope-Policy-AccessEvaluator-OutsideRoots** - written and opened paths must be under a root:
 
@@ -100,8 +104,9 @@ as local:
   paths and hard links allowed, a two-link file whose reported real path is outside the root is allowed.
 - `AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked` - with the same primitives, a folder with five
   links is still checked: a real path outside the root is refused with `OutsideRoots` (within), a real path not spelled
-  as requested is refused with `ShortName` (block), and one spelled as requested is allowed. Before the fix every macOS
-  folder skipped both checks, which made `PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged` fail on macOS CI.
+  as requested is refused with `Changed` (block; a rename, not an alias), and one spelled as requested is allowed.
+  Before the fix every macOS folder skipped both checks, which made
+  `PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged` fail on macOS CI.
 
 **FileScope-Policy-AccessEvaluator-Unverified** - what cannot be confirmed is refused in the contained modes:
 
