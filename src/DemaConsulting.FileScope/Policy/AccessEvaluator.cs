@@ -279,8 +279,13 @@ internal sealed class AccessEvaluator
     ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
     ///     under a root; a file with more than one hard link is refused for reading, for rewriting, and for a query of its
     ///     facts (metadata and existence) unless allowed; and in block mode the real path must spell the requested
-    ///     segments, which
-    ///     catches short names and other aliases. On macOS the real path of a hard-linked file may name any of its
+    ///     segments (other than case), or the entry is refused. The refusal names the cause: a first differing
+    ///     requested segment of the short (8.3) name shape, written by the caller, is an alias and is refused with
+    ///     <see cref="PathFault.ShortName"/>; every other mismatch (a different name, or a different number of
+    ///     segments) means the entry or a folder above it was renamed or exchanged after the walk opened it and is
+    ///     refused with <see cref="PathFault.Changed"/>. A requested name that is literally short-name-shaped and was
+    ///     renamed is still reported as <see cref="PathFault.ShortName"/> (both are refusals; no mismatch is
+    ///     allowed). On macOS the real path of a hard-linked file may name any of its
     ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. The
     ///     exception applies to hard-linked files only: folders are never hard-linked on the file systems accepted as
     ///     local (a folder's link count counts its entries or subfolders, never other names; HFS+, which supports folder
@@ -296,6 +301,11 @@ internal sealed class AccessEvaluator
     /// <param name="requested">The requested segments below <paramref name="walkRoot"/>, or <see langword="null"/>.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="requestedFromListing">
+    ///     True when the requested segments are names read from a folder listing (a recursive walk), so none was written
+    ///     by the caller and none can be an alias: a spelling mismatch is then always a rename. False (the default) when
+    ///     the caller wrote them.
+    /// </param>
     /// <returns>The decision.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="facts"/> or <paramref name="input"/> is null.</exception>
     public PathDecision CheckOpened(
@@ -304,7 +314,8 @@ internal sealed class AccessEvaluator
         HeldRoot? walkRoot,
         IReadOnlyList<string>? requested,
         OpenIntent intent,
-        string input)
+        string input,
+        bool requestedFromListing = false)
     {
         ArgumentNullException.ThrowIfNull(facts);
         ArgumentNullException.ThrowIfNull(input);
@@ -357,10 +368,18 @@ internal sealed class AccessEvaluator
         }
 
         // In block mode the entry must be spelled as requested (other than case): an alias reached it otherwise
-        if (Roots.Mode == LinkMode.Block && realKnown && walkRoot is not null && requested is not null &&
-            !SpelledAsRequested(realPath, walkRoot, requested))
+        // (a short-name-shaped segment that was written is an alias; any other mismatch is a rename or exchange)
+        if (Roots.Mode == LinkMode.Block && realKnown && walkRoot is not null && requested is not null)
         {
-            return PathDecision.Refuse(PathFault.ShortName, input);
+            switch (CheckSpelling(realPath, walkRoot, requested, requestedFromListing))
+            {
+                case Spelling.Alias:
+                    return PathDecision.Refuse(PathFault.ShortName, input);
+                case Spelling.Renamed:
+                    return PathDecision.Refuse(PathFault.Changed, input);
+                default:
+                    break;
+            }
         }
 
         // An entry allowed only because reduced guarantees were accepted keeps the marker of its locality decision
@@ -397,28 +416,60 @@ internal sealed class AccessEvaluator
     };
 
     /// <summary>
-    ///     Decides whether a real path below a root spells the requested segments, ignoring case.
+    ///     How the real path of an opened entry spells the requested segments, in the block mode.
     /// </summary>
+    private enum Spelling
+    {
+        /// <summary>The real path spells the requested segments (other than case), or cannot be compared.</summary>
+        Spelled,
+
+        /// <summary>The first differing requested segment has the short (8.3) name shape and was written by the caller.</summary>
+        Alias,
+
+        /// <summary>The real path differs from the requested segments in any other way: a rename or an exchange.</summary>
+        Renamed,
+    }
+
+    /// <summary>
+    ///     Decides how a real path below a root spells the requested segments, ignoring case.
+    /// </summary>
+    /// <remarks>
+    ///     Every mismatch is refused by the caller; the verdict only picks the fault. The short-name shape test is
+    ///     independent of the operating system, so a short-name file system mounted on another operating system keeps its
+    ///     alias fault. A name that came from a folder listing is never an alias (the file system listed it as it is
+    ///     spelled), so a mismatch there is a rename.
+    /// </remarks>
     /// <param name="realPath">The real path.</param>
     /// <param name="root">The root that contains the real path.</param>
     /// <param name="requested">The requested segments below the root.</param>
-    /// <returns>True when the segments match ignoring case (and Unicode normalization).</returns>
-    private bool SpelledAsRequested(string realPath, HeldRoot root, IReadOnlyList<string> requested)
+    /// <param name="requestedFromListing">True when the requested segments were read from a folder listing.</param>
+    /// <returns>
+    ///     <see cref="Spelling.Spelled"/> when the segments match ignoring case (and Unicode normalization),
+    ///     <see cref="Spelling.Alias"/> when the first differing requested segment is a written short name, and
+    ///     <see cref="Spelling.Renamed"/> for any other mismatch, including a different number of segments.
+    /// </returns>
+    private Spelling CheckSpelling(
+        string realPath,
+        HeldRoot root,
+        IReadOnlyList<string> requested,
+        bool requestedFromListing)
     {
         // The real path must lie below the walk root's real path to be compared segment by segment
         var real = PathSyntax.Parse(realPath, Roots.Rules);
         var normalized = PathNormalizer.Normalize(real);
         if (!FsPath.IsUnderNormalized(root.RealPath, normalized, Roots.Rules, IdentityRules.Current))
         {
-            return true;
+            return Spelling.Spelled;
         }
 
+        // A different depth means a folder above the entry was renamed or exchanged
         var below = PathNormalizer.CollapseSegments(real.Segments, rooted: true).Skip(root.RealSegments.Count).ToList();
         if (below.Count != requested.Count)
         {
-            return false;
+            return Spelling.Renamed;
         }
 
+        // The first differing segment decides the cause
         for (var index = 0; index < below.Count; index++)
         {
             if (!string.Equals(
@@ -426,10 +477,12 @@ internal sealed class AccessEvaluator
                     PathIdentity.Prepare(requested[index], IdentityRule.IgnoreCaseNormalized),
                     StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                return !requestedFromListing && PathSyntax.IsShortNameShape(requested[index])
+                    ? Spelling.Alias
+                    : Spelling.Renamed;
             }
         }
 
-        return true;
+        return Spelling.Spelled;
     }
 }

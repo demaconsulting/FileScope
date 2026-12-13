@@ -132,12 +132,15 @@ same `Decide` step as the end of a walk
 the block mode the
 spelling against `requested`), marked reduced when the root is not local or the primitives are the name-based
 fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result and is never opened; a missing name or a
-non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. In the
-block mode a spelling refusal (`ShortName` from `CheckOpened`) is reported as `Changed`: the requested names are a base
-the path walk already checked plus names from the held folder's own listing, and the spelling comparison ignores case
-and normalization, so a real path that no longer spells them means the entry or a folder above it was renamed or
-exchanged after it was listed or opened, not that an alias reached it. The
-Traversal subsystem uses it to open each listed name relative to the folder it holds, so a child decision is never
+non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. The
+spelling is classified by `CheckOpened` (step 7 of `CheckOpened`) exactly as for a path walk, except that `OpenChild`
+passes `requestedFromListing` as true: the requested names are a base the path walk already checked plus names from
+the held folder's own listing, so in the block mode a real path that no longer spells them is always `Changed` (the
+entry or a folder above it was renamed or exchanged after it was listed or opened), never `ShortName`. The path walk
+(`Resolve`, including the kernel fast path, and so `TryOpen`) passes false, so it reports `Changed` for a rename and
+`ShortName` only when the first differing requested segment is short-name-shaped (a written alias; a renamed
+literal short-shaped name is the documented residual and is also `ShortName`).
+The subsystem uses it to open each listed name relative to the folder it holds, so a child decision is never
 weaker than a path decision.
 
 #### Error Handling

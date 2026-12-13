@@ -281,8 +281,8 @@ public class AccessEvaluatorTests
     ///     Validates that a folder whose link count is above one (it counts its entries on APFS and its subfolders on
     ///     Linux) still gets the real-path checks where hard-link paths are ambiguous (macOS): a real path outside every
     ///     root is refused with OutsideRoots and, in block mode, a real path not spelled as requested is refused with
-    ///     ShortName, because folders are never hard-linked on the file systems accepted as local (HFS+, which allows
-    ///     folder hard links, is not local).
+    ///     Changed (a rename, not an alias), because folders are never hard-linked on the file systems accepted as local
+    ///     (HFS+, which allows folder hard links, is not local).
     /// </summary>
     [Fact]
     public void AccessEvaluator_CheckOpened_FolderWithSeveralLinks_RealPathChecked()
@@ -303,7 +303,7 @@ public class AccessEvaluatorTests
 
         // Assert
         Assert.Equal(PathFault.OutsideRoots, outside.Fault);
-        Assert.Equal(PathFault.ShortName, misspelled.Fault);
+        Assert.Equal(PathFault.Changed, misspelled.Fault);
         Assert.True(inside.IsAllowed);
     }
 
@@ -500,7 +500,8 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that in block mode an entry reached under another spelling than requested is refused.
+    ///     Validates that in block mode an entry reached under another spelling than requested is refused: a written
+    ///     short-name-shaped name as an alias (ShortName), and the same name read from a listing as a rename (Changed).
     /// </summary>
     [Fact]
     public void AccessEvaluator_CheckOpened_BlockAlias_RefusedAsShortName()
@@ -509,9 +510,45 @@ public class AccessEvaluatorTests
         using var block = Open(LinkMode.Block, PathRules.Windows, @"C:\root");
         var root = block.Roots.Roots[0];
 
-        // Act / Assert: a case variant is the same spelling; another name is an alias
+        // Act / Assert: a case variant is the same spelling; a written short-shaped name is an alias, unless it was listed
         Assert.True(block.CheckOpened(File1, @"C:\root\LongName.txt", root, ["longName.TXT"], OpenIntent.ReadFile, "x").IsAllowed);
         Assert.Equal(PathFault.ShortName, block.CheckOpened(File1, @"C:\root\LongName.txt", root, ["LONGNA~1.TXT"], OpenIntent.ReadFile, "x").Fault);
+        Assert.Equal(
+            PathFault.Changed,
+            block.CheckOpened(File1, @"C:\root\LongName.txt", root, ["LONGNA~1.TXT"], OpenIntent.ReadFile, "x", requestedFromListing: true).Fault);
+    }
+
+    /// <summary>
+    ///     Validates that in block mode an entry whose real path spells other names than requested, none of them
+    ///     short-name-shaped, is refused with Changed (a rename or exchange, not an alias) under the Windows and POSIX
+    ///     rules, also when the number of segments differs, while a case variant stays allowed.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_BlockRenamed_RefusedChanged()
+    {
+        // Arrange
+        using var windows = Open(LinkMode.Block, PathRules.Windows, @"C:\root");
+        using var posix = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var windowsRoot = windows.Roots.Roots[0];
+        var posixRoot = posix.Roots.Roots[0];
+        var folder = new EntryFacts(EntryKind.Folder, 2, new FileIdentity(1, 7), FileSystemLocality.Local);
+        // Act
+        var windowsRenamed = windows.CheckOpened(File1, @"C:\root\LongName.txt", windowsRoot, ["Other.TXT"], OpenIntent.ReadFile, "x");
+        var windowsAncestor = windows.CheckOpened(File1, @"C:\root\moved\f.txt", windowsRoot, ["sub", "f.txt"], OpenIntent.ReadFile, "x");
+        var windowsDeeper = windows.CheckOpened(File1, @"C:\root\a\b.txt", windowsRoot, ["b.txt"], OpenIntent.ReadFile, "x");
+        var windowsShallower = windows.CheckOpened(File1, @"C:\root\b.txt", windowsRoot, ["a", "b.txt"], OpenIntent.ReadFile, "x");
+        var windowsCase = windows.CheckOpened(File1, @"C:\root\LongName.txt", windowsRoot, ["longName.TXT"], OpenIntent.ReadFile, "x");
+        var posixRenamed = posix.CheckOpened(folder, "/root/Other", posixRoot, ["d"], OpenIntent.ReadFolder, "x");
+        var posixCase = posix.CheckOpened(folder, "/root/D", posixRoot, ["d"], OpenIntent.ReadFolder, "x");
+
+        // Assert
+        Assert.Equal(PathFault.Changed, windowsRenamed.Fault);
+        Assert.Equal(PathFault.Changed, windowsAncestor.Fault);
+        Assert.Equal(PathFault.Changed, windowsDeeper.Fault);
+        Assert.Equal(PathFault.Changed, windowsShallower.Fault);
+        Assert.True(windowsCase.IsAllowed);
+        Assert.Equal(PathFault.Changed, posixRenamed.Fault);
+        Assert.True(posixCase.IsAllowed);
     }
 
     /// <summary>
@@ -587,9 +624,10 @@ public class AccessEvaluatorTests
         /// <param name="requested">The requested segments.</param>
         /// <param name="intent">The intent.</param>
         /// <param name="input">The input.</param>
+        /// <param name="requestedFromListing">True when the requested segments were read from a folder listing.</param>
         /// <returns>The decision.</returns>
-        public PathDecision CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent intent, string input) =>
-            Evaluator.CheckOpened(facts, realPath, walkRoot, requested, intent, input);
+        public PathDecision CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent intent, string input, bool requestedFromListing = false) =>
+            Evaluator.CheckOpened(facts, realPath, walkRoot, requested, intent, input, requestedFromListing);
 
         /// <summary>
         ///     Decides on a met link (see <see cref="AccessEvaluator.CheckLink"/>).

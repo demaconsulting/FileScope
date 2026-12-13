@@ -85,7 +85,8 @@ Each requirement is followed by the tests that verify it.
   are refused in both contained modes, with and without the fast path, and leave no handle open.
 - `PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder` - a parent swapped for a link after the walker holds it
   still yields the original inside file in within mode; in block mode the moved folder's real path no longer spells
-  the requested names, so the read is refused as an alias (`ShortName`). On Windows the held handle pins the folder
+  the requested names, so the read is refused as changed (`Changed`: a rename, not an alias). On Windows the held
+  handle pins the folder
   against the swap and both modes read the original file.
 
 **FileScope-Policy-PathWalker-Block** - block mode refuses every link:
@@ -338,6 +339,24 @@ a guarantee:
 - `PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged` - a folder whose real path is reported under another name
   after it was opened (through the fault-injection hook) is refused with `Changed`, not `ShortName`, in the block mode
   and allowed in the within mode, with no handle leaked.
+- `PathWalker_OpenChild_ListedShortShapedNameRenamed_RefusedChanged` - a listed folder named `ABC~1` whose real path is
+  reported under another name after it was opened is still refused with `Changed` in the block mode, because a listed
+  name is never an alias; no handle is leaked.
+
+**FileScope-Policy-PathWalker-RenamedAfterOpen** - a path walk reports `ShortName` when the first differing
+requested segment is short-name-shaped and written by the caller, and `Changed` otherwise (a rename):
+
+- `PathWalker_TryOpen_FolderRenamedAfterOpen_RefusedChanged` - on the native rows, with and without the fast path, a
+  folder (the leaf, and separately a folder above it) whose real path is reported under another name after it was
+  opened is refused with `Changed` in the block mode with no handle left open, and allowed in the within mode, which
+  has no spelling check.
+- `PathWalker_Resolve_AliasShapedSegment_RefusedShortName` - a written segment `ALIAS~1` whose opened folder reports
+  the real path of `LongFolderName` is refused with `ShortName` in the block mode on every operating system (the alias
+  is simulated through the fault-injection hook), with no handle left open.
+- `PathWalker_Resolve_RealShortName_RefusedShortName` (Windows) - the real 8.3 short name of a folder, handed to the
+  walk directly, is refused with `ShortName`; skipped when the volume has short names disabled.
+- `PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder` - also listed above: the real rename of a parent folder
+  is refused with `Changed` in the block mode.
 
 **FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
 

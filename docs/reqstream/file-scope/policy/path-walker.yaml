@@ -231,3 +231,21 @@ sections:
                   - PathWalker_OpenChild_HardLinkedFileFacts_RefusedInContainedModes
                   - PathWalker_OpenChild_FolderNotLocal_RefusedOrReduced
                   - PathWalker_OpenChild_RenamedAfterOpen_RefusedChanged
+                  - PathWalker_OpenChild_ListedShortShapedNameRenamed_RefusedChanged
+
+              - id: FileScope-Policy-PathWalker-RenamedAfterOpen
+                title: >-
+                  In the block mode the PathWalker unit shall refuse a path walk whose real path no longer spells the
+                  requested names, with ShortName when the first differing requested segment is short-name-shaped and
+                  was written by the caller (not read from a listing), and with Changed otherwise (the opened entry or
+                  a folder above it was renamed or exchanged after it was opened), with no handle left open.
+                justification: |
+                  The path walk and the recursive walk share one classification of a spelling mismatch, so a rename
+                  is reported as a change and an alias as an alias in both; either way access is refused and no
+                  handle leaks. A requested name that is literally short-name-shaped and was renamed is still
+                  refused, as ShortName.
+                tests:
+                  - PathWalker_TryOpen_FolderRenamedAfterOpen_RefusedChanged
+                  - PathWalker_Resolve_AliasShapedSegment_RefusedShortName
+                  - "windows@PathWalker_Resolve_RealShortName_RefusedShortName"
+                  - PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder
