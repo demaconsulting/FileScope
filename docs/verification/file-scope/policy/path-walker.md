@@ -343,8 +343,8 @@ a guarantee:
   reported under another name after it was opened is still refused with `Changed` in the block mode, because a listed
   name is never an alias; no handle is leaked.
 
-**FileScope-Policy-PathWalker-RenamedAfterOpen** - a path walk reports a rename as `Changed` and an alias as
-`ShortName`:
+**FileScope-Policy-PathWalker-RenamedAfterOpen** - a path walk reports `ShortName` when the first differing
+requested segment is short-name-shaped and written by the caller, and `Changed` otherwise (a rename):
 
 - `PathWalker_TryOpen_FolderRenamedAfterOpen_RefusedChanged` - on the native rows, with and without the fast path, a
   folder (the leaf, and separately a folder above it) whose real path is reported under another name after it was

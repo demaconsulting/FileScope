@@ -138,7 +138,8 @@ passes `requestedFromListing` as true: the requested names are a base the path w
 the held folder's own listing, so in the block mode a real path that no longer spells them is always `Changed` (the
 entry or a folder above it was renamed or exchanged after it was listed or opened), never `ShortName`. The path walk
 (`Resolve`, including the kernel fast path, and so `TryOpen`) passes false, so it reports `Changed` for a rename and
-`ShortName` only for a written short-name alias.
+`ShortName` only when the first differing requested segment is short-name-shaped (a written alias; a renamed
+literal short-shaped name is the documented residual and is also `ShortName`).
 The subsystem uses it to open each listed name relative to the folder it holds, so a child decision is never
 weaker than a path decision.
 

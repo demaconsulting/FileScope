@@ -235,9 +235,10 @@ sections:
 
               - id: FileScope-Policy-PathWalker-RenamedAfterOpen
                 title: >-
-                  In the block mode the PathWalker unit shall refuse with Changed a path walk whose opened entry or a
-                  folder above it was renamed or exchanged after it was opened, and with ShortName only an entry reached
-                  by a written short-name alias, with no handle left open.
+                  In the block mode the PathWalker unit shall refuse a path walk whose real path no longer spells the
+                  requested names, with ShortName when the first differing requested segment is short-name-shaped and
+                  was written by the caller (not read from a listing), and with Changed otherwise (the opened entry or
+                  a folder above it was renamed or exchanged after it was opened), with no handle left open.
                 justification: |
                   The path walk and the recursive walk share one classification of a spelling mismatch, so a rename
                   is reported as a change and an alias as an alias in both; either way access is refused and no
