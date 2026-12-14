@@ -95,16 +95,21 @@ sections:
 
               - id: FileScope-Primitives-WindowsPrimitives-Pinning
                 title: >-
-                  On Windows the WindowsPrimitives unit shall open folders and files without delete sharing so that the
-                  name a held entry was opened by cannot be removed, renamed, or replaced while the walk holds it, and
-                  report opened names as pinned so that no folder synchronization is needed.
+                  On Windows the WindowsPrimitives unit shall open folders and files that are read without delete
+                  sharing so that the name a held entry was opened by cannot be removed, renamed, or replaced while the
+                  walk holds it, and report the opened names of those handles as pinned so that no folder
+                  synchronization is needed, and shall report the name of a handle opened only for its facts as not
+                  pinned.
                 justification: |
                   Pinning closes the window between opening a folder and opening its child, and between opening a file
                   and deciding on it. A removal of the opened name cannot be in progress while the handle is held, so
-                  synchronizing its folder would only cost time.
+                  synchronizing its folder would only cost time. A facts handle requests attribute access only
+                  (FileScope-Primitives-WindowsPrimitives-FactsOpen), registers no share access, and pins nothing, so
+                  the policy must confirm its name itself (issue 17 review).
                 tests:
                   - "windows@WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed"
                   - "windows@WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved"
+                  - "windows@WindowsPrimitives_PinsOpenedName_FactsHandleUnpinnedDataHandlePinned_ReportedAndObserved"
 
               - id: FileScope-Primitives-WindowsPrimitives-Create
                 title: >-
@@ -166,6 +171,18 @@ sections:
                   - "windows@TreeDeleter_DeleteTree_FileAndReadOnlyFile_Removed"
                   - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_ReadOnlyFileRemovedAndRestoredOnFailure"
                   - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused"
+
+              - id: FileScope-Primitives-WindowsPrimitives-FactsOpen
+                title: >-
+                  On Windows the WindowsPrimitives unit shall open an entry whose facts alone are read, by path and
+                  relative to an open folder, with FILE_READ_ATTRIBUTES access only, while every open that reads data
+                  keeps GENERIC_READ.
+                justification: |
+                  An open that requests no data access is refused by no sharing mode, so the real path and identity of
+                  a file that another handle holds with delete access (the stream of CreateOrReplace) can still be
+                  read (issue 17); a data open stays subject to sharing.
+                tests:
+                  - "windows@WindowsPrimitives_OpenForFacts_FileHeldWithoutSharing_OpensForFactsOnly"
 
               - id: FileScope-Primitives-WindowsPrimitives-NameMetadata
                 title: >-

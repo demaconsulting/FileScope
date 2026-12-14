@@ -164,6 +164,11 @@ Each requirement is followed by the tests that verify it.
   the folder is synchronized, as a new regular file (another identity) or as a symbolic link to the outside file (not
   followed); the read is refused with `Changed`, or with `HardLinkRefused` on Windows, where nothing is synchronized.
   Before the fix (commit `31b5471`) within mode read `SECRET` on Linux.
+- `PathWalkerRace_FactsOpenedNameRenamedOrReplaced_RefusedChanged` - an entry opened for its facts (a single-link file,
+  and a hard link whose other link is removed with the rename) has its name renamed away before the first facts, and
+  optionally re-created as another file while the folder is synchronized, with the real path reported as the original
+  name; every platform, including Windows, where the facts handle pins nothing, refuses it with `Changed` (the walker
+  confirms the name of a handle whose name is not pinned for its intent). Before the fix Windows accepted the entry.
 - `PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath` - the confirmation opens the final name and reads its
   facts between the synchronization and the second readings, and only where opened names are not pinned.
 

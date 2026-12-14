@@ -25,7 +25,8 @@ is under a root. A volume mounted inside a root is a junction-like mount point a
 Windows, so the file cannot be replaced or deleted while the stream is open. Another process, and a read through the
 same scope, can open it for reading only when its share mode includes `FileShare.Delete` in addition to read and
 write; otherwise the open fails with a sharing violation (error 32) until the stream is disposed. On Linux and macOS
-readers are not blocked. Documented only.
+readers are not blocked. Metadata queries (`TryGetRealPath`, `IsSameFile`, `GetInfo`, `FileId`) open for attributes
+only, which no sharing mode refuses, so they work while the stream is open. Documented only.
 
 ## Cost of Existence and Metadata Checks
 

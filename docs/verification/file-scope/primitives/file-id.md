@@ -25,6 +25,8 @@ exceptions.
     a different file has another identity and `IsSameFile` is false.
   - `FileId_TryGet_FolderLink_SameAsTarget` - a folder link and its target are the same file, because links are
     followed.
+  - `FileId_IsSameFile_CreateOrReplaceStreamOpen_HardLinkSameOtherFileDifferent` - with a `CreateOrReplace` stream open
+    on a log, its identity is read, it is the same file as a hard link made to it, and another file is not (issue 17).
   - `FileId_ToString_VolumeAndIndexInHexadecimal` - `new FileId(255, 4096).ToString()` is `ff:1000` (boundary: the text
     form).
 - `FileScope-Primitives-FileId-Unavailable`:

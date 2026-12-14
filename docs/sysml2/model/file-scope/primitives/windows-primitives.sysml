@@ -4,7 +4,7 @@ package FileScope_WindowsPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def WindowsPrimitives {
-        doc /* Windows implementation: CreateFileW root opens, NtCreateFile relative opens with FILE_OPEN_REPARSE_POINT and pinning, name-surrogate link classification, final-path, identity, mount identity (volume serial number), file-system locality (allowlisted file-system name, device type, remote checks), and listing queries on the handle. Write side: exclusive creation with NtCreateFile FILE_CREATE, rename and deletion of the open handle with NtSetInformationFile. */
+        doc /* Windows implementation: CreateFileW root opens (attribute-only access for a path whose facts alone are read), NtCreateFile relative opens (attribute-only for the facts intent) with FILE_OPEN_REPARSE_POINT and pinning, name-surrogate link classification, final-path, identity, mount identity (volume serial number), file-system locality (allowlisted file-system name, device type, remote checks), and listing queries on the handle. Write side: exclusive creation with NtCreateFile FILE_CREATE, rename and deletion of the open handle with NtSetInformationFile. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Primitives/WindowsPrimitives.cs");

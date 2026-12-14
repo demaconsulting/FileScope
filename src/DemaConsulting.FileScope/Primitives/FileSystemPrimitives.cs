@@ -32,9 +32,20 @@ internal interface IFileSystemPrimitives
 
     /// <summary>
     ///     Gets a value indicating whether the name an open handle was opened by can be neither removed nor renamed
-    ///     while the handle is open (true on Windows, whose handles do not share deletion).
+    ///     while the handle is open (true on Windows, whose handles that read data do not share deletion). Use
+    ///     <see cref="PinsOpenedName"/> for a handle opened for a given intent: Windows handles opened only for their
+    ///     facts request no data access, are not part of any sharing check, and pin nothing.
     /// </summary>
     bool OpenedNamesPinned { get; }
+
+    /// <summary>
+    ///     Tells whether the name a handle opened with the given intent was opened by is pinned (see
+    ///     <see cref="OpenedNamesPinned"/>); where it is not, the opened name must be confirmed by a lookup in its
+    ///     folder before a decision relies on it.
+    /// </summary>
+    /// <param name="intent">The intent the handle was opened with.</param>
+    /// <returns>True when the name cannot be removed or renamed while the handle is open.</returns>
+    bool PinsOpenedName(OpenIntent intent) => OpenedNamesPinned;
 
     /// <summary>
     ///     Opens a folder or file by fully qualified path, following links; used for trusted roots and the follow mode.
@@ -45,6 +56,22 @@ internal interface IFileSystemPrimitives
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
     /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
     FsHandle OpenRoot(string fullyQualifiedPath);
+
+    /// <summary>
+    ///     Opens a folder or file by fully qualified path, following links, to read its facts only (kind, identity, real
+    ///     path); the handle is never read or listed.
+    /// </summary>
+    /// <remarks>
+    ///     Windows opens with <c>FILE_READ_ATTRIBUTES</c> only, which no sharing mode refuses, so a file that another
+    ///     handle holds open with delete access can still be identified; the other platforms open as
+    ///     <see cref="OpenRoot"/> does.
+    /// </remarks>
+    /// <param name="fullyQualifiedPath">The normalized, fully qualified path.</param>
+    /// <returns>The open handle.</returns>
+    /// <exception cref="FileNotFoundException">Thrown when the entry does not exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    FsHandle OpenForFacts(string fullyQualifiedPath) => OpenRoot(fullyQualifiedPath);
 
     /// <summary>
     ///     Reopens an open folder as a new handle to the same folder object, without resolving any path.

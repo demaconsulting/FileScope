@@ -180,6 +180,9 @@ Each requirement is followed by the tests that verify it.
   `GetRealPath` agrees, an existing `link/f.txt` reports its final path, and a path below a file is `NotFound`.
 - `Scope_TryGetRealPath_OutsideRootsAndNothingExists_Refused` - in the within mode `../outside/new.txt` is refused with
   `OutsideRoots` and `GetRealPath` throws `PathAccessException`.
+- `Scope_TryGetRealPath_CreateOrReplaceStreamOpen_ReturnsRealPath` - in every link mode, with a `CreateOrReplace` stream
+  open on the log (which holds delete access on Windows), the real path and entry info of the log are reported and the
+  real path equals the one read before the stream was opened (issue 17).
 
 **FileScope-Policy-Scope-SameFile** - files are compared by identity:
 
@@ -190,6 +193,10 @@ Each requirement is followed by the tests that verify it.
 - `Scope_TryIsSameFile_ContainedHardLinkAndMissing_RefusedUnlessAllowed` - in the block mode a hard-linked file is
   refused with `HardLinkRefused` unless hard links are allowed, in which case the comparison is true; a missing path is
   refused with `NotFound` and `IsSameFile` throws `FileNotFoundException`.
+- `Scope_TryIsSameFile_CreateOrReplaceStreamOpen_SameSpellingOtherSpellingAndHardLinkSame` - in every link mode, with a
+  `CreateOrReplace` stream open on the log, the log is the same file as itself, as another spelling of its path (upper
+  case where a probe shows the test folder ignores case, otherwise a dot segment), and as a hard link made to it
+  (issue 17).
 
 **FileScope-Policy-Scope-WriteStream** - a streamed output is atomic: the scenarios are the tests of `AtomicWriteStream`
 that open the stream through the scope (see its verification design):

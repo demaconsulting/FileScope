@@ -147,7 +147,8 @@ that is replaced. After the replacement the stream's own handle differs per oper
 - **Windows** - the rename is applied to the open handle with POSIX semantics. The handle holds `DELETE` access (the
   rename needs it) with share mode read and write, so while the stream is open the file cannot be replaced or deleted,
   and another process, including the scope's own reads, can open it for reading only when its share mode includes
-  `FileShare.Delete`; otherwise it gets a sharing violation (error 32) until the stream is disposed.
+  `FileShare.Delete`; otherwise it gets a sharing violation (error 32) until the stream is disposed. A query of the
+  file's facts (real path, identity) opens for attributes only and is not refused (issue 17).
 
 #### Error Handling
 

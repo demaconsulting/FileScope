@@ -25,6 +25,7 @@ sections:
                 tests:
                   - FileId_TryGet_HardLinks_SameIdentity
                   - FileId_TryGet_FolderLink_SameAsTarget
+                  - FileId_IsSameFile_CreateOrReplaceStreamOpen_HardLinkSameOtherFileDifferent
                   - FileId_ToString_VolumeAndIndexInHexadecimal
 
               - id: FileScope-Primitives-FileId-Unavailable

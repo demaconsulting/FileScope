@@ -356,6 +356,26 @@ addition to read and write; otherwise the open fails with a sharing violation (e
 disposed. A crash between creating the temporary file and renaming it can leave an empty `.fs-*.tmp` file in the
 destination folder; it is harmless.
 
+**Reading the log while the tool runs (Windows).** A reader that tails the log must request
+`FileShare.ReadWrite | FileShare.Delete`:
+
+```csharp
+// Tail a log that another process holds open through CreateOrReplace
+using var tail = new FileStream(
+    "logs/run.log",
+    FileMode.Open,
+    FileAccess.Read,
+    FileShare.ReadWrite | FileShare.Delete);   // without Delete the open fails with error 32
+using var reader = new StreamReader(tail);
+Console.Write(reader.ReadToEnd());
+```
+
+`Get-Content -Wait` and ordinary editors do not share deletion, so they cannot open the log while the tool runs; they
+can once the tool exits or the stream is disposed. Questions about the file's metadata are not blocked: while the stream
+is open, `TryGetRealPath`, `IsSameFile`, `GetInfo`, and `FileId` still work on the log's path (also through links and
+hard links), so a tool can check that another output, such as `--results`, does not name the same file as the open
+`--log`.
+
 ## Fixing a File in Place (planned)
 
 ```csharp

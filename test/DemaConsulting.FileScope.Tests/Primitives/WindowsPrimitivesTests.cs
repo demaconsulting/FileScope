@@ -147,6 +147,45 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a file held open by another handle without any sharing (as the stream of CreateOrReplace is, for
+    ///     the readers that matter) is opened for its facts with an attribute-only access, by path and relative to its
+    ///     folder, and reports the identity of its own handle, while an open that reads data still fails with a sharing
+    ///     violation.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_OpenForFacts_FileHeldWithoutSharing_OpensForFactsOnly()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: the file is held open for writing and deleting with no sharing
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        FileIdentity identity;
+        using (var file = primitives.OpenChild(root, "f.txt", OpenIntent.Facts).Handle!)
+        {
+            identity = primitives.GetInfo(file).Identity;
+        }
+
+        using var held = new FileStream(tree.R("f.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+
+        // Act
+        using var byPath = primitives.OpenForFacts(tree.R("f.txt"));
+        var child = primitives.OpenChild(root, "f.txt", OpenIntent.Facts);
+        using var byName = child.Handle!;
+        var readError = Assert.Throws<IOException>(() => primitives.OpenRoot(tree.R("f.txt")));
+        var readChild = Assert.Throws<IOException>(() => primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile));
+
+        // Assert
+        Assert.Equal(identity, primitives.GetInfo(byPath).Identity);
+        Assert.Equal(identity, primitives.GetInfo(byName).Identity);
+        Assert.Equal(ChildStatus.Opened, child.Status);
+        Assert.Equal(32, readError.HResult);
+        Assert.Equal(32, readChild.HResult);
+    }
+
+    /// <summary>
     ///     Validates the facts of a handle: kind, hard-link count, identity, and local location.
     /// </summary>
     [Fact]
@@ -254,6 +293,39 @@ public class WindowsPrimitivesTests
         Assert.ThrowsAny<IOException>(() => File.Move(tree.R("hl.txt"), tree.R("moved.txt")));
         Assert.True(File.Exists(tree.R("hl.txt")));
         Assert.False(primitives.GetInfo(held).NameRemoved);
+        Assert.True(primitives.OpenedNamesPinned);
+    }
+
+    /// <summary>
+    ///     Validates that only a handle opened for its facts leaves its name unpinned: the name of a facts handle can be
+    ///     renamed and removed while it is held, the name of a handle that reads data cannot, and the unit reports each
+    ///     intent accordingly.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_PinsOpenedName_FactsHandleUnpinnedDataHandlePinned_ReportedAndObserved()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("data.txt");
+        tree.Write("facts.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var data = primitives.OpenChild(root, "data.txt", OpenIntent.ReadFile).Handle!;
+        using var facts = primitives.OpenChild(root, "facts.txt", OpenIntent.Facts).Handle!;
+
+        // Act
+        var dataMove = Record.Exception(() => File.Move(tree.R("data.txt"), tree.R("moved.txt")));
+        File.Move(tree.R("facts.txt"), tree.R("moved-facts.txt"));
+        File.Delete(tree.R("moved-facts.txt"));
+
+        // Assert: the data name is pinned and the facts name is not, in what is reported and in what happens
+        Assert.IsAssignableFrom<IOException>(dataMove);
+        Assert.False(primitives.PinsOpenedName(OpenIntent.Facts));
+        Assert.True(primitives.PinsOpenedName(OpenIntent.ReadFile));
+        Assert.True(primitives.PinsOpenedName(OpenIntent.ReadFolder));
+        Assert.True(primitives.PinsOpenedName(OpenIntent.WriteFile));
         Assert.True(primitives.OpenedNamesPinned);
     }
 

@@ -28,8 +28,9 @@ primitives to the public type.
 
 1. Refuse a null path with `ArgumentNullException` and a path that is not fully qualified (not
    `FullyQualified`, `ExtendedLength`, or `Network` by `FsPath.Classify`) with `ArgumentException`.
-2. Open the normalized path with `OpenRoot` of the current platform's primitives, which follows every link, like a
-   trusted scope, and read `GetInfo(handle).Identity`; close the handle.
+2. Open the normalized path with `OpenForFacts` of the current platform's primitives, which follows every link, like a
+   trusted scope, and read `GetInfo(handle).Identity`; close the handle. On Windows the open requests attribute access
+   only, so a file another handle holds open (the stream of `Scope.CreateOrReplace`) can still be identified.
 3. Return true with the identity; an `IOException` or `UnauthorizedAccessException` (the entry does not exist or cannot
    be opened) returns false with the default value.
 
@@ -48,7 +49,8 @@ and `ScopedEntryInfo.FileId` instead: `TryGet` follows every link and applies no
 #### Dependencies
 
 - **Paths** - `FsPath` (`Classify`, `Normalize`) and `PathForm`.
-- **Primitives** - `FileSystemPrimitives.ForCurrentPlatform`, `OpenRoot`, `GetInfo`, and the internal `FileIdentity`.
+- **Primitives** - `FileSystemPrimitives.ForCurrentPlatform`, `OpenForFacts`, `GetInfo`, and the internal
+  `FileIdentity`.
 
 #### Callers
 

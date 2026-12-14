@@ -113,9 +113,11 @@ sections:
                   folder that an attacker swapped for a link. A name looked up relative to a folder reached from a
                   root without following any link, and found to be the handle's own file while both fact readings
                   report one link and the same change stamp, proves the file's only name was inside the roots.
-                  Windows pins opened names, so the check is not needed there.
+                  Windows pins the names of handles that read data, so the check is not needed there for them; a handle
+                  opened only for its facts pins nothing on Windows, so it is confirmed like any unpinned name.
                 tests:
                   - PathWalkerRace_StaleNameConfirmedThroughSwappedFolder_RefusedChanged
+                  - PathWalkerRace_FactsOpenedNameRenamedOrReplaced_RefusedChanged
                   - PathWalkerRace_NameReplacedInSettledFolder_RefusedChanged
                   - PathWalker_TryOpen_ContainedMode_ReadsFactsAroundRealPath
 

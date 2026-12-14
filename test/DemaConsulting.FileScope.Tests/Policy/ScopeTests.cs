@@ -1001,6 +1001,66 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that the real path of a log can be read while its CreateOrReplace stream is open: on Windows the
+    ///     stream holds delete access, which refuses an open that reads data, so the query opens for attributes only.
+    /// </summary>
+    [Fact]
+    public void Scope_TryGetRealPath_CreateOrReplaceStreamOpen_ReturnsRealPath()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: the expected real path is read before the stream opens, because the test helper reads data
+            using var tree = new TestTree();
+            tree.Write("logs/run.log", "PREVIOUS");
+            var expected = TestTree.RealPathOf(tree.R("logs/run.log"));
+            using var scope = tree.OpenScope(mode);
+            using var stream = scope.CreateOrReplace("logs/run.log");
+
+            // Act
+            var found = scope.TryGetRealPath("logs/run.log", out var realPath, out var decision);
+            var info = scope.GetInfo("logs/run.log");
+
+            // Assert
+            Assert.True(found, mode + ": " + decision);
+            Assert.Equal(expected, realPath);
+            Assert.Equal(expected, info.FinalPath);
+            Assert.Equal(EntryKind.File, info.Kind);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a log opened through CreateOrReplace is the same file as itself under the same spelling, a
+    ///     different spelling (upper case where the folder ignores case, as probed, otherwise a dot segment), and a hard
+    ///     link to it, while its stream is still open.
+    /// </summary>
+    [Fact]
+    public void Scope_TryIsSameFile_CreateOrReplaceStreamOpen_SameSpellingOtherSpellingAndHardLinkSame()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: the hard link is made to the new file the stream holds, and the other spelling is the upper-case
+            // name where the tree's folder ignores case (probed, not assumed from the operating system) and a dot
+            // segment where it does not
+            using var tree = new TestTree();
+            tree.Write("logs/run.log", "PREVIOUS");
+            var otherSpelling = tree.IgnoresCase() ? "LOGS/RUN.LOG" : "logs/./run.log";
+            using var scope = tree.OpenScope(mode, allowHardLinks: true);
+            using var stream = scope.CreateOrReplace("logs/run.log");
+            tree.HardLink("logs/linked.log", tree.R("logs/run.log"));
+
+            // Act
+            var same = scope.TryIsSameFile("logs/run.log", "logs/run.log", out var isSame, out var sameDecision);
+            var other = scope.TryIsSameFile("logs/run.log", otherSpelling, out var isOther, out var otherDecision);
+            var linked = scope.TryIsSameFile("logs/run.log", "logs/linked.log", out var isLinked, out var linkedDecision);
+
+            // Assert
+            Assert.True(same && isSame, mode + ": " + sameDecision);
+            Assert.True(other && isOther, mode + ": " + otherDecision);
+            Assert.True(linked && isLinked, mode + ": " + linkedDecision);
+        }
+    }
+
+    /// <summary>
     ///     Validates that CreateOrReplace refuses a read-only scope, a path outside the roots, and a link in the folder
     ///     chain of a blocking scope, and that every refusal leaves the previous file and the outside folder intact.
     /// </summary>

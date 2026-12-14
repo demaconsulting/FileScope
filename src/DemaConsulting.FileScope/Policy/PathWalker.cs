@@ -342,7 +342,7 @@ internal sealed class PathWalker
         FsHandle handle;
         try
         {
-            handle = Primitives.OpenRoot(resolved.Text);
+            handle = intent == OpenIntent.Facts ? Primitives.OpenForFacts(resolved.Text) : Primitives.OpenRoot(resolved.Text);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -464,7 +464,7 @@ internal sealed class PathWalker
         // link: wait for removals in the folder that holds the name, then confirm in that folder that the name is
         // still the held file, before observing again
         var relies = realPath is not null && Evaluator.ReliesOnSingleLink(facts, intent);
-        var settled = !relies || Primitives.OpenedNamesPinned
+        var settled = !relies || Primitives.PinsOpenedName(intent)
             ? PathDecision.Allow(input)
             : SettleAndConfirmName(realPath!, facts.Identity, input);
 

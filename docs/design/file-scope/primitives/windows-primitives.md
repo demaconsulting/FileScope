@@ -13,9 +13,12 @@ path, so every contained resolution uses the component walk.
 The unit holds no state. `Capabilities` is the constant
 `NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration | HandleMount`, `HardLinkPathsAmbiguous` is false
 (`GetFinalPathNameByHandleW` reports the name used to open the file), and `Rules` is `PathRules.Windows`. Every handle
-is opened with `GENERIC_READ | SYNCHRONIZE` and the share mode `FILE_SHARE_READ | FILE_SHARE_WRITE` **without**
+is opened with `GENERIC_READ | SYNCHRONIZE` (except the facts opens below, which request `FILE_READ_ATTRIBUTES` instead)
+and the share mode `FILE_SHARE_READ | FILE_SHARE_WRITE` **without**
 `FILE_SHARE_DELETE`, so a held folder cannot be renamed, deleted, or replaced while it is in use, and the name a held
-file was opened by cannot be removed or renamed (pinning). Another hard link of a held file can still be removed (local
+file was opened by cannot be removed or renamed (pinning). The facts opens request no data access, register no share
+access, and therefore pin nothing: `PinsOpenedName(OpenIntent.Facts)` is false, and the walker confirms such a name
+itself. Another hard link of a held file can still be removed (local
 tests on Windows 11 confirmed it); that moves the file into the roots and is the provenance risk R8 of the threat model,
 not an escape. The native structures `UNICODE_STRING`, `OBJECT_ATTRIBUTES`, and `IO_STATUS_BLOCK` are declared with
 sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-generated `LibraryImport` and
@@ -25,9 +28,16 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
 
 - **`OpenRoot(path)`**: `CreateFileW` on the extended-length form (`\\?\C:\...`, or `\\?\UNC\server\share\...` for a
   network path) with `OPEN_EXISTING` and `FILE_FLAG_BACKUP_SEMANTICS`, which opens folders too and follows links.
+- **`OpenForFacts(path)`**: the same open with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` only, for a path whose kind,
+  identity, and real path are all that is read (`FileId.TryGet` and the follow mode with `OpenIntent.Facts`). An open
+  that requests no data access is not subject to the sharing check, so a file another handle holds with delete access
+  (the stream of `Scope.CreateOrReplace`, which was renamed into place) can still be identified; opening it with
+  `GENERIC_READ` fails with a sharing violation (error 32).
 - **`OpenChild(folder, name, intent)`**: `NtCreateFile` with an `OBJECT_ATTRIBUTES` whose `RootDirectory` is the
   held folder and whose name is the single component, `OBJ_CASE_INSENSITIVE`, `FILE_OPEN`, and
-  `FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT`. The opened handle is classified with
+  `FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT`; the access is `GENERIC_READ | SYNCHRONIZE`, and
+  `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for `OpenIntent.Facts`, whose handle is only queried and then closed, for the
+  same reason as `OpenForFacts`. The opened handle is classified with
   `GetFileInformationByHandleEx(FileAttributeTagInfo)`: only a name-surrogate reparse tag (symbolic link, junction)
   is a link, which is closed and reported as `Link`. Other reparse points, such as cloud placeholders and deduplicated
   files, are ordinary entries and are used through the handle already opened. A non-folder opened with the folder
@@ -68,7 +78,9 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
   (threat model R16); a volume mounted inside a root is a mount-point reparse point, which the walk refuses or cannot
   map, so such a volume can only be reached as a root the caller chose.
 - **`OpenedNamesPinned`** is true and **`SynchronizeFolder(folder)`** does nothing: no removal of a name a held handle
-  was opened by can be in progress.
+  was opened by can be in progress. **`PinsOpenedName(intent)`** is true for every intent except `Facts`: a handle
+  opened for its facts (`FILE_READ_ATTRIBUTES` only) registers no share access, so its name can be removed or renamed
+  while it is held, and the caller must confirm the name with a lookup in its folder as on platforms without pinning.
 - **`GetRealPath(handle)`**: `GetFinalPathNameByHandleW` into a 32,768-character buffer, reported in the ordinary form
   (`\\?\C:\x` becomes `C:\x` and `\\?\UNC\server\share` becomes `\\server\share`), so short names in the temporary
   folder do not matter.

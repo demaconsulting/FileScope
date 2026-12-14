@@ -193,7 +193,9 @@ Per platform:
   needs no settling and no name confirmation: the opened name is pinned, and `GetFinalPathNameByHandleW` is built by the
   file system from the handle's current name, not from a cache that can go stale, so a confirmation would pass
   trivially. The R8 case (another name removed) is not detectable by any name check, because the inside name is then
-  truly the file's only live name.
+  truly the file's only live name. This holds for handles that read data. A handle opened for its facts only
+  (`FILE_READ_ATTRIBUTES`, used by the metadata queries) registers no share access and does not pin its name, so it
+  takes the settling and name confirmation of the other platforms (`IFileSystemPrimitives.PinsOpenedName`).
 - **macOS** reports a cached name that can be stale after removal; it is used only when `fstatat` with
   `AT_SYMLINK_NOFOLLOW_ANY` confirms, without following a link in any component of the path, that it names the same
   device and inode as the handle. The quality review of the first fix found that the former `lstat` confirmation

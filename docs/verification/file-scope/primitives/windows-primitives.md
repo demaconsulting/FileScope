@@ -67,6 +67,9 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved` - while an inside hard link to an outside file is
     held, deleting or renaming the name it was opened by fails, the name stays, the handle reports no removed name, and
     the unit reports opened names as pinned.
+  - `WindowsPrimitives_PinsOpenedName_FactsHandleUnpinnedDataHandlePinned_ReportedAndObserved` - the name of a handle
+    opened for data cannot be moved, while the name of a facts handle can be moved and deleted; `PinsOpenedName` is
+    false for `Facts` and true for every other intent.
 - Supplementary, not linked to a requirement (Windows):
   - `WindowsPrimitives_GetInfo_AdministrativeShare_ReportsNetwork` - a file reached through the loopback
     administrative share of its drive, whose server reports NTFS on a disk device, is classified `Network`; skipped
@@ -109,6 +112,11 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused` (Windows) - with the
     legacy class forced, a junction is removed as the link with its target intact, and a folder with an entry is
     `IsFolder` and keeps its content.
+- `FileScope-Primitives-WindowsPrimitives-FactsOpen`:
+  - `WindowsPrimitives_OpenForFacts_FileHeldWithoutSharing_OpensForFactsOnly` - a file held open for writing and
+    deleting with no sharing is opened by `OpenForFacts` and by `OpenChild` with `OpenIntent.Facts`, both reporting the
+    identity of the file; `OpenRoot` and `OpenChild` with `OpenIntent.ReadFile` still fail with a sharing violation
+    (`HResult` 32), so only the facts opens are relaxed (error path).
 - `FileScope-Primitives-WindowsPrimitives-NameMetadata`:
   - `WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity` - a file held open by another stream without
     any sharing is reported as `File` with the identity of its opened handle and no permission bits, because the

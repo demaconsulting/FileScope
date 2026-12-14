@@ -37,7 +37,7 @@ public readonly record struct FileId(ulong Volume, UInt128 Index)
         var primitives = FileSystemPrimitives.ForCurrentPlatform();
         try
         {
-            using var handle = primitives.OpenRoot(FsPath.Normalize(path));
+            using var handle = primitives.OpenForFacts(FsPath.Normalize(path));
             id = primitives.GetInfo(handle).Identity.ToFileId();
             return true;
         }
