@@ -183,6 +183,9 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     public bool OpenedNamesPinned => OverrideOpenedNamesPinned ?? _inner.OpenedNamesPinned;
 
+    /// <inheritdoc/>
+    public bool PinsOpenedName(OpenIntent intent) => OverrideOpenedNamesPinned ?? _inner.PinsOpenedName(intent);
+
     /// <summary>
     ///     Gets or sets a value that replaces what the wrapped primitives report for <see cref="OpenedNamesPinned"/>, so
     ///     a test can make a platform that renames by handle behave like one that renames by name (and confirm the

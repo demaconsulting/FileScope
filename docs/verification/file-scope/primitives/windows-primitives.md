@@ -67,6 +67,9 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_OpenChild_HeldFile_OpenedNameCannotBeRemoved` - while an inside hard link to an outside file is
     held, deleting or renaming the name it was opened by fails, the name stays, the handle reports no removed name, and
     the unit reports opened names as pinned.
+  - `WindowsPrimitives_PinsOpenedName_FactsHandleUnpinnedDataHandlePinned_ReportedAndObserved` - the name of a handle
+    opened for data cannot be moved, while the name of a facts handle can be moved and deleted; `PinsOpenedName` is
+    false for `Facts` and true for every other intent.
 - Supplementary, not linked to a requirement (Windows):
   - `WindowsPrimitives_GetInfo_AdministrativeShare_ReportsNetwork` - a file reached through the loopback
     administrative share of its drive, whose server reports NTFS on a disk device, is classified `Network`; skipped

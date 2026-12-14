@@ -32,9 +32,20 @@ internal interface IFileSystemPrimitives
 
     /// <summary>
     ///     Gets a value indicating whether the name an open handle was opened by can be neither removed nor renamed
-    ///     while the handle is open (true on Windows, whose handles do not share deletion).
+    ///     while the handle is open (true on Windows, whose handles that read data do not share deletion). Use
+    ///     <see cref="PinsOpenedName"/> for a handle opened for a given intent: Windows handles opened only for their
+    ///     facts request no data access, are not part of any sharing check, and pin nothing.
     /// </summary>
     bool OpenedNamesPinned { get; }
+
+    /// <summary>
+    ///     Tells whether the name a handle opened with the given intent was opened by is pinned (see
+    ///     <see cref="OpenedNamesPinned"/>); where it is not, the opened name must be confirmed by a lookup in its
+    ///     folder before a decision relies on it.
+    /// </summary>
+    /// <param name="intent">The intent the handle was opened with.</param>
+    /// <returns>True when the name cannot be removed or renamed while the handle is open.</returns>
+    bool PinsOpenedName(OpenIntent intent) => OpenedNamesPinned;
 
     /// <summary>
     ///     Opens a folder or file by fully qualified path, following links; used for trusted roots and the follow mode.

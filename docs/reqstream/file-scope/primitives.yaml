@@ -148,9 +148,9 @@ sections:
 
           - id: FileScope-Primitives-SettleRemovals
             title: >-
-              The Primitives subsystem shall report whether the name an open handle was opened by is pinned against
-              removal, and where it is not, wait on request until every name removal in progress in an open folder has
-              finished.
+              The Primitives subsystem shall report, per open intent, whether the name an open handle was opened by is
+              pinned against removal, and where it is not, wait on request until every name removal in progress in an
+              open folder has finished.
             justification: |
               Decomposes FileScope-System-HardLinks: a link count of one observed while the removal of the opened name
               is half done hides the file's other link, so the policy settles the folder before trusting it.

@@ -39,7 +39,8 @@ internal interface IFileSystemPrimitives
     PrimitiveCapabilities Capabilities { get; }
     bool HardLinkPathsAmbiguous { get; }                                            // true on macOS
     PathRules Rules { get; }                                                        // to interpret link targets
-    bool OpenedNamesPinned { get; }                                                 // true on Windows
+    bool OpenedNamesPinned { get; }                                                 // true on Windows (data handles)
+    bool PinsOpenedName(OpenIntent intent);                                         // false for Facts on Windows
 
     FsHandle OpenRoot(string fullyQualifiedPath);                                   // follows links; trusted
     FsHandle OpenForFacts(string fullyQualifiedPath);                               // same, metadata only on Windows
@@ -149,12 +150,14 @@ device number, which a bind mount of the same file system keeps; macOS the devic
 volume serial number of `FILE_ID_INFO` (defense in depth, since a volume mount point is already a link to the walk);
 the managed fallback `null` without claiming `HandleMount`.
 
-`ChangeStamp` advances on every link and unlink of a file, so the policy compares it across two readings of the facts
-to see a name removed and re-created in between. `SynchronizeFolder` waits until every name removal that was in
-progress in a folder has finished: on Linux the kernel drops the link count of a file before its real path shows the
-removed name as deleted, holding the folder's lock for both steps, and reading the folder takes the same lock. Where
-`OpenedNamesPinned` is true (Windows) the name a handle was opened by cannot be removed while it is held, and the call
-does nothing (see the threat model, *Between the Open and the Decision*).
+`ChangeStamp` advances on every link and unlink of a file, so the policy compares it across two readings of the facts to
+see a name removed and re-created in between. `SynchronizeFolder` waits until every name removal that was in progress in
+a folder has finished: on Linux the kernel drops the link count of a file before its real path shows the removed name as
+deleted, holding the folder's lock for both steps, and reading the folder takes the same lock. Where `OpenedNamesPinned`
+is true (Windows) the name a handle that reads data was opened by cannot be removed while it is held, and the call does
+nothing; `PinsOpenedName(intent)` answers per intent and is false for `OpenIntent.Facts` on Windows, whose
+attribute-only handle pins nothing, so the policy confirms the names of such handles itself (see the threat model,
+*Between the Open and the Decision*).
 
 The write side changes one name relative to an open folder handle and never follows a link at that name:
 

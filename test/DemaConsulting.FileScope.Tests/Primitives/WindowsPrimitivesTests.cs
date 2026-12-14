@@ -297,6 +297,39 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that only a handle opened for its facts leaves its name unpinned: the name of a facts handle can be
+    ///     renamed and removed while it is held, the name of a handle that reads data cannot, and the unit reports each
+    ///     intent accordingly.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_PinsOpenedName_FactsHandleUnpinnedDataHandlePinned_ReportedAndObserved()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("data.txt");
+        tree.Write("facts.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var data = primitives.OpenChild(root, "data.txt", OpenIntent.ReadFile).Handle!;
+        using var facts = primitives.OpenChild(root, "facts.txt", OpenIntent.Facts).Handle!;
+
+        // Act
+        var dataMove = Record.Exception(() => File.Move(tree.R("data.txt"), tree.R("moved.txt")));
+        File.Move(tree.R("facts.txt"), tree.R("moved-facts.txt"));
+        File.Delete(tree.R("moved-facts.txt"));
+
+        // Assert: the data name is pinned and the facts name is not, in what is reported and in what happens
+        Assert.IsAssignableFrom<IOException>(dataMove);
+        Assert.False(primitives.PinsOpenedName(OpenIntent.Facts));
+        Assert.True(primitives.PinsOpenedName(OpenIntent.ReadFile));
+        Assert.True(primitives.PinsOpenedName(OpenIntent.ReadFolder));
+        Assert.True(primitives.PinsOpenedName(OpenIntent.WriteFile));
+        Assert.True(primitives.OpenedNamesPinned);
+    }
+
+    /// <summary>
     ///     Validates that a file being deleted through a handle that shares deletion is reported with a removed name.
     /// </summary>
     [Fact]

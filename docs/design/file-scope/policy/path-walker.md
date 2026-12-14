@@ -88,20 +88,20 @@ contained scope, which never opens by path.
    on another local mount than its folder, such as a single file bind-mounted over an inside name, is refused with
    `MountCrossing`), then `Confirm` settles the folder and reads both
    again:
-   - When the first real path is known, the primitives' opened names are not pinned (`OpenedNamesPinned`), and
-     `ReliesOnSingleLink` says the decision relies on a link count of one (a single-link file read, rewritten, or
-     queried for its facts), `SettleAndConfirmName` opens the folder that
-     the real path names as the entry's parent by a walk from the root containing it, with `OpenChild` and `ReadFolder`
-     (no link followed), classifies every folder of that chain again with `GetLocality` and `CheckLocality` (a file
-     system mounted over a folder after the walk passed it is refused with `NetworkRefused`, because the folder lock
-     serializes only local changes) and checks its mount against the folder above it with `Crosses` and `CheckMount`
-     (a local mount placed over a folder of the chain after the walk passed it is refused with `MountCrossing`), and
-     calls `SynchronizeFolder` on it. It then opens the final name of the real path
-     relative to that settled folder handle with `OpenChild` and `Facts` (no link followed) and reads its facts; the
-     name must open and have the identity of the first facts, which is fixed for the handle. A name on the walk that is
-     no longer a folder, or a final name that is missing, is a link, cannot be opened or read, or is another entry, is
-     refused with `Changed`, and the opened final name is always closed. A real path no deeper than its root fails
-     closed the same way; a real path under no root needs no settling, because `CheckOpened` refuses it.
+   - When the first real path is known, the primitives do not pin the name of a handle opened for this intent
+     (`PinsOpenedName(intent)`: false on Linux, macOS, and the managed fallback, and for `OpenIntent.Facts` on Windows),
+     and `ReliesOnSingleLink` says the decision relies on a link count of one (a single-link file read, rewritten, or
+     queried for its facts), `SettleAndConfirmName` opens the folder that the real path names as the entry's parent by a
+     walk from the root containing it, with `OpenChild` and `ReadFolder` (no link followed), classifies every folder of
+     that chain again with `GetLocality` and `CheckLocality` (a file system mounted over a folder after the walk passed
+     it is refused with `NetworkRefused`, because the folder lock serializes only local changes) and checks its mount
+     against the folder above it with `Crosses` and `CheckMount` (a local mount placed over a folder of the chain after
+     the walk passed it is refused with `MountCrossing`), and calls `SynchronizeFolder` on it. It then opens the final
+     name of the real path relative to that settled folder handle with `OpenChild` and `Facts` (no link followed) and
+     reads its facts; the name must open and have the identity of the first facts, which is fixed for the handle. A name
+     on the walk that is no longer a folder, or a final name that is missing, is a link, cannot be opened or read, or is
+     another entry, is refused with `Changed`, and the opened final name is always closed. A real path no deeper than
+     its root fails closed the same way; a real path under no root needs no settling, because `CheckOpened` refuses it.
    - The facts and the real path are read again. `CheckUnchanged` refuses with `Changed` when the two fact readings
      differ, and, for a decision that relies on a single link, a real path that differs from the first is refused with
      `Changed`. Other decisions do not compare the two, because macOS reports whichever name of a hard-linked file its
@@ -115,8 +115,9 @@ contained scope, which never opens by path.
    reported real path is fresh: macOS may report a cached name after the opened name was removed, and a path lookup
    can be steered through a parent folder swapped for a link, but a name looked up relative to a folder reached from a
    root without following links is live there and is the held file only when the file truly had that inside name
-   (threat model, *Between the Open and the Decision*). Windows skips both steps, because the opened name is pinned
-   and its real path is built from the handle's current name.
+   (threat model, *Between the Open and the Decision*). Windows skips both steps for a handle that reads data, because
+   its opened name is pinned and its real path is built from the handle's current name; a handle opened for its facts
+   is not pinned, so it takes both steps.
 7. Report reduced guarantees: an allowed decision of a contained walk is marked `PathDecision.ReducedGuarantees` when
    the walk started from a root that is not local (`HeldRoot.IsLocal` false), the primitives lack `RaceSafeRead` (the
    managed fallback), a link target was mapped onto a root that is not local, or `CheckLocality` allowed a folder the
@@ -157,9 +158,9 @@ handle. Null arguments throw `ArgumentNullException`.
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
   conversion of `PathErrors`.
 - **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetLocality`,
-  `GetMountId`, `GetRealPath`, `OpenedNamesPinned`, and `SynchronizeFolder`. On Windows held folder handles are opened
-  without delete sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the `*at` calls never
-  re-resolve a path.
+  `GetMountId`, `GetRealPath`, `OpenedNamesPinned`, `PinsOpenedName`, and `SynchronizeFolder`. On Windows held folder
+  handles are opened without delete sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the
+  `*at` calls never re-resolve a path.
 
 #### Callers
 

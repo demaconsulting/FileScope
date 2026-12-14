@@ -512,6 +512,109 @@ public class PathWalkerRaceTests
     }
 
     /// <summary>
+    ///     Validates that an entry opened for its facts whose name is renamed away (and optionally replaced by another
+    ///     file) after the walk opened it is refused as changed, for a single-link file and for a hard-linked file whose
+    ///     other link was removed (so one link is left), because a facts handle does not pin its name, so the settled
+    ///     lookup in the folder must show that the name is not the held file (deterministic race injection).
+    /// </summary>
+    /// <remarks>
+    ///     A Windows handle opened for its facts requests no data access, so it registers no share access and the rename
+    ///     succeeds there too; the entry would pass on the pinned fast path, with its link count unchanged and a stale
+    ///     real path. The real-path readings are answered with the original name, as a stale or swapped confirmation
+    ///     reports it; the facts come from the real handle. Every platform must refuse the entry as
+    ///     <see cref="PathFault.Changed"/>.
+    /// </remarks>
+    [Fact]
+    public void PathWalkerRace_FactsOpenedNameRenamedOrReplaced_RefusedChanged()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var hardLinked in new[] { false, true })
+                {
+                    foreach (var replaced in new[] { false, true })
+                    {
+                        // Arrange: root/a/t.txt is a single-link file, or a hard link to outside/secret.txt whose outside
+                        // link is removed with the rename, so one link is left (hard links are not allowed)
+                        using var tree = new TestTree();
+                        if (hardLinked)
+                        {
+                            tree.HardLink("a/t.txt", tree.O("secret.txt"));
+                        }
+                        else
+                        {
+                            tree.Write("a/t.txt");
+                        }
+
+                        var injecting = new FaultInjectingPrimitives(platform);
+                        var primitives = new OneShotPrimitives(injecting);
+                        using var scope = tree.Open(mode, primitives, fast);
+                        var stale = injecting.GetRealPath(scope.Roots.Roots[0].Handle) + tree.R("a/t.txt")[tree.Root.Length..];
+
+                        // The name is renamed away before the first facts and, optionally, replaced while the folder is
+                        // synchronized
+                        var renamed = false;
+                        var replacedNow = false;
+                        injecting.Before = (operation, _) =>
+                        {
+                            if (operation == PrimitiveOperation.GetInfo && !renamed)
+                            {
+                                renamed = TryMove(tree.R("a/t.txt"), tree.R("a/moved.txt"));
+                                if (hardLinked)
+                                {
+                                    File.Delete(tree.O("secret.txt"));
+                                }
+                            }
+                            else if (operation == PrimitiveOperation.SynchronizeFolder && renamed && replaced && !replacedNow)
+                            {
+                                File.WriteAllText(tree.R("a/t.txt"), TestTree.Inside);
+                                replacedNow = true;
+                            }
+                        };
+                        primitives.NextGetRealPath = _ =>
+                        {
+                            primitives.NextGetRealPath = _ => stale;
+                            return stale;
+                        };
+
+                        // Act
+                        var result = scope.Walker.TryOpen("a/t.txt", OpenIntent.Facts);
+                        var label = $"{name}/{mode}/hardLinked={hardLinked}/replaced={replaced}";
+                        _output.WriteLine($"{label}: renamed={renamed} replaced={replacedNow} decision={result.Decision}");
+                        result.Handle?.Dispose();
+
+                        // Assert: the facts handle never pins its name, so the rename always succeeds, and nothing is accepted
+                        Assert.True(renamed, label);
+                        Assert.False(result.Decision.IsAllowed, label);
+                        Assert.Equal(PathFault.Changed, result.Decision.Fault);
+                        Assert.Empty(injecting.Leaked(scope.Roots.Roots[0].Handle));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Moves a file, reporting false when the platform refuses.
+    /// </summary>
+    /// <param name="from">The file.</param>
+    /// <param name="to">The new name.</param>
+    /// <returns>True when the file was moved.</returns>
+    private static bool TryMove(string from, string to)
+    {
+        try
+        {
+            File.Move(from, to);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     ///     Validates that a file system mounted over a folder after the walk passed it, before the folder is settled, is
     ///     refused with NetworkRefused: the folders of the settled chain are classified again, because the folder lock the
     ///     settle step relies on serializes only local changes (deterministic race injection).
@@ -942,6 +1045,9 @@ public class PathWalkerRaceTests
 
         /// <inheritdoc/>
         public bool OpenedNamesPinned => inner.OpenedNamesPinned;
+
+        /// <inheritdoc/>
+        public bool PinsOpenedName(OpenIntent intent) => inner.PinsOpenedName(intent);
 
         /// <inheritdoc/>
         public FsHandle OpenRoot(string fullyQualifiedPath) => inner.OpenRoot(fullyQualifiedPath);

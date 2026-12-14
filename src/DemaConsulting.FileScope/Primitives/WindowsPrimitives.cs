@@ -255,6 +255,13 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public bool OpenedNamesPinned => true;
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     False for <see cref="OpenIntent.Facts"/>: that handle is opened with <c>FILE_READ_ATTRIBUTES</c> only, which
+    ///     registers no share access, so another process can still remove or rename the name while it is open.
+    /// </remarks>
+    public bool PinsOpenedName(OpenIntent intent) => intent != OpenIntent.Facts;
+
+    /// <inheritdoc/>
     public FsHandle OpenRoot(string fullyQualifiedPath) => OpenPath(fullyQualifiedPath, GenericRead | Synchronize);
 
     /// <inheritdoc/>
@@ -513,8 +520,10 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
     /// <inheritdoc/>
     /// <remarks>
-    ///     Does nothing: every handle this unit opens does not share deletion, so the name it was opened by can be
-    ///     neither removed nor renamed while it is open (<see cref="OpenedNamesPinned"/>).
+    ///     Does nothing: Windows removes a name atomically, so there is no half-done removal to wait for. A name that was
+    ///     opened for data cannot be removed or renamed while it is open (<see cref="OpenedNamesPinned"/>); a name opened
+    ///     for its facts only can, and is confirmed by the caller with a lookup in its folder
+    ///     (<see cref="PinsOpenedName"/>).
     /// </remarks>
     public void SynchronizeFolder(FsHandle folder) => ArgumentNullException.ThrowIfNull(folder);
 
