@@ -66,4 +66,5 @@ reference in the package's `api/` folder documents the members.
   junctions need no privilege
 - **FS-FEAT-032**: Skip locally, fail in CI: with the environment variable `FILESCOPE_REQUIRE_LINKS=1`,
   `ScratchDirectory.IsLinkRequired` is true for each link kind the operating system can create, so a test fails instead
-  of skipping when the machine lacks it
+  of skipping when the machine lacks it; `ScratchDirectory.RequireLink` is the one-call gate that fails in that case
+  and otherwise throws `LinkUnavailableException`, which a one-line adapter maps to the test framework's skip

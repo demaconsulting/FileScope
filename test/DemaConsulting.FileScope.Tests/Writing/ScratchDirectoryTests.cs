@@ -631,4 +631,61 @@ public class ScratchDirectoryTests
             Assert.Equal(ScratchDirectory.IsLinkRequired(kind, value), ScratchDirectory.IsLinkRequired(kind));
         }
     }
+
+    /// <summary>
+    ///     Validates that RequireLink returns normally for a kind the machine can create, and rejects an undefined kind.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_RequireLink_AvailableKind_ReturnsNormally()
+    {
+        // Arrange (a hard link needs no privilege on any system)
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        var undefined = (LinkKind)99;
+
+        // Act and assert
+        scratch.RequireLink(LinkKind.HardLink);
+        Assert.Throws<ArgumentOutOfRangeException>(() => scratch.RequireLink(undefined));
+    }
+
+    /// <summary>
+    ///     Validates that an unavailable kind that the run does not require throws LinkUnavailableException with the
+    ///     kind and the reason (the pure overload forces the unavailable answer and the variable value, so the
+    ///     environment is never changed).
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_RequireLink_UnavailableNotRequired_ThrowsLinkUnavailableWithKindAndReason()
+    {
+        // Act and assert
+        foreach (var variable in new string?[] { null, string.Empty, "0" })
+        {
+            var ex = Assert.Throws<LinkUnavailableException>(
+                () => ScratchDirectory.RequireLink(LinkKind.SymbolicLinkFile, false, "no privilege", variable));
+            Assert.Equal(LinkKind.SymbolicLinkFile, ex.Kind);
+            Assert.Equal("no privilege", ex.Reason);
+            Assert.Contains("no privilege", ex.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Throws<ArgumentNullException>(() => new LinkUnavailableException(LinkKind.HardLink, null!));
+    }
+
+    /// <summary>
+    ///     Validates that an unavailable kind that the run requires throws a failure exception (not
+    ///     LinkUnavailableException) with the reason, and that a kind the system never offers is still skipped.
+    /// </summary>
+    [Fact]
+    public void ScratchDirectory_RequireLink_UnavailableAndRequired_ThrowsFailureWithReason()
+    {
+        // Act
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => ScratchDirectory.RequireLink(LinkKind.HardLink, false, "no privilege", "1"));
+
+        // Assert
+        Assert.Contains("no privilege", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(LinkKind.HardLink), ex.Message, StringComparison.Ordinal);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Throws<LinkUnavailableException>(
+                () => ScratchDirectory.RequireLink(LinkKind.Junction, false, "not Windows", "1"));
+        }
+    }
 }

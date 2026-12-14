@@ -14,10 +14,10 @@ Windows, a symbolic link elsewhere).
 
 The standard test runner on Windows, Linux, and macOS. The junction tests run on Windows only (requirements list them as
 `windows@`) and the unsupported-junction test on Linux and macOS (`ubuntu@`, `macos@`); each other test runs everywhere.
-The symbolic-link test gates on `Capability.RequireLink`, which uses the library's own `CanCreateLink` and
-`IsLinkRequired`: on a machine without the privilege (Windows without Developer Mode or administrator rights) it is
-skipped with the reason from the probe, and when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as the CI workflow does, it
-fails instead, so CI always runs it. Hard links and junctions need no privilege and always run where they exist.
+The symbolic-link test gates on `Capability.RequireLink`, which uses the library's own `ScratchDirectory.RequireLink`:
+on a machine without the privilege (Windows without Developer Mode or administrator rights) it is skipped with the
+reason from the probe, and when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as the CI workflow does, it fails instead, so
+CI always runs it. Hard links and junctions need no privilege and always run where they exist.
 
 #### Acceptance Criteria
 

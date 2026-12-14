@@ -144,3 +144,17 @@ sections:
                 tests:
                   - ScratchDirectory_IsLinkRequired_VariableValues_RequiredOnlyWhenOneAndKindSupported
                   - ScratchDirectory_IsLinkRequired_Environment_MatchesInternalOverload
+
+              - id: FileScope-Writing-ScratchDirectory-RequireLink
+                title: >-
+                  The ScratchDirectory unit shall offer RequireLink(kind), which returns when the kind of link can be
+                  created, otherwise throws InvalidOperationException with the reason when the run requires the kind,
+                  and otherwise throws LinkUnavailableException that carries the kind and the reason, without a
+                  dependency on a test framework.
+                justification: |
+                  Every adopter test needs the same gate of probe, required check, and skip or fail; one call that a
+                  one-line adapter maps to the framework's skip removes the copied code.
+                tests:
+                  - ScratchDirectory_RequireLink_AvailableKind_ReturnsNormally
+                  - ScratchDirectory_RequireLink_UnavailableNotRequired_ThrowsLinkUnavailableWithKindAndReason
+                  - ScratchDirectory_RequireLink_UnavailableAndRequired_ThrowsFailureWithReason

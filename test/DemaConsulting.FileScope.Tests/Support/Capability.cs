@@ -8,7 +8,7 @@ namespace DemaConsulting.FileScope.Tests.Support;
 ///     A test that silently skips in CI gives no evidence; a test that fails on a developer machine without the
 ///     capability (for example symbolic links on Windows without Developer Mode) blocks local work. The run asks for
 ///     the failure by setting FILESCOPE_REQUIRE_LINKS=1, as the CI workflow does, and the gate uses the library's own
-///     <see cref="ScratchDirectory.CanCreateLink"/> and <see cref="ScratchDirectory.IsLinkRequired(LinkKind)"/>.
+///     <see cref="ScratchDirectory.RequireLink(LinkKind)"/> and maps its <see cref="LinkUnavailableException"/> to a skip.
 /// </remarks>
 internal static class Capability
 {
@@ -20,17 +20,14 @@ internal static class Capability
     /// <param name="kind">The kind of link.</param>
     public static void RequireLink(ScratchDirectory scratch, LinkKind kind)
     {
-        if (scratch.CanCreateLink(kind, out var reason))
+        try
         {
-            return;
+            scratch.RequireLink(kind);
         }
-
-        if (ScratchDirectory.IsLinkRequired(kind))
+        catch (LinkUnavailableException ex)
         {
-            Assert.Fail($"A required kind of link ({kind}) cannot be created: {reason}");
+            Assert.Skip(ex.Message);
         }
-
-        Assert.Skip($"The kind of link ({kind}) cannot be created on this machine: {reason}");
     }
 
     /// <summary>
