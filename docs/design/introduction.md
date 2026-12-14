@@ -51,8 +51,8 @@ verification files; the others are marked as planned in their subsystem's design
 
 The following OTS items are also covered. All of them are OTS tools that build, test, and document the libraries but
 never ship with them (the libraries have no runtime OTS items): ApiMark, BuildMark, CanvasNet, FileAssert, LintMark,
-Pandoc, ReqStream, ReviewMark, SarifMark, SonarMark, SonarScanner, SysML2Tools, TextLint, VersionMark, WeasyPrint,
-xUnit, and YamlLint.
+Pandoc, ReqStream, ReviewMark, SarifMark, SbomMark, SonarMark, SonarScanner, SysML2Tools, TextLint, VersionMark,
+WeasyPrint, xUnit, and YamlLint.
 
 The following topics are explicitly excluded from this design documentation:
 

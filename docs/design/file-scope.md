@@ -374,7 +374,7 @@ public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEnt
 FileScope has no runtime OTS items and no Shared Packages. It is implemented against the .NET Base Class Library and, in
 the Primitives subsystem, against operating-system libraries through P/Invoke (`kernel32` and `ntdll` on Windows, `libc`
 on Linux and macOS), which are part of the platform rather than shipped dependencies. Its package references (analyzers,
-SourceLink, SBOM generation, the banned-API analyzer, and ApiMark) are private build-time assets that do not flow to
+SourceLink, SbomMark, the banned-API analyzer, and ApiMark) are private build-time assets that do not flow to
 consumers. ApiMark generates the Markdown API reference shipped in the package's `api/` folder from the XML
 documentation comments; the namespace page comes from the internal `NamespaceDoc` class in `NamespaceDoc.cs`. The
 package also ships an opt-in banned-API list for adopters under `buildTransitive/`: the `.targets` file
