@@ -544,6 +544,7 @@ reviews:
       - "docs/verification/file-scope/writing/scratch-directory.md"  # unit verification
       - "src/DemaConsulting.FileScope/Writing/ScratchDirectory.cs"  # unit source
       - "src/DemaConsulting.FileScope/Writing/LinkKind.cs"  # unit source (public link kinds)
+      - "src/DemaConsulting.FileScope/Writing/LinkUnavailableException.cs"  # unit source (RequireLink skip signal)
       - "test/DemaConsulting.FileScope.Tests/Writing/ScratchDirectoryTests.cs"  # unit tests
 
   # FileScope-Writing-LinkCreator Review (one per unit)

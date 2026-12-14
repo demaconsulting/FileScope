@@ -334,8 +334,8 @@ public sealed class ScratchDirectory : IDisposable
     ///     The answer is true when the environment variable <c>FILESCOPE_REQUIRE_LINKS</c> is <c>1</c> and this
     ///     operating system can ever create the kind: a junction is never required off Windows. The variable is read on
     ///     every call. Set it in the continuous-integration step that runs the tests, so a test that cannot create a link
-    ///     there fails and a developer machine without the privilege skips it:
-    ///     <c>if (!scratch.CanCreateLink(kind, out var reason)) { if (ScratchDirectory.IsLinkRequired(kind)) Assert.Fail(reason); Assert.Skip(reason); }</c>.
+    ///     there fails and a developer machine without the privilege skips it. <see cref="RequireLink(LinkKind)"/> applies
+    ///     this rule in one call.
     /// </remarks>
     /// <param name="kind">The kind of link.</param>
     /// <returns>True when a missing kind of link is a failure.</returns>
@@ -354,6 +354,56 @@ public sealed class ScratchDirectory : IDisposable
     /// <returns>True when the value is <c>1</c> and this operating system can create the kind.</returns>
     internal static bool IsLinkRequired(LinkKind kind, string? variableValue) =>
         variableValue == "1" && LinkCreator.IsSupported(kind, out _);
+
+    /// <summary>
+    ///     Requires a kind of link for a test: returns when this machine can create it, and otherwise fails or reports
+    ///     the kind as unavailable, depending on whether the run requires it.
+    /// </summary>
+    /// <remarks>
+    ///     This is the whole skip-locally, fail-in-CI gate in one call, without a dependency on a test framework. A
+    ///     test calls it before it needs the link. When the kind cannot be created and
+    ///     <see cref="IsLinkRequired(LinkKind)"/> is true (<c>FILESCOPE_REQUIRE_LINKS=1</c>), it throws an
+    ///     <see cref="InvalidOperationException"/>, which every test framework reports as a failure. When the kind cannot
+    ///     be created and is not required, it throws <see cref="LinkUnavailableException"/>, which a one-line adapter
+    ///     maps to the framework's skip: <c>try { scratch.RequireLink(kind); } catch (LinkUnavailableException ex) { Assert.Skip(ex.Message); }</c>.
+    /// </remarks>
+    /// <param name="kind">The kind of link.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="kind"/> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the kind cannot be created and the run requires it.</exception>
+    /// <exception cref="LinkUnavailableException">Thrown when the kind cannot be created and the run does not require it.</exception>
+    public void RequireLink(LinkKind kind)
+    {
+        var available = CanCreateLink(kind, out var reason);
+        RequireLink(kind, available, reason, Environment.GetEnvironmentVariable(RequireLinksVariable));
+    }
+
+    /// <summary>
+    ///     Decides the outcome of <see cref="RequireLink(LinkKind)"/> from the probe answer and the value of the variable.
+    /// </summary>
+    /// <param name="kind">The kind of link.</param>
+    /// <param name="available">True when the kind can be created.</param>
+    /// <param name="reason">Why the kind cannot be created.</param>
+    /// <param name="variableValue">The value of <see cref="RequireLinksVariable"/>, or <see langword="null"/> when unset.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the kind is unavailable and required.</exception>
+    /// <exception cref="LinkUnavailableException">Thrown when the kind is unavailable and not required.</exception>
+    internal static void RequireLink(LinkKind kind, bool available, string reason, string? variableValue)
+    {
+        // A usable kind needs no further decision
+        if (available)
+        {
+            return;
+        }
+
+        // CI promises the capability, so a missing one is a defect that must fail the test
+        if (IsLinkRequired(kind, variableValue))
+        {
+            throw new InvalidOperationException(
+                $"A required kind of link ({kind}) cannot be created ({RequireLinksVariable} is 1): {reason}");
+        }
+
+        // Otherwise the machine simply lacks the capability; the adapter turns this into a skip
+        throw new LinkUnavailableException(kind, reason);
+    }
 
     /// <summary>
     ///     Creates a new unique folder under the system temporary folder.

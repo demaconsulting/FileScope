@@ -168,24 +168,23 @@ choose the assertion of your test framework:
   junction is never required off Windows, so a test that uses one guards it with `OperatingSystem.IsWindows()`.
   Without the variable (a developer machine), `IsLinkRequired` is `false` and the test skips.
 
-With xUnit v3:
+With xUnit v3, the helper is `RequireLink`; the adapter that maps "unavailable" to a skip is one line of `catch`:
 
 ```csharp
 internal static class LinkGate
 {
     public static void Require(ScratchDirectory workspace, LinkKind kind)
     {
-        if (workspace.CanCreateLink(kind, out var reason))
+        try
         {
-            return;
+            // Returns when the kind can be created; throws InvalidOperationException (a failure) when
+            // FILESCOPE_REQUIRE_LINKS=1 promises the capability; otherwise throws LinkUnavailableException
+            workspace.RequireLink(kind);
         }
-
-        if (ScratchDirectory.IsLinkRequired(kind))
+        catch (LinkUnavailableException ex)
         {
-            Assert.Fail(reason);       // CI promises the capability; a missing one is a defect
+            Assert.Skip(ex.Message);   // a developer machine without the privilege
         }
-
-        Assert.Skip(reason);           // a developer machine without the privilege
     }
 }
 
@@ -203,8 +202,10 @@ public void Read_SymbolicLinkToOutside_Refused()
 }
 ```
 
-With MSTest, the gate is the same with `Assert.Fail(reason)` and `Assert.Inconclusive(reason)` in place of
-`Assert.Skip(reason)`.
+With MSTest, the adapter is the same with `Assert.Inconclusive(ex.Message)` in place of `Assert.Skip(ex.Message)`.
+`LinkUnavailableException` carries the `Kind` and the `Reason` for an adapter that wants them, and the failure case is a
+plain `InvalidOperationException`, so no adapter is needed for it. `RequireLink` is `CanCreateLink` and `IsLinkRequired`
+combined; use those two directly when you want a different outcome.
 
 Set the variable in your workflow's `Test` step, for example in GitHub Actions:
 

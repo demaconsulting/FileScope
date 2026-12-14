@@ -28,7 +28,7 @@ in `test/DemaConsulting.FileScope.Tests/Support/`:
   links, symbolic links, and hard links with the internal `LinkCreator`.
 - `LinkFactory.cs` - the fixtures `LinkCreator` does not offer: atomic exchanges, named pipes, volume junctions, folder
   hard links, junction toggling, and handles held without sharing.
-- `Capability.cs` - gates tests that need a kind of link with the library's own `CanCreateLink` and `IsLinkRequired`:
+- `Capability.cs` - gates tests that need a kind of link with the library's own `ScratchDirectory.RequireLink`:
   skipped on a machine that cannot create it, failed when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI does.
 - `ScriptedPrimitives.cs`, `FaultInjectingPrimitives.cs`, and `RaceHarness.cs` - the scripted fake, the hook and
   handle-log wrapper, and the real-race attacker described in *PathWalker Unit Verification Design*.

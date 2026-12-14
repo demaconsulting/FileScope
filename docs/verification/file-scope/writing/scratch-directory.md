@@ -90,7 +90,17 @@ Every test passes on each operating system and target framework, no scratch fold
     only the value `1` requires a kind, and a junction only on Windows; unset, empty, `0`, and `true` do not.
   - `ScratchDirectory_IsLinkRequired_Environment_MatchesInternalOverload` - the public method agrees with the pure
     overload for the real variable, which the test reads and never writes.
+- `FileScope-Writing-ScratchDirectory-RequireLink`:
+  - `ScratchDirectory_RequireLink_AvailableKind_ReturnsNormally` - a hard link kind returns, and an undefined kind
+    throws `ArgumentOutOfRangeException`.
+  - `ScratchDirectory_RequireLink_UnavailableNotRequired_ThrowsLinkUnavailableWithKindAndReason` - through the internal
+    overload that forces the unavailable answer, an unset, empty, or `0` variable throws `LinkUnavailableException` with
+    the kind and the reason, and a null reason is refused.
+  - `ScratchDirectory_RequireLink_UnavailableAndRequired_ThrowsFailureWithReason` - with the value `1` the overload
+    throws `InvalidOperationException` that names the kind and the reason; off Windows a junction is still reported as
+    unavailable, never as a failure.
 
 The link tests need no privilege for hard links and junctions. A test that needs a symbolic link gates on
-`Capability.RequireLink`: it skips with the probe's reason on a machine that cannot create the link, and fails when the
-run sets `FILESCOPE_REQUIRE_LINKS=1`, which the CI workflow does on every operating system.
+`Capability.RequireLink`, a one-line adapter over `ScratchDirectory.RequireLink`: it skips with the probe's reason on a
+machine that cannot create the link, and fails when the run sets `FILESCOPE_REQUIRE_LINKS=1`, which the CI workflow does
+on every operating system.

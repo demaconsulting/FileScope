@@ -83,6 +83,15 @@ Windows). It reads the variable on every call. The pure internal overload `IsLin
 the logic, so tests never change the environment. The convention is: when `CanCreateLink` is false, fail if
 `IsLinkRequired` is true, else skip.
 
+**`RequireLink(kind)`** (requirement `FileScope-Writing-ScratchDirectory-RequireLink`) is that convention in one call,
+an instance method because the probe needs a scratch folder. It calls `CanCreateLink` and hands the answer, the reason,
+and the variable value to the internal static overload `RequireLink(kind, available, reason, variableValue)`, which
+carries the decision so tests force "unavailable" and the variable without touching the environment: an available kind
+returns; an unavailable kind with `IsLinkRequired` true throws `InvalidOperationException` (a failure in every test
+framework) with the kind and reason; any other unavailable kind throws `LinkUnavailableException` (public,
+`Writing/LinkUnavailableException.cs`, properties `Kind` and `Reason`), which a one-line adapter maps to the
+framework's skip. The library depends on no test framework.
+
 **`Delete()`** disposes the scope, then deletes the folder through a trusted scope over its parent with
 `Scope.TryDeleteTree(name)`. A folder that is already gone succeeds (`NotFound` is not an error), any other refusal
 throws `decision.ToException()`, and an operating-system failure (`IOException`, `UnauthorizedAccessException`)
@@ -103,7 +112,8 @@ those and for a name the platform refuses, before any change. `Write` and `Write
 `IOException` when a file occupies the name. `Delete` reports every failure (a folder another process holds open, which
 Windows refuses to remove, throws `IOException`). `Dispose` never throws. `TryCreateLink` and `CanCreateLink` never
 throw for what the operating system refuses (they return false with a reason); they throw only the argument and path
-exceptions listed under `TryCreateLink`, and the probe removes its folder whatever the outcome.
+exceptions listed under `TryCreateLink`, and the probe removes its folder whatever the outcome. `RequireLink` throws
+`ArgumentOutOfRangeException` for an undefined kind, and otherwise only the two outcomes above.
 
 #### Dependencies
 

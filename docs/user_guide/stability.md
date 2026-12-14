@@ -39,9 +39,9 @@ They are added in later releases without changing the existing API.
   the shared message text and the documented `FileName`, `Input`, and `Fault` guarantees, the targets `net8.0` to
   `net11.0`, and the banned-API list for adopters.
 - **0.1.0-beta.4** (next): the crash-safe log stream `CreateOrReplace` and `TryCreateOrReplace`, the non-throwing
-  existence checks `TryExists`, `TryFileExists`, and `TryFolderExists`, the scratch helpers
-  `ScratchDirectory.Write`, `WriteText`, and `CreateFolder`, `ScratchDirectory.NativePathOf` for the platform's own
-  naming rules, and the link fixtures for tests (`LinkKind`, `ScratchDirectory.TryCreateLink`, `CanCreateLink`, and
-  `IsLinkRequired`). The link API is new in this release and may change before the stable release.
+  existence checks `TryExists`, `TryFileExists`, and `TryFolderExists`, the scratch helpers `ScratchDirectory.Write`,
+  `WriteText`, and `CreateFolder`, `ScratchDirectory.NativePathOf` for the platform's own naming rules, and the link
+  fixtures for tests (`LinkKind`, `ScratchDirectory.TryCreateLink`, `CanCreateLink`, `IsLinkRequired`, `RequireLink`,
+  and `LinkUnavailableException`). The link API is new in this release and may change before the stable release.
 
 The release notes of each release list its changes in detail.

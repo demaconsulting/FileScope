@@ -146,6 +146,7 @@ sections:
               - FileScope-Writing-ScratchDirectory-CreateLink
               - FileScope-Writing-ScratchDirectory-LinkProbe
               - FileScope-Writing-ScratchDirectory-LinkRequired
+              - FileScope-Writing-ScratchDirectory-RequireLink
               - FileScope-Writing-LinkCreator-HardLink
               - FileScope-Writing-LinkCreator-Junction
               - FileScope-Writing-LinkCreator-SymbolicLink
