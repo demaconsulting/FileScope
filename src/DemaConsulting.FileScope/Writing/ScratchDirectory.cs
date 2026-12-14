@@ -361,7 +361,8 @@ public sealed class ScratchDirectory : IDisposable
     /// </summary>
     /// <remarks>
     ///     This is the whole skip-locally, fail-in-CI gate in one call, without a dependency on a test framework. A
-    ///     test calls it before it needs the link. When the kind cannot be created and
+    ///     test calls it before it needs the link. When the kind can be created it returns, whatever the variable says.
+    ///     When the kind cannot be created and
     ///     <see cref="IsLinkRequired(LinkKind)"/> is true (<c>FILESCOPE_REQUIRE_LINKS=1</c>), it throws an
     ///     <see cref="InvalidOperationException"/>, which every test framework reports as a failure. When the kind cannot
     ///     be created and is not required, it throws <see cref="LinkUnavailableException"/>, which a one-line adapter

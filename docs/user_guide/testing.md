@@ -177,8 +177,9 @@ internal static class LinkGate
     {
         try
         {
-            // Returns when the kind can be created; throws InvalidOperationException (a failure) when
-            // FILESCOPE_REQUIRE_LINKS=1 promises the capability; otherwise throws LinkUnavailableException
+            // Returns when the kind can be created (whatever the variable says); when it cannot, throws
+            // InvalidOperationException (a failure) if FILESCOPE_REQUIRE_LINKS=1 promises the capability,
+            // otherwise LinkUnavailableException
             workspace.RequireLink(kind);
         }
         catch (LinkUnavailableException ex)

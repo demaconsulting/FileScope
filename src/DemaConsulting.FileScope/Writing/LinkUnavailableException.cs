@@ -7,9 +7,11 @@ namespace DemaConsulting.FileScope;
 /// <remarks>
 ///     FileScope depends on no test framework, so it cannot skip a test itself. A one-line adapter catches this
 ///     exception and calls the framework's skip (for example <c>Assert.Skip(ex.Message)</c> in xUnit v3 or
-///     <c>Assert.Inconclusive(ex.Message)</c> in MSTest). When the run requires the link
-///     (<see cref="ScratchDirectory.IsLinkRequired(LinkKind)"/>), <see cref="ScratchDirectory.RequireLink(LinkKind)"/> throws an
-///     <see cref="InvalidOperationException"/> instead, which every framework reports as a failure.
+///     <c>Assert.Inconclusive(ex.Message)</c> in MSTest). When the kind cannot be created and the run requires the link
+///     (<see cref="ScratchDirectory.IsLinkRequired(LinkKind)"/>, <c>FILESCOPE_REQUIRE_LINKS=1</c>),
+///     <see cref="ScratchDirectory.RequireLink(LinkKind)"/> throws an
+///     <see cref="InvalidOperationException"/> instead, which every framework reports as a failure. When the kind can be
+///     created, <see cref="ScratchDirectory.RequireLink(LinkKind)"/> returns normally whatever the variable says.
 /// </remarks>
 public class LinkUnavailableException : Exception
 {
