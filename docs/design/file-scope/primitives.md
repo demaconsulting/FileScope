@@ -42,6 +42,7 @@ internal interface IFileSystemPrimitives
     bool OpenedNamesPinned { get; }                                                 // true on Windows
 
     FsHandle OpenRoot(string fullyQualifiedPath);                                   // follows links; trusted
+    FsHandle OpenForFacts(string fullyQualifiedPath);                               // same, metadata only on Windows
     FsHandle ReopenDirectory(FsHandle folder);                                      // same folder, no path resolved
     ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent);         // never follows the name
     string? ReadLink(FsHandle folder, string name);                                 // link target text

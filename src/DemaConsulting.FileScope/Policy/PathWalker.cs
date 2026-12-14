@@ -342,7 +342,7 @@ internal sealed class PathWalker
         FsHandle handle;
         try
         {
-            handle = Primitives.OpenRoot(resolved.Text);
+            handle = intent == OpenIntent.Facts ? Primitives.OpenForFacts(resolved.Text) : Primitives.OpenRoot(resolved.Text);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {

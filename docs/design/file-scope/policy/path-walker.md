@@ -29,7 +29,8 @@ the caller) with its `EntryFacts` and real path, or a refusal `PathDecision` wit
 1. Parse the path and, when its form is usable, resolve it against `BaseDirectory`; a parse fault becomes a refusal.
 2. Run `CheckWritten`; a refusal is returned before any I/O (including `..` that climbs above every root, which
    resolves outside the roots).
-3. In the follow mode, open the resolved path with `OpenRoot`, letting the operating system follow links, and decide
+3. In the follow mode, open the resolved path with `OpenRoot` (`OpenForFacts` for `OpenIntent.Facts`, which reads
+   only metadata), letting the operating system follow links, and decide
    on the opened handle (a missing entry or parent folder, reported as `FileNotFoundException` or
    `DirectoryNotFoundException`, becomes `NotFound`).
 4. In the contained modes, find the start with `RootSet.RootFor` and call `Resolve`.

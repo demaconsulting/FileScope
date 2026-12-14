@@ -22,7 +22,7 @@ no operating-system calls of its own; the platform units implement the interface
 - **`KernelResult(FsHandle? Handle, KernelStatus Status)`** - `KernelStatus` is `Opened`, `Refused`, or `Defer`; the
   static `KernelResult.Defer` is the common deferral.
 - **`OpenIntent`** - `ReadFile`, `ReadFolder`, `WriteFile` (opened read-only for its facts in this version), and
-  `Facts`.
+  `Facts` (the handle is only queried and closed, so Windows opens it for attributes only).
 - **`EntryKind`** - `File`, `Folder`, `Link`, or `Other` (device, pipe, socket).
 - **`FileIdentity(ulong Volume, UInt128 FileId)`** - equal identities mean the same file object.
 - **`FileSystemLocality`** - `Unknown` (0, the default, so an uninitialized value fails closed), `Local`, or

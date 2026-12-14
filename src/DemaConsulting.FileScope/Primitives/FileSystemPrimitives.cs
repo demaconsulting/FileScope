@@ -47,6 +47,22 @@ internal interface IFileSystemPrimitives
     FsHandle OpenRoot(string fullyQualifiedPath);
 
     /// <summary>
+    ///     Opens a folder or file by fully qualified path, following links, to read its facts only (kind, identity, real
+    ///     path); the handle is never read or listed.
+    /// </summary>
+    /// <remarks>
+    ///     Windows opens with <c>FILE_READ_ATTRIBUTES</c> only, which no sharing mode refuses, so a file that another
+    ///     handle holds open with delete access can still be identified; the other platforms open as
+    ///     <see cref="OpenRoot"/> does.
+    /// </remarks>
+    /// <param name="fullyQualifiedPath">The normalized, fully qualified path.</param>
+    /// <returns>The open handle.</returns>
+    /// <exception cref="FileNotFoundException">Thrown when the entry does not exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    FsHandle OpenForFacts(string fullyQualifiedPath) => OpenRoot(fullyQualifiedPath);
+
+    /// <summary>
     ///     Reopens an open folder as a new handle to the same folder object, without resolving any path.
     /// </summary>
     /// <param name="folder">The open folder.</param>

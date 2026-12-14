@@ -32,6 +32,31 @@ public class FileIdTests
     }
 
     /// <summary>
+    ///     Validates that the identity of a log can be read, and compared with a hard link to it, while its CreateOrReplace
+    ///     stream is open: on Windows the stream holds delete access, which refuses an open that reads data.
+    /// </summary>
+    [Fact]
+    public void FileId_IsSameFile_CreateOrReplaceStreamOpen_HardLinkSameOtherFileDifferent()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("other.log");
+        using var scope = tree.OpenScope(LinkMode.Within);
+        using var stream = scope.CreateOrReplace("run.log");
+        tree.HardLink("linked.log", tree.R("run.log"));
+
+        // Act
+        var found = FileId.TryGet(tree.R("run.log"), out _);
+        var linked = FileId.IsSameFile(tree.R("run.log"), tree.R("linked.log"));
+        var other = FileId.IsSameFile(tree.R("run.log"), tree.R("other.log"));
+
+        // Assert
+        Assert.True(found);
+        Assert.True(linked);
+        Assert.False(other);
+    }
+
+    /// <summary>
     ///     Validates that a folder link and its target have the same identity, because links are followed.
     /// </summary>
     [Fact]

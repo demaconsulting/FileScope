@@ -167,6 +167,18 @@ sections:
                   - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_ReadOnlyFileRemovedAndRestoredOnFailure"
                   - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused"
 
+              - id: FileScope-Primitives-WindowsPrimitives-FactsOpen
+                title: >-
+                  On Windows the WindowsPrimitives unit shall open an entry whose facts alone are read, by path and
+                  relative to an open folder, with FILE_READ_ATTRIBUTES access only, while every open that reads data
+                  keeps GENERIC_READ.
+                justification: |
+                  An open that requests no data access is refused by no sharing mode, so the real path and identity of
+                  a file that another handle holds with delete access (the stream of CreateOrReplace) can still be
+                  read (issue 17); a data open stays subject to sharing.
+                tests:
+                  - "windows@WindowsPrimitives_OpenForFacts_FileHeldWithoutSharing_OpensForFactsOnly"
+
               - id: FileScope-Primitives-WindowsPrimitives-NameMetadata
                 title: >-
                   On Windows the WindowsPrimitives unit shall report the kind and identity of a name relative to an open

@@ -201,10 +201,13 @@ sections:
                   a path outside the roots, and reporting a path with no existing folder above it as missing.
                 justification: |
                   A tool refuses "the output is the input" before it writes the output, when only the input exists
-                  (issue 11); the real path of a missing leaf behind a folder link must be the link target's.
+                  (issue 11); the real path of a missing leaf behind a folder link must be the link target's. The
+                  real path of an existing file must also be readable while the stream of CreateOrReplace holds it
+                  open (issue 17).
                 tests:
                   - Scope_TryGetRealPath_MissingLeafBehindFolderLink_ResolvesLinkKeepsMissingNames
                   - Scope_TryGetRealPath_OutsideRootsAndNothingExists_Refused
+                  - Scope_TryGetRealPath_CreateOrReplaceStreamOpen_ReturnsRealPath
 
               - id: FileScope-Policy-Scope-SameFile
                 title: >-
@@ -214,10 +217,12 @@ sections:
                   links are allowed and reporting a missing path as missing.
                 justification: |
                   Real paths cannot recognize two hard links of one file; the contained modes keep the hard-link refusal
-                  for every metadata query, so the comparison cannot be used to probe hard links (issue 11).
+                  for every metadata query, so the comparison cannot be used to probe hard links (issue 11). A tool that
+                  holds its log open through CreateOrReplace must still compare it with its other outputs (issue 17).
                 tests:
                   - Scope_IsSameFile_HardLinksAndDifferentFiles_ComparedByIdentity
                   - Scope_TryIsSameFile_ContainedHardLinkAndMissing_RefusedUnlessAllowed
+                  - Scope_TryIsSameFile_CreateOrReplaceStreamOpen_SameSpellingOtherSpellingAndHardLinkSame
 
               - id: FileScope-Policy-Scope-WriteStream
                 title: >-

@@ -255,7 +255,25 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public bool OpenedNamesPinned => true;
 
     /// <inheritdoc/>
-    public FsHandle OpenRoot(string fullyQualifiedPath)
+    public FsHandle OpenRoot(string fullyQualifiedPath) => OpenPath(fullyQualifiedPath, GenericRead | Synchronize);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Opens with <c>FILE_READ_ATTRIBUTES</c> only, which no sharing mode refuses, so a file that another handle
+    ///     holds open (for example the stream of a replaced log, which holds delete access) can still be identified.
+    /// </remarks>
+    public FsHandle OpenForFacts(string fullyQualifiedPath) => OpenPath(fullyQualifiedPath, FileReadAttributes | Synchronize);
+
+    /// <summary>
+    ///     Opens a folder or file by fully qualified path with the given access, following links.
+    /// </summary>
+    /// <param name="fullyQualifiedPath">The normalized, fully qualified path.</param>
+    /// <param name="access">The requested access.</param>
+    /// <returns>The open handle.</returns>
+    /// <exception cref="FileNotFoundException">Thrown when the entry does not exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    private static FsHandle OpenPath(string fullyQualifiedPath, uint access)
     {
         ArgumentNullException.ThrowIfNull(fullyQualifiedPath);
 
@@ -263,7 +281,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         var name = fullyQualifiedPath.StartsWith(@"\\", StringComparison.Ordinal)
             ? @"\\?\UNC\" + fullyQualifiedPath[2..]
             : @"\\?\" + fullyQualifiedPath;
-        var raw = WindowsNative.CreateFile(name, GenericRead | Synchronize, HoldShare, 0, OpenExisting, FileFlagBackupSemantics, 0);
+        var raw = WindowsNative.CreateFile(name, access, HoldShare, 0, OpenExisting, FileFlagBackupSemantics, 0);
         if (raw == -1)
         {
             var error = Marshal.GetLastPInvokeError();
@@ -296,8 +314,11 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(name);
 
-        // Open the single name relative to the held folder, opening a reparse point itself
-        var status = OpenRelative(folder, name, GenericRead | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
+        // Open the single name relative to the held folder, opening a reparse point itself; an entry whose facts are
+        // all that is read is opened for its attributes only, which no sharing mode refuses, so a file that another
+        // handle holds open with delete access (the stream of CreateOrReplace) can still be inspected
+        var access = (intent == OpenIntent.Facts ? FileReadAttributes : GenericRead) | Synchronize;
+        var status = OpenRelative(folder, name, access, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
         if (IsGone(status))
         {
             return new ChildResult(null, ChildStatus.NotFound);
