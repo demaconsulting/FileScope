@@ -1030,7 +1030,8 @@ public class ScopeTests
 
     /// <summary>
     ///     Validates that a log opened through CreateOrReplace is the same file as itself under the same spelling, a
-    ///     different spelling, and a hard link to it, while its stream is still open.
+    ///     different spelling (upper case where the folder ignores case, as probed, otherwise a dot segment), and a hard
+    ///     link to it, while its stream is still open.
     /// </summary>
     [Fact]
     public void Scope_TryIsSameFile_CreateOrReplaceStreamOpen_SameSpellingOtherSpellingAndHardLinkSame()
@@ -1038,13 +1039,14 @@ public class ScopeTests
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
             // Arrange: the hard link is made to the new file the stream holds, and the other spelling is the upper-case
-            // name where the file system ignores case and a dot segment where it does not
+            // name where the tree's folder ignores case (probed, not assumed from the operating system) and a dot
+            // segment where it does not
             using var tree = new TestTree();
             tree.Write("logs/run.log", "PREVIOUS");
+            var otherSpelling = tree.IgnoresCase() ? "LOGS/RUN.LOG" : "logs/./run.log";
             using var scope = tree.OpenScope(mode, allowHardLinks: true);
             using var stream = scope.CreateOrReplace("logs/run.log");
             tree.HardLink("logs/linked.log", tree.R("logs/run.log"));
-            var otherSpelling = OperatingSystem.IsLinux() ? "logs/./run.log" : "LOGS/RUN.LOG";
 
             // Act
             var same = scope.TryIsSameFile("logs/run.log", "logs/run.log", out var isSame, out var sameDecision);

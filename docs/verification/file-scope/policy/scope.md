@@ -195,7 +195,8 @@ Each requirement is followed by the tests that verify it.
   refused with `NotFound` and `IsSameFile` throws `FileNotFoundException`.
 - `Scope_TryIsSameFile_CreateOrReplaceStreamOpen_SameSpellingOtherSpellingAndHardLinkSame` - in every link mode, with a
   `CreateOrReplace` stream open on the log, the log is the same file as itself, as another spelling of its path (upper
-  case where the file system ignores case, a dot segment on Linux), and as a hard link made to it (issue 17).
+  case where a probe shows the test folder ignores case, otherwise a dot segment), and as a hard link made to it
+  (issue 17).
 
 **FileScope-Policy-Scope-WriteStream** - a streamed output is atomic: the scenarios are the tests of `AtomicWriteStream`
 that open the stream through the scope (see its verification design):

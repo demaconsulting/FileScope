@@ -71,6 +71,26 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>
+    ///     Tells whether this tree's folder ignores case, by probing it: a lowercase probe file is created and looked up
+    ///     under its upper-case spelling. The operating system does not decide it (a macOS volume or a Windows folder can
+    ///     be case-sensitive).
+    /// </summary>
+    /// <returns>True when the upper-case spelling of an existing file resolves to it.</returns>
+    public bool IgnoresCase()
+    {
+        var probe = R("case-probe.tmp");
+        File.WriteAllText(probe, string.Empty);
+        try
+        {
+            return File.Exists(R("CASE-PROBE.TMP"));
+        }
+        finally
+        {
+            File.Delete(probe);
+        }
+    }
+
+    /// <summary>
     ///     Gets the full path of a root-relative path written with forward slashes.
     /// </summary>
     /// <param name="relative">The relative path.</param>
