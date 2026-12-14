@@ -9,7 +9,7 @@ OTS items fall into two categories:
 - **Runtime OTS items** are linked into the library and ship with it. FileScope
   has none: the library is implemented exclusively against the .NET Base Class Library (native
   calls use source-generated `LibraryImport` interop to the operating system), and its package
-  references (analyzers, the banned-API analyzer, SourceLink, SBOM generation, and ApiMark) are all private
+  references (analyzers, the banned-API analyzer, SourceLink, SbomMark, and ApiMark) are all private
   build-time assets that do not flow to consumers.
 - **OTS tools** build, test, document, and check the library but never ship. Each one provides a
   stage of the documentation, requirements-traceability, testing, linting, and quality-reporting
@@ -31,6 +31,7 @@ OTS items fall into two categories:
 | ReqStream | Enforces requirements-to-test traceability |
 | ReviewMark | Enforces file review coverage and currency |
 | SarifMark | Converts CodeQL SARIF results into a markdown report |
+| SbomMark | Embeds, verifies, and checks the CycloneDX and SPDX SBOMs of the NuGet package |
 | SonarMark | Generates a SonarCloud quality report |
 | SonarScanner | Submits the static analysis and coverage of the build to SonarCloud |
 | SysML2Tools | Validates the SysML2 architecture model and renders its views to SVG |

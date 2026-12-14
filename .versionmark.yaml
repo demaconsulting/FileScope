@@ -38,6 +38,11 @@ tools:
     command: dotnet tool list
     regex: '(?i)demaconsulting\.sarifmark\s+(?<version>\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?)'
 
+  # SbomMark (DemaConsulting.SbomMark.Tool from dotnet tool list)
+  sbommark:
+    command: dotnet tool list
+    regex: '(?i)demaconsulting\.sbommark\.tool\s+(?<version>\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?)'
+
   # SonarMark (DemaConsulting.SonarMark from dotnet tool list)
   sonarmark:
     command: dotnet tool list

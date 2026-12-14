@@ -167,6 +167,9 @@ words:
   - netstandard
   - PROGRA
   - SARIF
+  - cyclonedx
+  - sbommark
+  - sboms
   - Sensmetry
   - slnx
   - Setext

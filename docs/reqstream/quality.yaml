@@ -104,6 +104,21 @@ sections:
           - FileScope-OTS-ReqStream-Lint
           - FileScope-OTS-FileAssert
 
+      - id: Quality-SupplyChainTransparency
+        title: >-
+          The library package shall embed accurate, verifiable CycloneDX and SPDX SBOMs meeting NTIA minimum
+          elements.
+        tags: [quality]
+        justification: |
+          Consumers of the library package depend on its software bill of materials to inventory
+          the components it ships and to match them against vulnerability data. The SBOMs are
+          generated during packing and verified and checked in CI, not exercised by library
+          callers. This grouping requirement links the SBOM OTS requirement to the quality root
+          so it participates in orphan detection without being falsely reported as disconnected
+          from library functionality.
+        children:
+          - FileScope-OTS-SbomMark
+
       - id: Quality-SoftwareStructureModeling
         title: The repository shall rely on SysML2Tools to lint and render software-structure models.
         tags: [quality]
