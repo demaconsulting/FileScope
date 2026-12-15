@@ -39,18 +39,33 @@ The threat model states both (R21 and R22) and what a host or tool must do meanw
 
 The stable release needs evidence that the packages that already depend on FileScope work with the stable candidate.
 The candidate is `0.1.0-beta.5`: its public API is identical to the 0.1.0 baseline, and later changes before the
-release are documentation and the API analyzer only. Each adopter was updated from beta.4 to the candidate with **no
-change to any code that uses the FileScope API**, and its full build, tests, and lint passed locally and in CI. A row
-passes when its build and tests pass on the candidate without an API change.
+release are documentation and the API analyzer only. An adopter passes when it meets all six pass criteria below. The
+evidence recorded so far covers the build, test, and no-API-change criteria; the owner's sign-off completes each entry.
 
-| Adopter | Reference found | Build and test on the candidate | API change needed | Status |
-| --- | --- | --- | --- | --- |
-| SbomMark | Library and OTS tests | [SbomMark#54](https://github.com/demaconsulting/SbomMark/pull/54), [CI](https://github.com/demaconsulting/SbomMark/actions/runs/49570207956) | None | Passed |
-| PdfKit | Tool project and its tests | [PdfKit#49](https://github.com/demaconsulting/PdfKit/pull/49), [CI](https://github.com/demaconsulting/PdfKit/actions/runs/49578285549) | None | Passed |
-| PrintMark | Library, tool, and tests | [PrintMark#5](https://github.com/demaconsulting/PrintMark/pull/5), [CI](https://github.com/demaconsulting/PrintMark/actions/runs/49570512174) | None | Passed |
+- **SbomMark** (the `DemaConsulting.SbomMark` library and its OTS tests)
+  - Candidate: `0.1.0-beta.5`, updated from beta.4 by changing only the reference version.
+  - Commit: `91fe22d` ([SbomMark#54]), merged 2026-12-15. CI on main: [passed][sbommark-ci].
+  - API change needed: none.
+  - Sign-off: pending (owner).
+- **PdfKit** (`DemaConsulting.PdfKit.Tool` and the tool and core tests)
+  - Candidate: `0.1.0-beta.5`, updated from beta.4 by changing only the reference version.
+  - Commit: `06f86c6` ([PdfKit#49]), merged 2026-12-15. CI on main: [passed][pdfkit-ci].
+  - API change needed: none. In a separate commit of the same pull request, PdfKit then chose to replace its own link
+    gate with `ScratchDirectory.RequireLink`, so the newest frozen API has an adopter. That change was optional, not
+    needed for the update.
+  - Sign-off: pending (owner).
+- **PrintMark** (the `DemaConsulting.PrintMark` library, the tool, and their tests)
+  - Candidate: `0.1.0-beta.5`, updated from beta.4 by changing only the reference version.
+  - Commit: `7df5811` ([PrintMark#5]), merged 2026-12-15. CI on main: [passed][printmark-ci].
+  - API change needed: none.
+  - Sign-off: pending (owner).
 
-PdfKit#49 also replaced its own link gate with `ScratchDirectory.RequireLink`, so the newest frozen API has an adopter:
-links that cannot be created skip through `LinkUnavailableException`, and `FILESCOPE_REQUIRE_LINKS=1` still fails.
+[SbomMark#54]: https://github.com/demaconsulting/SbomMark/pull/54
+[sbommark-ci]: https://github.com/demaconsulting/SbomMark/actions/runs/49570207956
+[PdfKit#49]: https://github.com/demaconsulting/PdfKit/pull/49
+[pdfkit-ci]: https://github.com/demaconsulting/PdfKit/actions/runs/49578285549
+[PrintMark#5]: https://github.com/demaconsulting/PrintMark/pull/5
+[printmark-ci]: https://github.com/demaconsulting/PrintMark/actions/runs/49570512174
 
 Not release criteria:
 
