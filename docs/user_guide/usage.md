@@ -564,4 +564,5 @@ A tool that adopts FileScope routes every file and path access through it. The p
   collect any remaining gap in one small class that suppresses the rule.
 - **Tests**: use `ScratchDirectory` as the workspace and `TryCreateLink` for link fixtures (see *Testing Code That Uses
   FileScope*), and map each requirement to a test that always runs.
-- **Release status**: FileScope is in beta, so a package that depends on it stays prerelease (see *Release Status*).
+- **Release status**: FileScope `0.1.0` is stable, so a package that depends on it can ship stable versions (see
+  *Release Status*).

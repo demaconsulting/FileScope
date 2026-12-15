@@ -58,7 +58,7 @@ junctions, and reads and writes that are decided on the files actually opened.
 
 **Planned, not part of the current API**: deny patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change
 detection (`Scope.ReplaceInPlace`), the shared command-line options (`FileAccessCommandLine`), `ConfigLocator`, and
-`VariableExpander` (see the [User Guide][link-guide]). They are additive and do not block a stable release. Until they
+`VariableExpander` (see the [User Guide][link-guide]). They are additive and arrive in later releases. Until they
 exist, FileScope cannot exclude a subtree inside a root and does not detect a file that changes between a tool's read
 and its write; the threat model states these residual risks (R21 and R22) and what a host or tool must do meanwhile.
 
@@ -67,13 +67,13 @@ and its write; the threat model states these residual risks (R21 and R22) and wh
 Requires .NET 8 or later.
 
 ```bash
-dotnet add package DemaConsulting.FileScope --prerelease
+dotnet add package DemaConsulting.FileScope
 ```
 
-FileScope is in beta. NuGet refuses to pack a stable package that depends on a prerelease package (`NU5104`), so a tool
-or library that depends on FileScope must stay prerelease until FileScope ships a stable version. See
-[Release Status][link-guide-stability] for the path to a stable version and the [Changelog](CHANGELOG.md) for what each
-release contains.
+FileScope `0.1.0` is the first stable release (2026-12-15), and its public API is frozen. Because it is stable, a tool
+or library that depends on it can ship stable versions too (NuGet refuses to pack a stable package that depends on a
+prerelease package, `NU5104`). See [Release Status][link-guide-stability] for the stability criteria and the
+[Changelog](CHANGELOG.md) for what each release contains.
 
 To keep new code from bypassing FileScope, enable the opt-in banned-API list: set
 `<FileScopeBannedApis>true</FileScopeBannedApis>` in your project and reference the

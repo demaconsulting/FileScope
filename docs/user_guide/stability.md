@@ -1,33 +1,37 @@
 # Release Status and the Path to a Stable Version
 
-FileScope is in beta. Its versions are prerelease versions such as `0.1.0-beta.N`, and the public API may still change
-between betas. The current release is `0.1.0-beta.5` (2026-12-14). The stable release `0.1.0` is pending: it is not cut
-until the criteria in *Path to a Stable Version* are met and recorded.
+FileScope is stable. The current release is `0.1.0` (2026-12-15), the first stable release; the versions before it were
+prereleases such as `0.1.0-beta.N`. The public API is frozen in `PublicAPI.Shipped.txt`: a breaking change to a
+shipped member needs a new major version, and additions are minor changes.
 
 ## Consequence for Packages That Depend on FileScope
 
 NuGet refuses to pack a stable package that depends on a prerelease package: `dotnet pack` fails with `NU5104` ("A
 stable
-release of a package should not have a prerelease dependency"). A tool or library that depends on FileScope - for
-example a dotnet tool - therefore has to stay a prerelease itself until FileScope ships a stable version. Plan the
-adopter's release process for that: publish the adopter's prerelease versions, and move to stable versions only after
-the dependency on FileScope is stable.
+release of a package should not have a prerelease dependency"). A tool or library that depended on a FileScope beta
+therefore had to stay a prerelease itself. Now that FileScope `0.1.0` is stable, such an adopter updates its reference
+to `0.1.0` (or later) and can then ship stable versions.
 
 ## Path to a Stable Version
 
-A stable `0.1.0` is released when all of the following hold:
+A stable `0.1.0` is released when all of the following hold. **All three criteria are met, and `0.1.0` was released on
+2026-12-15:** the API is frozen in `PublicAPI.Shipped.txt`, every adopter in the matrix passed, and the release notes in
+`CHANGELOG.md` are complete.
 
 - **The public API is frozen by the baseline.** The public API (see *Public API Frozen at 0.1.0*) has had no
   breaking change across one beta release (beta.5 added only `ScratchDirectory.RequireLink` and
   `LinkUnavailableException`, both additive), the baseline gate passes, and the contents of
   `PublicAPI.Unshipped.txt` have been moved to `PublicAPI.Shipped.txt` (see *Maintaining the Public API Baseline*).
+  Met: the release moved all declarations to the shipped files of the four target frameworks.
 - **Every adopter in the matrix passes.** Each adopter in *Adopter Matrix and Pass Criteria* has built and tested
   against the stable candidate package without needing an API change, and its evidence is recorded in the matrix.
+  Met: SbomMark, PdfKit, and PrintMark all passed.
 - **The 0.1.0 release notes are complete.** `CHANGELOG.md` has a `0.1.0` section that states the API policy, the
-  platform support, the known limitations (including the planned items below), and the adopter evidence.
+  platform support, the known limitations (including the planned items below), and the adopter evidence. Met: the
+  section is released and dated 2026-12-15.
 
 The planned items below are **not provided** by any beta and are not part of the frozen API. They are additive and do
-not block a stable release, but a stable release does not provide them either: deny patterns
+not block a stable release, and the stable release `0.1.0` does not provide them either: deny patterns
 (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the shared
 command-line options (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. They are added in later
 releases without changing the existing API. The two that are security controls leave residual risks in 0.1.0: FileScope
@@ -102,8 +106,8 @@ The public API is the set of declarations listed in the baseline files. Nothing 
 - `src/DemaConsulting.FileScope/PublicAPI/{target framework}/PublicAPI.Unshipped.txt`
 
 for each of `net8.0`, `net9.0`, `net10.0`, and `net11.0`. The public surface is identical on the four target
-frameworks, so the four pairs have the same content. Before the stable release every declaration is in the unshipped
-file; the release moves them to the shipped file.
+frameworks, so the four pairs have the same content. Since the stable release `0.1.0` every declaration is in the
+shipped file and the unshipped file holds only the `#nullable enable` header.
 
 All of the 29 public types below are frozen with every member listed in the baseline. None is experimental. Members that
 beta.4 and beta.5 added (the replace-at-open stream, the existence checks, the scratch helpers, and the link fixtures)
@@ -181,6 +185,8 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   pull request 19), a fix so that `GetRealPath` and `IsSameFile` work while a `CreateOrReplace` stream is open on
   Windows (issue 17), and a fix so that a block-mode walk reports a folder renamed after it was opened as `Changed`
   instead of as a short-name alias (issue 9). The link fixture API is complete in beta.5 and is frozen at 0.1.0.
+- **0.1.0 (stable, 2026-12-15)**: no library change relative to beta.5. The public API baseline moved from the
+  unshipped to the shipped files, so the API is frozen, and the release notes and adopter evidence are complete.
 
-`CHANGELOG.md` in the repository root records every release, including the planned 0.1.0 content; the generated build
+`CHANGELOG.md` in the repository root records every release, including the 0.1.0 content; the generated build
 notes of each release list its changes in detail.

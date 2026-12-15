@@ -4,17 +4,17 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
-## 0.1.0 (pending, not yet released)
+## 0.1.0 (2026-12-15)
 
 The first stable release. It freezes the public API that the beta releases settled. It changes no library behavior
 relative to beta.5; the changes since then are build and compliance only (SBOMs in the package, the public API baseline
-gate) and documentation (the threat model and user guide now state which controls are planned). It is cut only when the
-criteria in the stability chapter are met, including the adopter evidence below.
+gate) and documentation (the threat model and user guide now state which controls are planned). It was cut once the
+criteria in the stability chapter were met, including the adopter evidence below.
 
 ### API Policy
 
 - The public API is the declarations in `src/DemaConsulting.FileScope/PublicAPI/{target framework}/`. At the release
-  the unshipped baseline moves to `PublicAPI.Shipped.txt`; from then on the Roslyn analyzer fails the build (RS0016 and
+  the unshipped baseline moved to `PublicAPI.Shipped.txt`; from now on the Roslyn analyzer fails the build (RS0016 and
   RS0017) when a public type or member is added without being declared, or a shipped one is removed or changed.
 - After the stable release, a breaking change to a shipped member needs a new major version, and additions are minor
   changes. Everything in `0.1.0-beta.5`, including the link fixtures of `ScratchDirectory`, is part of the frozen API.

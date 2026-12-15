@@ -3,7 +3,7 @@
 This document provides the design for FileScope, a dependency-free .NET library that gives tools, agent hosts, and
 their tests one consistent, safe way to work with the file system.
 
-> **Status: design approved, partially implemented.** The owner decided the design's decisions on 2026-12-04 (see
+> **Status: released as 0.1.0; partly implemented.** The owner decided the design's decisions on 2026-12-04 (see
 > *Decisions*). The first implementation step delivered the Paths subsystem (without `ConfigLocator` and
 > `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem.
 > The second step delivered the public `Scope` facade with `ScopeOptions` (the Policy subsystem except
@@ -19,10 +19,10 @@ their tests one consistent, safe way to work with the file system.
 > not-seekable note for `AtomicWriteStream`. The beta.5 release (0.1.0-beta.5, 2026-12-14) adds the require-or-skip link
 > gate `ScratchDirectory.RequireLink` with `LinkUnavailableException`, a fix for real-path and same-file queries while a
 > `CreateOrReplace` stream is open on Windows, and a fix that reports a folder renamed during a block-mode walk as
-> `Changed`. The stable `0.1.0` is pending (see the User Guide chapter *Release Status and the Path to a Stable
-> Version*). Every API in this document that is not listed above is planned (see *Implementation Plan*), and a planned
-> API, including deny
-> patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation in the threat model.
+> `Changed`. The stable `0.1.0` was released on 2026-12-15 and freezes the public API in `PublicAPI.Shipped.txt` (see
+> the User Guide chapter *Release Status and the Path to a Stable Version*). Every API in this document that is not
+> listed above is planned (see *Implementation Plan*), and a planned API, including deny patterns and
+> `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation in the threat model.
 
 ## Purpose
 
