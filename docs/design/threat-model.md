@@ -87,7 +87,7 @@ R22 state what remains.
 | T5 | Accepted | Refused | Refused |
 | T6 | Refused | Refused | Refused |
 | T7 | Normalized; device, drive- or root-relative refused | Same; network refused (R15) | Same as within |
-| T8 | Trailing dot or space refused for outputs | **No name rules (R21)** | Same as within |
+| T8 | Trailing dot or space refused for outputs | Name checks apply; **no deny patterns (R21)** | Same as within |
 | T9 | Glob walks by handle and reports the entry instead of crashing | Same | Same |
 | T10 | Found links not entered unless asked; identity-based visited set | Same | Links not entered |
 | T11 | Refused where a regular file is expected | Same | Same |
@@ -254,8 +254,9 @@ Paths are classified lexically before any I/O. Device-namespace, drive-relative,
 every mode. Extended-length paths are normalized as ordinary paths, including `..` collapse, so they cannot hide an
 escape. Alternate data streams are refused in every mode; short names are refused in the contained modes, where the real
 path of the opened entry (which the operating system reports in its long form) is also compared with the requested
-spelling. These checks decide containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it cannot keep a
-caller out of a subtree (such as `.git` or a secret store) that lies inside a root. Planned deny patterns are to be
+spelling. These checks decide name safety and containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it
+cannot keep a caller out of a subtree (such as `.git` or a secret store) that lies inside a root, even though a name
+that passes the checks above is still judged on the opened entry. Planned deny patterns are to be
 matched against the on-disk names of the opened entries, so that case and normalization variants cannot avoid them
 (R21).
 
@@ -478,10 +479,12 @@ there is no command line to inject into.
   (the availability trade of R9).
 - **R21 - No deny patterns in 0.1.0 (T5, T8).** The approved design excludes subtrees of a root, such as `.git` or a
   secret store, with deny patterns matched against the on-disk names of opened entries.
-  `ScopeOptions.DenyPatterns` is **planned and does not exist**, so every entry under a root is as reachable as any
-  other: FileScope keeps a caller inside the roots but never keeps it out of part of them. Name games (case, short
-  names, trailing dots, Unicode forms) against such a rule have nothing to defeat in FileScope itself; they matter only
-  for a rule the host implements. A host that must withhold part of a root must not rely on FileScope for it. It should
+  `ScopeOptions.DenyPatterns` is **planned and does not exist**, so no subtree of a root can be excluded: FileScope
+  keeps a caller inside the roots but never keeps it out of part of them. This is a gap in subtree exclusion only.
+  The name-safety rules still apply in every scope (invalid and reserved names, alternate data streams, device and
+  drive-relative forms, and short names in the contained modes), so name games (case, short names, trailing dots,
+  Unicode forms) cannot make a path leave the roots; they can only defeat a name rule that the host implements itself.
+  A host that must withhold part of a root must not rely on FileScope for it. It should
   grant roots that exclude the sensitive folders (several narrower roots instead of one wide root), keep secrets
   outside every root, and, when it filters names itself, compare on the opened entry's real path (for example the
   `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote.

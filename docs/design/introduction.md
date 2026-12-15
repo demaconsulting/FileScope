@@ -20,7 +20,8 @@ their tests one consistent, safe way to work with the file system.
 > gate `ScratchDirectory.RequireLink` with `LinkUnavailableException`, a fix for real-path and same-file queries while a
 > `CreateOrReplace` stream is open on Windows, and a fix that reports a folder renamed during a block-mode walk as
 > `Changed`. The stable `0.1.0` is pending (see the User Guide chapter *Release Status and the Path to a Stable
-> Version*). Every other API in this document is planned (see *Implementation Plan*), and a planned API, including deny
+> Version*). Every API in this document that is not listed above is planned (see *Implementation Plan*), and a planned
+> API, including deny
 > patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation in the threat model.
 
 ## Purpose
