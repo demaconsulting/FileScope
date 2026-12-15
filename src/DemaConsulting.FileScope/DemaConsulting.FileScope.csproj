@@ -34,6 +34,9 @@
 
     <!-- Code Quality Configuration -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Explicit even though TreatWarningsAsErrors already covers them: the public API baseline gate must stay an
+         error if a project-wide warning exemption is ever added -->
+    <WarningsAsErrors>$(WarningsAsErrors);RS0016;RS0017</WarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
@@ -123,10 +126,26 @@ Where to start: `Scope` (trusted and contained scopes and their operations), `Sc
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <!-- Public API baseline analyzer: PublicAPI.Shipped.txt and PublicAPI.Unshipped.txt per target framework
+         (see the AdditionalFiles below) are the machine-checked public API contract. RS0016 (public API not
+         declared) and RS0017 (declared API not found) are errors, so an accidental public type or member, or a
+         removed or changed shipped one, fails the build. PrivateAssets="all" keeps the analyzer a build-time
+         tool that never becomes a dependency of the consumers of this library. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
     <AdditionalFiles Include="..\..\BannedSymbols.txt" />
+  </ItemGroup>
+
+  <!-- Public API baseline, one pair of files per target framework: each inner build reads only its own pair, so an
+       API that one target framework adds or lacks can be recorded without affecting the others. The public surface
+       is identical on all four target frameworks today, so the four pairs have identical content. -->  <ItemGroup>
+    <AdditionalFiles Include="PublicAPI\$(TargetFramework)\PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI\$(TargetFramework)\PublicAPI.Unshipped.txt" />
   </ItemGroup>
 
   <ItemGroup>

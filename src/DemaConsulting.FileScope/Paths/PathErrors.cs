@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace DemaConsulting.FileScope;
@@ -60,7 +61,7 @@ public enum PathFault
     /// </summary>
     NetworkRefused,
 
-    /// <summary>An access that the scope's access rules deny (deny pattern or read-only scope).</summary>
+    /// <summary>An access that the scope's access rules deny (today a write in a read-only scope; deny patterns are planned).</summary>
     Denied,
 
     /// <summary>An entry that is not a regular file where a regular file is required.</summary>
@@ -123,6 +124,10 @@ public class PathException : ArgumentException
     /// <param name="fault">The reason for the refusal.</param>
     /// <param name="input">The path as the caller wrote it; <see langword="null"/> is reported as empty.</param>
     /// <param name="hint">One fix to suggest, or <see langword="null"/> to use the catalog's default fix.</param>
+    [SuppressMessage(
+        "ApiDesign",
+        "RS0027:API with optional parameter(s) should have the most parameters among its public overloads",
+        Justification = "The shipped shape: the short form defaults the hint to the catalog's fix, the long form with an inner exception uses the hint exactly as given, so the two must stay distinct overloads.")]
     public PathException(PathFault fault, string input, string? hint = null)
         : this(fault, input ?? string.Empty, PathMessages.ResolveHint(fault, input ?? string.Empty, hint), null)
     {
@@ -188,6 +193,10 @@ public class PathAccessException : UnauthorizedAccessException
     /// <param name="fault">The reason for the refusal.</param>
     /// <param name="input">The path as the caller wrote it; <see langword="null"/> is reported as empty.</param>
     /// <param name="hint">One fix to suggest, or <see langword="null"/> to use the catalog's default fix.</param>
+    [SuppressMessage(
+        "ApiDesign",
+        "RS0027:API with optional parameter(s) should have the most parameters among its public overloads",
+        Justification = "The shipped shape: the short form defaults the hint to the catalog's fix, the long form with an inner exception uses the hint exactly as given, so the two must stay distinct overloads.")]
     public PathAccessException(PathFault fault, string input, string? hint = null)
         : this(fault, input ?? string.Empty, PathMessages.ResolveHint(fault, input ?? string.Empty, hint), null)
     {
