@@ -14,9 +14,9 @@ to `0.1.0` (or later) and can then ship stable versions.
 
 ## Path to a Stable Version
 
-A stable `0.1.0` is released when all of the following hold. **All three criteria are met, and `0.1.0` was released on
-2026-12-15:** the API is frozen in `PublicAPI.Shipped.txt`, every adopter in the matrix passed, and the release notes in
-`CHANGELOG.md` are complete.
+A stable `0.1.0` is released when all of the following hold. **They are met, and `0.1.0` was released on
+2026-12-15:** the API is frozen in `PublicAPI.Shipped.txt`, every adopter in the matrix passed on the API-identical
+candidate, and the release notes in `CHANGELOG.md` are complete.
 
 - **The public API is frozen by the baseline.** The public API (see *Public API Frozen at 0.1.0*) has had no
   breaking change across one beta release (beta.5 added only `ScratchDirectory.RequireLink` and
@@ -25,7 +25,9 @@ A stable `0.1.0` is released when all of the following hold. **All three criteri
   Met: the release moved all declarations to the shipped files of the four target frameworks.
 - **Every adopter in the matrix passes.** Each adopter in *Adopter Matrix and Pass Criteria* has built and tested
   against the stable candidate package without needing an API change, and its evidence is recorded in the matrix.
-  Met: SbomMark, PdfKit, and PrintMark all passed.
+  Met on the candidate `0.1.0-beta.5`, which has the same public API as `0.1.0`: SbomMark, PdfKit, and PrintMark all
+  passed criteria 1 to 4 and 6. Criterion 5 (packing against the stable release without `NU5104`) can only be shown
+  once `0.1.0` is published; each adopter's update to `0.1.0` is that check, and SbomMark's stable package is the first.
 - **The 0.1.0 release notes are complete.** `CHANGELOG.md` has a `0.1.0` section that states the API policy, the
   platform support, the known limitations (including the planned items below), and the adopter evidence. Met: the
   section is released and dated 2026-12-15.
