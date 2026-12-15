@@ -46,9 +46,10 @@ criteria in the stability chapter are met, including the adopter evidence below.
 
 ### Adopter Acceptance
 
-Pending evidence. The adopter matrix and its pass criteria (TemplateDotNetTool, TemplateDotNetLibrary, SbomMark,
-PdfKit, PrintMark, and the DEMA CI tools that use FileScope) are in the stability chapter; the evidence for each adopter
-is recorded in the release report before the stable release is published.
+SbomMark, PdfKit, and PrintMark each build and pass their tests on the candidate `0.1.0-beta.5` with no change to code
+that uses the FileScope API. The evidence (candidate, commit, CI run, date) and the pass criteria are in the adopter
+matrix of the stability chapter. The templates and the DEMA CI tools do not reference FileScope directly and are not
+release criteria.
 
 ## 0.1.0-beta.5 (2026-12-14)
 
