@@ -50,15 +50,15 @@ the permissions of the user that runs the host. The trusted mode assumes the sam
 | T2 | Planting symbolic links | `notes.md -> /home/me/.ssh/id_ed25519` |
 | T3 | Planting junctions, mount points, and bind mounts (no privilege needed) | `work\out -> C:\Windows`; `bind/` |
 | T4 | Planting hard links to outside files, HFS+ folders | `report.md` as a second name of a file outside the roots |
-| T5 | Short (8.3) names | `SECRET~1.TXT` to dodge a deny pattern on `secrets.txt` |
+| T5 | Short (8.3) names | `SECRET~1.TXT` to dodge a name rule on `secrets.txt` (a planned deny pattern) |
 | T6 | Alternate data streams | `readme.md:payload` |
 | T7 | Path prefix and form games | `\\?\C:\r\..\x`, `\\.\PhysicalDrive0`, `C:x`, `\x`, `\\host\share` |
-| T8 | Case and spelling games | `Secrets/` against a deny pattern `secrets/`; `key.pem.`; Unicode forms |
+| T8 | Case and spelling games | `Secrets/` against a planned deny pattern `secrets/`; `key.pem.`; Unicode forms |
 | T9 | Long paths | Nesting beyond 260 characters to crash a walker or truncate a check |
 | T10 | Link cycles and aliases | A junction to an ancestor; two junctions to one folder |
 | T11 | Special files | A named pipe or device where a file is expected, to block a read forever |
 | T12 | Redirection to a network share | A link to `\\attacker\share` that sends credentials on open |
-| T13 | Content change between read and rewrite | Edit a file after a `--fix` tool read it |
+| T13 | Content change between read and rewrite | Edit a file after a `--fix` tool read it (no rewrite operation yet) |
 
 Out of scope: an attacker with administrator or root rights, with the ability to create privileged mounts, with code
 running inside the host process, or with write access to a root's ancestors *before* the scope is created. An agent
@@ -71,24 +71,28 @@ opened from, so a contained walk never crosses onto another mount unless that mo
 
 ## Mitigations
 
-The table shows, for each capability, what FileScope does in each mode. "Refused" means the operation fails with a
-fault and nothing outside the roots is touched.
+The table shows, for each capability, what FileScope 0.1.0 does in each mode. "Refused" means the operation fails with a
+fault and nothing outside the roots is touched. Only controls that exist in the released API appear as mitigations.
+Two controls of the approved design are **planned and not provided in 0.1.0**: deny patterns
+(`ScopeOptions.DenyPatterns`) and the in-place rewrite with change detection (`Scope.ReplaceInPlace`); neither member
+exists in the API. The rows for T8 and T13 therefore say "not mitigated" where the design relies on them, and R21 and
+R22 state what remains.
 
 | Id | Follow | Within | Block |
 | --- | --- | --- | --- |
 | T1 | Not mitigated (no boundary) | Decision on the opened handle; handle-relative walks | Same as within |
 | T2 | Followed | Allowed only if the final target is under a root | Refused anywhere at or below a root |
 | T3 | Followed; cycle-safe | Same rule as symbolic links; a mount refused (R3) | Refused |
-| T4 | Outputs replace, never write through | Refused for reads and in-place rewrites | Same as within |
+| T4 | Outputs replace, never write through | Refused for reads and metadata queries | Same as within |
 | T5 | Accepted | Refused | Refused |
 | T6 | Refused | Refused | Refused |
 | T7 | Normalized; device, drive- or root-relative refused | Same; network refused (R15) | Same as within |
-| T8 | Trailing dot or space refused for outputs | Deny patterns judged on the on-disk name | Same as within |
+| T8 | Trailing dot or space refused for outputs | **No name rules (R21)** | Same as within |
 | T9 | Glob walks by handle and reports the entry instead of crashing | Same | Same |
 | T10 | Found links not entered unless asked; identity-based visited set | Same | Links not entered |
 | T11 | Refused where a regular file is expected | Same | Same |
 | T12 | Allowed | Refused unless reduced guarantees are accepted (R15) | Same as within |
-| T13 | `ReplaceInPlace` refuses changed content | Same | Same |
+| T13 | **Not mitigated** (R22) | **Not mitigated** (R22) | **Not mitigated** (R22) |
 
 ### Decisions on Handles
 
@@ -214,8 +218,9 @@ Per platform:
 ### Hard Links
 
 A hard link cannot be told apart from the original name, and it may name a file outside the roots. In the contained
-modes FileScope refuses to read or rewrite in place a file whose link count is greater than one, and to report its
-metadata or existence, because the size, times, and link count of the linked file would leak through the inside name.
+modes FileScope refuses to read a file whose link count is greater than one, and to report its metadata or existence
+(the planned in-place rewrite will refuse it too), because the size, times, and link count of the linked file would
+leak through the inside name.
 A listing reports only the names and kinds the folder records, so a hard link is listed as a file and nothing of the
 linked file is read. Outputs are never
 written through: an output is written to a new file and renamed over the destination name, which replaces the name and
@@ -249,8 +254,10 @@ Paths are classified lexically before any I/O. Device-namespace, drive-relative,
 every mode. Extended-length paths are normalized as ordinary paths, including `..` collapse, so they cannot hide an
 escape. Alternate data streams are refused in every mode; short names are refused in the contained modes, where the real
 path of the opened entry (which the operating system reports in its long form) is also compared with the requested
-spelling. Deny patterns are matched against the on-disk names of the opened entries, so case and normalization
-variants cannot avoid them.
+spelling. These checks decide containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it cannot keep a
+caller out of a subtree (such as `.git` or a secret store) that lies inside a root. Planned deny patterns are to be
+matched against the on-disk names of the opened entries, so that case and normalization variants cannot avoid them
+(R21).
 
 ### Scratch Link Fixtures
 
@@ -313,7 +320,8 @@ there is no command line to inject into.
   denial of its metadata fails the write. The setuid, setgid, and sticky bits are not kept: they are cleared on the new
   file, as the kernel clears the set-ID bits when a non-root process writes a file, so new content never runs with the
   replaced file's owner or group privileges. Ownership, access-control lists, and extended attributes are not kept.
-  Outputs are generated files; `ReplaceInPlace` keeps the permissions of a file that is fixed in place.
+  Outputs are generated files. The planned `ReplaceInPlace` (not provided in 0.1.0) is specified to keep the
+  permissions of a file that is fixed in place; until it exists, no FileScope operation rewrites a file in place.
 - **R6 - Large trees.** A walk over a very large tree can take a long time or return many results. Hosts should bound
   result counts and can bound the walk with `GlobOptions.MaxDepth` (each folder not entered is reported); patterns
   prune excluded folders before they are entered.
@@ -468,6 +476,25 @@ there is no command line to inject into.
   never replaces or changes the destination and is benign. On Windows the open stream holds delete access, so while it
   is open the destination cannot be replaced or deleted and another process can read it only with `FileShare.Delete`
   (the availability trade of R9).
+- **R21 - No deny patterns in 0.1.0 (T5, T8).** The approved design excludes subtrees of a root, such as `.git` or a
+  secret store, with deny patterns matched against the on-disk names of opened entries.
+  `ScopeOptions.DenyPatterns` is **planned and does not exist**, so every entry under a root is as reachable as any
+  other: FileScope keeps a caller inside the roots but never keeps it out of part of them. Name games (case, short
+  names, trailing dots, Unicode forms) against such a rule have nothing to defeat in FileScope itself; they matter only
+  for a rule the host implements. A host that must withhold part of a root must not rely on FileScope for it. It should
+  grant roots that exclude the sensitive folders (several narrower roots instead of one wide root), keep secrets
+  outside every root, and, when it filters names itself, compare on the opened entry's real path (for example the
+  `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote.
+- **R22 - No content-change protection in 0.1.0 (T13).** The approved design rewrites a file in place with
+  `Scope.ReplaceInPlace` and refuses the write with `Changed` when the content differs from what the tool read.
+  `ReplaceInPlace` is **planned and does not exist**, and no other operation compares content: `WriteFile`, `Write`,
+  `OpenWriteAtomic`, and `CreateOrReplace` replace the destination name atomically (a link or hard link at the
+  destination is replaced as a name, never written through), but they do not notice that another process changed the
+  destination after the caller read it. A fixer that reads a file, transforms it, and writes it back therefore
+  overwrites a change made in between without a report. The exposure is lost updates, not an escape: the write still
+  happens only under the roots. A tool that needs the protection must detect the change itself, for example by
+  comparing a hash or `ScopedEntryInfo.LastWriteTimeUtc` and `Length` read just before the write (which narrows the
+  window and does not close it), or by writing to a new output instead of replacing its input.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

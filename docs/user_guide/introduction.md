@@ -19,8 +19,12 @@ layer](architecture.svg)
 > `ScopedFile`, `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, real paths, file
 > identity, writing (atomic and streaming), exclusive creation, and deletion (single entries and trees),
 > `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob` with `GlobResult`,
-> `GlobMatch`, and `PathDiagnostic`) are available. The code samples that use deny patterns,
-> in-place rewriting, the command-line helper, and `VariableExpander` are planned API and are marked as such.
+> `GlobMatch`, and `PathDiagnostic`) are available. **Planned and not available in the current API**: deny patterns
+> (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the command-line
+> helper (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. Code samples that use them are marked as
+> planned and must not be relied on. Because the first two do not exist, FileScope 0.1.0 cannot exclude a subtree inside
+> a root and does not detect a file that changes between a tool's read and its write (see *Residual Risks* in the threat
+> model, R21 and R22).
 
 ## Purpose
 

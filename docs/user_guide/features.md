@@ -16,7 +16,7 @@ reference in the package's `api/` folder documents the members.
   destination on commit; a failure leaves the old content
 - **FS-FEAT-006**: Exclusive creation: `CreateNew` fails when the name exists, with no check-then-write gap, and creates
   missing folders
-- **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, rewrite, report on, or compare a hard-linked file
+- **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, report on, or compare a hard-linked file
   unless `AllowHardLinks` is set
 - **FS-FEAT-008**: Fail closed: contained scopes refuse a platform without race-safe operations and network or unknown
   file systems unless `AcceptReducedGuarantees` is set
@@ -68,3 +68,18 @@ reference in the package's `api/` folder documents the members.
   `ScratchDirectory.IsLinkRequired` is true for each link kind the operating system can create, so a test fails instead
   of skipping when the machine lacks it; `ScratchDirectory.RequireLink` is the one-call gate that fails in that case
   and otherwise throws `LinkUnavailableException`, which a one-line adapter maps to the test framework's skip
+
+## Planned, Not Yet Features
+
+The items below are in the approved design but are **not provided** by the current API, so they have no feature
+identifier and no tool may cite them as a guarantee. They are additive and are added in later releases without changing
+the existing API:
+
+- Deny patterns (`ScopeOptions.DenyPatterns`): excluding a subtree such as `.git` from a root. Until then, FileScope
+  cannot keep a caller out of part of a root.
+- In-place rewriting with change detection (`Scope.ReplaceInPlace`). Until then, no operation notices that a file
+  changed between a tool's read and its write.
+- The shared command-line options (`FileAccessCommandLine`), configuration discovery (`ConfigLocator`), and environment
+  variable expansion (`VariableExpander`).
+
+The threat model (residual risks R21 and R22) states what these gaps mean for a host or a tool.

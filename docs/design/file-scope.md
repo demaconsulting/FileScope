@@ -70,7 +70,7 @@ public sealed record ScopeOptions
     public LinkMode LinkMode { get; init; } = LinkMode.Follow;
     public IReadOnlyList<string> Roots { get; init; } = [];       // copied when set; compared by value
     public bool ReadOnly { get; init; }
-    // planned: public IReadOnlyList<string> DenyPatterns { get; init; } = [];
+    // planned, not available in 0.1.0 (threat model R21): public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }
     public bool AcceptReducedGuarantees { get; init; }
 }
@@ -116,7 +116,8 @@ public sealed class Scope : IDisposable
     public Stream CreateOrReplace(string path);              // replaced at open; write-only, seekable FileStream
     public void Delete(string path);                         // one file or link
     public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
-    public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);  // planned
+    // planned, not available in 0.1.0 (threat model R22)
+    public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
     // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).
 }
 
@@ -146,6 +147,7 @@ public sealed record ScopedEntryInfo(
 
 public enum EntryKind { File, Folder, Link, Other }
 
+// PLANNED, not available in 0.1.0: the whole class
 public sealed class FileAccessCommandLine
 {
     public const string ModeOption = "--file-access";
@@ -365,7 +367,7 @@ public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEnt
 | `Scope` operations | Inbound | Method calls with path strings | Paths are resolved against `BaseDirectory` |
 | `FsPath`, `PathIdentity`, `PortableName` | Inbound | Static method calls | Lexical except `GetOnDiskCase` |
 | `GlobPattern`, `PatternList` | Inbound | Pattern strings | `/` separators; `\` also on Windows |
-| `FileAccessCommandLine` | Inbound | Option name and value strings | Validated before any input is read |
+| `FileAccessCommandLine` (planned) | Inbound | Option name and value strings | Validated before any input is read |
 | Faults | Outbound | `PathException`, `PathAccessException`, `PathDecision` | One-line US English |
 | File system | Outbound | Operating-system calls through Primitives | Handles closed deterministically |
 
@@ -411,8 +413,8 @@ and the following segregation controls the security risks identified in the *Thr
 
 1. **Input**: the path as the caller wrote it.
 2. **Lexical check**: Paths classifies and normalizes it; forms refused in the mode end here with a fault.
-3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (and, once deny patterns land, against
-   them).
+3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (deny patterns are planned and not yet
+   applied).
 4. **Open**: `PathWalker` walks from the held root handle, using a kernel fast path where available, and opens the
    final name without following it (in within mode a link target is re-walked from a held handle).
 5. **Decision**: `AccessEvaluator` checks the handle's file-system locality (and that of every folder walked), real
@@ -505,7 +507,8 @@ guarantee). The test project targets the same four frameworks.
 
 - **Input faults** (an invalid form, an escape, an invalid name) throw `PathException`, which derives from
   `ArgumentException`.
-- **Access refusals** (outside the roots, a refused link, a hard link, a deny pattern, a write to a read-only scope)
+- **Access refusals** (outside the roots, a refused link, a hard link, a write to a read-only scope; a deny pattern once
+  deny patterns are implemented)
   throw `PathAccessException`, which derives from `UnauthorizedAccessException`.
 - **Operating-system errors** that are not decisions (a missing file, a sharing violation, a full disk) keep their
   .NET exception type (`FileNotFoundException`, `IOException`), with the path as the caller wrote it in the message.
@@ -525,7 +528,8 @@ guarantee). The test project targets the same four frameworks.
   and `Warning: {message}` for diagnostics on its error stream.
 - A tool maps `PathException` and `PathAccessException` to its existing error exit code (1 for DEMA Consulting tools);
   warnings do not change the exit code. A tool that wants distinct codes may switch on `Fault`.
-- Option mistakes from `FileAccessCommandLine` are raised before any input is read, so a mistyped option never
+- Option mistakes from the planned `FileAccessCommandLine` are raised before any input is read, so a mistyped option
+  never
   produces partial output.
 
 ### Other Constraints

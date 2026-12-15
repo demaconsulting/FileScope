@@ -13,10 +13,13 @@ FileScope runs through a scope. A scope has four parts:
 | Base folder | The folder that relative paths are resolved against. It is always explicit. |
 | Roots | The folders that the program may use. Roots are enforced only in the contained link modes. |
 | Link mode | How symbolic links and junctions are treated: `follow`, `within`, or `block`. |
-| Access rules | Whether writing is allowed (`ReadOnly`); deny patterns that exclude parts of the roots are planned. |
+| Access rules | Whether writing is allowed (`ReadOnly`); deny patterns are planned and **not available** (see below). |
 
 A scope captures its roots as real paths (with every link resolved) when it is created, so a later change to a link
 above a root cannot move the root. A root that does not exist is an error when the scope is created, not later.
+Deny patterns that would exclude parts of a root are planned and not available: every entry under a root is reachable
+through the scope, so grant roots that leave sensitive folders out and keep secrets outside every root (threat model,
+residual risk R21).
 
 A trusted scope (`follow`) holds no handles, so disposing it is optional; a contained scope holds its roots open and
 must be disposed. `Scope.Trusted()` takes the working directory as its base once, when it is created, and
@@ -72,7 +75,7 @@ In the contained modes FileScope makes every decision on the file or folder it a
   walk is detected instead of followed.
 - Listing and metadata queries open the folder or entry first and report what was opened; a link in a listing is
   reported as a link and not followed.
-- A file that has more than one hard link is refused for reading, for in-place rewriting, and for metadata queries
+- A file that has more than one hard link is refused for reading and for metadata queries
   (`GetInfo`, `Exists`, `FileExists`, and `IsSameFile`), because a hard link can make a file outside the roots, and its
   size and times, appear
   inside them (except with reduced guarantees; see below). A listing still names it, as a file, from the folder's own
@@ -178,23 +181,24 @@ follows links.
 
 A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
 moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
-file, never written through, in every mode. A streaming write (`Scope.OpenWriteAtomic` and `Scope.Write`) works the
-same way: the data goes to a temporary file next to the destination, and `Commit()` flushes it to storage and replaces
-the destination in one step; disposing the stream without a commit discards the temporary file and leaves the old
-content intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are created. On Linux
-and macOS a replaced output keeps the permission bits of the file
-it replaces, even when the program cannot read that file, except the setuid, setgid, and sticky bits, which are cleared
-so new content never runs with the old file's owner or group. A tool that fixes a file in place (a `--fix` option)
-instead rewrites the file the link points to, after checking that the file has not changed since it was read. There is
-deliberately no stream that truncates a destination in place, because it would write through links and hard links.
-A log that must be in the file from the first flushed byte uses `Scope.CreateOrReplace`, which does not truncate: it
-replaces the destination when the stream is opened, by the same temporary-file rename as `WriteFile`, so a link or hard
-link at the name is replaced as a name and never written through, and the
-returned write stream is a normal seekable one whose content survives a crash. The previous file survives a failed
-open that fails before the replacement; a `Changed` refusal after it means the previous file was already replaced. On
-Windows that stream holds delete
-access, so readers must open it with `FileShare.Delete` as well as read and write until it is disposed (see *Platform
-Notes*).
+file, never written through, in every mode. A streaming write (`Scope.OpenWriteAtomic` and `Scope.Write`) works the same
+way: the data goes to a temporary file next to the destination, and `Commit()` flushes it to storage and replaces the
+destination in one step; disposing the stream without a commit discards the temporary file and leaves the old content
+intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are created. On Linux and
+macOS a replaced output keeps the permission bits of the file it replaces, even when the program cannot read that file,
+except the setuid, setgid, and sticky bits, which are cleared so new content never runs with the old file's owner or
+group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not available** in the current API) is meant for a tool
+that fixes a file in place (a `--fix` option): it will rewrite the file the link points to, after checking that the file
+has not changed since it was read. Until it exists, a fixer writes its result with `WriteFile` or `Write`, which
+replaces the name (a link at the name is replaced, not followed) and does not detect a change made after the read; see
+the threat model, residual risk R22. There is deliberately no stream that truncates a destination in place, because it
+would write through links and hard links. A log that must be in the file from the first flushed byte uses
+`Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the same
+temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
+through, and the returned write stream is a normal seekable one whose content survives a crash. The previous file
+survives a failed open that fails before the replacement; a `Changed` refusal after it means the previous file was
+already replaced. On Windows that stream holds delete access, so readers must open it with `FileShare.Delete` as well as
+read and write until it is disposed (see *Platform Notes*).
 
 ## Existence Checks
 
@@ -351,12 +355,12 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `HardLinkRefused` | A file with more than one hard link in a contained mode |
 | `OutsideRoots` | A path, or the file actually opened, outside every root |
 | `NetworkRefused` | A network share or a file system not known to be local, in a contained mode |
-| `Denied` | A path matched by a deny pattern, or a write where writing is not allowed |
+| `Denied` | A write where writing is not allowed (deny patterns are planned) |
 | `NotRegularFile` | A device, pipe, or socket where a regular file is expected |
 | `NotFound`, `NoMatch`, `Ambiguous` | A missing file, an empty literal pattern, or an ambiguous spelling |
 | `Exists` | A file that must be new already exists (including as a link) |
 | `Changed` | A file that changed while in use (after it was read, or after it was opened in a contained mode) |
-| `UndefinedVariable`, `InvalidOption` | An undefined `${NAME}`, or a wrong command-line option value |
+| `UndefinedVariable`, `InvalidOption` | An undefined `${NAME}` (planned), or an invalid option value |
 | `InvalidPattern` | A glob pattern that cannot be parsed (for example `**` inside a segment or an unclosed `[`) |
 | `MountCrossing` | A folder or file on another mounted local file system inside a root, in a contained mode |
 | `Unsupported` | A contained scope on a platform without the race-safe operations |
