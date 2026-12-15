@@ -12,8 +12,9 @@ temporary workspace.
 matches globs, applies the access policy, and reads and writes the file system through a handle-based operating-system
 layer](architecture.svg)
 
-> **Status: beta.** FileScope ships prerelease versions, and a package that depends on it must stay prerelease too (see
-> *Release Status and the Path to a Stable Version*). This guide describes the behavior and API decided on 2026-12-04.
+> **Status: stable, 0.1.0 (2026-12-15).** The public API is frozen in the shipped baseline, and a package that depends
+> on FileScope can ship stable versions (see *Release Status and the Path to a Stable Version*). This guide describes
+> the behavior and API decided on 2026-12-04.
 > The path API (`FsPath`, `PathIdentity`, `FileId`, `PortableName`, and the error types `PathFault`, `PathException`,
 > `PathAccessException`, and `PathDecision`), the scope API (`Scope`, `ScopeOptions`, `LinkMode`, and the results
 > `ScopedFile`, `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, real paths, file
@@ -74,10 +75,10 @@ which ensures compliance evidence is generated automatically on every CI run.
 # Installation
 
 FileScope requires .NET 8 or later: the package targets .NET 8, 9, 10, and 11. Install the library using the .NET CLI
-(FileScope is in beta, so a prerelease version may need `--prerelease`):
+(FileScope `0.1.0` and later are stable releases):
 
 ```bash
-dotnet add package DemaConsulting.FileScope --prerelease
+dotnet add package DemaConsulting.FileScope
 ```
 
 The library depends only on the .NET Base Class Library, and works with xUnit, MSTest, and NUnit alike in tests.
