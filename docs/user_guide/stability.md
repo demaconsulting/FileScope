@@ -37,26 +37,32 @@ The threat model states both (R21 and R22) and what a host or tool must do meanw
 
 ## Adopter Matrix and Pass Criteria
 
-The stable release needs evidence that the packages that already depend on FileScope, and the template repositories
-that are to adopt it, work with the stable candidate. The matrix lists the known adopters. Its status column is
-**pending evidence** until the owner records the evidence for that adopter in the release report; no row is complete
-without it.
+The stable release needs evidence that the packages that already depend on FileScope work with the stable candidate.
+The candidate is `0.1.0-beta.5`: its public API is identical to the 0.1.0 baseline, and later changes before the
+release are documentation and the API analyzer only. Each adopter was updated from beta.4 to the candidate with **no
+change to any code that uses the FileScope API**, and its full build, tests, and lint passed locally and in CI. A row
+passes when its build and tests pass on the candidate without an API change.
 
-| Adopter | Reference found | Build and test | API sign-off | Status |
+| Adopter | Reference found | Build and test on the candidate | API change needed | Status |
 | --- | --- | --- | --- | --- |
-| TemplateDotNetTool | None yet (adoption planned) | Pending | Pending | Pending evidence |
-| TemplateDotNetLibrary | None yet (adoption planned) | Pending | Pending | Pending evidence |
-| SbomMark | Library and OTS tests, beta.4 | Pending | Pending | Pending evidence |
-| PdfKit | Tool project and its tests, beta.4 | Pending | Pending | Pending evidence |
-| PrintMark | Library, tool, and tests, beta.4 | Pending | Pending | Pending evidence |
-| DEMA CI tools | None found; owner lists any | Pending | Pending | Pending evidence |
+| SbomMark | Library and OTS tests | [SbomMark#54](https://github.com/demaconsulting/SbomMark/pull/54), [CI](https://github.com/demaconsulting/SbomMark/actions/runs/49570207956) | None | Passed |
+| PdfKit | Tool project and its tests | [PdfKit#49](https://github.com/demaconsulting/PdfKit/pull/49), [CI](https://github.com/demaconsulting/PdfKit/actions/runs/49578285549) | None | Passed |
+| PrintMark | Library, tool, and tests | [PrintMark#5](https://github.com/demaconsulting/PrintMark/pull/5), [CI](https://github.com/demaconsulting/PrintMark/actions/runs/49570512174) | None | Passed |
+
+PdfKit#49 also replaced its own link gate with `ScratchDirectory.RequireLink`, so the newest frozen API has an adopter:
+links that cannot be created skip through `LinkUnavailableException`, and `FILESCOPE_REQUIRE_LINKS=1` still fails.
+
+Not release criteria:
+
+- **TemplateDotNetTool and TemplateDotNetLibrary:** adoption is planned, but neither template references FileScope, so
+  there is nothing to build against the candidate. They adopt it after a stable release.
+- **DEMA CI tools:** none references FileScope directly; they use it only through SbomMark, which is covered above.
 
 The references were found by searching the project files (`PackageReference Include="DemaConsulting.FileScope"`) of the
 DEMA Consulting checkouts: SbomMark references it from the `DemaConsulting.SbomMark` library (a runtime dependency) and
 its OTS tests, PdfKit from `DemaConsulting.PdfKit.Tool` and the tests of the tool and the core library, and PrintMark
-from the `DemaConsulting.PrintMark` library, the tool, and their tests. The two template repositories do not reference
-it yet, and no other DEMA Consulting CI tool does in the checkouts searched. Every reference found pins `0.1.0-beta.4`,
-not the current beta.5. A row is added when a new adopter references FileScope.
+from the `DemaConsulting.PrintMark` library, the tool, and their tests. A row is added when a new adopter references
+FileScope.
 
 An adopter **passes** when all of these hold for the stable candidate package of FileScope:
 
