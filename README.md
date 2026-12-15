@@ -28,7 +28,7 @@ junctions, and reads and writes that are decided on the files actually opened.
   write stream, so entries written one by one survive a crash
 - ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
   folders
-- 🪢 **Hard-Link Refusal**: Contained scopes won't read, rewrite, or report on a hard-linked file unless allowed
+- 🪢 **Hard-Link Refusal**: Contained scopes won't read or report on a hard-linked file unless allowed
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
@@ -56,9 +56,11 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 🖥️ **Cross-Platform**: Runs on Windows, Linux, and macOS, on .NET 8, 9, 10, and 11
 - 🛡️ **Continuous Compliance**: CI generates evidence using [Continuous Compliance][link-continuous-compliance]
 
-Still planned: deny patterns, in-place rewriting, the shared command-line options (`FileAccessCommandLine`),
-`ConfigLocator`, and `VariableExpander` (see the [User Guide][link-guide]). They are additive and do not block a stable
-release.
+**Planned, not part of the current API**: deny patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change
+detection (`Scope.ReplaceInPlace`), the shared command-line options (`FileAccessCommandLine`), `ConfigLocator`, and
+`VariableExpander` (see the [User Guide][link-guide]). They are additive and do not block a stable release. Until they
+exist, FileScope cannot exclude a subtree inside a root and does not detect a file that changes between a tool's read
+and its write; the threat model states these residual risks (R21 and R22) and what a host or tool must do meanwhile.
 
 ## Installation
 
@@ -70,7 +72,8 @@ dotnet add package DemaConsulting.FileScope --prerelease
 
 FileScope is in beta. NuGet refuses to pack a stable package that depends on a prerelease package (`NU5104`), so a tool
 or library that depends on FileScope must stay prerelease until FileScope ships a stable version. See
-[Release Status][link-guide-stability] for the path to a stable version.
+[Release Status][link-guide-stability] for the path to a stable version and the [Changelog](CHANGELOG.md) for what each
+release contains.
 
 To keep new code from bypassing FileScope, enable the opt-in banned-API list: set
 `<FileScopeBannedApis>true</FileScopeBannedApis>` in your project and reference the

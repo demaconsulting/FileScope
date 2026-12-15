@@ -28,7 +28,9 @@ changes and improvements included in this release.
 FileScope is in beta, so its versions are prerelease versions such as `0.1.0-beta.N`. NuGet refuses to pack a stable
 package that depends on a prerelease package (`NU5104`), so a tool or library that depends on FileScope stays prerelease
 until FileScope ships a stable version. The FileScope User Guide chapter *Release Status and the Path to a Stable
-Version* describes the criteria for a stable release.
+Version* describes the criteria for a stable release. The checked-in `CHANGELOG.md` is the curated, user-facing record
+of each release (the API policy, platform support, known limitations, and adopter evidence); this report is the
+generated list of changes.
 
 ## Audience
 
