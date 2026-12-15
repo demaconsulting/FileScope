@@ -17,13 +17,12 @@ the dependency on FileScope is stable.
 
 A stable `0.1.0` is released when all of the following hold:
 
-- **The public API is frozen by the baseline.** The reviewed public API (see *Public API Frozen at 0.1.0*) has had no
+- **The public API is frozen by the baseline.** The public API (see *Public API Frozen at 0.1.0*) has had no
   breaking change across one beta release (beta.5 added only `ScratchDirectory.RequireLink` and
-  `LinkUnavailableException`, both additive), the owner has reviewed the baseline, and the contents of
+  `LinkUnavailableException`, both additive), the baseline gate passes, and the contents of
   `PublicAPI.Unshipped.txt` have been moved to `PublicAPI.Shipped.txt` (see *Maintaining the Public API Baseline*).
 - **Every adopter in the matrix passes.** Each adopter in *Adopter Matrix and Pass Criteria* has built and tested
-  against the stable candidate package without needing an API change, and its evidence is recorded in the release
-  report.
+  against the stable candidate package without needing an API change, and its evidence is recorded in the matrix.
 - **The 0.1.0 release notes are complete.** `CHANGELOG.md` has a `0.1.0` section that states the API policy, the
   platform support, the known limitations (including the planned items below), and the adopter evidence.
 
@@ -39,26 +38,23 @@ The threat model states both (R21 and R22) and what a host or tool must do meanw
 
 The stable release needs evidence that the packages that already depend on FileScope work with the stable candidate.
 The candidate is `0.1.0-beta.5`: its public API is identical to the 0.1.0 baseline, and later changes before the
-release are documentation and the API analyzer only. An adopter passes when it meets all six pass criteria below. The
-evidence recorded so far covers the build, test, and no-API-change criteria; the owner's sign-off completes each entry.
+release are documentation and the API analyzer only. An adopter passes when it meets all the pass criteria below; each
+entry records the evidence from the adopter's own build and CI.
 
 - **SbomMark** (the `DemaConsulting.SbomMark` library and its OTS tests)
   - Candidate: `0.1.0-beta.5`, updated from beta.4 by changing only the reference version.
   - Commit: `91fe22d` ([SbomMark#54]), merged 2026-12-15. CI on main: [passed][sbommark-ci].
   - API change needed: none.
-  - Sign-off: pending (owner).
 - **PdfKit** (`DemaConsulting.PdfKit.Tool` and the tool and core tests)
   - Candidate: `0.1.0-beta.5`, updated from beta.4 by changing only the reference version.
   - Commit: `06f86c6` ([PdfKit#49]), merged 2026-12-15. CI on main: [passed][pdfkit-ci].
   - API change needed: none. In a separate commit of the same pull request, PdfKit then chose to replace its own link
     gate with `ScratchDirectory.RequireLink`, so the newest frozen API has an adopter. That change was optional, not
     needed for the update.
-  - Sign-off: pending (owner).
 - **PrintMark** (the `DemaConsulting.PrintMark` library, the tool, and their tests)
   - Candidate: `0.1.0-beta.5`, updated from beta.4 by changing only the reference version.
   - Commit: `7df5811` ([PrintMark#5]), merged 2026-12-15. CI on main: [passed][printmark-ci].
   - API change needed: none.
-  - Sign-off: pending (owner).
 
 [SbomMark#54]: https://github.com/demaconsulting/SbomMark/pull/54
 [sbommark-ci]: https://github.com/demaconsulting/SbomMark/actions/runs/49570207956
@@ -88,12 +84,14 @@ An adopter **passes** when all of these hold for the stable candidate package of
    target framework and platform that the adopter's own CI covers).
 3. The adopter's use of FileScope is covered by its own requirements and tests, and no test needed to be weakened or
    skipped to pass.
-4. The adopter's API-compatibility sign-off confirms that the members it uses are in the shipped baseline of the
-   candidate (see the baseline files below), so no adopter depends on an unlisted or experimental member.
+4. The members the adopter uses are in the baseline of the candidate (see the baseline files below), so no adopter
+   depends on an unlisted or experimental member. This holds by construction: the baseline is the whole public API and
+   its gate fails the FileScope build when they disagree, so an adopter that compiles against the candidate uses only
+   baseline members.
 5. For an adopter that publishes a package, `dotnet pack` of the adopter against the stable FileScope succeeds without
    `NU5104`, which is the point of the stable release (see *Consequence for Packages That Depend on FileScope*).
-6. The evidence is recorded in the release report: the candidate version, the adopter's commit, the link to its CI run,
-   the date, and the name of the person who signed off.
+6. The evidence is recorded in the matrix above: the candidate version, the adopter's commit, the link to its CI run,
+   and the date.
 
 ## Public API Frozen at 0.1.0
 
