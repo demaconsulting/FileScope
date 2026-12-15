@@ -1,7 +1,8 @@
 # Release Status and the Path to a Stable Version
 
 FileScope is in beta. Its versions are prerelease versions such as `0.1.0-beta.N`, and the public API may still change
-between betas. No stable release is being cut yet; the next release is `0.1.0-beta.4`.
+between betas. The current release is `0.1.0-beta.5` (2026-12-14). The stable release `0.1.0` is pending: it is not cut
+until the criteria in *Path to a Stable Version* are met and recorded.
 
 ## Consequence for Packages That Depend on FileScope
 
@@ -14,17 +15,132 @@ the dependency on FileScope is stable.
 
 ## Path to a Stable Version
 
-A stable `0.1.0` or `1.0.0` is released when the public API settles:
+A stable `0.1.0` is released when all of the following hold:
 
-- The public API of `Scope`, `FsPath`, `PathIdentity`, `FileId`, the glob types, the writing operations
-  (`WriteFile`, `OpenWriteAtomic`, `CreateNew`, `DeleteTree`, `ScratchDirectory`) has no
-  breaking change across one beta release.
-- The first adopters (the PdfKit tool and the DEMA Consulting template repositories) have run on it without needing an
-  API change.
+- **The public API is frozen by the baseline.** The reviewed public API (see *Public API Frozen at 0.1.0*) has had no
+  breaking change across one beta release (beta.5 added only `ScratchDirectory.RequireLink` and
+  `LinkUnavailableException`, both additive), the owner has reviewed the baseline, and the contents of
+  `PublicAPI.Unshipped.txt` have been moved to `PublicAPI.Shipped.txt` (see *Maintaining the Public API Baseline*).
+- **Every adopter in the matrix passes.** Each adopter in *Adopter Matrix and Pass Criteria* has built and tested
+  against the stable candidate package without needing an API change, and its evidence is recorded in the release
+  report.
+- **The 0.1.0 release notes are complete.** `CHANGELOG.md` has a `0.1.0` section that states the API policy, the
+  platform support, the known limitations (including the planned items below), and the adopter evidence.
 
-The deferred items are additive and do not block a stable release: deny patterns (`ScopeOptions.DenyPatterns`), the
-shared command-line options (`FileAccessCommandLine`), `ConfigLocator`, `VariableExpander`, and the in-place rewriter.
-They are added in later releases without changing the existing API.
+The planned items below are **not provided** by any beta and are not part of the frozen API. They are additive and do
+not block a stable release, but a stable release does not provide them either: deny patterns
+(`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the shared
+command-line options (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. They are added in later
+releases without changing the existing API. The two that are security controls leave residual risks in 0.1.0: FileScope
+cannot exclude a subtree inside a root, and it does not detect a file that changes between a tool's read and its write.
+The threat model states both (R21 and R22) and what a host or tool must do meanwhile.
+
+## Adopter Matrix and Pass Criteria
+
+The stable release needs evidence that the packages that already depend on FileScope, and the template repositories
+that are to adopt it, work with the stable candidate. The matrix lists the known adopters. Its status column is
+**pending evidence** until the owner records the evidence for that adopter in the release report; no row is complete
+without it.
+
+| Adopter | Reference found | Build and test | API sign-off | Status |
+| --- | --- | --- | --- | --- |
+| TemplateDotNetTool | None yet (adoption planned) | Pending | Pending | Pending evidence |
+| TemplateDotNetLibrary | None yet (adoption planned) | Pending | Pending | Pending evidence |
+| SbomMark | Library and OTS tests, beta.4 | Pending | Pending | Pending evidence |
+| PdfKit | Tool project and its tests, beta.4 | Pending | Pending | Pending evidence |
+| PrintMark | Library, tool, and tests, beta.4 | Pending | Pending | Pending evidence |
+| DEMA CI tools | None found; owner lists any | Pending | Pending | Pending evidence |
+
+The references were found by searching the project files (`PackageReference Include="DemaConsulting.FileScope"`) of the
+DEMA Consulting checkouts: SbomMark references it from the `DemaConsulting.SbomMark` library (a runtime dependency) and
+its OTS tests, PdfKit from `DemaConsulting.PdfKit.Tool` and the tests of the tool and the core library, and PrintMark
+from the `DemaConsulting.PrintMark` library, the tool, and their tests. The two template repositories do not reference
+it yet, and no other DEMA Consulting CI tool does in the checkouts searched. Every reference found pins `0.1.0-beta.4`,
+not the current beta.5. A row is added when a new adopter references FileScope.
+
+An adopter **passes** when all of these hold for the stable candidate package of FileScope:
+
+1. The adopter's projects restore the candidate package and build with no source change other than the version of the
+   `DemaConsulting.FileScope` reference (no API change needed, and no new compiler error or warning that comes from a
+   FileScope member).
+2. The adopter's full build and test gate passes with the candidate (its `build.ps1 -All` or equivalent, on every
+   target framework and platform that the adopter's own CI covers).
+3. The adopter's use of FileScope is covered by its own requirements and tests, and no test needed to be weakened or
+   skipped to pass.
+4. The adopter's API-compatibility sign-off confirms that the members it uses are in the shipped baseline of the
+   candidate (see the baseline files below), so no adopter depends on an unlisted or experimental member.
+5. For an adopter that publishes a package, `dotnet pack` of the adopter against the stable FileScope succeeds without
+   `NU5104`, which is the point of the stable release (see *Consequence for Packages That Depend on FileScope*).
+6. The evidence is recorded in the release report: the candidate version, the adopter's commit, the link to its CI run,
+   the date, and the name of the person who signed off.
+
+## Public API Frozen at 0.1.0
+
+The public API is the set of declarations listed in the baseline files. Nothing else is public, and the baseline gate
+(see below) fails the build when the two disagree, so the files are the authoritative inventory:
+
+- `src/DemaConsulting.FileScope/PublicAPI/{target framework}/PublicAPI.Shipped.txt`
+- `src/DemaConsulting.FileScope/PublicAPI/{target framework}/PublicAPI.Unshipped.txt`
+
+for each of `net8.0`, `net9.0`, `net10.0`, and `net11.0`. The public surface is identical on the four target
+frameworks, so the four pairs have the same content. Before the stable release every declaration is in the unshipped
+file; the release moves them to the shipped file.
+
+All of the 29 public types below are frozen with every member listed in the baseline. None is experimental. Members that
+beta.4 and beta.5 added (the replace-at-open stream, the existence checks, the scratch helpers, and the link fixtures)
+are frozen with the rest.
+
+| Area | Public types | Status |
+| --- | --- | --- |
+| Scopes | `Scope`, `ScopeOptions`, `LinkMode`, `ScopeAccess` | Stable |
+| Scope results | `ScopedFile`, `ScopedListing`, `ScopedEntry`, `ScopedEntryInfo`, `EntryKind` | Stable |
+| Streams | `AtomicWriteStream` | Stable |
+| Refusals | `PathFault`, `PathException`, `PathAccessException`, `PathDecision` | Stable |
+| Paths | `FsPath`, `PathForm`, `PathIdentity`, `PortableName`, `FileId` | Stable |
+| Glob patterns | `GlobPattern`, `PatternList`, `GlobOptions` | Stable |
+| Glob results | `GlobResult`, `GlobMatch`, `PathDiagnostic`, `PathDiagnosticKind` | Stable |
+| Scratch workspace | `ScratchDirectory` | Stable |
+| Link fixtures | `LinkKind`, `LinkUnavailableException` | Stable |
+
+The members of `ScratchDirectory` include `Create`, `Write`, `WriteText`, `CreateFolder`, `PathOf`, `NativePathOf`,
+`TryCreateLink`, `CanCreateLink`, `IsLinkRequired`, and `RequireLink`.
+
+Every `Try...` form of `Scope` (`TryReadAllText`, `TryOpenRead`, `TryList`, `TryGetInfo`, `TryWriteFile`,
+`TryOpenWriteAtomic`, `TryWrite`, `TryCreateNew`, `TryCreateOrReplace`, `TryDelete`, `TryDeleteTree`, `TryGetRealPath`,
+`TryIsSameFile`, `TryExists`, `TryFileExists`, `TryFolderExists`, and the others) is frozen with its throwing form.
+The link fixtures (`LinkKind`, `TryCreateLink`, `CanCreateLink`, `IsLinkRequired`, `RequireLink`, and
+`LinkUnavailableException`) are frozen at 0.1.0 as shipped in beta.4 and beta.5.
+
+**Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
+`FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
+`UndefinedVariable` and `InvalidOption` already exist (`InvalidOption` is raised by `Scope.Create`); `UndefinedVariable`
+is reserved for the planned `VariableExpander`. The `PathFault` and `PathDiagnosticKind` enumerations may gain values
+in a later release, so a `switch` over them needs a default case.
+
+## Maintaining the Public API Baseline
+
+The Roslyn analyzer `Microsoft.CodeAnalysis.PublicApiAnalyzers` is the gate: it compares the public API of each target
+framework with the baseline files of that framework on every build. It is a private build asset
+(`PrivateAssets="all"`), so it is not a dependency of the package or of its consumers. Two diagnostics are errors:
+
+- **RS0016**: a public type or member is not in the baseline (an accidental or a new public API).
+- **RS0017**: a baseline entry no longer exists in the code (a removed, renamed, or changed API).
+
+(ApiMark still generates the API reference from the XML documentation; the baseline is the gate, the reference is
+documentation.) The files keep one declaration per line, start with `#nullable enable`, and are kept in ordinal order.
+
+- **Add a public member.** Build; RS0016 names the declaration. Add that line to `PublicAPI.Unshipped.txt` of every
+  target framework (the IDE code fix `Add to public API` does it for one framework; keep the four files identical unless
+  the member exists on some frameworks only). Adding an API is a minor change and needs its documentation, tests, and
+  requirements as usual.
+- **Change or remove a shipped member.** This is a breaking change. RS0017 (and RS0016 for the new shape) fails the
+  build. After the stable release it is allowed only for a new major version: copy the old declaration into the
+  unshipped file with the prefix `*REMOVED*`, and add the new declaration as a normal line.
+- **Release.** In the pull request that prepares a release, review the unshipped file, then move all of its
+  declarations (below the `#nullable enable` line) into the shipped file, apply each `*REMOVED*` line by deleting the
+  matching shipped line, keep the shipped file sorted, and leave the
+  unshipped file with only `#nullable enable`. Do this for each target framework. After the stable release the shipped
+  file is the frozen contract.
 
 ## What Ships in Which Beta
 
@@ -38,10 +154,14 @@ They are added in later releases without changing the existing API.
   paths and file identity (`GetRealPath`, `FileId`, `IsSameFile`), `Scope.Trusted()`, `FileExists` and `FolderExists`,
   the shared message text and the documented `FileName`, `Input`, and `Fault` guarantees, the targets `net8.0` to
   `net11.0`, and the banned-API list for adopters.
-- **0.1.0-beta.4** (next): the crash-safe log stream `CreateOrReplace` and `TryCreateOrReplace`, the non-throwing
+- **0.1.0-beta.4**: the crash-safe log stream `CreateOrReplace` and `TryCreateOrReplace`, the non-throwing
   existence checks `TryExists`, `TryFileExists`, and `TryFolderExists`, the scratch helpers `ScratchDirectory.Write`,
   `WriteText`, and `CreateFolder`, `ScratchDirectory.NativePathOf` for the platform's own naming rules, and the link
-  fixtures for tests (`LinkKind`, `ScratchDirectory.TryCreateLink`, `CanCreateLink`, `IsLinkRequired`, `RequireLink`,
-  and `LinkUnavailableException`). The link API is new in this release and may change before the stable release.
+  fixtures for tests (`LinkKind`, `ScratchDirectory.TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`).
+- **0.1.0-beta.5**: the `ScratchDirectory.RequireLink` require-or-skip gate and `LinkUnavailableException` (issue and
+  pull request 19), a fix so that `GetRealPath` and `IsSameFile` work while a `CreateOrReplace` stream is open on
+  Windows (issue 17), and a fix so that a block-mode walk reports a folder renamed after it was opened as `Changed`
+  instead of as a short-name alias (issue 9). The link fixture API is complete in beta.5 and is frozen at 0.1.0.
 
-The release notes of each release list its changes in detail.
+`CHANGELOG.md` in the repository root records every release, including the planned 0.1.0 content; the generated build
+notes of each release list its changes in detail.

@@ -289,7 +289,11 @@ Releases are managed by project maintainers. The process includes:
 5. Create GitHub release with artifacts and release notes
 
 FileScope releases are prerelease (beta) versions until the public API settles; the user guide chapter *Release Status
-and the Path to a Stable Version* explains why packages that depend on FileScope must stay prerelease too.
+and the Path to a Stable Version* explains why packages that depend on FileScope must stay prerelease too. Add the
+user-facing changes of every release to `CHANGELOG.md`, and keep the public API baseline files in
+`src/DemaConsulting.FileScope/PublicAPI/` up to date: a public API change fails the build until its declaration is
+added to `PublicAPI.Unshipped.txt` for each target framework, and the release moves the unshipped declarations to
+`PublicAPI.Shipped.txt`.
 
 ## Getting Help
 

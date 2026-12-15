@@ -1,0 +1,121 @@
+# Changelog
+
+All notable changes to `DemaConsulting.FileScope` are recorded here, newest first. The generated build notes of each
+release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
+The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
+
+## 0.1.0 (pending, not yet released)
+
+The first stable release. It freezes the public API that the beta releases settled. It changes no library behavior
+relative to beta.5; the changes since then are build and compliance only (SBOMs in the package, the public API baseline
+gate) and documentation (the threat model and user guide now state which controls are planned). It is cut only when the
+criteria in the stability chapter are met, including the adopter evidence below.
+
+### API Policy
+
+- The public API is the declarations in `src/DemaConsulting.FileScope/PublicAPI/{target framework}/`. At the release
+  the unshipped baseline moves to `PublicAPI.Shipped.txt`; from then on the Roslyn analyzer fails the build (RS0016 and
+  RS0017) when a public type or member is added without being declared, or a shipped one is removed or changed.
+- After the stable release, a breaking change to a shipped member needs a new major version, and additions are minor
+  changes. Everything in `0.1.0-beta.5`, including the link fixtures of `ScratchDirectory`, is part of the frozen API.
+- `PathFault` and `PathDiagnosticKind` may gain values in a later release, so a `switch` over them needs a default case.
+
+### Platform Support
+
+- Targets `net8.0`, `net9.0`, `net10.0`, and `net11.0`, with no runtime package dependency.
+- Windows, Linux, and macOS have native, race-safe primitives (CI runs x64 Windows, x64 Linux, and Arm64 macOS). Any
+  other platform, or a native platform that lacks a race-safe operation, uses the managed fallback only when the caller
+  accepts reduced guarantees; the contained modes otherwise refuse to start (fail closed).
+- Network, userspace (FUSE), overlay, and other file systems that are not positively identified as local are refused in
+  the contained modes unless reduced guarantees are accepted.
+- Real NFS, SMB, and FUSE mounts and a case-sensitive APFS volume are documented only: no CI job exercises them (see
+  *Platform Notes*).
+
+### Known Limitations and Residual Risks
+
+- **Planned, not provided.** Deny patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection
+  (`Scope.ReplaceInPlace`), the shared command-line options (`FileAccessCommandLine`), `ConfigLocator`, and
+  `VariableExpander` do not exist in the API. They are additive and arrive in later releases.
+- **No subtree exclusion inside a root (threat model R21).** FileScope keeps a caller inside the roots but cannot keep
+  it out of part of a root. A host grants narrower roots and keeps secrets outside every root.
+- **No content-change detection between a read and a write (threat model R22).** A fixer that reads a file and writes
+  it back overwrites a concurrent change without a report. The write itself stays under the roots and never writes
+  through a link.
+- The follow mode has no boundary, and reduced guarantees weaken the contained modes as described in the threat model
+  (R1, R11, R15). Hosts that handle untrusted content use a contained mode and do not accept reduced guarantees.
+
+### Adopter Acceptance
+
+Pending evidence. The adopter matrix and its pass criteria (TemplateDotNetTool, TemplateDotNetLibrary, SbomMark,
+PdfKit, PrintMark, and the DEMA CI tools that use FileScope) are in the stability chapter; the evidence for each adopter
+is recorded in the release report before the stable release is published.
+
+## 0.1.0-beta.5 (2026-12-14)
+
+### Beta.5 additions
+
+- `ScratchDirectory.RequireLink` and `LinkUnavailableException`: a one-call require-or-skip gate for tests that need a
+  link kind. With `FILESCOPE_REQUIRE_LINKS=1` a missing kind fails the test; otherwise it throws
+  `LinkUnavailableException`, which a one-line adapter maps to the test framework's skip (pull request 19).
+
+### Beta.5 fixes
+
+- `GetRealPath`, `TryGetRealPath`, and `IsSameFile` no longer fail on Windows while a `CreateOrReplace` stream is open
+  on the same file (issue 17).
+- A block-mode walk reports a folder that was renamed after it was opened as `Changed`, instead of as a short-name
+  alias (issue 9).
+
+## 0.1.0-beta.4 (2026-12-11)
+
+Feedback from the first adopter on beta.3 (issue 13).
+
+### Beta.4 additions
+
+- `Scope.CreateOrReplace` and `TryCreateOrReplace`: a crash-safe log stream that replaces the destination when it is
+  opened and returns a normal write stream.
+- `Scope.TryExists`, `TryFileExists`, and `TryFolderExists`: existence checks that return the fault instead of
+  throwing.
+- `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` fixture helpers, and `ScratchDirectory.NativePathOf` for the
+  platform's own naming rules.
+- Link fixtures for tests: `LinkKind`, `ScratchDirectory.TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`.
+
+### Beta.4 fixes
+
+- A nondeterministic hard-link `FinalPath` assertion on macOS (pull request 15; test only).
+
+## 0.1.0-beta.3 (2026-12-11)
+
+Feedback from the first adopter on beta.2 (issue 11).
+
+### Beta.3 additions
+
+- Streaming atomic writes: `Scope.OpenWriteAtomic` and `Scope.Write` with `AtomicWriteStream`.
+- `ScratchDirectory` (a unique, owner-only temporary workspace) and `Scope.DeleteTree` (never follows a link).
+- Real paths and file identity: `GetRealPath`, `FileId`, and `IsSameFile`.
+- `Scope.Trusted()` (the working directory read once as the base), and `FileExists` and `FolderExists`.
+- The shared message catalog and the documented `FileName`, `Input`, and `Fault` guarantees.
+- The opt-in banned-API list for adopters.
+
+### Beta.3 changes
+
+- The package now also targets `net8.0` and `net9.0` (in addition to `net10.0` and `net11.0`).
+- The planned companion testing package was dropped; the scratch workspace and link helpers live in the core package.
+
+## 0.1.0-beta.2 (2026-12-06)
+
+### Beta.2 additions
+
+- Glob patterns and ordered pattern lists (`GlobPattern`, `PatternList`, `GlobOptions`), in-memory matching, loop-safe
+  traversal with `Scope.Glob`, and deterministic results with diagnostics (`GlobResult`, `GlobMatch`, and
+  `PathDiagnostic`) (pull request 8).
+
+## 0.1.0-beta.1 (2026-12-06)
+
+### Beta.1 additions
+
+- The path model: `FsPath`, `PathIdentity`, `PortableName`, and the error types `PathFault`, `PathException`,
+  `PathAccessException`, and `PathDecision`.
+- Race-safe primitives for Windows, Linux, and macOS, and the policy layer: `Scope`, `ScopeOptions`, `LinkMode`, trusted
+  and contained scopes.
+- Reads, listing, metadata, atomic output writing, exclusive creation (`CreateNew`), single-entry `Delete`, the `Try`
+  forms, and reduced-guarantee reporting (pull requests 4 and 6).

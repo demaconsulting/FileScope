@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace DemaConsulting.FileScope;
 
 /// <summary>
@@ -266,6 +268,10 @@ public sealed class AtomicWriteStream : Stream
     }
 
     /// <inheritdoc/>
+    [SuppressMessage(
+        "ApiDesign",
+        "RS0027:API with optional parameter(s) should have the most parameters among its public overloads",
+        Justification = "An override of Stream.WriteAsync: the signature, including the default, is fixed by the base class.")]
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)

@@ -16,7 +16,13 @@ their tests one consistent, safe way to work with the file system.
 > (0.1.0-beta.4) adds replace-at-open (`Scope.CreateOrReplace`), the `TryExists`, `TryFileExists`, and `TryFolderExists`
 > forms, `ScratchDirectory.NativePathOf` with the `Write`, `WriteText`, and `CreateFolder` helpers, the link fixtures of
 > the scratch workspace (`LinkKind`, `ScratchDirectory.TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`), and the
-> not-seekable note for `AtomicWriteStream`. Every other API in this document is planned (see *Implementation Plan*).
+> not-seekable note for `AtomicWriteStream`. The beta.5 release (0.1.0-beta.5, 2026-12-14) adds the require-or-skip link
+> gate `ScratchDirectory.RequireLink` with `LinkUnavailableException`, a fix for real-path and same-file queries while a
+> `CreateOrReplace` stream is open on Windows, and a fix that reports a folder renamed during a block-mode walk as
+> `Changed`. The stable `0.1.0` is pending (see the User Guide chapter *Release Status and the Path to a Stable
+> Version*). Every API in this document that is not listed above is planned (see *Implementation Plan*), and a planned
+> API, including deny
+> patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation in the threat model.
 
 ## Purpose
 
@@ -48,6 +54,33 @@ This document covers the design of one system, delivered as the NuGet package `D
 Until a unit is implemented it is described in its subsystem's design, and the unit's own design, requirements, and
 verification files are created with its code. The implemented units have their own design, requirements, and
 verification files; the others are marked as planned in their subsystem's design.
+
+### Planned Units Have No Requirements Files Yet
+
+Four units are identified in the architecture model (`docs/sysml2/`) but are not implemented in any release. They are
+marked *planned* in the model and in their subsystem's design, and they intentionally have **no unit requirements,
+design, or verification files**:
+
+| Planned unit | Subsystem | Requirements file created with the unit |
+| --- | --- | --- |
+| `ConfigLocator` | Paths | `paths/config-locator.yaml` |
+| `VariableExpander` | Paths | `paths/variable-expander.yaml` |
+| `FileAccessCommandLine` | Policy | `policy/file-access-command-line.yaml` |
+| `InPlaceRewriter` | Writing | `writing/in-place-rewriter.yaml` |
+
+The files are named relative to `docs/reqstream/file-scope/`. Until then each unit is described in the design of its
+subsystem (`docs/design/file-scope/paths.md`, `policy.md`, or `writing.md`).
+
+The reason is the requirements standard, not an omission. A requirement must be linked to a passing test, and the CI
+gate `dotnet reqstream --requirements requirements.yaml --enforce` fails any included requirement that has none; a
+requirement written for code that does not exist would have no test, and one with an invented test would claim evidence
+that does not exist. ReqStream has no *planned* status for a requirement. The `requirementFiles` entry of each planned
+unit in the model therefore names the subsystem requirements file that its requirements will extend, and the unit's own
+file is created, together with its design and verification files, in the pull request that implements the unit. The
+system-level requirements that these units will satisfy (the command-line options, configuration discovery, variable
+expansion, and in-place rewriting with change detection) are likewise added with that pull request. Until then none of
+the four units, nor deny patterns, is part of the API, the frozen public API baseline, or the mitigations of the threat
+model.
 
 The following OTS items are also covered. All of them are OTS tools that build, test, and document the libraries but
 never ship with them (the libraries have no runtime OTS items): ApiMark, BuildMark, CanvasNet, FileAssert, LintMark,
@@ -148,8 +181,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
   refused for paths in contained modes.
 - **C12 - Shared link-policy option**: `--file-access follow|within|block` with repeatable `--allow-root`; see below.
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
-- **D2 - Hard links in contained modes**: Reading, rewriting in place, or reporting the metadata or existence of a file
-  with more than one hard link is refused.
+- **D2 - Hard links in contained modes**: Reading or reporting the metadata or existence of a file with more than one
+  hard link is refused; the planned in-place rewrite will refuse it too.
 - **D3 - Target frameworks**: `net10.0;net11.0` at the start, `net8.0;net9.0;net10.0;net11.0` since 0.1.0-beta.3; see
   below.
 - **D4 to D7**: CodeQL `cs/path-combine`, fail closed, internal primitives, and requirements with their
@@ -173,8 +206,9 @@ qualified.
 
 ### D2 - Hard Links in the Contained Modes
 
-In the within and block modes a file with more than one hard link is refused for reading, for in-place rewriting, and
-for reporting its metadata or existence (`GetInfo` and `Exists`), because its size, times, and link count are those of a
+In the within and block modes a file with more than one hard link is refused for reading and for
+reporting its metadata or existence (`GetInfo` and `Exists`; the planned in-place rewrite will refuse it too), because
+its size, times, and link count are those of a
 file that may lie outside every root; a scope option (`AllowHardLinks`) lets a host that knowingly uses hard-linked
 trees allow it. A listing reports only the names and kinds the folder records, so a hard link is listed as a file and
 no metadata of the linked file is read. The TOCTOU spike confirmed
@@ -235,7 +269,8 @@ The implementation is planned in six right-sized steps, each one pull request wi
 5. **Remaining writing** (partly done) - `ScratchDirectory`, `DeleteTree`, and streaming atomic writes were delivered in
    0.1.0-beta.3; replace-at-open (`Scope.CreateOrReplace`), the `Try` existence forms, and the `ScratchDirectory`
    native names and write helpers followed in 0.1.0-beta.4 (issue #13, the first adopter's feedback on beta.3);
-   `InPlaceRewriter` is still planned.
+   `InPlaceRewriter` is still planned. The link-fixture gate `ScratchDirectory.RequireLink` and
+   `LinkUnavailableException` followed in 0.1.0-beta.5 (pull request 19).
 6. **Testing package** (dropped by the owner in 0.1.0-beta.3) - no `DemaConsulting.FileScope.Testing` package will be
    published. A temporary workspace is a production need (the self-validation of a tool extracts files to temporary
    folders), so it lives in the core package as `ScratchDirectory`. Link creation for tests followed (issue #13, item
@@ -244,7 +279,9 @@ The implementation is planned in six right-sized steps, each one pull request wi
    and `IsLinkRequired` implements the skip-locally, fail-in-CI convention (`FILESCOPE_REQUIRE_LINKS`), because symbolic
    links need privileges that IT policy often blocks on Windows developer machines, while junctions and hard links need
    none; permission
-   helpers are fragile and were dropped. Adoption in TemplateDotNetTool and TemplateDotNetLibrary is still pending.
+   helpers are fragile and were dropped. Adoption in TemplateDotNetTool and TemplateDotNetLibrary is still pending; the
+   adopter matrix and its pass criteria are in the User Guide chapter *Release Status and the Path to a Stable
+   Version*.
 
 ## Document Conventions
 

@@ -229,8 +229,8 @@ sections:
       - id: FileScope-System-HardLinks
         title: >-
           In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
-          refuse to read, rewrite in place, or report the metadata or existence of an existing file that has more
-          than one hard link, or whose name inside the roots was removed after it was opened.
+          refuse to read, or report the metadata or existence of, an existing file that has more than one hard link, or
+          whose name inside the roots was removed after it was opened.
         tags: [system, security]
         justification: |
           A hard link inside a root can name a file outside every root, and no path check can see it;
@@ -241,7 +241,9 @@ sections:
           relies on the local kernel's folder lock and link counts, so it holds only on the local file systems that
           FileScope-System-LocalFileSystems admits (threat model residual risk R15). The metadata of such a file
           (size, times, link count) and its existence are those of the outside file too, so they leak through the
-          inside link as well and are refused like its content (owner decision on the review of pull request 6).
+          inside link as well and are refused like its content (owner decision on the review of pull request 6). No
+          public operation rewrites a file in place yet; the planned in-place rewrite will be required to refuse such a
+          file when it is added.
         children:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts
@@ -251,7 +253,6 @@ sections:
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedGlob_HardLinkedFile_RefusedNotMatched
           - FileScope_ContainedGlob_HardLinkFlip_NeverMatchesOutside
-          - FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside
           - FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused
 

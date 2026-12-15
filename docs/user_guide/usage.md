@@ -4,8 +4,9 @@ The examples in this chapter use the available API - `FsPath`, `PathIdentity`, `
 types,
 `Scope` with `ScopeOptions`, the glob types `PatternList`, `GlobPattern`, `GlobOptions`, and `GlobResult`, and
 `ScratchDirectory` - unless their heading is marked **(planned)**. Planned examples use the command-line helper
-`FileAccessCommandLine`, `VariableExpander`, or `ReplaceInPlace`; their names and signatures may change before the first
-stable release, and the FileScope Software Design document holds the current API sketch.
+`FileAccessCommandLine`, `VariableExpander`, or `ReplaceInPlace`, which **do not exist in the current API** (as do
+`ScopeOptions.DenyPatterns` and `ConfigLocator`); their names and signatures may change before they are added, and
+the FileScope Software Design document holds the current API sketch. Do not write code against a planned example.
 
 ## Resolving Command-Line Paths in a Tool
 
@@ -44,9 +45,11 @@ var input = FsPath.Resolve(configFolder, entry.Path);
 var target = FsPath.ResolveUnder(extractFolder, zipEntry.FullName);
 ```
 
-## Parsing the Shared Options (planned)
+## Parsing the Shared Options (planned, not available)
 
-The command-line helper parses the shared options, validates them before any input is read, and builds the scope:
+`FileAccessCommandLine` does not exist in the current API. The sketch below shows the planned helper that will parse the
+shared options, validate them before any input is read, and build the scope. Until it exists, build the scope
+yourself with `Scope.Trusted` or `Scope.Create`:
 
 ```csharp
 var access = new FileAccessCommandLine();
@@ -178,7 +181,7 @@ var includes = config.Includes.Select(entry => FsPath.Join(configFolder, entry))
 
 `FsPath.Join` keeps every segment and refuses a later segment that is fully qualified, drive-relative, or root-relative,
 so a configuration entry can never silently replace the base. Expanding environment variables in such entries with
-`VariableExpander` is planned.
+`VariableExpander` is planned and not yet available.
 
 ## Listing a Folder and Querying Metadata
 
@@ -376,16 +379,27 @@ is open, `TryGetRealPath`, `IsSameFile`, `GetInfo`, and `FileId` still work on t
 hard links), so a tool can check that another output, such as `--results`, does not name the same file as the open
 `--log`.
 
-## Fixing a File in Place (planned)
+## Fixing a File in Place (planned, not available)
+
+`Scope.ReplaceInPlace` does not exist in the current API, and nothing else in FileScope detects that a file changed
+after it was read. The sketch below is the planned design only; do not write code against it:
 
 ```csharp
+// PLANNED - does not compile against FileScope 0.1.0
 var original = scope.ReadAllBytes("docs/guide.md");
 var fixedText = Formatter.Fix(original);
 scope.ReplaceInPlace("docs/guide.md", expectedOriginal: original, content: fixedText);
 ```
 
-The file a link points to is rewritten, its attributes are kept, and the call fails with the `Changed` fault if the
-file changed after it was read.
+The planned operation rewrites the file a link points to, keeps its attributes, and fails with the `Changed` fault if
+the file changed after it was read.
+
+**What a tool does meanwhile.** A fixer reads the file, transforms it, and writes the result with `WriteFile` or
+`Write`. That write replaces the destination name atomically and never writes through a link or hard link, but it
+silently overwrites a change another process made between the read and the write (threat model, residual risk R22). A
+tool that cannot accept this loss reads the entry's facts again just before the write (`GetInfo`: `Length` and
+`LastWriteTimeUtc`, or a content hash) and refuses to write when they differ, which narrows the window without closing
+it, or writes its result to a new output and leaves the input alone.
 
 ## Guarding Tools Called by a Language Model
 
@@ -419,7 +433,10 @@ the read. Each read, listing, metadata query, write, creation, and deletion has 
 instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolderExists` answer the existence questions the same
 way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
 throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
-Deny patterns that exclude subtrees such as `.git` from the roots are planned for a later step.
+Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.1.0
+cannot keep a caller out of part of a root. A host that must withhold a subtree grants narrower roots that leave it out,
+keeps secrets outside every root, and does not rely on FileScope to refuse a name inside a root (threat model, residual
+risk R21).
 
 ## Accepting Reduced Guarantees
 

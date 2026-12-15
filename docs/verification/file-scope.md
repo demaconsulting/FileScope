@@ -7,8 +7,9 @@ This chapter describes the system-level verification of the FileScope library.
 The system is verified by system-level integration tests on real temporary file trees, from the perspective of a
 command-line tool and of an agent host. The path scenarios use only the public API (`FsPath`, `PathIdentity`,
 `PortableName`, `LinkMode`, and the error types), and the scope scenarios use the public `Scope` and `ScopeOptions`
-over the platform primitives. The one exception is the in-place rewrite of a hard-linked file, which has no public
-operation yet and drives the walk that `Scope` uses. No part of the library is substituted, except in the race
+over the platform primitives. The one exception is a test of the walker's internal write intent
+for a hard-linked file; it has no public operation yet, is not linked to a requirement, and drives the walk that
+`Scope` uses. No part of the library is substituted, except in the race
 scenarios, which wrap the platform primitives
 in the fault-injecting test seam described in the introduction, and in the fail-closed scenarios, which use scripted
 primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
@@ -89,15 +90,16 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   folder `swap` with a link to the outside, which holds a file of the same name, while a within scope writes, deletes,
   and creates `swap/f.txt` in a loop; the outside is never changed. The deterministic injection at each step of a
   write, a creation, and a deletion is verified by the `ScopeRace` tests of the *Scope* unit.
-- **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`,
-  `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused`, and
+- **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused` and
   `FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside`, which removes the inside name of a hard
   link to an outside file at each hook point of a contained read (before the kernel fast path, before the name is
   opened, and before the facts and the real path of the opened handle are read) in the within and block modes and
   requires a refusal every time, with the outside unchanged and no handle leaked; before the fix (commit `24074be`) the
-  within-mode read at the facts hook returned `SECRET` on Linux. All three run on the native primitives of each
+  within-mode read at the facts hook returned `SECRET` on Linux. Both run on the native primitives of each
   operating system; the reduced-guarantee fallback has no link count, which the requirement excludes and the
-  ManagedPrimitives facts scenario pins.
+  ManagedPrimitives facts scenario pins. `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused` is not
+  linked to the requirement: it drives the walker's internal write intent, which no public operation uses yet, and
+  keeps the refusal in place for the planned in-place rewrite.
   `FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused` - in the within mode `GetInfo` and `Exists` of a
   file hard-linked to an outside file throw `PathAccessException` with `HardLinkRefused`, so the size, times, and link
   count of the outside file are not disclosed. Before the fix (this pull request, review of pull request 6) both
@@ -133,7 +135,7 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   read below the folder and of a single file on another mount with `MountCrossing` (a `PathAccessException` from
   `ReadAllText`) in within and block mode with and without reduced guarantees, while a read on the root's mount is
   allowed and a trusted scope reads the file; `FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged`
-  refuses a rewrite, a creation in a new subfolder, and a deletion there and changes nothing;
+  refuses an overwrite of an existing file, a creation in a new subfolder, and a deletion there and changes nothing;
   `FileScope_ContainedGlob_FolderOnAnotherMount_RefusedNothingListed` matches only the files on the root's mount,
   reports one `Refused` diagnostic with `MountCrossing`, and never lists the mounted folder, while the follow mode
   matches below it; `FileScope_Contained_MountAddedAsRoot_Allowed` reads, lists, writes, and globs below the mounted

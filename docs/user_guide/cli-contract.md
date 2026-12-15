@@ -3,6 +3,12 @@
 A tool built on FileScope inherits the behavior in this chapter. The tool's own user guide refers to it and documents
 only its own choices: its default excludes, which inputs are *required*, and where its configuration file is found.
 
+> **Status.** This chapter is the contract a tool follows. The helpers that implement it for a tool
+> (`FileAccessCommandLine` for the options below, `ConfigLocator` for *Configuration Discovery*, and `VariableExpander`
+> for *Environment Variables in Paths*) are **planned and not part of the current API**. Until they exist, a tool
+> implements these behaviors itself and builds its scope with `Scope.Trusted` or `Scope.Create`; the guarantees of the
+> contained modes come from `Scope` and do not depend on those helpers.
+
 ## File-Access Options
 
 Every DEMA Consulting tool that reads, lists, or writes files named by its user offers the same two options, with the

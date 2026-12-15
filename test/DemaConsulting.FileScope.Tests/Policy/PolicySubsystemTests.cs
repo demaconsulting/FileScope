@@ -219,10 +219,10 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
-    ///     Validates that a file with two hard links is refused for reading and for rewriting in place.
+    ///     Validates that a file with two hard links is refused for reading.
     /// </summary>
     [Fact]
-    public void PolicySubsystem_HardLinks_ReadAndRewriteRefused()
+    public void PolicySubsystem_HardLinks_ReadRefused()
     {
         // Arrange
         using var tree = new TestTree();
@@ -231,6 +231,21 @@ public class PolicySubsystemTests
 
         // Act / Assert
         Assert.Equal(PathFault.HardLinkRefused, block.Walker.TryOpen("hard.txt", OpenIntent.ReadFile).Decision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the walker's internal write intent, which no public operation uses yet (the planned in-place
+    ///     rewrite will), refuses a file with two hard links.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_HardLinks_InternalWriteIntentRefused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.HardLink("hard.txt", tree.O("secret.txt"));
+        using var block = tree.Open(LinkMode.Block);
+
+        // Act / Assert
         Assert.Equal(PathFault.HardLinkRefused, block.Walker.TryOpen("hard.txt", OpenIntent.WriteFile).Decision.Fault);
     }
 
