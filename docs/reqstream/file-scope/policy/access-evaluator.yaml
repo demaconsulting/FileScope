@@ -92,7 +92,7 @@ sections:
               - id: FileScope-Policy-AccessEvaluator-HardLinks
                 title: >-
                   In the contained modes the AccessEvaluator unit shall refuse with HardLinkRefused a file with more
-                  than one link opened for reading, for rewriting, or for its facts, unless hard links are allowed.
+                  than one link opened for reading or for its facts, unless hard links are allowed.
                 justification: |
                   A hard link inside a root can name a file outside every root; its content and its metadata are both
                   those of that file.
@@ -103,7 +103,7 @@ sections:
               - id: FileScope-Policy-AccessEvaluator-RegularFile
                 title: >-
                   The AccessEvaluator unit shall refuse with NotRegularFile an entry that is not a regular file when
-                  it is opened for reading or rewriting, and refuse a non-folder opened as a folder with NotFound.
+                  it is opened for reading, and refuse a non-folder opened as a folder with NotFound.
                 justification: |
                   Reading a device or pipe can block a tool forever.
                 tests:
@@ -151,7 +151,7 @@ sections:
               - id: FileScope-Policy-AccessEvaluator-SingleLink
                 title: >-
                   The AccessEvaluator unit shall report that a decision relies on a link count of one exactly for a
-                  regular file read, rewritten, or queried for its facts in a contained mode with hard links not allowed
+                  regular file read or queried for its facts in a contained mode with hard links not allowed
                   and one link reported.
                 justification: |
                   Only such a decision is changed by a link hidden by a removal in progress, so the walker synchronizes

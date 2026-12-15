@@ -152,9 +152,8 @@ sections:
           - id: FileScope-Policy-HardLinks
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
-              existing file with more than one hard link when it is opened for reading, for rewriting in place, or for
-              its facts (metadata and existence), and with the Changed fault a file whose opened name was removed after
-              it was opened.
+              existing file with more than one hard link when it is opened for reading or for its facts (metadata and
+              existence), and with the Changed fault a file whose opened name was removed after it was opened.
             justification: |
               Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
               after the open drops its link count to one, so a removed name is refused as well. The facts of a
@@ -167,7 +166,7 @@ sections:
               - FileScope-Policy-PathWalker-PostCheck
               - FileScope-Policy-PathWalker-ConfirmName
             tests:
-              - PolicySubsystem_HardLinks_ReadAndRewriteRefused
+              - PolicySubsystem_HardLinks_ReadRefused
               - PolicySubsystem_HardLinks_MetadataRefused
 
           - id: FileScope-Policy-NameHazards
@@ -185,7 +184,7 @@ sections:
           - id: FileScope-Policy-RegularFiles
             title: >-
               The Policy subsystem shall refuse with the NotRegularFile fault an entry that is not a regular file
-              where a file is read, rewritten, or replaced.
+              where a file is read.
             justification: |
               Decomposes FileScope-System-NameHazards; reading a device or pipe can block a tool forever.
             children:

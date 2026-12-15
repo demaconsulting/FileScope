@@ -45,7 +45,7 @@ Each requirement is followed by the test that verifies it.
 
 - **FileScope-Policy-LinkModes** - `PolicySubsystem_LinkModes_LinkToOutside_AppliedToEveryIntent`: a folder link to
   the outside is followed in the follow mode, and refused with `OutsideRoots` (within) and `LinkRefused` (block) for
-  file reads, in-place rewrites, and folder reach.
+  file reads, the internal write intent, and folder reach.
 - **FileScope-Policy-LinkClassification** - `PolicySubsystem_LinkClassification_LinksRefusedOtherReparsePointsOrdinary`:
   a folder link is refused in block mode while the folder it names is read, and Windows classifies only the
   symbolic-link and junction reparse tags as links (a cloud placeholder tag is an ordinary file).
@@ -65,7 +65,7 @@ Each requirement is followed by the test that verifies it.
   6) it was listed without a decision or marker.
 - **FileScope-Policy-MountBoundaries** -
   `PolicySubsystem_ContainedWalk_FolderOnAnotherMount_RefusedMountCrossing`: with `root/mnt` on another mount
-  (injected mount identifiers), reading, listing, querying the metadata of, rewriting, creating, and deleting below it
+  (injected mount identifiers), reading, listing, querying the metadata of, writing, creating, and deleting below it
   are refused with `MountCrossing` (and `ReadAllText` throws `PathAccessException`) in within and block mode with and
   without reduced guarantees, and nothing below it changes. Before the fix (this pull request) every one of them
   succeeded.
@@ -74,16 +74,18 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk
   forced, an absolute link target inside the root is mapped and read, a target outside is refused with `OutsideRoots`,
   and a link loop is refused with `LinkRefused`.
-- **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadAndRewriteRefused`: a file hard-linked to an outside
-  file is refused with `HardLinkRefused` for reading and for rewriting in place. The refusal of a file whose opened
+- **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadRefused`: a file hard-linked to an outside
+  file is refused with `HardLinkRefused` for reading. The refusal of a file whose opened
   name was removed after the open is verified by the unit tests of *AccessEvaluator* and *PathWalker*.
   `PolicySubsystem_HardLinks_MetadataRefused`: the metadata of the same file is refused with `HardLinkRefused` by
   `TryGetInfo` (within) and `Exists` (block, throwing `PathAccessException`), and reported with a link count of 2 when
-  hard links are allowed. Before the fix both modes reported it.
+  hard links are allowed. Before the fix both modes reported it. `PolicySubsystem_HardLinks_InternalWriteIntentRefused`
+  is not linked to the requirement: it checks that the walker's internal write intent, which no public operation uses
+  yet, refuses the same file, so the planned in-place rewrite inherits the refusal.
 - **FileScope-Policy-NameHazards** - `PolicySubsystem_NameHazards_StreamAndShortNameRefused`: under Windows rules an
   alternate data stream name and a short-name alias are refused in block mode, while the long name is allowed.
 - **FileScope-Policy-RegularFiles** - `PolicySubsystem_RegularFiles_FolderAsFileRefused`: a folder opened for reading
-  or rewriting as a file is refused with `NotRegularFile`.
+  as a file is refused with `NotRegularFile`.
 - **FileScope-Policy-FailClosed** - `PolicySubsystem_FailClosed_NoRaceSafetyRefusedUnlessAccepted`: creating a within
   scope on primitives without race-safe operations is refused with `Unsupported`, and accepted on the managed
   primitives without race safety when reduced guarantees are accepted.
