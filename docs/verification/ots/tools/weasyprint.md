@@ -21,7 +21,8 @@ pipeline run for all scenarios constitutes evidence that the requirement is sati
 #### WeasyPrint_BuildNotesPdf
 
 **Scenario**: FileAssert asserts the build-notes PDF file exists, contains at least one page, and
-includes expected document content.
+includes expected document content, including the SBOM section ("Dependency Report" and its "Shipped Components"
+heading).
 
 **Expected**: FileAssert exits 0 for the build-notes PDF document.
 
