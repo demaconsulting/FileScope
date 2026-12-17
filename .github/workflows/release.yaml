@@ -67,6 +67,7 @@ jobs:
         uses: ncipollo/release-action@v1
         with:
           tag: ${{ inputs.version }}
+          prerelease: ${{ contains(inputs.version, '-') }}
           artifacts: artifacts/*
           bodyFile: artifacts/build_notes.md
           generateReleaseNotes: false
