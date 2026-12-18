@@ -324,6 +324,49 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem deletes a file relative to its verified folder only when the predicate, reading
+    ///     the opened file, accepts it, keeps a declined file, and refuses a link at the name without running the
+    ///     predicate.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_DeleteIf_InspectedFile_DeletedOnlyWhenAcceptedAndUnchanged()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/generated.txt", "GENERATED");
+        tree.Write("a/edited.txt", "EDITED");
+        tree.FolderLink("a/link", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Within);
+        var inspected = new List<string>();
+        bool IsGenerated(Stream stream)
+        {
+            using var reader = new StreamReader(stream);
+            var text = reader.ReadToEnd();
+            inspected.Add(text);
+            return text == "GENERATED";
+        }
+
+        // Act
+        var (generated, generatedDecision) = scope.Writer.DeleteIf("a/generated.txt", IsGenerated, refuseReduced: false);
+        var (edited, editedDecision) = scope.Writer.DeleteIf("a/edited.txt", IsGenerated, refuseReduced: false);
+        var (link, linkDecision) = scope.Writer.DeleteIf("a/link", IsGenerated, refuseReduced: false);
+
+        // Assert
+        Assert.True(generated);
+        Assert.True(generatedDecision.IsAllowed);
+        Assert.False(edited);
+        Assert.True(editedDecision.IsAllowed);
+        Assert.False(link);
+        Assert.Equal(PathFault.LinkRefused, linkDecision.Fault);
+        Assert.Equal(["GENERATED", "EDITED"], inspected);
+        Assert.False(File.Exists(tree.R("a/generated.txt")));
+        Assert.Equal("EDITED", File.ReadAllText(tree.R("a/edited.txt")));
+        Assert.True(Directory.Exists(tree.R("a/link")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that, when asked, the subsystem refuses with NetworkRefused every change whose folder is reached with
     ///     reduced guarantees and leaves that folder unchanged, while the same changes proceed marked reduced when not
     ///     asked.

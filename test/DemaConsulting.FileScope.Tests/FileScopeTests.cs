@@ -1621,6 +1621,62 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the conditional deletion through the public API in every link mode: a generated file whose content
+    ///     the predicate recognizes is deleted, a file the user edited is kept, and a file changed while it is inspected
+    ///     is never deleted with its new content (refused as changed on Linux and macOS, where the change lands; on
+    ///     Windows the change cannot land while the file is held, so the inspected content is what is deleted).
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteIf_AcceptedDeclinedAndChanged_DeletesOnlyTheAcceptedFile()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: a predicate that accepts only the generated content
+            using var tree = new TestTree();
+            tree.Write("out/generated.txt", "GENERATED");
+            tree.Write("out/edited.txt", "EDITED BY HAND");
+            tree.Write("out/racing.txt", "GENERATED");
+            using var scope = tree.OpenScope(mode);
+            static bool IsGenerated(Stream stream)
+            {
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd() == "GENERATED";
+            }
+
+            // Act
+            var generated = scope.DeleteIf("out/generated.txt", IsGenerated);
+            var edited = scope.DeleteIf("out/edited.txt", IsGenerated);
+            var racing = scope.TryDeleteIf(
+                "out/racing.txt",
+                stream =>
+                {
+                    var accepted = IsGenerated(stream);
+                    Record.Exception(() => File.AppendAllText(tree.R("out/racing.txt"), " AND EDITED"));
+                    return accepted;
+                },
+                out var racingDeleted,
+                out var racingDecision);
+
+            // Assert
+            Assert.True(generated, mode.ToString());
+            Assert.False(edited, mode.ToString());
+            Assert.False(File.Exists(tree.R("out/generated.txt")));
+            Assert.Equal("EDITED BY HAND", File.ReadAllText(tree.R("out/edited.txt")));
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.True(racing && racingDeleted, mode.ToString());
+                Assert.False(File.Exists(tree.R("out/racing.txt")));
+            }
+            else
+            {
+                Assert.False(racingDeleted, mode.ToString());
+                Assert.Equal(PathFault.Changed, racingDecision.Fault);
+                Assert.Equal("GENERATED AND EDITED", File.ReadAllText(tree.R("out/racing.txt")));
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates contained listing: a folder is listed with a link to the outside reported as a link and not
     ///     followed, and listing through that link is refused, so no outside name is revealed.
     /// </summary>

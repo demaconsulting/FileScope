@@ -35,7 +35,7 @@ namespace DemaConsulting.FileScope;
 ///         <see cref="OpenRead"/>, <see cref="List"/>, <see cref="GetInfo"/>, and <see cref="Glob"/> in their result objects. The forms
 ///         whose result cannot carry the report (<see cref="ReadAllBytes"/>, <see cref="ReadAllText"/>,
 ///         <see cref="Exists"/>, <see cref="WriteFile"/>, <see cref="WriteAllText"/>, <see cref="CreateNew"/>,
-///         <see cref="Delete"/>, and <see cref="DeleteEmptyFolder"/>) refuse such an operation with <see cref="PathFault.NetworkRefused"/> instead, before
+///         <see cref="Delete"/>, <see cref="DeleteEmptyFolder"/>, and <see cref="DeleteIf"/>) refuse such an operation with <see cref="PathFault.NetworkRefused"/> instead, before
 ///         any change, and their message names the <c>Try</c> form.
 ///     </para>
 ///     <para>
@@ -1278,6 +1278,97 @@ public sealed class Scope : IDisposable
         TryRemoveEmptyFolder(path, refuseReduced: false, out decision);
 
     /// <summary>
+    ///     Deletes one regular file only when an inspection of the opened file accepts it, deleting that same file, and
+    ///     throws when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryDeleteIf"/>. An operation that ran with reduced guarantees is refused with
+    ///     <see cref="PathFault.NetworkRefused"/> before the predicate runs, in a scope that reports race safety.
+    /// </remarks>
+    /// <param name="path">The file as written.</param>
+    /// <param name="predicate">
+    ///     The inspection: it receives a read-only, seekable stream over the opened file, positioned at the start and valid
+    ///     only during the call, and returns true to delete the file or false to keep it. Must not be null.
+    /// </param>
+    /// <returns>True when the file was deleted; false when the predicate declined it.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="predicate"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">
+    ///     Thrown for an access refusal: <see cref="PathFault.Changed"/> for a file changed or replaced during the
+    ///     inspection (nothing deleted), <see cref="PathFault.LinkRefused"/> for a symbolic link or junction at the name
+    ///     (in every mode), <see cref="PathFault.NotRegularFile"/> for a folder or special file,
+    ///     <see cref="PathFault.HardLinkRefused"/>, <see cref="PathFault.Denied"/> in a read-only scope,
+    ///     <see cref="PathFault.OutsideRoots"/>, and <see cref="PathFault.NetworkRefused"/>, before the predicate runs,
+    ///     for an operation that ran with reduced guarantees in a scope that reports race safety (use
+    ///     <see cref="TryDeleteIf"/>, which reports it).
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file does not exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening or deleting the file.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors, such as a sharing violation.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool DeleteIf(string path, Func<Stream, bool> predicate) =>
+        TryRemoveIf(path, predicate, RefusesUnreported, out var deleted, out var decision) ? deleted : throw decision.ToException();
+
+    /// <summary>
+    ///     Deletes one regular file only when an inspection of the opened file accepts it, deleting that same file,
+    ///     returning the decision instead of throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         An inspect-then-delete callback bound to the inspected file, for a tool that must delete a file only when
+    ///         its content is what the tool expects (for example a generated file whose hash it recorded). The folder that
+    ///         holds the name is reached through the held, verified parent handle, never by full path; the name is opened
+    ///         relative to it without following a link and decided on the opened handle as a read is: it must be a regular
+    ///         file, not a symbolic link or junction (refused with <see cref="PathFault.LinkRefused"/> in every mode,
+    ///         never followed or removed), and in the contained modes a file with more than one hard link is refused with
+    ///         <see cref="PathFault.HardLinkRefused"/> unless <see cref="ScopeOptions.AllowHardLinks"/> is set (then, and in
+    ///         the follow mode, only the name is removed and the other links keep the file).
+    ///     </para>
+    ///     <para>
+    ///         <paramref name="predicate"/> receives a read-only, seekable <see cref="Stream"/> over the opened file,
+    ///         positioned at the start. It is valid only during the call: it is disposed when the predicate returns, and
+    ///         any later use throws <see cref="ObjectDisposedException"/> (disposing it in the predicate is harmless).
+    ///         Writing throws <see cref="NotSupportedException"/>. When the predicate returns true the file it inspected
+    ///         is deleted; when it returns false nothing is changed; when it throws, the exception propagates and nothing
+    ///         is deleted.
+    ///     </para>
+    ///     <para>
+    ///         On Windows the file is held, from the open to the deletion, with read and delete access sharing reading
+    ///         only: nobody can write, rename, or delete it while the predicate runs, and the deletion is set on that same
+    ///         handle, so there is no window. A file another process already holds open for writing, or without sharing
+    ///         deletion, fails with a sharing violation (an <see cref="IOException"/>, error 32), and while it is held
+    ///         another process can read it only when its share mode includes <see cref="FileShare.Delete"/>. On Linux and
+    ///         macOS a file changed during the predicate (size, modification or change time, link count) is refused with
+    ///         <see cref="PathFault.Changed"/>, and so is a name that no longer holds the inspected file, unchanged,
+    ///         immediately before it is removed; nothing is deleted then. The remaining window between that last check and
+    ///         the removal is a correctness residual, not a security one (threat model R23): a concurrent writer that
+    ///         replaces the file at that instant can lose its new file. A process that already has the file open can keep
+    ///         writing to it after it is deleted.
+    ///     </para>
+    ///     <para>
+    ///         Otherwise the refusals are those of <see cref="TryDelete"/>: a read-only scope, the lexical rules, the
+    ///         roots, and the link mode for the folders on the way. An operation that ran with reduced guarantees (the
+    ///         name-based fallback, which checks and deletes by name, or a folder not on a known local file system) is
+    ///         performed and marked here; <see cref="DeleteIf"/>, which cannot report it, refuses it before the predicate
+    ///         runs in a scope that reports race safety.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The file as written.</param>
+    /// <param name="predicate">The inspection: true to delete the file, false to keep it. Must not be null.</param>
+    /// <param name="deleted">True when the file was deleted; false when the predicate declined it or the operation was refused.</param>
+    /// <param name="decision">
+    ///     The allowed decision when the file was inspected (marked <see cref="PathDecision.ReducedGuarantees"/> when the
+    ///     operation was reduced), or the refusal.
+    /// </param>
+    /// <returns>True when the file was inspected and <paramref name="deleted"/> holds the outcome; false when refused.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="predicate"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening or deleting the file.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions, such as a sharing violation.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision) =>
+        TryRemoveIf(path, predicate, refuseReduced: false, out deleted, out decision);
+
+    /// <summary>
     ///     Deletes a file, a link, or a folder with everything in it, without following links, and throws when the scope
     ///     refuses it.
     /// </summary>
@@ -1556,6 +1647,32 @@ public sealed class Scope : IDisposable
         if (decision.IsAllowed)
         {
             decision = _writer.DeleteEmptyFolder(path, refuseReduced);
+        }
+
+        return decision.IsAllowed;
+    }
+
+    /// <summary>
+    ///     Deletes one regular file when the inspection of the opened file accepts it, returning the decision.
+    /// </summary>
+    /// <param name="path">The file as written.</param>
+    /// <param name="predicate">The inspection.</param>
+    /// <param name="refuseReduced">True to refuse, before the predicate runs, an operation that ran with reduced guarantees.</param>
+    /// <param name="deleted">True when the file was deleted.</param>
+    /// <param name="decision">The decision, marked reduced when the operation was reduced.</param>
+    /// <returns>True when the file was inspected.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="predicate"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening or deleting the file.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryRemoveIf(string path, Func<Stream, bool> predicate, bool refuseReduced, out bool deleted, out PathDecision decision)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        deleted = false;
+        decision = CheckChange(path);
+        if (decision.IsAllowed)
+        {
+            (deleted, decision) = _writer.DeleteIf(path, predicate, refuseReduced);
         }
 
         return decision.IsAllowed;

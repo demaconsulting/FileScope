@@ -699,6 +699,180 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates the conditional deletion in every link mode: a file the predicate accepts is deleted, a file it
+    ///     declines is kept with an allowed decision, a predicate that throws propagates its exception and keeps the file,
+    ///     and the predicate reads the content of the file it decides on.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteIf_AcceptedDeclinedAndThrowing_DeletedOnlyWhenAccepted()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/yes.txt", "DELETE-ME");
+            tree.Write("a/no.txt", "KEEP-ME");
+            tree.Write("a/boom.txt", "KEEP-ME");
+            using var scope = tree.Open(mode);
+            static bool ReadsDeleteMe(Stream stream)
+            {
+                // Disposing the reader disposes the inspection stream, which is harmless
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd() == "DELETE-ME";
+            }
+
+            // Act
+            var (yes, yesDecision) = scope.Writer.DeleteIf("a/yes.txt", ReadsDeleteMe, refuseReduced: false);
+            var (no, noDecision) = scope.Writer.DeleteIf("a/no.txt", ReadsDeleteMe, refuseReduced: false);
+            var boom = Assert.Throws<InvalidOperationException>(
+                () => scope.Writer.DeleteIf("a/boom.txt", _ => throw new InvalidOperationException("inspection failed"), refuseReduced: false));
+
+            // Assert
+            Assert.True(yes, mode.ToString());
+            Assert.True(yesDecision.IsAllowed);
+            Assert.False(yesDecision.ReducedGuarantees);
+            Assert.False(no, mode.ToString());
+            Assert.True(noDecision.IsAllowed);
+            Assert.Equal("inspection failed", boom.Message);
+            Assert.False(File.Exists(tree.R("a/yes.txt")), mode.ToString());
+            Assert.Equal("KEEP-ME", File.ReadAllText(tree.R("a/no.txt")));
+            Assert.Equal("KEEP-ME", File.ReadAllText(tree.R("a/boom.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates the stream a predicate receives: it is read-only and seekable, starts at position zero, reports the
+    ///     file's length, refuses writing, and is closed when the predicate returns, so a stream kept beyond the call
+    ///     cannot read the file.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteIf_InspectionStream_ReadOnlyFromStartAndClosedAfter()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "0123456789");
+        using var scope = tree.Open(LinkMode.Block);
+        Stream? kept = null;
+        var observations = new List<string>();
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteIf(
+            "f.txt",
+            stream =>
+            {
+                kept = stream;
+                observations.Add($"{stream.CanRead} {stream.CanSeek} {stream.CanWrite} {stream.Position} {stream.Length}");
+                stream.Seek(-3, SeekOrigin.End);
+                var tail = new byte[3];
+                stream.ReadExactly(tail);
+                observations.Add(System.Text.Encoding.ASCII.GetString(tail));
+                stream.Position = 0;
+                observations.Add(((char)stream.ReadByte()).ToString());
+                observations.Add(Record.Exception(() => stream.WriteByte(1))?.GetType().Name ?? "written");
+                return false;
+            },
+            refuseReduced: false);
+
+        // Assert
+        Assert.False(deleted);
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(["True True False 0 10", "789", "0", nameof(NotSupportedException)], observations);
+        Assert.NotNull(kept);
+        Assert.False(kept.CanRead);
+        Assert.Throws<ObjectDisposedException>(() => kept.ReadByte());
+        Assert.Equal("0123456789", File.ReadAllText(tree.R("f.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a file replaced at its name after the inspection, just before the deletion, is never deleted in
+    ///     its stead: on Linux and macOS the name no longer holds the inspected file and the deletion is refused as
+    ///     changed, keeping the replacement; on Windows the inspected file pins its name, the replacement fails, and the
+    ///     inspected file is deleted (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteIf_NameReplacedBeforeDelete_ChangedOrPinnedNeverDeletesReplacement()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: just before the deletion, a new file is renamed over root/f.txt
+            using var tree = new TestTree();
+            tree.Write("f.txt", "INSPECTED");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var replaced = false;
+            primitives.Before = (operation, _) =>
+            {
+                if (operation != PrimitiveOperation.DeleteOpened || replaced)
+                {
+                    return;
+                }
+
+                replaced = true;
+                try
+                {
+                    File.WriteAllText(tree.R("new.tmp"), "REPLACEMENT");
+                    File.Move(tree.R("new.tmp"), tree.R("f.txt"), overwrite: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Windows pins the inspected file's name: the replacement cannot happen
+                }
+            };
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var (deleted, decision) = scope.Writer.DeleteIf("f.txt", _ => true, refuseReduced: false);
+
+            // Assert
+            Assert.True(replaced, mode.ToString());
+            if (primitives.OpenedNamesPinned)
+            {
+                Assert.True(deleted, mode.ToString());
+                Assert.False(File.Exists(tree.R("f.txt")));
+            }
+            else
+            {
+                Assert.False(deleted, mode.ToString());
+                Assert.Equal(PathFault.Changed, decision.Fault);
+                Assert.Equal("REPLACEMENT", File.ReadAllText(tree.R("f.txt")));
+            }
+
+            Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the name-based fallback, injected on every operating system, deletes an accepted file and keeps
+    ///     a declined one, reporting both as allowed (reduced in the contained modes).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/yes.txt");
+            tree.Write("a/no.txt");
+            using var scope = tree.Open(mode, ManagedPrimitives.Instance);
+
+            // Act
+            var (yes, yesDecision) = scope.Writer.DeleteIf("a/yes.txt", _ => true, refuseReduced: false);
+            var (no, noDecision) = scope.Writer.DeleteIf("a/no.txt", _ => false, refuseReduced: false);
+
+            // Assert
+            var contained = mode != LinkMode.Follow;
+            Assert.True(yes, mode.ToString());
+            Assert.False(no, mode.ToString());
+            Assert.True(yesDecision.IsAllowed);
+            Assert.True(noDecision.IsAllowed);
+            Assert.Equal(contained, yesDecision.ReducedGuarantees);
+            Assert.Equal(contained, noDecision.ReducedGuarantees);
+            Assert.False(File.Exists(tree.R("a/yes.txt")));
+            Assert.True(File.Exists(tree.R("a/no.txt")));
+        }
+    }
+
+    /// <summary>
     ///     Validates that opening a replacement shows an empty file at the destination at once (the previous content is
     ///     gone, a new name and its missing folders are created) and leaves no temporary file behind.
     /// </summary>
@@ -1081,9 +1255,9 @@ public class OutputWriterTests
     }
 
     /// <summary>
-    ///     Validates that, when asked, a write, a creation, a deletion, and an empty-folder deletion whose folder was
-    ///     reached with reduced guarantees are refused with NetworkRefused without creating a temporary file or a folder,
-    ///     replacing, creating, or removing any name.
+    ///     Validates that, when asked, a write, a creation, a deletion, an empty-folder deletion, and a conditional
+    ///     deletion whose folder was reached with reduced guarantees are refused with NetworkRefused without creating a
+    ///     temporary file or a folder, replacing, creating, or removing any name, and without running the predicate.
     /// </summary>
     [Fact]
     public void OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved()
@@ -1112,6 +1286,8 @@ public class OutputWriterTests
         var (replaceStream, replace) = scope.Writer.OpenReplace("mnt/f.txt", refuseReduced: true);
         var (nestedReplaceStream, nestedReplace) = scope.Writer.OpenReplace("mnt/new2/x.txt", refuseReduced: true);
         var emptyFolder = scope.Writer.DeleteEmptyFolder("mnt/empty", refuseReduced: true);
+        var inspected = false;
+        var (conditional, deleteIf) = scope.Writer.DeleteIf("mnt/del.txt", _ => inspected = true, refuseReduced: true);
         var after = Snapshot(mnt);
 
         // Assert
@@ -1125,6 +1301,9 @@ public class OutputWriterTests
         Assert.Null(nestedReplaceStream);
         Assert.Equal(PathFault.NetworkRefused, nestedReplace.Fault);
         Assert.Equal(PathFault.NetworkRefused, emptyFolder.Fault);
+        Assert.False(conditional);
+        Assert.Equal(PathFault.NetworkRefused, deleteIf.Fault);
+        Assert.False(inspected);
         Assert.Equal(before, after);
         Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
     }

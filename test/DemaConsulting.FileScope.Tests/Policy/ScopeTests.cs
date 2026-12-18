@@ -600,6 +600,250 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates the conditional deletion in every link mode: the throwing form deletes a file the predicate accepts and
+    ///     returns false, keeping the file, for one it declines; the Try form reports an inspected file as allowed with
+    ///     the outcome in its deleted flag.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_AcceptedAndDeclined_DeletedOnlyWhenAccepted()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("yes.txt", "OLD");
+            tree.Write("no.txt", "KEEP");
+            tree.Write("try.txt", "OLD");
+            using var scope = tree.OpenScope(mode);
+            static bool IsOld(Stream stream)
+            {
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd() == "OLD";
+            }
+
+            // Act
+            var yes = scope.DeleteIf("yes.txt", IsOld);
+            var no = scope.DeleteIf("no.txt", IsOld);
+            var inspected = scope.TryDeleteIf("try.txt", IsOld, out var deleted, out var decision);
+
+            // Assert
+            Assert.True(yes, mode.ToString());
+            Assert.False(no, mode.ToString());
+            Assert.True(inspected, mode.ToString());
+            Assert.True(deleted, mode.ToString());
+            Assert.True(decision.IsAllowed);
+            Assert.False(decision.ReducedGuarantees);
+            Assert.False(File.Exists(tree.R("yes.txt")));
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("no.txt")));
+            Assert.False(File.Exists(tree.R("try.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the conditional deletion refuses, without running the predicate and without removing anything,
+    ///     a link at the name (LinkRefused in every mode), a folder (NotRegularFile), a missing file (FileNotFoundException),
+    ///     a hard-linked file in a contained mode (HardLinkRefused), a read-only scope (Denied), and a null predicate
+    ///     (ArgumentNullException), and that a hard-linked file is deleted by name, its other link kept, when hard links
+    ///     are allowed.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_LinkFolderHardLinkAndMissing_RefusedPredicateNotRun()
+    {
+        // Arrange: root/link is a folder link to the outside; root/h.txt is a hard link to outside/f.txt
+        using var tree = new TestTree();
+        tree.FolderLink("link", tree.Outside);
+        tree.Folder("d");
+        tree.Write("f.txt");
+        tree.HardLink("h.txt", tree.O("f.txt"));
+        var before = tree.OutsideSnapshot();
+        var runs = 0;
+        bool Count(Stream stream)
+        {
+            runs++;
+            return true;
+        }
+
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var follow = tree.OpenScope(LinkMode.Follow);
+        using var allowing = tree.OpenScope(LinkMode.Block, allowHardLinks: true);
+        using var readOnly = tree.OpenScope(LinkMode.Within, readOnly: true);
+
+        // Act
+        within.TryDeleteIf("link", Count, out _, out var link);
+        follow.TryDeleteIf("link", Count, out _, out var followLink);
+        within.TryDeleteIf("d", Count, out _, out var folder);
+        var missing = Record.Exception(() => within.DeleteIf("missing.txt", Count));
+        within.TryDeleteIf("h.txt", Count, out _, out var hardLinked);
+        readOnly.TryDeleteIf("f.txt", Count, out _, out var denied);
+        var nullPredicate = Record.Exception(() => within.DeleteIf("f.txt", null!));
+        var refusedRuns = runs;
+        var allowed = allowing.DeleteIf("h.txt", Count);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, link.Fault);
+        Assert.Equal("use Delete to remove the link itself", link.Hint);
+        Assert.Equal(PathFault.LinkRefused, followLink.Fault);
+        Assert.Equal(PathFault.NotRegularFile, folder.Fault);
+        Assert.IsType<FileNotFoundException>(missing);
+        Assert.Equal(PathFault.HardLinkRefused, hardLinked.Fault);
+        Assert.Equal(PathFault.Denied, denied.Fault);
+        Assert.IsType<ArgumentNullException>(nullPredicate);
+        Assert.Equal(0, refusedRuns);
+        Assert.True(allowed);
+        Assert.Equal(1, runs);
+        Assert.True(Directory.Exists(tree.R("link")));
+        Assert.True(Directory.Exists(tree.R("d")));
+        Assert.True(File.Exists(tree.R("f.txt")));
+        Assert.False(File.Exists(tree.R("h.txt")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link to a file at the name is refused by the conditional deletion in every mode, and
+    ///     that neither the link nor its target is removed (skipped locally where symbolic links are unavailable).
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_SymbolicLinkToFile_RefusedLinkAndTargetKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/fl.txt is a symbolic link to outside/f.txt
+            using var tree = new TestTree();
+            tree.SymbolicLink("fl.txt", tree.O("f.txt"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var error = Assert.Throws<PathAccessException>(() => scope.DeleteIf("fl.txt", _ => true));
+
+            // Assert
+            Assert.Equal(PathFault.LinkRefused, error.Fault);
+            Assert.NotNull(new FileInfo(tree.R("fl.txt")).LinkTarget);
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file another writer appends to while the predicate inspects it is never deleted with its new
+    ///     content: on Linux and macOS the change is seen and the deletion refused with Changed, keeping the new content;
+    ///     on Windows the inspected file cannot be written while it is held (the append fails with a sharing violation),
+    ///     so the unchanged file that was inspected is deleted.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_WrittenDuringInspection_NeverDeletesChangedContent()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt", "OLD");
+            using var scope = tree.OpenScope(mode);
+            Exception? appendError = null;
+
+            // Act: the predicate itself is the other writer
+            var inspected = scope.TryDeleteIf(
+                "f.txt",
+                _ =>
+                {
+                    appendError = Record.Exception(() => File.AppendAllText(tree.R("f.txt"), "NEW"));
+                    return true;
+                },
+                out var deleted,
+                out var decision);
+
+            // Assert
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.IsAssignableFrom<IOException>(appendError);
+                Assert.True(inspected, mode.ToString());
+                Assert.True(deleted, mode.ToString());
+                Assert.False(File.Exists(tree.R("f.txt")));
+            }
+            else
+            {
+                Assert.Null(appendError);
+                Assert.False(inspected, mode.ToString());
+                Assert.False(deleted);
+                Assert.Equal(PathFault.Changed, decision.Fault);
+                Assert.Equal("OLDNEW", File.ReadAllText(tree.R("f.txt")));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file replaced at its name while the predicate inspects it (a new file renamed over it, as an
+    ///     editor saves) is never deleted: on Linux and macOS the inspected file lost its name and the deletion is refused
+    ///     with Changed, keeping the replacement; on Windows the inspected file pins its name, so the replacement fails and
+    ///     the inspected file is deleted.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_ReplacedDuringInspection_ReplacementKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt", "OLD");
+            using var scope = tree.OpenScope(mode);
+            Exception? replaceError = null;
+
+            // Act: the predicate replaces the name it inspects
+            var inspected = scope.TryDeleteIf(
+                "f.txt",
+                _ =>
+                {
+                    replaceError = Record.Exception(() =>
+                    {
+                        File.WriteAllText(tree.R("new.tmp"), "REPLACEMENT");
+                        File.Move(tree.R("new.tmp"), tree.R("f.txt"), overwrite: true);
+                    });
+                    return true;
+                },
+                out var deleted,
+                out var decision);
+
+            // Assert
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.NotNull(replaceError);
+                Assert.True(inspected && deleted, mode.ToString());
+                Assert.False(File.Exists(tree.R("f.txt")));
+                Assert.Equal("REPLACEMENT", File.ReadAllText(tree.R("new.tmp")));
+            }
+            else
+            {
+                Assert.Null(replaceError);
+                Assert.False(inspected, mode.ToString());
+                Assert.False(deleted);
+                Assert.Equal(PathFault.Changed, decision.Fault);
+                Assert.Equal("REPLACEMENT", File.ReadAllText(tree.R("f.txt")));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an exception thrown by the predicate propagates from both forms and that the file is kept.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var thrown = Assert.Throws<InvalidDataException>(() => scope.DeleteIf("f.txt", _ => throw new InvalidDataException("bad")));
+        var tried = Assert.Throws<InvalidDataException>(
+            () => scope.TryDeleteIf("f.txt", _ => throw new InvalidDataException("bad"), out _, out _));
+
+        // Assert
+        Assert.Equal("bad", thrown.Message);
+        Assert.Equal("bad", tried.Message);
+        Assert.Equal(TestTree.Inside, File.ReadAllText(tree.R("f.txt")));
+    }
+
+    /// <summary>
     ///     Validates that a read-only scope refuses every change with Denied before any I/O, in the throwing and the
     ///     decision-returning forms, while reads are allowed.
     /// </summary>
@@ -617,6 +861,7 @@ public class ScopeTests
         scope.TryCreateNew("new.txt", out var stream, out var create);
         scope.TryDelete("f.txt", out var delete);
         scope.TryDeleteEmptyFolder("e", out var deleteFolder);
+        scope.TryDeleteIf("f.txt", _ => true, out _, out var deleteIf);
         var checkWrite = scope.Check("f.txt", ScopeAccess.Write);
         var checkRead = scope.Check("f.txt", ScopeAccess.Read);
 
@@ -628,6 +873,7 @@ public class ScopeTests
         Assert.Equal(PathFault.Denied, delete.Fault);
         Assert.Equal(PathFault.Denied, deleteFolder.Fault);
         Assert.True(Directory.Exists(tree.R("e")));
+        Assert.Equal(PathFault.Denied, deleteIf.Fault);
         Assert.Equal(PathFault.Denied, checkWrite.Fault);
         Assert.True(checkRead.IsAllowed);
         Assert.Equal(TestTree.Inside, scope.ReadAllText("f.txt"));
@@ -660,7 +906,8 @@ public class ScopeTests
         scope.TryFileExists(path, out _, out var d12);
         scope.TryFolderExists(path, out _, out var d13);
         scope.TryDeleteEmptyFolder(path, out var d14);
-        decisions.AddRange([d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14]);
+        scope.TryDeleteIf(path, _ => true, out _, out var d15);
+        decisions.AddRange([d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15]);
 
         // Act
         var errors = new Action[]
@@ -669,7 +916,7 @@ public class ScopeTests
             () => scope.GetInfo(path), () => scope.WriteFile(path, "X"u8), () => scope.WriteAllText(path, "X"),
             () => scope.CreateNew(path), () => scope.Delete(path), () => scope.CreateOrReplace(path),
             () => scope.Exists(path), () => scope.FileExists(path), () => scope.FolderExists(path),
-            () => scope.DeleteEmptyFolder(path),
+            () => scope.DeleteEmptyFolder(path), () => scope.DeleteIf(path, _ => true),
         }.Select(action => Assert.Throws<PathAccessException>(action)).ToList();
 
         // Assert
@@ -810,6 +1057,7 @@ public class ScopeTests
         tree.Write("mnt/f.txt", "OLD");
         tree.Write("mnt/del.txt", "DEL");
         tree.Folder("mnt/empty");
+        tree.Write("mnt/cond.txt", "COND");
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
         var mnt = tree.R("mnt");
@@ -825,6 +1073,7 @@ public class ScopeTests
             ("CreateNew", () => scope.CreateNew("mnt/n.txt").Dispose()),
             ("Delete", () => scope.Delete("mnt/del.txt")),
             ("DeleteEmptyFolder", () => scope.DeleteEmptyFolder("mnt/empty")),
+            ("DeleteIf", () => scope.DeleteIf("mnt/cond.txt", _ => true)),
         };
         var before = Snapshot(mnt);
 
@@ -840,6 +1089,7 @@ public class ScopeTests
         stream?.Dispose();
         scope.TryDelete("mnt/del.txt", out var delete);
         scope.TryDeleteEmptyFolder("mnt/empty", out var deleteFolder);
+        scope.TryDeleteIf("mnt/cond.txt", _ => true, out var conditionallyDeleted, out var deleteIf);
 
         // Assert
         Assert.True(scope.HasRaceSafety);
@@ -847,11 +1097,13 @@ public class ScopeTests
         Assert.All(errors, e => Assert.Contains("Try form", ((PathAccessException)e.Error!).Hint, StringComparison.Ordinal));
         Assert.Equal(before, after);
         Assert.All(
-            new[] { readBytes, readText, info, write, writeText, create, delete, deleteFolder },
+            new[] { readBytes, readText, info, write, writeText, create, delete, deleteFolder, deleteIf },
             decision => Assert.True(decision.IsAllowed && decision.ReducedGuarantees, decision.Input));
         Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/new/w.txt")));
         Assert.False(File.Exists(tree.R("mnt/del.txt")));
         Assert.False(Directory.Exists(tree.R("mnt/empty")));
+        Assert.True(conditionallyDeleted);
+        Assert.False(File.Exists(tree.R("mnt/cond.txt")));
     }
 
     /// <summary>
@@ -895,6 +1147,7 @@ public class ScopeTests
         tree.Write("f.txt", "OLD");
         tree.Write("del.txt", "DEL");
         tree.Folder("empty");
+        tree.Write("cond.txt", "COND");
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
         var primitives = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Unknown };
@@ -913,6 +1166,7 @@ public class ScopeTests
 
         scope.Delete("del.txt");
         scope.DeleteEmptyFolder("empty");
+        var conditional = scope.DeleteIf("cond.txt", _ => true);
 
         // Assert
         Assert.False(scope.HasRaceSafety);
@@ -924,6 +1178,8 @@ public class ScopeTests
         Assert.Equal("N", File.ReadAllText(tree.R("n.txt")));
         Assert.False(File.Exists(tree.R("del.txt")));
         Assert.False(Directory.Exists(tree.R("empty")));
+        Assert.True(conditional);
+        Assert.False(File.Exists(tree.R("cond.txt")));
     }
 
     /// <summary>

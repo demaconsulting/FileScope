@@ -242,6 +242,59 @@ public class ScopeRaceTests
     }
 
     /// <summary>
+    ///     Validates that an inspected file whose name is swapped for a link to the outside just before its deletion is
+    ///     never deleted through or instead of the link (refused as changed on Linux and macOS; pinned on Windows, where
+    ///     the swap fails and the inspected file is deleted), and that a parent folder swapped for a link just before the
+    ///     deletion never makes it delete outside: the name is removed relative to the folder that was verified
+    ///     (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var swapParent in new[] { false, true })
+                {
+                    // Arrange: root/a/f.txt has the same name as outside/f.txt
+                    using var tree = new TestTree();
+                    tree.Write("a/f.txt");
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, (PrimitiveOperation.DeleteOpened, "f.txt"), () =>
+                    {
+                        if (swapParent)
+                        {
+                            SwapForLink(tree, "a");
+                        }
+                        else
+                        {
+                            File.Delete(tree.R("a/f.txt"));
+                            tree.FolderLink("a/f.txt", tree.Outside);
+                        }
+                    });
+
+                    // Act
+                    var inspected = scope.TryDeleteIf("a/f.txt", _ => true, out var deleted, out var decision);
+
+                    // Assert: a swapped name is refused unless the inspected file pins it; a swapped parent is deleted in
+                    // the folder that was verified
+                    var label = $"{name}/{mode}/swapParent={swapParent}: {inspected} {deleted} {decision.Fault}";
+                    _output.WriteLine(label);
+                    var expectDeleted = swapParent || primitives.OpenedNamesPinned;
+                    Assert.Equal(expectDeleted, deleted);
+                    Assert.Equal(expectDeleted ? PathFault.None : PathFault.Changed, decision.Fault);
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.True(Directory.Exists(tree.Outside), label);
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a real attacker swapping a folder with a link to the outside never makes a write land outside, in
     ///     both contained modes and with and without the kernel fast path (real race).
     /// </summary>

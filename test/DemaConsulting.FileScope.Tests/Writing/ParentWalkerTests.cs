@@ -33,6 +33,47 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a reached folder comes with the root it was reached under and the target's segments below it
+    ///     (ending with the final name), for an existing and a created folder in the contained modes, and with no root
+    ///     and the segments below the volume root in the follow mode; a refusal carries neither.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_ContainedAndFollow_ReportsRootAndSegments()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/f.txt");
+            using var scope = tree.Open(mode);
+
+            // Act
+            using var existing = scope.Parents.Reach("a/f.txt", createMissing: false, refuseReduced: false);
+            using var created = scope.Parents.Reach("x/y/n.txt", createMissing: true, refuseReduced: false);
+            using var refused = scope.Parents.Reach("missing/f.txt", createMissing: false, refuseReduced: false);
+
+            // Assert
+            if (mode == LinkMode.Follow)
+            {
+                Assert.Null(existing.Root);
+                Assert.Equal(["a", "f.txt"], existing.Requested.TakeLast(2));
+                Assert.True(existing.Requested.Count > 2);
+                Assert.Equal(["x", "y", "n.txt"], created.Requested.TakeLast(3));
+            }
+            else
+            {
+                Assert.Same(scope.Roots.Roots[0], existing.Root);
+                Assert.Equal(["a", "f.txt"], existing.Requested);
+                Assert.Same(scope.Roots.Roots[0], created.Root);
+                Assert.Equal(["x", "y", "n.txt"], created.Requested);
+            }
+
+            Assert.Null(refused.Root);
+            Assert.Empty(refused.Requested);
+        }
+    }
+
+    /// <summary>
     ///     Validates that missing folders are refused with NotFound unless creation is asked for, and are then created
     ///     one by one below the root, in every link mode.
     /// </summary>
