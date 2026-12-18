@@ -1,1 +1,4 @@
 #nullable enable
+DemaConsulting.FileScope.PathFault.NotEmpty = 27 -> DemaConsulting.FileScope.PathFault
+DemaConsulting.FileScope.Scope.DeleteEmptyFolder(string! path) -> void
+DemaConsulting.FileScope.Scope.TryDeleteEmptyFolder(string! path, out DemaConsulting.FileScope.PathDecision decision) -> bool

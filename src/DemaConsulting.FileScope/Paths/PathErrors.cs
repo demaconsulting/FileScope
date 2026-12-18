@@ -103,6 +103,12 @@ public enum PathFault
     ///     mounted folder is itself an allowed root.
     /// </summary>
     MountCrossing,
+
+    /// <summary>
+    ///     A folder that still has entries where an empty folder is required (the safe non-recursive deletion of an empty
+    ///     folder); nothing was removed.
+    /// </summary>
+    NotEmpty,
 }
 
 /// <summary>
@@ -421,6 +427,7 @@ internal static class PathMessages
         PathFault.Unsupported => $"Path {quoted} is not supported here",
         PathFault.InvalidPattern => $"Pattern {quoted} is not a valid glob pattern",
         PathFault.MountCrossing => $"Path {quoted} is on another mounted file system than the folder that contains it",
+        PathFault.NotEmpty => $"Path {quoted} is a folder that is not empty",
         _ => $"Path {quoted} is refused",
     };
 
@@ -447,6 +454,7 @@ internal static class PathMessages
         PathFault.OutsideRoots => "add a folder that contains it to the allowed roots",
         PathFault.NetworkRefused => "use a root on a local file system or accept reduced guarantees explicitly",
         PathFault.MountCrossing => "add the mounted folder to the allowed roots",
+        PathFault.NotEmpty => "delete its entries first or use DeleteTree",
         PathFault.Ambiguous => "write the exact case",
         PathFault.Changed => "retry the operation",
         PathFault.Exists => "choose another name or remove the existing entry",

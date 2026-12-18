@@ -1585,6 +1585,42 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the safe non-recursive deletion of an empty folder through the public API in every link mode: an
+    ///     empty folder is removed, a folder with an entry is refused with NotEmpty and kept, and a link to an empty
+    ///     outside folder is refused with LinkRefused and neither removed nor followed.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Folder("out/empty");
+            tree.Write("out/full/report.txt");
+            Directory.CreateDirectory(tree.O("empty"));
+            tree.FolderLink("out/escape", tree.O("empty"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            scope.DeleteEmptyFolder("out/empty");
+            var full = Assert.Throws<PathAccessException>(() => scope.DeleteEmptyFolder("out/full"));
+            var escaped = scope.TryDeleteEmptyFolder("out/escape", out var decision);
+
+            // Assert
+            Assert.False(Directory.Exists(tree.R("out/empty")), mode.ToString());
+            Assert.Equal(PathFault.NotEmpty, full.Fault);
+            Assert.True(File.Exists(tree.R("out/full/report.txt")));
+            Assert.False(escaped, mode.ToString());
+            Assert.Equal(PathFault.LinkRefused, decision.Fault);
+            Assert.True(Directory.Exists(tree.R("out/escape")));
+            Assert.True(Directory.Exists(tree.O("empty")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
     ///     Validates contained listing: a folder is listed with a link to the outside reported as a link and not
     ///     followed, and listing through that link is refused, so no outside name is revealed.
     /// </summary>

@@ -97,6 +97,30 @@ public class PathErrorsTests
     }
 
     /// <summary>
+    ///     Validates that a folder that is not empty is an access refusal (not an input fault) whose message names the
+    ///     folder and whose hint tells the caller to delete its entries first or to delete the tree.
+    /// </summary>
+    [Fact]
+    public void PathErrors_NotEmpty_AccessExceptionWithHint()
+    {
+        // Act
+        var decision = PathDecision.Refuse(PathFault.NotEmpty, "out/logs");
+        var ex = decision.ToException();
+
+        // Assert
+        var access = Assert.IsType<PathAccessException>(ex);
+        Assert.Equal(PathFault.NotEmpty, access.Fault);
+        Assert.Equal(27, (int)PathFault.NotEmpty);
+        Assert.Equal("out/logs", access.Input);
+        Assert.Equal("delete its entries first or use DeleteTree", access.Hint);
+        Assert.Equal(
+            "Path 'out/logs' is a folder that is not empty; delete its entries first or use DeleteTree.",
+            decision.Message);
+        Assert.Equal(decision.Message, access.Message);
+        Assert.False(PathMessages.IsInputFault(PathFault.NotEmpty));
+    }
+
+    /// <summary>
     ///     Validates that the message of every fault is one line that quotes the input and ends with a period.
     /// </summary>
     [Fact]

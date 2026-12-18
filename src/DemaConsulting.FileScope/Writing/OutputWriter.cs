@@ -23,6 +23,12 @@ internal sealed class OutputWriter
     private const int MaxTemporaryAttempts = 8;
 
     /// <summary>
+    ///     The fix reported when a deletion that never removes a link finds one at the name: no link mode changes that,
+    ///     so the default fix of <see cref="PathFault.LinkRefused"/> would mislead.
+    /// </summary>
+    private const string LinkAtNameHint = "use Delete to remove the link itself";
+
+    /// <summary>
     ///     The setuid, setgid, and sticky bits, which a replaced file's permissions never carry to the new file.
     /// </summary>
     private const UnixFileMode SpecialBits = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
@@ -455,6 +461,83 @@ internal sealed class OutputWriter
             ChangeStatus.AccessDenied => throw Denied(path),
             _ => PathDecision.Refuse(PathFault.NotFound, path),
         };
+    }
+
+    /// <summary>
+    ///     Deletes one empty folder relative to its verified folder, never a link and never a folder with entries.
+    /// </summary>
+    /// <remarks>
+    ///     The safe non-recursive counterpart of <see cref="Delete"/> for a folder. In order: reach the parent through
+    ///     <see cref="ParentWalker.Reach"/> (never by full path); refuse a name that is itself a held root
+    ///     (<see cref="PathFault.NotRegularFile"/>, as a root is never deleted; a nested root reached through another
+    ///     spelling is caught here by identity); and remove the name with
+    ///     <see cref="IFileSystemPrimitives.DeleteEmptyFolder"/>, which decides on the entry itself, in the same step as
+    ///     the removal, that it is a folder, not a symbolic link or junction, and empty. A link at the name is refused with
+    ///     <see cref="PathFault.LinkRefused"/> in every mode and is neither removed nor followed; a folder with entries is
+    ///     refused with <see cref="PathFault.NotEmpty"/>; a file or another entry that is not a folder is
+    ///     <see cref="PathFault.NotFound"/>, the convention for a folder intent on a non-folder. Nothing is removed by a
+    ///     refusal.
+    /// </remarks>
+    /// <param name="path">The folder as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
+    ///     reduced guarantees); or the refusal: <see cref="PathFault.NotEmpty"/>, <see cref="PathFault.LinkRefused"/>,
+    ///     <see cref="PathFault.NotFound"/>, <see cref="PathFault.NotRegularFile"/> for a root, the refusals of
+    ///     <see cref="ParentWalker.Reach"/>, and <see cref="PathFault.NetworkRefused"/> when
+    ///     <paramref name="refuseReduced"/> is set and reaching the folder ran with reduced guarantees.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the deletion.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions, such as a sharing violation.</exception>
+    public PathDecision DeleteEmptyFolder(string path, bool refuseReduced)
+    {
+        using var parent = Parents.Reach(path, createMissing: false, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return parent.Decision;
+        }
+
+        // A held root is never deleted, however it was spelled (nested roots are found by identity)
+        var folder = parent.Folder!;
+        if (IsHeldRoot(folder, parent.Name, path))
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, path);
+        }
+
+        // The decision and the removal are one operation on the entry itself
+        return Primitives.DeleteEmptyFolder(folder, parent.Name) switch
+        {
+            ChangeStatus.Done => PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees),
+            ChangeStatus.NotEmpty => PathDecision.Refuse(PathFault.NotEmpty, path),
+            ChangeStatus.Link => PathDecision.Refuse(PathFault.LinkRefused, path, LinkAtNameHint),
+            ChangeStatus.AccessDenied => throw Denied(path),
+            _ => PathDecision.Refuse(PathFault.NotFound, path),
+        };
+    }
+
+    /// <summary>
+    ///     Decides whether a name in a verified folder is a folder that is one of the scope's held roots, read from the
+    ///     name's metadata without opening it and without following a link.
+    /// </summary>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>True when the name is a folder whose identity is a held root.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown, naming the path as written, when reading the metadata is denied.</exception>
+    private bool IsHeldRoot(FsHandle folder, string name, string input)
+    {
+        ChildMetadata? metadata;
+        try
+        {
+            metadata = Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw Denied(input, ex);
+        }
+
+        return metadata is { Kind: EntryKind.Folder } && Parents.Walker.Roots.IsRoot(metadata.Identity);
     }
 
     /// <summary>

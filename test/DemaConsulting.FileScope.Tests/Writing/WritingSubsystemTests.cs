@@ -294,6 +294,36 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem deletes an empty folder relative to its verified folder, refuses a folder with an
+    ///     entry as not empty, and refuses a link to an empty folder as a link, keeping the link and its target.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("a/empty");
+        tree.Write("a/full/x.txt");
+        Directory.CreateDirectory(tree.O("empty"));
+        tree.FolderLink("a/link", tree.O("empty"));
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var empty = scope.Writer.DeleteEmptyFolder("a/empty", refuseReduced: false);
+        var full = scope.Writer.DeleteEmptyFolder("a/full", refuseReduced: false);
+        var link = scope.Writer.DeleteEmptyFolder("a/link", refuseReduced: false);
+
+        // Assert
+        Assert.True(empty.IsAllowed);
+        Assert.Equal(PathFault.NotEmpty, full.Fault);
+        Assert.Equal(PathFault.LinkRefused, link.Fault);
+        Assert.False(Directory.Exists(tree.R("a/empty")));
+        Assert.True(File.Exists(tree.R("a/full/x.txt")));
+        Assert.True(Directory.Exists(tree.R("a/link")));
+        Assert.True(Directory.Exists(tree.O("empty")));
+    }
+
+    /// <summary>
     ///     Validates that, when asked, the subsystem refuses with NetworkRefused every change whose folder is reached with
     ///     reduced guarantees and leaves that folder unchanged, while the same changes proceed marked reduced when not
     ///     asked.

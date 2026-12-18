@@ -34,8 +34,8 @@ namespace DemaConsulting.FileScope;
 ///         every <c>Try</c> form in its decision (<see cref="PathDecision.ReducedGuarantees"/>), and
 ///         <see cref="OpenRead"/>, <see cref="List"/>, <see cref="GetInfo"/>, and <see cref="Glob"/> in their result objects. The forms
 ///         whose result cannot carry the report (<see cref="ReadAllBytes"/>, <see cref="ReadAllText"/>,
-///         <see cref="Exists"/>, <see cref="WriteFile"/>, <see cref="WriteAllText"/>, <see cref="CreateNew"/>, and
-///         <see cref="Delete"/>) refuse such an operation with <see cref="PathFault.NetworkRefused"/> instead, before
+///         <see cref="Exists"/>, <see cref="WriteFile"/>, <see cref="WriteAllText"/>, <see cref="CreateNew"/>,
+///         <see cref="Delete"/>, and <see cref="DeleteEmptyFolder"/>) refuse such an operation with <see cref="PathFault.NetworkRefused"/> instead, before
 ///         any change, and their message names the <c>Try</c> form.
 ///     </para>
 ///     <para>
@@ -1194,7 +1194,8 @@ public sealed class Scope : IDisposable
     /// </summary>
     /// <remarks>
     ///     The name is removed relative to its verified folder without following it: a link is removed as the link and
-    ///     its target is kept, and a hard link removes only that name. A folder is refused. A deletion that ran with
+    ///     its target is kept, and a hard link removes only that name. A folder is refused (use
+    ///     <see cref="DeleteEmptyFolder"/> for an empty folder and <see cref="DeleteTree"/> for a tree). A deletion that ran with
     ///     reduced guarantees is performed and marked here; <see cref="Delete"/>, which cannot report it, refuses it before
     ///     anything is removed in a scope that reports race safety.
     /// </remarks>
@@ -1206,6 +1207,75 @@ public sealed class Scope : IDisposable
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
     public bool TryDelete(string path, out PathDecision decision) => TryRemove(path, refuseReduced: false, out decision);
+
+    /// <summary>
+    ///     Deletes one empty folder, never a link and never a folder with entries, and throws when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryDeleteEmptyFolder"/>. A deletion whose folder was reached with reduced guarantees is refused
+    ///     with <see cref="PathFault.NetworkRefused"/>, before anything is removed, in a scope that reports race safety.
+    /// </remarks>
+    /// <param name="path">The folder as written.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">
+    ///     Thrown for an access refusal: <see cref="PathFault.NotEmpty"/> for a folder that has entries,
+    ///     <see cref="PathFault.LinkRefused"/> for a symbolic link or junction at the name (in every mode; the link is
+    ///     kept), <see cref="PathFault.NotRegularFile"/> for a root, <see cref="PathFault.Denied"/> in a read-only scope,
+    ///     <see cref="PathFault.OutsideRoots"/>, a link refused on the way, and <see cref="PathFault.NetworkRefused"/>,
+    ///     before anything is removed, for a deletion whose folder was reached with reduced guarantees in a scope that
+    ///     reports race safety (use <see cref="TryDeleteEmptyFolder"/>, which reports it).
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the folder does not exist or the name is not a folder.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the deletion.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors, such as a sharing violation.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public void DeleteEmptyFolder(string path)
+    {
+        if (!TryRemoveEmptyFolder(path, RefusesUnreported, out var decision))
+        {
+            throw decision.ToException();
+        }
+    }
+
+    /// <summary>
+    ///     Deletes one empty folder, never a link and never a folder with entries, returning the decision instead of
+    ///     throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The safe non-recursive deletion of a folder, alongside <see cref="Delete"/> (one file or link) and
+    ///         <see cref="DeleteTree"/> (a folder with everything in it). The folder that holds the name is reached through
+    ///         the held, verified parent handle, never by full path, and the name is removed relative to it only if it is a
+    ///         real folder (not a symbolic link, junction, or other name-surrogate reparse point) with no entries at the
+    ///         moment of removal, decided by the operating system on the entry itself (<c>unlinkat</c> with
+    ///         <c>AT_REMOVEDIR</c> on Linux and macOS; the deletion disposition of a handle opened on the entry without
+    ///         following it on Windows), so a folder that gains an entry or is swapped for a link concurrently is never
+    ///         removed.
+    ///     </para>
+    ///     <para>
+    ///         A link at the name is refused with <see cref="PathFault.LinkRefused"/> in every link mode, and is never
+    ///         followed or removed (use <see cref="Delete"/> to remove the link itself). A folder with entries is refused
+    ///         with <see cref="PathFault.NotEmpty"/>; a missing name or a name that is not a folder with
+    ///         <see cref="PathFault.NotFound"/>; a root with <see cref="PathFault.NotRegularFile"/>. Otherwise the
+    ///         refusals are those of <see cref="TryDelete"/>: a read-only scope, the lexical rules, the roots, and the link
+    ///         mode for the folders on the way. A deletion that ran with reduced guarantees (the name-based fallback, or a
+    ///         folder not on a known local file system) is performed and marked here; <see cref="DeleteEmptyFolder"/>,
+    ///         which cannot report it, refuses it before anything is removed in a scope that reports race safety.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The folder as written.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the deletion was reduced.</param>
+    /// <returns>True when the folder was deleted.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the deletion.</exception>
+    /// <exception cref="IOException">
+    ///     Thrown for operating-system errors that are not decisions, such as a sharing violation (on Windows, a folder
+    ///     another process holds open without sharing deletion) or a mount point on Linux and macOS.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryDeleteEmptyFolder(string path, out PathDecision decision) =>
+        TryRemoveEmptyFolder(path, refuseReduced: false, out decision);
 
     /// <summary>
     ///     Deletes a file, a link, or a folder with everything in it, without following links, and throws when the scope
@@ -1464,6 +1534,28 @@ public sealed class Scope : IDisposable
         if (decision.IsAllowed)
         {
             decision = _writer.Delete(path, refuseReduced);
+        }
+
+        return decision.IsAllowed;
+    }
+
+    /// <summary>
+    ///     Deletes one empty folder, returning the decision.
+    /// </summary>
+    /// <param name="path">The folder as written.</param>
+    /// <param name="refuseReduced">True to refuse, before anything is removed, a deletion whose folder was reached with reduced guarantees.</param>
+    /// <param name="decision">The decision, marked reduced when the deletion was reduced.</param>
+    /// <returns>True when the folder was deleted.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the deletion.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryRemoveEmptyFolder(string path, bool refuseReduced, out PathDecision decision)
+    {
+        decision = CheckChange(path);
+        if (decision.IsAllowed)
+        {
+            decision = _writer.DeleteEmptyFolder(path, refuseReduced);
         }
 
         return decision.IsAllowed;

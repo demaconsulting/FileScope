@@ -192,6 +192,56 @@ public class ScopeRaceTests
     }
 
     /// <summary>
+    ///     Validates that an empty folder swapped for a link to the outside just before its removal is refused as a link
+    ///     and kept, and that a parent folder swapped for a link just before the removal never makes it remove a folder
+    ///     outside: the name is removed relative to the folder that was verified (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var swapParent in new[] { false, true })
+                {
+                    // Arrange: root/a/e and outside/e are empty folders of the same name
+                    using var tree = new TestTree();
+                    tree.Folder("a/e");
+                    Directory.CreateDirectory(tree.O("e"));
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, (PrimitiveOperation.DeleteEmptyFolder, "e"), () =>
+                    {
+                        if (swapParent)
+                        {
+                            SwapForLink(tree, "a");
+                        }
+                        else
+                        {
+                            Directory.Delete(tree.R("a/e"));
+                            tree.FolderLink("a/e", tree.O("e"));
+                        }
+                    });
+
+                    // Act
+                    var deleted = scope.TryDeleteEmptyFolder("a/e", out var decision);
+
+                    // Assert: a swapped name is refused as a link; a swapped parent is deleted where it was verified
+                    var label = $"{name}/{mode}/swapParent={swapParent}: {deleted} {decision.Fault}";
+                    _output.WriteLine(label);
+                    Assert.Equal(swapParent, deleted);
+                    Assert.Equal(swapParent ? PathFault.None : PathFault.LinkRefused, decision.Fault);
+                    Assert.True(Directory.Exists(tree.O("e")), label);
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a real attacker swapping a folder with a link to the outside never makes a write land outside, in
     ///     both contained modes and with and without the kernel fast path (real race).
     /// </summary>

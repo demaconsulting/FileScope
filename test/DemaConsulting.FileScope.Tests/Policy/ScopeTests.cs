@@ -521,6 +521,85 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates the empty-folder deletion in every mode: an empty folder is removed; a folder with an entry is refused
+    ///     with NotEmpty and kept; a link to an empty folder is refused with LinkRefused and neither removed nor followed;
+    ///     a file and a missing name are FileNotFoundException, nothing removed.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteEmptyFolder_EmptyNonEmptyLinkFileMissing_PerMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/link is a link to an empty outside folder
+            using var tree = new TestTree();
+            tree.Folder("e");
+            tree.Write("d/x.txt");
+            tree.Write("f.txt");
+            Directory.CreateDirectory(tree.O("empty"));
+            tree.FolderLink("link", tree.O("empty"));
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            scope.DeleteEmptyFolder("e");
+            var full = Assert.Throws<PathAccessException>(() => scope.DeleteEmptyFolder("d"));
+            var link = scope.TryDeleteEmptyFolder("link", out var linkDecision);
+            var linkError = Assert.Throws<PathAccessException>(() => scope.DeleteEmptyFolder("link"));
+            var file = Record.Exception(() => scope.DeleteEmptyFolder("f.txt"));
+            var missing = scope.TryDeleteEmptyFolder("missing", out var missingDecision);
+
+            // Assert
+            Assert.False(Directory.Exists(tree.R("e")), mode.ToString());
+            Assert.Equal(PathFault.NotEmpty, full.Fault);
+            Assert.Equal("Path 'd' is a folder that is not empty; delete its entries first or use DeleteTree.", full.Message);
+            Assert.True(File.Exists(tree.R("d/x.txt")));
+            Assert.False(link, mode.ToString());
+            Assert.Equal(PathFault.LinkRefused, linkDecision.Fault);
+            Assert.Equal(linkDecision.Message, linkError.Message);
+            Assert.True(Directory.Exists(tree.R("link")), mode.ToString());
+            Assert.True(Directory.Exists(tree.O("empty")), mode.ToString());
+            Assert.IsType<FileNotFoundException>(file);
+            Assert.True(File.Exists(tree.R("f.txt")));
+            Assert.False(missing);
+            Assert.Equal(PathFault.NotFound, missingDecision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the empty-folder deletion is refused, nothing removed, by a read-only scope (Denied), for a
+    ///     folder outside the roots (OutsideRoots), for a root itself, and through a link to the outside on the way in the
+    ///     block mode (LinkRefused).
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved()
+    {
+        // Arrange: outside/empty is an empty folder reachable through root/out, a link to the outside folder
+        using var tree = new TestTree();
+        tree.Folder("e");
+        Directory.CreateDirectory(tree.O("empty"));
+        tree.FolderLink("out", tree.Outside);
+        using var readOnly = tree.OpenScope(LinkMode.Within, readOnly: true);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        readOnly.TryDeleteEmptyFolder("e", out var denied);
+        within.TryDeleteEmptyFolder("../outside/empty", out var outside);
+        within.TryDeleteEmptyFolder("out/empty", out var throughLink);
+        block.TryDeleteEmptyFolder("out/empty", out var blocked);
+        within.TryDeleteEmptyFolder(".", out var root);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, denied.Fault);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal(PathFault.OutsideRoots, throughLink.Fault);
+        Assert.Equal(PathFault.LinkRefused, blocked.Fault);
+        Assert.Equal(PathFault.NotRegularFile, root.Fault);
+        Assert.True(Directory.Exists(tree.R("e")));
+        Assert.True(Directory.Exists(tree.O("empty")));
+        Assert.True(Directory.Exists(tree.Root));
+    }
+
+    /// <summary>
     ///     Validates that a read-only scope refuses every change with Denied before any I/O, in the throwing and the
     ///     decision-returning forms, while reads are allowed.
     /// </summary>
@@ -530,12 +609,14 @@ public class ScopeTests
         // Arrange
         using var tree = new TestTree();
         tree.Write("f.txt");
+        tree.Folder("e");
         using var scope = tree.OpenScope(LinkMode.Within, readOnly: true);
 
         // Act
         var write = Assert.Throws<PathAccessException>(() => scope.WriteAllText("f.txt", "X"));
         scope.TryCreateNew("new.txt", out var stream, out var create);
         scope.TryDelete("f.txt", out var delete);
+        scope.TryDeleteEmptyFolder("e", out var deleteFolder);
         var checkWrite = scope.Check("f.txt", ScopeAccess.Write);
         var checkRead = scope.Check("f.txt", ScopeAccess.Read);
 
@@ -545,6 +626,8 @@ public class ScopeTests
         Assert.Null(stream);
         Assert.Equal(PathFault.Denied, create.Fault);
         Assert.Equal(PathFault.Denied, delete.Fault);
+        Assert.Equal(PathFault.Denied, deleteFolder.Fault);
+        Assert.True(Directory.Exists(tree.R("e")));
         Assert.Equal(PathFault.Denied, checkWrite.Fault);
         Assert.True(checkRead.IsAllowed);
         Assert.Equal(TestTree.Inside, scope.ReadAllText("f.txt"));
@@ -576,7 +659,8 @@ public class ScopeTests
         scope.TryExists(path, out _, out var d11);
         scope.TryFileExists(path, out _, out var d12);
         scope.TryFolderExists(path, out _, out var d13);
-        decisions.AddRange([d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13]);
+        scope.TryDeleteEmptyFolder(path, out var d14);
+        decisions.AddRange([d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14]);
 
         // Act
         var errors = new Action[]
@@ -585,6 +669,7 @@ public class ScopeTests
             () => scope.GetInfo(path), () => scope.WriteFile(path, "X"u8), () => scope.WriteAllText(path, "X"),
             () => scope.CreateNew(path), () => scope.Delete(path), () => scope.CreateOrReplace(path),
             () => scope.Exists(path), () => scope.FileExists(path), () => scope.FolderExists(path),
+            () => scope.DeleteEmptyFolder(path),
         }.Select(action => Assert.Throws<PathAccessException>(action)).ToList();
 
         // Assert
@@ -724,6 +809,7 @@ public class ScopeTests
         using var tree = new TestTree();
         tree.Write("mnt/f.txt", "OLD");
         tree.Write("mnt/del.txt", "DEL");
+        tree.Folder("mnt/empty");
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
         var mnt = tree.R("mnt");
@@ -738,6 +824,7 @@ public class ScopeTests
             ("WriteAllText", () => scope.WriteAllText("mnt/new/w.txt", "NEW")),
             ("CreateNew", () => scope.CreateNew("mnt/n.txt").Dispose()),
             ("Delete", () => scope.Delete("mnt/del.txt")),
+            ("DeleteEmptyFolder", () => scope.DeleteEmptyFolder("mnt/empty")),
         };
         var before = Snapshot(mnt);
 
@@ -752,6 +839,7 @@ public class ScopeTests
         scope.TryCreateNew("mnt/n.txt", out var stream, out var create);
         stream?.Dispose();
         scope.TryDelete("mnt/del.txt", out var delete);
+        scope.TryDeleteEmptyFolder("mnt/empty", out var deleteFolder);
 
         // Assert
         Assert.True(scope.HasRaceSafety);
@@ -759,10 +847,11 @@ public class ScopeTests
         Assert.All(errors, e => Assert.Contains("Try form", ((PathAccessException)e.Error!).Hint, StringComparison.Ordinal));
         Assert.Equal(before, after);
         Assert.All(
-            new[] { readBytes, readText, info, write, writeText, create, delete },
+            new[] { readBytes, readText, info, write, writeText, create, delete, deleteFolder },
             decision => Assert.True(decision.IsAllowed && decision.ReducedGuarantees, decision.Input));
         Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/new/w.txt")));
         Assert.False(File.Exists(tree.R("mnt/del.txt")));
+        Assert.False(Directory.Exists(tree.R("mnt/empty")));
     }
 
     /// <summary>
@@ -805,6 +894,7 @@ public class ScopeTests
         using var tree = new TestTree();
         tree.Write("f.txt", "OLD");
         tree.Write("del.txt", "DEL");
+        tree.Folder("empty");
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
         var primitives = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Unknown };
@@ -822,6 +912,7 @@ public class ScopeTests
         }
 
         scope.Delete("del.txt");
+        scope.DeleteEmptyFolder("empty");
 
         // Assert
         Assert.False(scope.HasRaceSafety);
@@ -832,6 +923,7 @@ public class ScopeTests
         Assert.Equal("TEXT", File.ReadAllText(tree.R("sub/w.txt")));
         Assert.Equal("N", File.ReadAllText(tree.R("n.txt")));
         Assert.False(File.Exists(tree.R("del.txt")));
+        Assert.False(Directory.Exists(tree.R("empty")));
     }
 
     /// <summary>
