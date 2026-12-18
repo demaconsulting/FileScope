@@ -253,7 +253,8 @@ internal sealed class AccessEvaluator
     ///     roots, so the observation of that count must be settled against removals in progress before it is trusted.
     /// </summary>
     /// <remarks>
-    ///     A regular file read, rewritten, or queried for its facts (metadata and existence) in a contained mode is
+    ///     A regular file read, rewritten, queried for its facts (metadata and existence), or inspected for a conditional
+    ///     deletion in a contained mode is
     ///     refused when it has more than one link, unless hard links are allowed; when it reports exactly one, the
     ///     decision assumes that one link is the name the walk opened. A removal of that name that is still in progress
     ///     breaks the assumption (see <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
@@ -277,8 +278,8 @@ internal sealed class AccessEvaluator
     ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
     ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
     ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
-    ///     under a root; a file with more than one hard link is refused for reading, for rewriting, and for a query of its
-    ///     facts (metadata and existence) unless allowed; and in block mode the real path must spell the requested
+    ///     under a root; a file with more than one hard link is refused for reading, for rewriting, for a query of its
+    ///     facts (metadata and existence), and for a conditional deletion unless allowed; and in block mode the real path must spell the requested
     ///     segments (other than case), or the entry is refused. The refusal names the cause: a first differing
     ///     requested segment of the short (8.3) name shape, written by the caller, is an alias and is refused with
     ///     <see cref="PathFault.ShortName"/>; every other mismatch (a different name, or a different number of
@@ -391,13 +392,14 @@ internal sealed class AccessEvaluator
     ///     would leak, so a file with more than one link is refused for it.
     /// </summary>
     /// <remarks>
-    ///     Reading discloses the content, rewriting in place changes it, and a query of the facts discloses the size,
-    ///     times, and link count of the linked file. A file opened as a folder is refused for its kind before this applies.
+    ///     Reading discloses the content, rewriting in place changes it, a query of the facts discloses the size,
+    ///     times, and link count of the linked file, and a conditional deletion shows the content to the caller's
+    ///     inspection before it decides. A file opened as a folder is refused for its kind before this applies.
     /// </remarks>
     /// <param name="intent">What the caller will do with the entry.</param>
-    /// <returns>True for reading, rewriting, and querying the facts.</returns>
+    /// <returns>True for reading, rewriting, querying the facts, and inspecting a file to delete it.</returns>
     private static bool RefusesHardLinksFor(OpenIntent intent) =>
-        intent is OpenIntent.ReadFile or OpenIntent.WriteFile or OpenIntent.Facts;
+        intent is OpenIntent.ReadFile or OpenIntent.WriteFile or OpenIntent.Facts or OpenIntent.DeleteFile;
 
     /// <summary>
     ///     Decides whether the kind of an opened entry matches what the caller will do with it.
@@ -405,12 +407,12 @@ internal sealed class AccessEvaluator
     /// <param name="kind">The kind of the opened entry.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <returns>
-    ///     <see cref="PathFault.NotRegularFile"/> for a non-file read or rewritten as a file, <see cref="PathFault.NotFound"/>
-    ///     for a non-folder opened as a folder, and <see cref="PathFault.None"/> otherwise.
+    ///     <see cref="PathFault.NotRegularFile"/> for a non-file read, rewritten, or inspected for deletion as a file,
+    ///     <see cref="PathFault.NotFound"/> for a non-folder opened as a folder, and <see cref="PathFault.None"/> otherwise.
     /// </returns>
     private static PathFault KindFault(EntryKind kind, OpenIntent intent) => intent switch
     {
-        OpenIntent.ReadFile or OpenIntent.WriteFile when kind != EntryKind.File => PathFault.NotRegularFile,
+        OpenIntent.ReadFile or OpenIntent.WriteFile or OpenIntent.DeleteFile when kind != EntryKind.File => PathFault.NotRegularFile,
         OpenIntent.ReadFolder when kind != EntryKind.Folder => PathFault.NotFound,
         _ => PathFault.None,
     };

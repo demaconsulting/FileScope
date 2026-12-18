@@ -60,6 +60,12 @@ internal enum PrimitiveOperation
 
     /// <summary>Reading the mount identifier of a handle.</summary>
     GetMountId,
+
+    /// <summary>Removing an empty folder from a folder.</summary>
+    DeleteEmptyFolder,
+
+    /// <summary>Removing a name that still holds an opened and inspected file.</summary>
+    DeleteOpened,
 }
 
 /// <summary>
@@ -369,6 +375,24 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.DeleteChild, name);
         var status = DenyDeleteTreeEntry ? ChangeStatus.AccessDenied : _inner.DeleteTreeEntry(folder, name);
         After?.Invoke(PrimitiveOperation.DeleteChild, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name)
+    {
+        Before?.Invoke(PrimitiveOperation.DeleteEmptyFolder, name);
+        var status = _inner.DeleteEmptyFolder(folder, name);
+        After?.Invoke(PrimitiveOperation.DeleteEmptyFolder, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
+    {
+        Before?.Invoke(PrimitiveOperation.DeleteOpened, name);
+        var status = _inner.DeleteOpened(folder, name, entry, expected);
+        After?.Invoke(PrimitiveOperation.DeleteOpened, name);
         return status;
     }
 

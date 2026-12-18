@@ -538,6 +538,181 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the empty-folder deletion removes only an empty folder that is not a link: a junction is reported
+    ///     as a link and kept (its target too), a file is reported as not a folder and kept, a folder with an entry is
+    ///     reported as not empty and kept, and a missing name is not found.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_DeleteEmptyFolder_JunctionFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: root/j is a junction to an empty outside folder
+        using var tree = new TestTree();
+        Directory.CreateDirectory(tree.O("empty"));
+        tree.Junction("j", tree.O("empty"));
+        tree.Write("f.txt");
+        tree.Write("full/inner.txt");
+        tree.Folder("empty");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var junction = primitives.DeleteEmptyFolder(root, "j");
+        var file = primitives.DeleteEmptyFolder(root, "f.txt");
+        var full = primitives.DeleteEmptyFolder(root, "full");
+        var empty = primitives.DeleteEmptyFolder(root, "empty");
+        var missing = primitives.DeleteEmptyFolder(root, "missing");
+
+        // Assert
+        Assert.Equal(ChangeStatus.Link, junction);
+        Assert.Equal(ChangeStatus.NotFolder, file);
+        Assert.Equal(ChangeStatus.NotEmpty, full);
+        Assert.Equal(ChangeStatus.Done, empty);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.True(Directory.Exists(tree.R("j")));
+        Assert.True(Directory.Exists(tree.O("empty")));
+        Assert.True(File.Exists(tree.R("f.txt")));
+        Assert.True(File.Exists(tree.R("full/inner.txt")));
+        Assert.False(Directory.Exists(tree.R("empty")));
+    }
+
+    /// <summary>
+    ///     Validates that the empty-folder deletion through the legacy disposition class (as on a system without the
+    ///     extended class) removes an empty folder and refuses a folder with an entry as not empty.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_DeleteEmptyFolder_LegacyDisposition_EmptyRemovedNonEmptyRefused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("empty");
+        tree.Write("full/inner.txt");
+        var legacy = new WindowsPrimitives { UseLegacyDisposition = true };
+        using var root = legacy.OpenRoot(tree.Root);
+
+        // Act
+        var empty = legacy.DeleteEmptyFolder(root, "empty");
+        var full = legacy.DeleteEmptyFolder(root, "full");
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, empty);
+        Assert.Equal(ChangeStatus.NotEmpty, full);
+        Assert.False(Directory.Exists(tree.R("empty")));
+        Assert.True(File.Exists(tree.R("full/inner.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a file opened for a conditional deletion cannot be written, renamed, or deleted by anyone else
+    ///     while the handle is held (each attempt is a sharing violation), that a reader sharing deletion can still read
+    ///     it, and that the file is unchanged afterwards.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_OpenChild_DeleteIntent_OtherWritersRenamersAndDeletersDenied()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "ORIGINAL");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        var opened = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile);
+
+        // Act
+        string shared;
+        Exception? write;
+        Exception? rename;
+        Exception? delete;
+        using (opened.Handle)
+        {
+            write = Record.Exception(() => File.AppendAllText(tree.R("f.txt"), "X"));
+            rename = Record.Exception(() => File.Move(tree.R("f.txt"), tree.R("g.txt")));
+            delete = Record.Exception(() => File.Delete(tree.R("f.txt")));
+            using var reader = new StreamReader(new FileStream(tree.R("f.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            shared = reader.ReadToEnd();
+        }
+
+        // Assert
+        Assert.Equal(ChildStatus.Opened, opened.Status);
+        Assert.IsAssignableFrom<IOException>(write);
+        Assert.IsAssignableFrom<IOException>(rename);
+        Assert.IsAssignableFrom<IOException>(delete);
+        Assert.Equal("ORIGINAL", shared);
+        Assert.Equal("ORIGINAL", File.ReadAllText(tree.R("f.txt")));
+        Assert.False(File.Exists(tree.R("g.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a file another process already holds open for writing cannot be opened for a conditional
+    ///     deletion: the open fails with a sharing violation (error 32) and the file is kept.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_OpenChild_DeleteIntent_FileHeldForWriting_SharingViolation()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: another handle writes root/f.txt and shares everything
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        IOException error;
+        using (new FileStream(tree.R("f.txt"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            error = Assert.Throws<IOException>(() => primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile));
+        }
+
+        // Assert
+        Assert.Equal(32, error.HResult);
+        Assert.True(File.Exists(tree.R("f.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a file opened for a conditional deletion is removed through its own handle, with the extended and
+    ///     with the legacy disposition class, and that a read-only file is refused as access denied and kept.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_DeleteOpened_HeldFile_RemovedThroughHandle()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("legacy.txt");
+        tree.Write("readonly.txt");
+        File.SetAttributes(tree.R("readonly.txt"), FileAttributes.ReadOnly);
+        var primitives = new WindowsPrimitives();
+        var legacy = new WindowsPrimitives { UseLegacyDisposition = true };
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        ChangeStatus Delete(WindowsPrimitives with, string name)
+        {
+            using var entry = with.OpenChild(root, name, OpenIntent.DeleteFile).Handle!;
+            return with.DeleteOpened(root, name, entry, with.GetInfo(entry));
+        }
+
+        var deleted = Delete(primitives, "f.txt");
+        var deletedLegacy = Delete(legacy, "legacy.txt");
+        var readOnly = Delete(primitives, "readonly.txt");
+        File.SetAttributes(tree.R("readonly.txt"), FileAttributes.Normal);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, deleted);
+        Assert.Equal(ChangeStatus.Done, deletedLegacy);
+        Assert.Equal(ChangeStatus.AccessDenied, readOnly);
+        Assert.False(File.Exists(tree.R("f.txt")));
+        Assert.False(File.Exists(tree.R("legacy.txt")));
+        Assert.True(File.Exists(tree.R("readonly.txt")));
+    }
+
+    /// <summary>
     ///     Validates that replacing a destination that another process holds open without sharing deletion fails with an
     ///     I/O error and leaves both names in place, and that a read-only file is not deleted (access denied).
     /// </summary>

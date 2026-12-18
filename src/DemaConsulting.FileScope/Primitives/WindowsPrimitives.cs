@@ -211,6 +211,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>Held handles share reading and writing but not deletion, which pins them against rename and replace.</summary>
     private const uint HoldShare = FileShareRead | FileShareWrite;
 
+    /// <summary>
+    ///     A file held for a conditional deletion shares reading only, so no other process can write, rename, or delete it
+    ///     while it is inspected.
+    /// </summary>
+    private const uint InspectShare = FileShareRead;
+
     /// <summary>The size of the listing buffer.</summary>
     private const int ListBufferSize = 64 * 1024;
 
@@ -316,6 +322,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     A file opened with <see cref="OpenIntent.DeleteFile"/> is opened with <c>GENERIC_READ | DELETE</c> and shares
+    ///     reading only (<c>FILE_SHARE_READ</c>): while the handle is open no other process can write, rename, or delete
+    ///     the file, and a file another process already holds for writing, or without sharing deletion, fails the open
+    ///     with a sharing violation (an <see cref="IOException"/> with error 32).
+    /// </remarks>
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -323,9 +335,16 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         // Open the single name relative to the held folder, opening a reparse point itself; an entry whose facts are
         // all that is read is opened for its attributes only, which no sharing mode refuses, so a file that another
-        // handle holds open with delete access (the stream of CreateOrReplace) can still be inspected
-        var access = (intent == OpenIntent.Facts ? FileReadAttributes : GenericRead) | Synchronize;
-        var status = OpenRelative(folder, name, access, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
+        // handle holds open with delete access (the stream of CreateOrReplace) can still be inspected; a file to be
+        // inspected and deleted is opened with delete access and shares reading only
+        var access = intent switch
+        {
+            OpenIntent.Facts => FileReadAttributes | Synchronize,
+            OpenIntent.DeleteFile => GenericRead | DeleteAccess | Synchronize,
+            _ => GenericRead | Synchronize,
+        };
+        var share = intent == OpenIntent.DeleteFile ? InspectShare : HoldShare;
+        var status = OpenRelative(folder, name, access, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw, share: share);
         if (IsGone(status))
         {
             return new ChildResult(null, ChildStatus.NotFound);
@@ -643,7 +662,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     back to <c>FileDispositionInformation</c>, so the decision and the deletion use one handle. A read-only file is
     ///     not overridden.
     /// </remarks>
-    public ChangeStatus DeleteChild(FsHandle folder, string name) => DeleteEntry(folder, name, tree: false);
+    public ChangeStatus DeleteChild(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.Single);
 
     /// <summary>
     ///     Gets a value indicating whether the deletion skips <c>FileDispositionInformationEx</c> and uses the legacy
@@ -661,20 +680,79 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     the extended disposition class is unavailable, the legacy class is used after the read-only attribute is
     ///     cleared through the handle (and restored when the deletion fails), so the tree semantics are the same.
     /// </remarks>
-    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => DeleteEntry(folder, name, tree: true);
+    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.Tree);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     The removal step of <see cref="DeleteTreeEntry"/> for one folder: the name is opened relative to the held
+    ///     folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c>, the opened entry is classified from its
+    ///     attributes and reparse tag (a symbolic link or junction is <see cref="ChangeStatus.Link"/>, anything that is not
+    ///     a folder is <see cref="ChangeStatus.NotFolder"/>, neither removed), and that same handle is marked for deletion
+    ///     with <c>FileDispositionInformationEx</c> (<c>DELETE | POSIX_SEMANTICS</c>, falling back to
+    ///     <c>FileDispositionInformation</c>), which the system refuses with <c>STATUS_DIRECTORY_NOT_EMPTY</c> while the
+    ///     folder has entries. The read-only attribute is not ignored.
+    /// </remarks>
+    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.EmptyFolder);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Marks <paramref name="entry"/> itself for deletion with <c>FileDispositionInformationEx</c>
+    ///     (<c>DELETE | POSIX_SEMANTICS</c>, falling back to <c>FileDispositionInformation</c>). The handle was opened
+    ///     with <see cref="OpenIntent.DeleteFile"/>, which shares reading only, so since it was opened no other process
+    ///     could write the file, rename it, or delete its name, and the name still holds it: <paramref name="expected"/>
+    ///     needs no comparison here and there is no window between the inspection and the deletion. The name is removed
+    ///     when <paramref name="entry"/> is closed. A read-only file is not overridden (<see cref="ChangeStatus.AccessDenied"/>).
+    /// </remarks>
+    public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(expected);
+
+        var disposition = SetDeleteDisposition(entry, FileDispositionDelete | FileDispositionPosixSemantics);
+        if (disposition is StatusAccessDenied or StatusCannotDelete)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(disposition, name, "Deleting");
+        return ChangeStatus.Done;
+    }
+
+    /// <summary>
+    ///     Which entries a deletion through a handle on the name removes.
+    /// </summary>
+    private enum DeleteMode
+    {
+        /// <summary>A file or a link (as the link); a folder that is not a link is refused (<see cref="DeleteChild"/>).</summary>
+        Single,
+
+        /// <summary>A file, a link, or an empty folder, ignoring the read-only attribute (<see cref="DeleteTreeEntry"/>).</summary>
+        Tree,
+
+        /// <summary>Only a folder that is not a link and has no entries (<see cref="DeleteEmptyFolder"/>).</summary>
+        EmptyFolder,
+    }
 
     /// <summary>
     ///     Removes one name relative to an open folder through a handle opened for deletion on that name.
     /// </summary>
+    /// <remarks>
+    ///     The single machinery behind <see cref="DeleteChild"/>, <see cref="DeleteTreeEntry"/>, and
+    ///     <see cref="DeleteEmptyFolder"/>: the name is opened without following it, the opened entry is classified, and
+    ///     the same handle is marked for deletion, so the decision and the deletion use one handle.
+    /// </remarks>
     /// <param name="folder">The open folder.</param>
     /// <param name="name">A single name without separators.</param>
-    /// <param name="tree">True to remove an empty folder and ignore the read-only attribute, as the tree deleter needs.</param>
-    /// <returns>The outcome; see <see cref="DeleteChild"/> and <see cref="DeleteTreeEntry"/>.</returns>
-    private ChangeStatus DeleteEntry(FsHandle folder, string name, bool tree)
+    /// <param name="mode">Which entries the deletion removes.</param>
+    /// <returns>The outcome; see <see cref="DeleteChild"/>, <see cref="DeleteTreeEntry"/>, and <see cref="DeleteEmptyFolder"/>.</returns>
+    private ChangeStatus DeleteEntry(FsHandle folder, string name, DeleteMode mode)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(name);
 
+        var tree = mode == DeleteMode.Tree;
         var status = OpenRelative(
             folder,
             name,
@@ -694,11 +772,24 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         ThrowIfFailed(status, name);
         using var handle = new FsHandle(raw);
 
-        // A folder that is not a link is not removed: only files and links are deleted one name at a time
+        // Classify the opened entry: a single deletion removes no folder that is not a link, and an empty-folder
+        // deletion removes nothing but a folder that is not a link
         var (attributes, tag) = QueryTag(handle);
-        if (!tree && (attributes & FileAttributeDirectory) != 0 && !IsLink(attributes, tag))
+        var link = IsLink(attributes, tag);
+        var isFolder = (attributes & FileAttributeDirectory) != 0;
+        if (mode == DeleteMode.Single && isFolder && !link)
         {
             return ChangeStatus.IsFolder;
+        }
+
+        if (mode == DeleteMode.EmptyFolder && link)
+        {
+            return ChangeStatus.Link;
+        }
+
+        if (mode == DeleteMode.EmptyFolder && !isFolder)
+        {
+            return ChangeStatus.NotFolder;
         }
 
         var flags = FileDispositionDelete | FileDispositionPosixSemantics | (tree ? FileDispositionIgnoreReadOnly : 0);
@@ -717,7 +808,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         if (disposition == StatusDirectoryNotEmpty)
         {
-            return ChangeStatus.IsFolder;
+            return mode == DeleteMode.EmptyFolder ? ChangeStatus.NotEmpty : ChangeStatus.IsFolder;
         }
 
         if (disposition is StatusAccessDenied or StatusCannotDelete)
@@ -727,6 +818,22 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         ThrowIfFailed(disposition, name, "Deleting");
         return ChangeStatus.Done;
+    }
+
+    /// <summary>
+    ///     Marks an open entry for deletion with the extended disposition class and the given flags, falling back to the
+    ///     legacy class where the extended class or its flags are unavailable (or <see cref="UseLegacyDisposition"/> is
+    ///     set).
+    /// </summary>
+    /// <param name="handle">The open entry (opened with DELETE access).</param>
+    /// <param name="flags">The FILE_DISPOSITION_* flags of the extended class.</param>
+    /// <returns>The NTSTATUS of the class that answered.</returns>
+    private int SetDeleteDisposition(FsHandle handle, uint flags)
+    {
+        var disposition = UseLegacyDisposition ? StatusInvalidInfoClass : SetDisposition(handle, FileDispositionInformationEx, flags);
+        return disposition is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported
+            ? SetDisposition(handle, FileDispositionInformation, 1)
+            : disposition;
     }
 
     /// <inheritdoc/>
@@ -946,6 +1053,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <param name="raw">The opened handle when the status is a success.</param>
     /// <param name="disposition">The create disposition: FILE_OPEN (the default) or FILE_CREATE.</param>
     /// <param name="fileAttributes">The attributes of a created entry (zero when opening).</param>
+    /// <param name="share">The share access: the pinning <see cref="HoldShare"/> unless the caller asks for less.</param>
     /// <returns>The NTSTATUS of the call.</returns>
     private static int OpenRelative(
         FsHandle folder,
@@ -954,7 +1062,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         uint options,
         out nint raw,
         uint disposition = FileOpen,
-        uint fileAttributes = 0)
+        uint fileAttributes = 0,
+        uint share = HoldShare)
     {
         // UNICODE_STRING naming one component, in unmanaged memory so its address is stable during the call
         var characters = Marshal.StringToHGlobalUni(name);
@@ -983,7 +1092,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
                     Attributes = ObjCaseInsensitive,
                 };
                 return WindowsNative.NtCreateFile(
-                    out opened, access, ref attributes, out _, 0, fileAttributes, HoldShare, disposition, options, 0, 0);
+                    out opened, access, ref attributes, out _, 0, fileAttributes, share, disposition, options, 0, 0);
             });
             raw = opened;
             return status;

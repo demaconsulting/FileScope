@@ -1344,6 +1344,13 @@ public class PathWalkerTests
         public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => Inner.DeleteTreeEntry(folder, name);
 
         /// <inheritdoc/>
+        public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name) => Inner.DeleteEmptyFolder(folder, name);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected) =>
+            Inner.DeleteOpened(folder, name, entry, expected);
+
+        /// <inheritdoc/>
         public UnixFileMode? GetPermissions(FsHandle handle) => Inner.GetPermissions(handle);
 
         /// <inheritdoc/>
@@ -1436,6 +1443,13 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => Inner.DeleteTreeEntry(folder, name);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name) => Inner.DeleteEmptyFolder(folder, name);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected) =>
+            Inner.DeleteOpened(folder, name, entry, expected);
 
         /// <inheritdoc/>
         public UnixFileMode? GetPermissions(FsHandle handle) => Inner.GetPermissions(handle);

@@ -298,6 +298,59 @@ internal interface IFileSystemPrimitives
     ChangeStatus DeleteTreeEntry(FsHandle folder, string name);
 
     /// <summary>
+    ///     Removes one name from an open folder only when it is a folder that is not a link and has no entries.
+    /// </summary>
+    /// <remarks>
+    ///     The safe non-recursive deletion of an empty folder. The decision is made by the operating system on the entry
+    ///     itself, in the same step as the removal: Linux and macOS remove the name with <c>unlinkat</c> and
+    ///     <c>AT_REMOVEDIR</c>, which never follows a link and fails for a folder with entries; Windows opens the name
+    ///     relative to the folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c>, classifies the opened entry, and
+    ///     marks that same handle for deletion, which the system refuses for a folder with entries. A symbolic link or
+    ///     junction at the name is never removed and never followed. Unlike <see cref="DeleteTreeEntry"/> the read-only
+    ///     attribute is not ignored.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/>, <see cref="ChangeStatus.NotFound"/>, <see cref="ChangeStatus.Link"/> (the name
+    ///     is a symbolic link or junction), <see cref="ChangeStatus.NotFolder"/> (the name is a file or another entry that
+    ///     is not a folder), <see cref="ChangeStatus.NotEmpty"/> (the folder has entries), or
+    ///     <see cref="ChangeStatus.AccessDenied"/>; nothing is removed unless the status is <see cref="ChangeStatus.Done"/>.
+    /// </returns>
+    /// <exception cref="IOException">
+    ///     Thrown for other operating-system errors, for example a sharing violation on Windows or a mount point
+    ///     (<c>EBUSY</c>) on Linux and macOS.
+    /// </exception>
+    ChangeStatus DeleteEmptyFolder(FsHandle folder, string name);
+
+    /// <summary>
+    ///     Removes a name from an open folder only while it still holds an entry the caller opened and inspected.
+    /// </summary>
+    /// <remarks>
+    ///     The last step of a conditional deletion: <paramref name="entry"/> was opened relative to
+    ///     <paramref name="folder"/> with <see cref="OpenIntent.DeleteFile"/>, inspected, and found unchanged (its facts
+    ///     are <paramref name="expected"/>). Windows marks <paramref name="entry"/> itself for deletion, and the name is
+    ///     removed when that handle is closed; the handle has
+    ///     shared only reading since it was opened, so no other process could write, rename, or delete the file in
+    ///     between, and the name still holds it. Linux and macOS have no deletion by descriptor: the name's metadata is
+    ///     read with <c>fstatat</c> and <c>AT_SYMLINK_NOFOLLOW</c> and must show the same device, inode, size, change and
+    ///     modification times, and link count as <paramref name="expected"/> immediately before <c>unlinkat</c> removes
+    ///     the name (the remaining window between the two calls is threat model R23). The name-based fallback compares the
+    ///     identity derived from the path and deletes by path.
+    /// </remarks>
+    /// <param name="folder">The open folder that holds the name.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <param name="entry">The open handle of the inspected file, opened with <see cref="OpenIntent.DeleteFile"/>.</param>
+    /// <param name="expected">The facts of <paramref name="entry"/> after the inspection.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/>, <see cref="ChangeStatus.Changed"/> (the name holds another entry or the file
+    ///     changed), <see cref="ChangeStatus.NotFound"/>, or <see cref="ChangeStatus.AccessDenied"/>; nothing is removed
+    ///     unless the status is <see cref="ChangeStatus.Done"/>.
+    /// </returns>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected);
+
+    /// <summary>
     ///     Reads the permission bits of an open entry on Linux and macOS.
     /// </summary>
     /// <param name="handle">The open handle.</param>
@@ -574,6 +627,18 @@ internal enum ChangeStatus
 
     /// <summary>The operating system denied the change.</summary>
     AccessDenied,
+
+    /// <summary>The name is a symbolic link or junction; it was neither removed nor followed.</summary>
+    Link,
+
+    /// <summary>A folder was required and the name is not one; nothing was removed.</summary>
+    NotFolder,
+
+    /// <summary>The name is a folder that still has entries; nothing was removed.</summary>
+    NotEmpty,
+
+    /// <summary>The name no longer holds the expected entry, or the entry changed; nothing was removed.</summary>
+    Changed,
 }
 
 /// <summary>
@@ -632,6 +697,13 @@ internal enum OpenIntent
 
     /// <summary>Only read the facts of an entry of any kind.</summary>
     Facts,
+
+    /// <summary>
+    ///     Inspect a regular file and then delete it through the same handle (see
+    ///     <see cref="IFileSystemPrimitives.DeleteOpened"/>): Windows opens it with read and delete access, sharing reading
+    ///     only, so no other process can write, rename, or delete it while it is held; Linux and macOS open it read-only.
+    /// </summary>
+    DeleteFile,
 }
 
 /// <summary>
@@ -723,6 +795,16 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     ///     Gets the time the entry's content was last written, in UTC.
     /// </summary>
     public DateTime LastWriteTimeUtc { get; init; }
+
+    /// <summary>
+    ///     Gets the time the entry's content was last modified in nanoseconds since the epoch (the inode modification
+    ///     time on Linux and macOS), or zero when the platform does not report one.
+    /// </summary>
+    /// <remarks>
+    ///     Kept at full precision, unlike <see cref="LastWriteTimeUtc"/>, so a conditional deletion can require the
+    ///     modification time of the name it removes to equal, to the nanosecond, the time of the file it inspected.
+    /// </remarks>
+    public long ModifyStamp { get; init; }
 }
 
 /// <summary>

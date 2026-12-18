@@ -542,6 +542,127 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the empty-folder deletion removes only an empty folder: a symbolic link to an empty folder is
+    ///     reported as a link and kept (its target too), a file as not a folder, a folder with an entry as not empty, and
+    ///     a missing name as not found.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteEmptyFolder_SymbolicLinkFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: root/l is a symbolic link to an empty outside folder
+        using var tree = new TestTree();
+        Directory.CreateDirectory(tree.O("empty"));
+        File.CreateSymbolicLink(tree.R("l"), tree.O("empty"));
+        tree.Write("f.txt");
+        tree.Write("full/inner.txt");
+        tree.Folder("empty");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var link = primitives.DeleteEmptyFolder(root, "l");
+        var file = primitives.DeleteEmptyFolder(root, "f.txt");
+        var full = primitives.DeleteEmptyFolder(root, "full");
+        var empty = primitives.DeleteEmptyFolder(root, "empty");
+        var missing = primitives.DeleteEmptyFolder(root, "missing");
+
+        // Assert
+        Assert.Equal(ChangeStatus.Link, link);
+        Assert.Equal(ChangeStatus.NotFolder, file);
+        Assert.Equal(ChangeStatus.NotEmpty, full);
+        Assert.Equal(ChangeStatus.Done, empty);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.NotNull(new FileInfo(tree.R("l")).LinkTarget);
+        Assert.True(Directory.Exists(tree.O("empty")));
+        Assert.True(File.Exists(tree.R("f.txt")));
+        Assert.True(File.Exists(tree.R("full/inner.txt")));
+        Assert.False(Directory.Exists(tree.R("empty")));
+    }
+
+    /// <summary>
+    ///     Validates that a conditional deletion removes the name when it still holds the inspected file unchanged.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteOpened_UnchangedName_Removed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var entry = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile).Handle!;
+        var facts = primitives.GetInfo(entry);
+
+        // Act
+        var status = primitives.DeleteOpened(root, "f.txt", entry, facts);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, status);
+        Assert.False(File.Exists(tree.R("f.txt")));
+        Assert.NotEqual(0, facts.ModifyStamp);
+    }
+
+    /// <summary>
+    ///     Validates that a conditional deletion removes nothing when the name now holds another file (replaced after the
+    ///     inspection), when the inspected file grew, or when a symbolic link was swapped in, reporting each as changed,
+    ///     and that a missing name is not found.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteOpened_NameReplacedOrFileChanged_ChangedNothingRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: four inspected files
+        using var tree = new TestTree();
+        tree.Write("replaced.txt", "OLD");
+        tree.Write("grown.txt", "OLD");
+        tree.Write("linked.txt", "OLD");
+        tree.Write("gone.txt", "OLD");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        (FsHandle Entry, EntryFacts Facts) Inspect(string name)
+        {
+            var entry = primitives.OpenChild(root, name, OpenIntent.DeleteFile).Handle!;
+            return (entry, primitives.GetInfo(entry));
+        }
+
+        var replaced = Inspect("replaced.txt");
+        var grown = Inspect("grown.txt");
+        var linked = Inspect("linked.txt");
+        var gone = Inspect("gone.txt");
+
+        // Act: change each name or file after its inspection, then try to delete it
+        File.WriteAllText(tree.R("new.tmp"), "NEW");
+        File.Move(tree.R("new.tmp"), tree.R("replaced.txt"), overwrite: true);
+        File.AppendAllText(tree.R("grown.txt"), "MORE");
+        File.Delete(tree.R("linked.txt"));
+        File.CreateSymbolicLink(tree.R("linked.txt"), tree.O("secret.txt"));
+        File.Delete(tree.R("gone.txt"));
+        var replacedStatus = primitives.DeleteOpened(root, "replaced.txt", replaced.Entry, replaced.Facts);
+        var grownStatus = primitives.DeleteOpened(root, "grown.txt", grown.Entry, grown.Facts);
+        var linkedStatus = primitives.DeleteOpened(root, "linked.txt", linked.Entry, linked.Facts);
+        var goneStatus = primitives.DeleteOpened(root, "gone.txt", gone.Entry, gone.Facts);
+        foreach (var handle in new[] { replaced.Entry, grown.Entry, linked.Entry, gone.Entry })
+        {
+            handle.Dispose();
+        }
+
+        // Assert
+        Assert.Equal(ChangeStatus.Changed, replacedStatus);
+        Assert.Equal(ChangeStatus.Changed, grownStatus);
+        Assert.Equal(ChangeStatus.Changed, linkedStatus);
+        Assert.Equal(ChangeStatus.NotFound, goneStatus);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("replaced.txt")));
+        Assert.Equal("OLDMORE", File.ReadAllText(tree.R("grown.txt")));
+        Assert.NotNull(new FileInfo(tree.R("linked.txt")).LinkTarget);
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+    }
+
+    /// <summary>
     ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
     ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
     /// </summary>

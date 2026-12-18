@@ -100,8 +100,11 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
 
         try
         {
+            // A file to be inspected and deleted shares deletion too, so this name-based fallback can delete it by path
+            // while the handle is held (on Windows a held name without delete sharing cannot be removed)
+            var share = intent == OpenIntent.DeleteFile ? FileShare.Read | FileShare.Delete : FileShare.ReadWrite;
             return new ChildResult(
-                new FsHandle(info.FullName, File.OpenHandle(info.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)),
+                new FsHandle(info.FullName, File.OpenHandle(info.FullName, FileMode.Open, FileAccess.Read, share)),
                 ChildStatus.Opened);
         }
         catch (UnauthorizedAccessException)
@@ -378,6 +381,97 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         {
             // The folder still has entries
             return ChangeStatus.IsFolder;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Name based, like every operation of this fallback: a missing name is <see cref="ChangeStatus.NotFound"/>, a
+    ///     link (<see cref="FileSystemInfo.LinkTarget"/>) is <see cref="ChangeStatus.Link"/>, anything that is not a folder
+    ///     is <see cref="ChangeStatus.NotFolder"/>, and a folder is removed with
+    ///     <see cref="Directory.Delete(string, bool)"/> without recursion, which fails for a folder with entries
+    ///     (<see cref="ChangeStatus.NotEmpty"/>). The check and the removal are separate steps by path, so a concurrent
+    ///     swap is not detected (reduced guarantees).
+    /// </remarks>
+    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var path = Path.Join(PathOf(folder), name);
+        if (!NameExists(path))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        if (info.LinkTarget is not null)
+        {
+            return ChangeStatus.Link;
+        }
+
+        if (info is not DirectoryInfo)
+        {
+            return ChangeStatus.NotFolder;
+        }
+
+        try
+        {
+            Directory.Delete(path, recursive: false);
+            return ChangeStatus.Done;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return ChangeStatus.NotFound;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+        catch (IOException) when (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
+        {
+            // The folder still has entries
+            return ChangeStatus.NotEmpty;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Name based, like every operation of this fallback: the name must still be a regular file, not a link, whose
+    ///     identity (derived from its real path) is the identity of <paramref name="expected"/>, or the status is
+    ///     <see cref="ChangeStatus.Changed"/>; the file is then deleted by path with <see cref="File.Delete"/>. The check
+    ///     and the deletion are separate steps, so a concurrent replacement is not detected (reduced guarantees).
+    /// </remarks>
+    public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(expected);
+
+        var current = StatChild(folder, name);
+        if (current is null)
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (current.Kind != EntryKind.File || current.Identity != expected.Identity)
+        {
+            return ChangeStatus.Changed;
+        }
+
+        try
+        {
+            File.Delete(Path.Join(PathOf(folder), name));
+            return ChangeStatus.Done;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+        catch (FileNotFoundException)
+        {
+            return ChangeStatus.NotFound;
         }
     }
 

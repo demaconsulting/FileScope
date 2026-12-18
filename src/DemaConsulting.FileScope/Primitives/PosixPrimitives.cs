@@ -167,6 +167,11 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     Every intent other than <see cref="OpenIntent.ReadFolder"/> opens read-only with <c>O_NOFOLLOW</c>, including
+    ///     <see cref="OpenIntent.DeleteFile"/>: POSIX has no share modes, so the file a conditional deletion inspects is
+    ///     held only to read it and to compare its metadata (see <see cref="DeleteOpened"/>).
+    /// </remarks>
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -247,6 +252,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             ChangeStamp = stat.ChangeStamp,
             Length = stat.Size,
             LastWriteTimeUtc = DateTime.UnixEpoch.AddTicks(stat.ModifyStamp / 100),
+            ModifyStamp = stat.ModifyStamp,
         };
     }
 
@@ -505,12 +511,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             return status;
         }
 
-        if (folder.Use(dir => Native.UnlinkAt((int)dir, name, AtRemoveDir)) == 0)
+        var errno = RemoveFolder(folder, name);
+        if (errno == 0)
         {
             return ChangeStatus.Done;
         }
 
-        var errno = Marshal.GetLastPInvokeError();
         if (errno == ENotEmpty || errno == EExist)
         {
             return ChangeStatus.IsFolder;
@@ -523,6 +529,125 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             _ => throw Error(errno, "unlinkat", name),
         };
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     One call, <c>unlinkat</c> with <c>AT_REMOVEDIR</c> relative to the folder descriptor, which never follows a
+    ///     link in the name and fails for a folder with entries (<c>ENOTEMPTY</c>, or <c>EEXIST</c> on some file
+    ///     systems), so the decision is the kernel's, on the entry itself. A name that is not a folder fails with
+    ///     <c>ENOTDIR</c> and is classified afterwards from its metadata, read with <c>fstatat</c> and
+    ///     <c>AT_SYMLINK_NOFOLLOW</c>, only to report a link apart from a file; nothing is removed either way. A mount
+    ///     point fails with <c>EBUSY</c>, thrown as an <see cref="IOException"/>.
+    /// </remarks>
+    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var errno = RemoveFolder(folder, name);
+        if (errno == 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        if (errno == ENotEmpty || errno == EExist)
+        {
+            return ChangeStatus.NotEmpty;
+        }
+
+        switch (errno)
+        {
+            case ENoEnt:
+                return ChangeStatus.NotFound;
+            case EAcces or EPerm:
+                return ChangeStatus.AccessDenied;
+            case ENotDir:
+                {
+                    // Not a folder: tell a link from a file or another entry, without following it
+                    var stat = StatAt(folder, name);
+                    if (stat is null)
+                    {
+                        return ChangeStatus.NotFound;
+                    }
+
+                    return KindOf(stat.Value.Mode) == EntryKind.Link ? ChangeStatus.Link : ChangeStatus.NotFolder;
+                }
+
+            default:
+                throw Error(errno, "unlinkat", name);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     POSIX has no deletion by descriptor, so the name is checked immediately before it is removed: its metadata,
+    ///     read with <c>fstatat</c> and <c>AT_SYMLINK_NOFOLLOW</c> relative to the folder descriptor, must be a regular
+    ///     file with the device and inode of <paramref name="expected"/> and the same size, change time, modification time
+    ///     (both in nanoseconds), and link count; any difference is <see cref="ChangeStatus.Changed"/> and nothing is
+    ///     removed. Then <c>unlinkat</c> without <c>AT_REMOVEDIR</c> removes the name without following it. A window
+    ///     remains between the two calls in which a writer of the folder could put another file at the name; it is a
+    ///     correctness residual, not a security one (threat model R23). <paramref name="entry"/> is not used: the caller
+    ///     already compared its facts before and after the inspection.
+    /// </remarks>
+    public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(expected);
+
+        // The name must still hold the inspected file, unchanged, immediately before it is removed
+        StatResult? current;
+        try
+        {
+            current = StatAt(folder, name);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        if (current is not { } stat)
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        var same = KindOf(stat.Mode) == EntryKind.File &&
+                   new FileIdentity(stat.Device, stat.Inode) == expected.Identity &&
+                   stat.Size == expected.Length &&
+                   stat.ChangeStamp == expected.ChangeStamp &&
+                   stat.ModifyStamp == expected.ModifyStamp &&
+                   stat.Links == expected.LinkCount;
+        if (!same)
+        {
+            return ChangeStatus.Changed;
+        }
+
+        // Remove the name without following it; a folder swapped in is never removed (unlinkat without AT_REMOVEDIR)
+        if (folder.Use(dir => Native.UnlinkAt((int)dir, name, 0)) == 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        var errno = Marshal.GetLastPInvokeError();
+        return errno switch
+        {
+            ENoEnt or ENotDir => ChangeStatus.NotFound,
+            EIsDir => ChangeStatus.Changed,
+            EAcces or EPerm => ChangeStatus.AccessDenied,
+            _ => throw Error(errno, "unlinkat", name),
+        };
+    }
+
+    /// <summary>
+    ///     Removes a folder name relative to a folder descriptor with <c>unlinkat</c> and <c>AT_REMOVEDIR</c>, which never
+    ///     follows a link and fails for a folder that has entries.
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>Zero when the folder was removed; otherwise the error number.</returns>
+    private static int RemoveFolder(FsHandle folder, string name) =>
+        folder.Use(dir => Native.UnlinkAt((int)dir, name, AtRemoveDir)) == 0 ? 0 : Marshal.GetLastPInvokeError();
 
     /// <summary>Gets the unlinkat flag that removes a folder (AT_REMOVEDIR: 0x200 on Linux, 0x80 on macOS).</summary>
     private static int AtRemoveDir => OperatingSystem.IsMacOS() ? 0x80 : 0x200;
