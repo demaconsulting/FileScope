@@ -172,6 +172,35 @@ sections:
                   - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_ReadOnlyFileRemovedAndRestoredOnFailure"
                   - "windows@WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused"
 
+              - id: FileScope-Primitives-WindowsPrimitives-DeleteEmptyFolder
+                title: >-
+                  On Windows the WindowsPrimitives unit shall remove an empty folder beneath the open folder through a
+                  handle opened on the name with DELETE and FILE_OPEN_REPARSE_POINT, classifying the opened entry and
+                  marking that same handle for deletion, reporting a junction or symbolic link as a link and anything
+                  that is not a folder as not a folder without removing them, and a folder with entries
+                  (STATUS_DIRECTORY_NOT_EMPTY) as not empty, with the extended or the legacy disposition class.
+                justification: |
+                  The decision and the deletion use one handle on the entry, so a link swapped in after the decision is
+                  never removed, and the system refuses a folder that has entries.
+                tests:
+                  - "windows@WindowsPrimitives_DeleteEmptyFolder_JunctionFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved"
+                  - "windows@WindowsPrimitives_DeleteEmptyFolder_LegacyDisposition_EmptyRemovedNonEmptyRefused"
+
+              - id: FileScope-Primitives-WindowsPrimitives-DeleteOpened
+                title: >-
+                  On Windows the WindowsPrimitives unit shall open a file for a conditional deletion with read and
+                  delete access sharing reading only, so no other process can write, rename, or delete it while it is
+                  held and a file another process holds for writing fails with a sharing violation, and shall delete it
+                  by marking that same handle for deletion, with the extended or the legacy disposition class, refusing
+                  a read-only file as access denied.
+                justification: |
+                  Holding the file without sharing writing or deletion from the open to the deletion leaves no window
+                  in which the inspected file could change or another file take its name.
+                tests:
+                  - "windows@WindowsPrimitives_OpenChild_DeleteIntent_OthersCannotWriteRenameOrDelete"
+                  - "windows@WindowsPrimitives_OpenChild_DeleteIntent_FileHeldForWriting_SharingViolation"
+                  - "windows@WindowsPrimitives_DeleteOpened_HeldFile_RemovedThroughHandle"
+
               - id: FileScope-Primitives-WindowsPrimitives-FactsOpen
                 title: >-
                   On Windows the WindowsPrimitives unit shall open an entry whose facts alone are read, by path and

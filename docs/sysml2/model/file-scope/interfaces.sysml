@@ -8,7 +8,7 @@ package FileScope_Interfaces {
     }
 
     port def ScopeApi {
-        doc /* Public scope operations: Scope (including the replace-at-open stream CreateOrReplace and the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists), ScopeOptions, LinkMode, and FileAccessCommandLine. */
+        doc /* Public scope operations: Scope (including the replace-at-open stream CreateOrReplace, the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists, and the safe deletions DeleteEmptyFolder and DeleteIf with their Try forms), ScopeOptions, LinkMode, and FileAccessCommandLine. */
     }
 
     port def GlobApi {
@@ -16,7 +16,7 @@ package FileScope_Interfaces {
     }
 
     port def OutputApi {
-        doc /* Public writing operations reached through Scope (whole, streamed, and replace-at-open writes, exclusive creation, and deletion), plus ScratchDirectory with its write and folder helpers, native-name resolution, and link fixtures (LinkKind, TryCreateLink, CanCreateLink, IsLinkRequired, RequireLink, LinkUnavailableException). */
+        doc /* Public writing operations reached through Scope (whole, streamed, and replace-at-open writes, exclusive creation, and deletion of a file, an empty folder, or an inspected file), plus ScratchDirectory with its write and folder helpers, native-name resolution, and link fixtures (LinkKind, TryCreateLink, CanCreateLink, IsLinkRequired, RequireLink, LinkUnavailableException). */
     }
 
     port def PrimitivesApi {

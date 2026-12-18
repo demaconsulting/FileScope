@@ -258,6 +258,14 @@ safety only, and report their outcome counts.
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry**: `FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept` - in every link mode a file is deleted
   and a folder link to the outside is removed itself, with its target and the outside kept.
+- **DeleteEmptyFolder**: `FileScope_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - in every link mode
+  an empty folder is removed, a folder with a file is refused with `NotEmpty` and kept, and a link to an empty outside
+  folder is refused with `LinkRefused` and neither removed nor followed (the outside folder and its files are kept).
+- **DeleteIf**: `FileScope_DeleteIf_AcceptedDeclinedAndChanged_DeletesOnlyTheAcceptedFile` - in every link mode a file
+  whose content the predicate recognizes is deleted and a file it declines is kept; a file appended to by another writer
+  while the predicate inspects it is never deleted with its new content: on Linux and macOS the deletion is refused with
+  `Changed` and the new content is kept, and on Windows the append fails while the file is held, so the inspected
+  content is what is deleted.
 - **StreamingWrite** (part of **AtomicOutputs**): the system scenario of the scratch workspace below writes an output
   through `Scope.Write`; publishing, discarding, and the link guarantees of the stream are verified by the Writing
   subsystem and unit tests.

@@ -74,14 +74,15 @@ re-created between the two readings (see the threat model, *Between the Open and
 
 **`ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)`** - true exactly when a decision on these facts relies on a
 link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile`,
-`WriteFile`, or `Facts`. `PathWalker` settles the folder of the opened name only for such a decision, because only it
-would be changed by a second link hidden by a removal in progress.
+`WriteFile`, `Facts`, or `DeleteFile`. `PathWalker` settles the folder of the opened name only for such a decision,
+because only it would be changed by a second link hidden by a removal in progress.
 
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
 intent, string input, bool requestedFromListing = false)`** - decides on the facts of an open handle, in this order:
 
-1. Kind against intent, in every mode: `ReadFile` and `WriteFile` need a regular file (`NotRegularFile` otherwise, since
-   reading a device or pipe can block a tool forever); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
+1. Kind against intent, in every mode: `ReadFile`, `WriteFile`, and `DeleteFile` need a regular file (`NotRegularFile`
+   otherwise, since reading a device or pipe can block a tool forever, and a conditional deletion removes only a regular
+   file it inspected); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
    accepts any kind.
 2. In the follow mode, allow.
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
@@ -96,9 +97,10 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
    exception is for hard-linked files only: a folder's link count counts its entries (APFS) or subfolders (Linux), and
    folders are never hard-linked on the file systems accepted as local (HFS+, which allows it, is refused by step 3 or
    marked reduced), so a folder's real path is always known.
-6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, or `Facts` is refused with
-   `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are those of
-   a file that may lie outside every root.
+6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, `Facts`, or `DeleteFile` is refused
+   with `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are
+   those of a file that may lie outside every root, and a conditional deletion shows that content to the caller's
+   predicate.
 7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
    requested segments ignoring case and Unicode normalization; otherwise the entry is refused, and the fault names the
    cause (one rule shared by the path walk and the recursive walk). When the first differing requested segment has the

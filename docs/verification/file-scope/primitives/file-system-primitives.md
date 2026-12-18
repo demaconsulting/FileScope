@@ -52,3 +52,10 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
     folders through the platform primitives that `FileSystemPrimitives` selects, in every link mode.
   - `TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized` - an access denial reported by the step (injected) is not
     treated as success and leaves the entry in place. The interface has no unit tests of its own beyond these.
+- `FileScope-Primitives-FileSystemPrimitives-DeleteEmptyFolder`:
+  - `PrimitivesSubsystem_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved` - the contract of the operation
+    (removed only when an empty folder that is not a link; every other outcome reported, nothing removed) holds for the
+    platform implementation that `FileSystemPrimitives` selects and for the managed one.
+- `FileScope-Primitives-FileSystemPrimitives-DeleteOpened`:
+  - `PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt` - the `DeleteFile` intent and
+    the removal of a name only while it holds the opened file hold for the platform and the managed implementations.

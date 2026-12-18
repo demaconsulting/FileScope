@@ -111,13 +111,20 @@ actually opened, never on path text alone.
   walk one folder at a time, opening each child relative to its parent handle without following links. In block mode a
   link in the chain is refused; in within mode its target is read and re-walked from a held handle (an absolute target
   from a root's handle), so the walk can only reach entries under a root. The final operation (exclusive create, rename,
-  delete) is performed relative to the last folder handle, so no name is ever resolved twice. An output is written to
-  a new temporary file created exclusively in that folder, flushed to disk, and renamed over the destination name
-  relative to the same handle; the temporary file is owner-only when it replaces an existing file, and it is removed
-  when the write fails. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename
-  the destination is opened again relative to the folder handle and its identity must be the temporary file's, or the
-  write is reported as `Changed` (R17). Missing folders are created exclusively and then opened and checked like every
-  other folder of the walk. A deletion removes a link itself, never its target, and refuses a folder.
+  delete) is performed relative to the last folder handle, so no name is ever resolved twice. An output is written to a
+  new temporary file created exclusively in that folder, flushed to disk, and renamed over the destination name relative
+  to the same handle; the temporary file is owner-only when it replaces an existing file, and it is removed when the
+  write fails. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename the
+  destination is opened again relative to the folder handle and its identity must be the temporary file's, or the write
+  is reported as `Changed` (R17). Missing folders are created exclusively and then opened and checked like every other
+  folder of the walk. A deletion removes a link itself, never its target, and refuses a folder. The deletion of an empty
+  folder (`Scope.DeleteEmptyFolder`) is one operating-system call on the name relative to the held parent (`unlinkat`
+  with `AT_REMOVEDIR`, or the deletion disposition of a handle opened on the entry without following it), which never
+  follows a link and fails for a folder with entries, so it adds no residual; a link at the name is refused and kept. A
+  conditional deletion (`Scope.DeleteIf`) opens the file relative to the held parent without following a link, decides
+  on it as a read, lets the caller inspect it through that handle, and deletes it only when it is unchanged and its name
+  still holds it; on Windows the handle shares reading only and the deletion is set on it, and on Linux and macOS the
+  last check precedes `unlinkat` by a window (R23).
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
 - **Globs** (`Scope.Glob`) open each pattern's literal base through the same walk as a read, then list each folder
@@ -498,6 +505,26 @@ there is no command line to inject into.
   happens only under the roots. A tool that needs the protection must detect the change itself, for example by
   comparing a hash or `ScopedEntryInfo.LastWriteTimeUtc` and `Length` read just before the write (which narrows the
   window and does not close it), or by writing to a new output instead of replacing its input.
+- **R23 - Conditional deletion on Linux and macOS (a correctness residual, not a security one).** `Scope.DeleteIf`
+  opens the file relative to the held parent folder with `openat` and `O_NOFOLLOW`, lets the caller's predicate inspect
+  it through that descriptor, requires `fstat` of the descriptor to be unchanged afterwards (size, modification and
+  change times in nanoseconds, link count, name not removed), and then requires `fstatat` of the name
+  (`AT_SYMLINK_NOFOLLOW`) to show the same device, inode, size, times, and link count immediately before `unlinkat`
+  removes the name; any difference is `Changed` and nothing is deleted. POSIX has no deletion by descriptor, so a window
+  remains between that `fstatat` and `unlinkat`. It gives **no privilege amplification**: putting another file at that
+  name (by rename or by creation) needs write permission on the parent folder, which already lets that user delete any
+  entry there (in a sticky folder only their own files; unlinking a hard link removes only that name), so nothing an
+  attacker could not already delete is deleted. The residual is one of correctness: a **benign** concurrent writer whose
+  new file lands at the name in that window (for example an editor saving by atomic replace) can have its new file
+  deleted. Two further limits are inherent to POSIX: a process that already holds the file open can keep writing to it
+  after it is unlinked (Linux has no mandatory locks), and on kernels without fine-grained (multigrain) timestamps a
+  rewrite of the same size within one timestamp tick of the first `fstat` is not seen. **Ancestor swaps are not
+  residual**: the parent is the held, verified folder handle, so a folder above the file swapped for a link cannot
+  redirect the inspection or the deletion. On Windows there is no window: the file is opened with read and delete access
+  sharing only reading, so nobody can write, rename, or delete it while the predicate runs, and the deletion is set on
+  that same handle; a file another process already holds for writing or without sharing deletion fails with a sharing
+  violation (availability, as R9). A private-folder or rename-aside scheme was rejected as complexity without a security
+  benefit. The name-based fallback checks and deletes by name, as every operation there (R11).
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

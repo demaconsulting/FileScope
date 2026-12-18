@@ -52,6 +52,11 @@ uses `Directory.CreateDirectory` after checking that the folder exists and the n
 `File.Delete`, never its target, and reports a folder as `IsFolder`; `DeleteTreeEntry` reports a missing name as
 `NotFound`, removes a link, a file (clearing the read-only attribute of the file itself first on Windows), or an empty
 folder (`Directory.Delete` without recursion), and reports a folder that still has entries as `IsFolder`;
+`DeleteEmptyFolder` reports a missing name as `NotFound`, a link as `Link`, any other entry that is not a folder as
+`NotFolder`, removes a folder with `Directory.Delete` without recursion, and reports a folder that still has entries as
+`NotEmpty`; `OpenChild` with `OpenIntent.DeleteFile` opens the file for reading sharing reading and deletion (so the
+name can be deleted while the handle is held), and `DeleteOpened` reports a name that is no longer a regular file with
+the inspected path-derived identity as `Changed` and otherwise deletes it with `File.Delete`;
 `GetPermissions` and `SetPermissions` use `File.GetUnixFileMode` and `File.SetUnixFileMode` (nothing on Windows).
 `StatChild` reports a link (`LinkTarget` set) as `Link` without an identity, a missing name as `null`, and any other
 entry with its kind, its path-derived identity, and, outside Windows, `File.GetUnixFileMode` of the path. Every change

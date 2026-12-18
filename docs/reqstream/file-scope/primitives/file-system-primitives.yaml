@@ -82,3 +82,26 @@ sections:
                 tests:
                   - TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept
                   - TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized
+
+              - id: FileScope-Primitives-FileSystemPrimitives-DeleteEmptyFolder
+                title: >-
+                  The FileSystemPrimitives unit shall define the removal of an empty folder beneath an open folder,
+                  which removes the name only when it is a folder that is not a link and has no entries, and reports a
+                  link, a name that is not a folder, a folder with entries, and a missing name without removing
+                  anything.
+                justification: |
+                  The safe deletion of an empty folder needs one operation that decides on the entry it removes. The
+                  tests drive the operation over every implementation through the subsystem.
+                tests:
+                  - PrimitivesSubsystem_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved
+
+              - id: FileScope-Primitives-FileSystemPrimitives-DeleteOpened
+                title: >-
+                  The FileSystemPrimitives unit shall define an open intent for a file that is inspected and then
+                  deleted, and the removal of a name beneath an open folder only while it holds the opened file with the
+                  inspected facts, reporting a name that holds another entry as changed and a missing name as missing.
+                justification: |
+                  A conditional deletion must remove the file it inspected and nothing else. The tests drive the
+                  operation over every implementation through the subsystem.
+                tests:
+                  - PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt

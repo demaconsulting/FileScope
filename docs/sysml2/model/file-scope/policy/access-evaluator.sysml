@@ -11,7 +11,7 @@ package FileScope_AccessEvaluator {
     private import SoftwareItemMetadata::*;
 
     part def AccessEvaluator {
-        doc /* Decides whether a written path, a link met by a walk, an opened entry, and a change are allowed under the scope's link mode, roots, and access. */
+        doc /* Decides whether a written path, a link met by a walk, an opened entry (including a file inspected for a conditional deletion, decided as a read), and a change are allowed under the scope's link mode, roots, and access. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs");

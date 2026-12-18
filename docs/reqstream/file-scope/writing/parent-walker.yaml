@@ -15,12 +15,15 @@ sections:
                 title: >-
                   The ParentWalker unit shall return the folder that holds a target as an open handle, reached with the
                   PathWalker unit from the held root in the contained modes and by path in the follow mode, with the
-                  target's final name, and mark the result as reduced when any walk ran with reduced guarantees.
+                  target's final name, the root it was reached under, and the target's segments below that root, and
+                  mark the result as reduced when any walk ran with reduced guarantees.
                 justification: |
                   Every change is made relative to a folder handle decided under the link mode, so no name is resolved
-                  by path after the decision.
+                  by path after the decision; a caller that opens the final name relative to the folder decides on it
+                  under the same root and segments as a walk to it would.
                 tests:
                   - ParentWalker_Reach_ExistingFolder_ReturnsVerifiedFolderAndName
+                  - ParentWalker_Reach_ContainedAndFollow_ReportsRootAndSegments
                   - ParentWalker_Reach_LinkToOutsideInChain_AppliedPerMode
                   - ParentWalker_Reach_FolderNotLocal_RefusedOrMarkedReduced
 

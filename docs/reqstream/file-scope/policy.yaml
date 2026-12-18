@@ -25,6 +25,8 @@ sections:
               - FileScope-Policy-Scope-WriteStream
               - FileScope-Policy-Scope-ReplaceAtOpen
               - FileScope-Policy-Scope-DeleteTree
+              - FileScope-Policy-Scope-DeleteEmptyFolder
+              - FileScope-Policy-Scope-DeleteIf
               - FileScope-Policy-ScopeOptions-LinkMode
             tests:
               - PolicySubsystem_LinkModes_LinkToOutside_AppliedToEveryIntent
@@ -152,8 +154,9 @@ sections:
           - id: FileScope-Policy-HardLinks
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
-              existing file with more than one hard link when it is opened for reading or for its facts (metadata and
-              existence), and with the Changed fault a file whose opened name was removed after it was opened.
+              existing file with more than one hard link when it is opened for reading, for its facts (metadata and
+              existence), or for a conditional deletion, and with the Changed fault a file whose opened name was removed
+              after it was opened.
             justification: |
               Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
               after the open drops its link count to one, so a removed name is refused as well. The facts of a
@@ -165,6 +168,7 @@ sections:
               - FileScope-Policy-AccessEvaluator-SingleLink
               - FileScope-Policy-PathWalker-PostCheck
               - FileScope-Policy-PathWalker-ConfirmName
+              - FileScope-Policy-Scope-DeleteIf
             tests:
               - PolicySubsystem_HardLinks_ReadRefused
               - PolicySubsystem_HardLinks_MetadataRefused

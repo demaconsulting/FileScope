@@ -78,6 +78,28 @@ sections:
                   - "ubuntu@ManagedPrimitives_DeleteTreeEntry_SymbolicLinkToFile_LinkRemovedTargetKept"
                   - "macos@ManagedPrimitives_DeleteTreeEntry_SymbolicLinkToFile_LinkRemovedTargetKept"
 
+              - id: FileScope-Primitives-ManagedPrimitives-DeleteEmptyFolder
+                title: >-
+                  The ManagedPrimitives unit shall remove an empty folder by joined path, reporting a missing name as
+                  not found, a link as a link with its target intact, a name that is not a folder as not a folder, and a
+                  folder with entries as not empty, without removing anything in those cases.
+                justification: |
+                  The name-based fallback must give the empty-folder deletion the same per-entry outcomes as the native
+                  primitives, with the reduced guarantees of every name-based check (threat model R11).
+                tests:
+                  - ManagedPrimitives_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved
+
+              - id: FileScope-Primitives-ManagedPrimitives-DeleteOpened
+                title: >-
+                  The ManagedPrimitives unit shall open a file for a conditional deletion sharing deletion and delete it
+                  by joined path only when the name holds a regular file with the inspected path-derived identity,
+                  reporting another entry as changed and a missing name as missing.
+                justification: |
+                  The name-based fallback offers the conditional deletion with the reduced guarantees of every
+                  name-based check (threat model R11).
+                tests:
+                  - ManagedPrimitives_DeleteOpened_UnchangedAndReplaced_RemovedOrChanged
+
               - id: FileScope-Primitives-ManagedPrimitives-NameMetadata
                 title: >-
                   The ManagedPrimitives unit shall report the kind, path-derived identity, and (outside Windows)

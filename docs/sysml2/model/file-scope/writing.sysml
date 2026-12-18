@@ -10,7 +10,7 @@ package FileScope_WritingSubsystem {
     private import SoftwareItemMetadata::*;
 
     part def WritingSubsystem {
-        doc /* Every operation that changes the file system: atomic outputs (whole and streamed), exclusive creation, tree deletion, scratch folders (with link fixtures for tests), and, planned, in-place rewriting. */
+        doc /* Every operation that changes the file system: atomic outputs (whole and streamed), exclusive creation, single, empty-folder, conditional, and tree deletion, scratch folders (with link fixtures for tests), and, planned, in-place rewriting. */
 
         metadata info : SoftwareInfo {
             testFiles = ("test/DemaConsulting.FileScope.Tests/Writing/WritingSubsystemTests.cs");

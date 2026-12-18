@@ -70,13 +70,15 @@ Each requirement is followed by the tests that verify it.
 
 - `Scope_PlainResultForms_ReducedInRaceSafeScope_RefusedNothingChanged` - in a scope that accepted reduced guarantees,
   reports race safety, and has `root/mnt` classified as not local, `ReadAllBytes`, `ReadAllText`, `Exists`,
-  `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete` below `root/mnt` each throw `PathAccessException` with
+  `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf` below `root/mnt` each throw
+  `PathAccessException` with
   `NetworkRefused` and a hint naming the `Try` form; the names and contents below `root/mnt` are unchanged (no
   temporary file, folder, or new file); and the matching `Try` forms then perform each operation and mark it reduced.
 - `Scope_ResultObjectForms_ReducedInRaceSafeScope_ProceedMarked` - in the same kind of scope `OpenRead`, `List`, and
   `GetInfo` succeed and their result objects are marked reduced.
 - `Scope_PlainResultForms_ScopeWithoutRaceSafety_Proceed` - with the root classified as not local and the opt-in, the
-  scope reports no race safety and all seven plain forms read, test, write, create, and delete.
+  scope reports no race safety and all nine plain forms read, test, write, create, and delete (a file, an empty folder,
+  and an inspected file).
 
 **FileScope-Policy-Scope-Read** - reads are decided on the opened handle:
 
@@ -214,6 +216,38 @@ that open the stream through the scope (see its verification design):
 - `Scope_DeleteTree_OutsideRootsAndRoot_RefusedNothingRemoved` - in the within mode `../outside` is refused with
   `OutsideRoots` and `.` (the root itself) is refused; the outside folder and the root remain.
 
+**FileScope-Policy-Scope-DeleteEmptyFolder** - an empty folder is deleted, nothing else:
+
+- `Scope_DeleteEmptyFolder_EmptyNonEmptyLinkFileMissing_PerMode` - in every link mode an empty folder is removed; a
+  folder with a file throws `PathAccessException` with `NotEmpty` and the message
+  `Path 'd' is a folder that is not empty; delete its entries first or use DeleteTree.`; a link to an empty outside
+  folder is refused with `LinkRefused` by both forms with the same message, and the link and its target are kept; a
+  file throws `FileNotFoundException`; a missing name is `NotFound`.
+- `Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved` - a read-only scope is `Denied`,
+  `../outside/empty` and `out/empty` through a link to the outside are `OutsideRoots` in the within mode, the latter is
+  `LinkRefused` in the block mode, and `.` is `NotRegularFile`; every folder is kept.
+
+**FileScope-Policy-Scope-DeleteIf** - a file is deleted only when its inspection accepts it:
+
+- `Scope_DeleteIf_AcceptedAndDeclined_DeletedOnlyWhenAccepted` - in every link mode `DeleteIf` deletes an accepted
+  file and returns false, keeping it, for a declined one; `TryDeleteIf` returns true with `deleted` set and an allowed,
+  unreduced decision.
+- `Scope_DeleteIf_LinkFolderHardLinkAndMissing_RefusedPredicateNotRun` - a folder link at the name (`LinkRefused`, also
+  in the follow mode, with the hint to use `Delete`), a folder (`NotRegularFile`), a missing file
+  (`FileNotFoundException`), a hard-linked file in the within mode (`HardLinkRefused`), a read-only scope (`Denied`),
+  and a null predicate (`ArgumentNullException`) are refused without running the predicate; with `AllowHardLinks` the
+  hard-linked name is deleted and the outside file kept.
+- `Scope_DeleteIf_SymbolicLinkToFile_RefusedLinkAndTargetKept` - in every mode a symbolic link to an outside file is
+  refused with `LinkRefused` and neither it nor its target is removed (`Capability.RequireLink`).
+- `Scope_DeleteIf_WrittenDuringInspection_NeverDeletesChangedContent` - the predicate appends to the file it inspects:
+  on Linux and macOS the deletion is refused with `Changed` and the appended content is kept; on Windows the append
+  fails with an `IOException` (the inspected file shares reading only) and the unchanged file is deleted.
+- `Scope_DeleteIf_ReplacedDuringInspection_ReplacementKept` - the predicate renames a new file over the name it
+  inspects: on Linux and macOS the deletion is refused with `Changed` and the replacement kept; on Windows the rename
+  fails and the inspected file is deleted, the new file kept under its own name.
+- `Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept` - an exception of the predicate propagates from both
+  forms and the file is kept.
+
 **FileScope-Policy-Scope-Errors** - the documented error guarantees:
 
 - `Scope_Errors_MissingAndRefused_FileNameFaultAndInputAsWritten` - a missing file throws `FileNotFoundException` whose
@@ -223,8 +257,8 @@ that open the stream through the scope (see its verification design):
 
 **FileScope-Policy-Scope-ReadOnly** - a read-only scope refuses changes:
 
-- `Scope_ReadOnly_ChangesDeniedReadsAllowed` - every change is refused with `Denied` before any I/O in both forms, and
-  reads are allowed.
+- `Scope_ReadOnly_ChangesDeniedReadsAllowed` - every change, including `TryDeleteEmptyFolder` and `TryDeleteIf`, is
+  refused with `Denied` before any I/O in both forms, and reads are allowed.
 
 **FileScope-Policy-Scope-CheckAccess** - an undefined access kind is an argument error:
 
@@ -236,7 +270,8 @@ that open the stream through the scope (see its verification design):
 **FileScope-Policy-Scope-TryForms** - every operation has a decision-returning form:
 
 - `Scope_TryForms_SameFaultAndMessageAsThrowingForms` - every `Try` form, including `TryCreateOrReplace`, `TryExists`,
-  `TryFileExists`, and `TryFolderExists`, reports the fault and message of the exception of its throwing form.
+  `TryFileExists`, `TryFolderExists`, `TryDeleteEmptyFolder`, and `TryDeleteIf`, reports the fault and message of the
+  exception of its throwing form.
 - `Scope_CheckAndResolve_LexicalOnly` - `Check` decides on the form and the roots without I/O and is never marked
   reduced, and `Resolve` resolves against the base folder.
 
@@ -261,6 +296,13 @@ that open the stream through the scope (see its verification design):
   creation is reported as `Exists` and never followed.
 - `ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - a final name swapped for a link is removed as
   the link, and a parent folder swapped for a link never makes the deletion reach outside.
+- `ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - an empty folder swapped for a
+  link to an empty outside folder just before the removal is refused with `LinkRefused` and the outside folder kept; a
+  parent folder swapped for a link is removed in the verified folder (Linux and macOS) or cannot be swapped (Windows),
+  never outside; no handle leaks.
+- `ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - an inspected file whose name is swapped
+  for a link to the outside just before the deletion is refused with `Changed` (Linux and macOS) or cannot be swapped
+  because the held file pins it (Windows); a parent folder swapped for a link never makes the deletion reach outside.
 - `ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside` - a real attacker swapping a folder with a link to the
   outside never makes a write land outside, in both contained modes, with and without the kernel fast path.
 - `ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside` - a real attacker never makes an exclusive

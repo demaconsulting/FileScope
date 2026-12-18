@@ -27,6 +27,9 @@ is checked), every refusal carries the expected fault, no folder is created outs
     folder is created outside.
   - `ParentWalker_Reach_FolderNotLocal_RefusedOrMarkedReduced` - a folder on an unknown file system is refused with
     `NetworkRefused` without the opt-in and allowed but marked reduced with it; a local parent is not marked.
+  - `ParentWalker_Reach_ContainedAndFollow_ReportsRootAndSegments` - in the contained modes an existing and a created
+    folder are reported with the held root and the target's segments below it (ending with the final name); in the
+    follow mode with no root and the segments below the volume root; a refusal carries neither.
 - `FileScope-Writing-ParentWalker-CreateMissing`:
   - `ParentWalker_Reach_MissingFolders_CreatedOnlyWhenAsked` - in every link mode `x/y/f.txt` is `NotFound` without
     creation and creates `x/y` with it.

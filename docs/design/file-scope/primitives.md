@@ -61,6 +61,8 @@ internal interface IFileSystemPrimitives
     void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName); // one step
     ChangeStatus DeleteChild(FsHandle folder, string name);                         // a link is removed as a link
     ChangeStatus DeleteTreeEntry(FsHandle folder, string name);                     // file, link, or empty folder
+    ChangeStatus DeleteEmptyFolder(FsHandle folder, string name);                   // empty folder only, never a link
+    ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected); // only while held
     UnixFileMode? GetPermissions(FsHandle handle);                                  // null on Windows
     void SetPermissions(FsHandle handle, UnixFileMode mode);                        // no-op on Windows
     ChildMetadata? StatChild(FsHandle folder, string name);                         // metadata of a name, never opened
@@ -79,7 +81,7 @@ internal sealed class FsHandle : IDisposable    // owns a SafeFileHandle and rec
 
 internal readonly record struct CreateResult(FsHandle? Handle, ChangeStatus Status);
 
-internal enum ChangeStatus { Done, Exists, NotFound, IsFolder, AccessDenied }
+internal enum ChangeStatus { Done, Exists, NotFound, IsFolder, AccessDenied, Link, NotFolder, NotEmpty, Changed }
 
 internal enum CreatePermissions { Default, OwnerOnly }   // 0666 reduced by the umask, or 0600 (Linux, macOS)
 
@@ -91,7 +93,7 @@ internal readonly record struct KernelResult(FsHandle? Handle, KernelStatus Stat
 
 internal enum KernelStatus { Opened, Refused, Defer }   // a fast path may refuse or defer, never widen access
 
-internal enum OpenIntent { ReadFile, ReadFolder, WriteFile, Facts }
+internal enum OpenIntent { ReadFile, ReadFolder, WriteFile, Facts, DeleteFile }   // DeleteFile: inspect, then delete
 
 internal readonly record struct FileIdentity(ulong Volume, UInt128 FileId);
 
@@ -103,6 +105,7 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     public long ChangeStamp { get; init; }   // inode change time in nanoseconds (Linux, macOS), else zero
     public long Length { get; init; }        // size in bytes
     public DateTime LastWriteTimeUtc { get; init; }
+    public long ModifyStamp { get; init; }   // modification time in nanoseconds (Linux, macOS), else zero
 }
 
 internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions); // null on Windows
@@ -168,6 +171,9 @@ The write side changes one name relative to an open folder handle and never foll
 | `ReplaceName` | `NtSetInformationFile` rename of the handle | `renameat` in one folder | `File.Move` |
 | `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |
 | `DeleteTreeEntry` | disposition, read-only ignored | `unlinkat`, `AT_REMOVEDIR` | `File.Delete`, `Directory.Delete` |
+| `DeleteEmptyFolder` | disposition of the folder's handle | `unlinkat`, `AT_REMOVEDIR` | `Directory.Delete` |
+| Delete intent | `GENERIC_READ`, `DELETE`, share read | `openat`, `O_NOFOLLOW` | share read, delete |
+| `DeleteOpened` | disposition of the held handle | `fstatat`, then `unlinkat` | `File.Delete` |
 | Permissions | none (inherited access-control list) | `fstat`, `fchmod` | `File.SetUnixFileMode` |
 | Name metadata | `NtCreateFile`, `FILE_READ_ATTRIBUTES` | `fstatat`, `AT_SYMLINK_NOFOLLOW` | `FileSystemInfo` |
 
@@ -180,9 +186,23 @@ still has entries, and on Windows its deletion ignores the read-only attribute
 nothing is followed; a link is always removed as the link. Windows renames and deletes the open handle itself, so the
 decision and the change use one object; Linux and
 macOS rename the source by name relative to the folder descriptor, so the Writing subsystem confirms afterwards that
-the destination is the file it wrote. A POSIX creation clears any permission bit beyond the requested mode with
-`fchmod` before returning the handle, which also guards against a mode lost by the variadic `openat` calling
-convention (macOS Arm64 passes its mode on the stack; `MacPrimitives` uses a dedicated import).
+the destination is the file it wrote.
+
+`DeleteEmptyFolder` is the safe non-recursive removal of a folder: it removes the name only when the operating system
+finds a folder that is not a link and has no entries, decided on the entry in the same step as the removal (`unlinkat`
+with `AT_REMOVEDIR`, which never follows a link; on Windows the `DeleteTreeEntry` machinery opens the name with
+`DELETE` and `FILE_OPEN_REPARSE_POINT`, reports a link as `Link` and anything else that is not a folder as `NotFolder`,
+and marks that handle for deletion, which `STATUS_DIRECTORY_NOT_EMPTY` refuses as `NotEmpty`). The read-only attribute
+is not ignored. `DeleteOpened` is the last step of a conditional deletion: the entry was opened with
+`OpenIntent.DeleteFile`, which on Windows requests `GENERIC_READ | DELETE` and shares reading only, so no other
+process can write, rename, or delete the file while it is held and the disposition is set on that handle (the name is
+removed when it closes); Linux and macOS have no deletion by descriptor, so the name's metadata (`fstatat`,
+`AT_SYMLINK_NOFOLLOW`) must show the inspected device, inode, size, change and modification times, and link count
+immediately before `unlinkat`, and any difference is `Changed` (the window between the two calls is threat model R23).
+
+A POSIX creation clears any permission bit beyond the requested mode with `fchmod` before returning the handle, which
+also guards against a mode lost by the variadic `openat` calling convention (macOS Arm64 passes its mode on the stack;
+`MacPrimitives` uses a dedicated import).
 
 ### Design
 

@@ -107,6 +107,17 @@ and a failed directory read is an error instead of a short listing.
     removed as the link and its target is kept. The tests are those of `TreeDeleter`, which call the primitive through
     the platform implementation; the unit has no test that calls `DeleteTreeEntry` directly, so a folder that still has
     entries is covered only through the deleter.
+- `FileScope-Primitives-PosixPrimitives-DeleteEmptyFolder`:
+  - `PosixPrimitives_DeleteEmptyFolder_SymbolicLinkFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved` (Ubuntu and macOS) - a
+    symbolic link to an empty outside folder is `Link` and kept with its target, a file is `NotFolder`, a folder with an
+    entry is `NotEmpty`, an empty folder is removed, and a missing name is `NotFound`.
+- `FileScope-Primitives-PosixPrimitives-DeleteOpened`:
+  - `PosixPrimitives_DeleteOpened_UnchangedName_Removed` (Ubuntu and macOS) - an inspected file whose name still holds
+    it unchanged is removed, and its facts report a modification stamp.
+  - `PosixPrimitives_DeleteOpened_NameReplacedOrFileChanged_ChangedNothingRemoved` (Ubuntu and macOS) - after the
+    inspection a name replaced by a renamed new file, a file appended to, and a name swapped for a symbolic link to an
+    outside file are each `Changed` with nothing removed (the replacement, the appended content, the link, and its
+    target kept), and a removed name is `NotFound`.
 - `FileScope-Primitives-PosixPrimitives-Permissions`:
   - `PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip` (Ubuntu and macOS) - permissions set with
     `fchmod` are read back with `fstat`.

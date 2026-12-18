@@ -31,6 +31,9 @@ including the template check for every `PathFault` value.
 - `PathErrors_MountCrossing_AccessExceptionWithHint` - `MountCrossing` is an access refusal: its exception is a
   `PathAccessException` with the fault, the input, and the hint "add the mounted folder to the allowed roots", and its
   message names the input and the other mounted file system.
+- `PathErrors_NotEmpty_AccessExceptionWithHint` - `NotEmpty` (value 27) is an access refusal: its exception is a
+  `PathAccessException` with the fault, the input, and the hint "delete its entries first or use DeleteTree", and its
+  message is `Path 'out/logs' is a folder that is not empty; delete its entries first or use DeleteTree.`
 
 ##### FileScope-Paths-PathErrors-Message: One-Line Message Catalog
 

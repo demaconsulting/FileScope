@@ -115,6 +115,9 @@ public sealed class Scope : IDisposable
     public Stream CreateNew(string path);
     public Stream CreateOrReplace(string path);              // replaced at open; write-only, seekable FileStream
     public void Delete(string path);                         // one file or link
+    public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
+    public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deletes the inspected file if accepted
+    public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
     public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
     // planned, not available in 0.1.0 (threat model R22)
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
@@ -163,8 +166,9 @@ public sealed class FileAccessCommandLine
 The implemented scope API deviates from the approved sketch in these points (see the Policy subsystem design for the
 reasons): `PathDecision`, `ScopedFile`, `ScopedListing`, and `ScopedEntryInfo` carry `ReducedGuarantees`; `List` returns
 a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`, and `IsReadOnly` are added; `Delete`
-removes one entry while `DeleteTree` arrives with a later step; and `DenyPatterns`, `ReplaceInPlace`, and
-`FileAccessCommandLine` arrive with later steps.
+removes one entry while `DeleteTree` arrives with a later step; `DeleteEmptyFolder` and `DeleteIf` (0.2.0) add the
+safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it; and `DenyPatterns`,
+`ReplaceInPlace`, and `FileAccessCommandLine` arrive with later steps.
 
 ### Paths
 
@@ -453,6 +457,18 @@ and the following segregation controls the security risks identified in the *Thr
 **Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
 handle (a link is removed itself, never its target).
+
+**Empty-folder deletion** (`Scope.DeleteEmptyFolder`) reaches the parent folder without creating folders and removes
+the name in one operating-system call relative to the parent handle that decides on the entry itself: only a folder that
+is not a link and has no entries is removed (`unlinkat` with `AT_REMOVEDIR`; on Windows the deletion disposition of a
+handle opened on the entry without following it). A link at the name is refused with `LinkRefused` and kept, a folder
+with entries with `NotEmpty`.
+
+**Conditional deletion** (`Scope.DeleteIf`) reaches the parent folder, opens the final name relative to it without
+following a link and decides on the opened handle as a read does, then gives the caller's predicate a read-only stream
+over that handle. When the predicate accepts, the file's facts must be unchanged and its name must still hold it: on
+Windows the handle shares reading only and the deletion is set on it; on Linux and macOS the name's metadata is compared
+with the inspected file immediately before `unlinkat`, and any difference is `Changed` (threat model R23).
 
 **Replace at open** (`Scope.CreateOrReplace`) runs the decision, reach, and temporary-file steps of the output write,
 then replaces the destination name with the still-empty temporary file at once and returns the temporary file's handle

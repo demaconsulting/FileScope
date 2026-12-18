@@ -356,12 +356,12 @@ sections:
           any change, an operation that would run with reduced guarantees through a form whose result cannot report it.
         tags: [system, security]
         justification: |
-          Every operation must report whether its guarantee was reduced. The forms that return plain data or
-          nothing (reading whole files, the existence test, writing, exclusive creation, and deletion) cannot carry
-          the report, and in a scope that reports race safety nothing else would tell the caller, so they refuse,
-          as the operation is refused without the opt-in, and the message names the Try form, which performs and
-          reports it. In a scope that reports no race safety the scope's report covers every operation, so they
-          proceed.
+          Every operation must report whether its guarantee was reduced. The forms that return plain data or nothing
+          (reading whole files, the existence test, writing, exclusive creation, deletion, empty-folder deletion, and
+          conditional deletion) cannot carry the report, and in a scope that reports race safety nothing else would tell
+          the caller, so they refuse, as the operation is refused without the opt-in, and the message names the Try
+          form, which performs and reports it. In a scope that reports no race safety the scope's report covers every
+          operation, so they proceed.
         children:
           - FileScope-Policy-UnreportedReductions
           - FileScope-Writing-RefuseReduced
@@ -672,11 +672,50 @@ sections:
         tags: [system]
         justification: |
           Tools remove stale outputs; a deletion that follows a link removes content the user never
-          granted. Deleting a folder tree is FileScope-System-DeleteTree.
+          granted. Deleting an empty folder is FileScope-System-DeleteEmptyFolder, and a folder tree is
+          FileScope-System-DeleteTree.
         children:
           - FileScope-Writing-DeleteEntry
         tests:
           - FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept
+
+      - id: FileScope-System-DeleteEmptyFolder
+        title: >-
+          The library shall delete a folder by name relative to its verified folder only when it is a folder, not a
+          link, and has no entries, refusing a link at the name without removing or following it and a folder with
+          entries with the NotEmpty fault.
+        tags: [system]
+        justification: |
+          Tools remove a folder they emptied themselves (issue 30): a recursive delete would remove entries another
+          process added in between, and a delete that follows a junction or symbolic link removes content the user
+          never granted. The decision that the folder is a real folder and empty must be made on the entry at the
+          moment of its removal, so a folder that gains an entry or is swapped for a link concurrently is kept. A
+          non-empty folder is reported with its own fault so a caller can tell it from a race or a refusal.
+        children:
+          - FileScope-Writing-DeleteEmptyFolder
+          - FileScope-Primitives-DeleteEmptyFolder
+          - FileScope-Policy-LinkModes
+        tests:
+          - FileScope_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved
+
+      - id: FileScope-System-DeleteIf
+        title: >-
+          The library shall delete a regular file only when a caller's predicate, given a read-only stream over the
+          file opened relative to its verified folder, accepts it, removing that same file and refusing with the
+          Changed fault, without deleting anything, a file changed or replaced during the inspection.
+        tags: [system]
+        justification: |
+          Tools delete a file only when it is still what they generated, for example by its hash (issue 31). Reading
+          the file by path and then deleting it by path lets another process change or replace it in between, so the
+          tool deletes content it never inspected. The inspection and the deletion are bound to the one opened file;
+          the remaining Linux and macOS window between the last check and the removal is a correctness residual, not
+          a security one (threat model R23).
+        children:
+          - FileScope-Writing-DeleteIf
+          - FileScope-Primitives-DeleteOpened
+          - FileScope-Policy-HardLinks
+        tests:
+          - FileScope_DeleteIf_AcceptedDeclinedAndChanged_DeletesOnlyTheAcceptedFile
 
       - id: FileScope-System-DeleteTree
         title: >-

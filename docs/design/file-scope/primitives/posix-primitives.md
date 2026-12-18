@@ -90,7 +90,17 @@ destination another process holds open; the holder keeps reading the replaced fi
 `IsFolder` for a folder and `AccessDenied` otherwise. `DeleteTreeEntry` calls `DeleteChild` and, when it reports
 `IsFolder`, removes that folder with `unlinkat(dir, name, AT_REMOVEDIR)` (0x200 on Linux, 0x80 on macOS), which never
 follows a link and fails for a folder that still has entries: `ENOTEMPTY` (39 on Linux, 66 on macOS) or `EEXIST` is
-`IsFolder`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied`. `StatChild(folder, name)` reads the
+`IsFolder`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied` (the `AT_REMOVEDIR` step is the private
+`RemoveFolder`, shared with `DeleteEmptyFolder`). `DeleteEmptyFolder` calls `unlinkat(dir, name, AT_REMOVEDIR)` once:
+success is `Done`, `ENOTEMPTY` or `EEXIST` `NotEmpty`, `ENOENT` `NotFound`, `EACCES` or `EPERM` `AccessDenied`, and
+`ENOTDIR` is classified from the name's metadata (`StatAt`, never following it) as `Link` for a symbolic link,
+`NotFolder` for anything else, or `NotFound`; any other error (for example `EBUSY` for a mount point) is thrown.
+`OpenChild` with `OpenIntent.DeleteFile` opens as for `ReadFile` (`O_RDONLY | O_NOFOLLOW`). `DeleteOpened` reads the
+name with `StatAt` and requires a regular file whose `(st_dev, st_ino)`, `st_size`, `st_ctime`, and `st_mtime` (in
+nanoseconds) and `st_nlink` equal the inspected facts (`Changed` otherwise, `NotFound` for a missing name), then calls
+`unlinkat(dir, name, 0)` (`EISDIR` is `Changed`); POSIX has no deletion by descriptor, and the window between the two
+calls is threat model R23. `GetInfo` reports `st_mtime` in nanoseconds as `EntryFacts.ModifyStamp`.
+`StatChild(folder, name)` reads the
 name with the derived `StatAt` (`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening it: the kind from the `st_mode` type
 bits, the identity `(st_dev, st_ino)` as `GetInfo` reports it, and the permissions `st_mode & 07777`; it needs only
 search permission on the folder, so a file with mode 0200 or 0000 is reported too. `GetPermissions` reads

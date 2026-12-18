@@ -245,3 +245,37 @@ sections:
               - FileScope-Primitives-FileSystemPrimitives-DeleteTreeEntry
             tests:
               - PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept
+
+          - id: FileScope-Primitives-DeleteEmptyFolder
+            title: >-
+              The Primitives subsystem shall remove a named entry beneath an open folder only when it is a folder, not
+              a link, and has no entries, decided on the entry in the same step as the removal, reporting a link, a
+              name that is not a folder, a folder with entries, and a missing name without removing anything.
+            justification: |
+              Decomposes FileScope-System-DeleteEmptyFolder (issue 30): a check followed by a separate removal lets a
+              concurrent change slip in between, so the operating system must decide on the entry it removes.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-DeleteEmptyFolder
+              - FileScope-Primitives-WindowsPrimitives-DeleteEmptyFolder
+              - FileScope-Primitives-PosixPrimitives-DeleteEmptyFolder
+              - FileScope-Primitives-ManagedPrimitives-DeleteEmptyFolder
+            tests:
+              - PrimitivesSubsystem_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved
+
+          - id: FileScope-Primitives-DeleteOpened
+            title: >-
+              The Primitives subsystem shall open a regular file beneath an open folder for a conditional deletion
+              without following a link and remove its name only while the name still holds that opened file,
+              reporting a name that holds another entry as changed without removing anything.
+            justification: |
+              Decomposes FileScope-System-DeleteIf (issue 31): the inspection and the deletion must concern the one
+              opened file. Windows deletes through the held handle, which no other process can write, rename, or
+              delete while it is open; Linux and macOS compare the name with the opened file immediately before the
+              removal (threat model R23).
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-DeleteOpened
+              - FileScope-Primitives-WindowsPrimitives-DeleteOpened
+              - FileScope-Primitives-PosixPrimitives-DeleteOpened
+              - FileScope-Primitives-ManagedPrimitives-DeleteOpened
+            tests:
+              - PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt
