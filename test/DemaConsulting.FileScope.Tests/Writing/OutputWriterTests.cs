@@ -873,6 +873,51 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a final name written as a short-name alias is refused with ShortName and its normal hint in the
+    ///     block mode, never Changed, before the predicate runs, keeping both files, with no handle leaked, on every
+    ///     operating system: under the Windows rules the written path is refused lexically, and elsewhere the alias is
+    ///     simulated by reporting the real path of the long-named file, so the spelling check classifies the name the
+    ///     caller wrote as a path walk does.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteIf_AliasShapedFinalName_RefusedShortNameFileKept()
+    {
+        // Arrange: report the file literally named 'ALIAS~1.TXT' at the real path of 'LongFileName.txt'; the name is
+        // treated as pinned so the decision reaches the spelling check rather than the settled-name confirmation
+        using var tree = new TestTree();
+        tree.Write("ALIAS~1.TXT", "ALIAS");
+        tree.Write("LongFileName.txt", "LONG");
+        var shaped = tree.R("ALIAS~1.TXT");
+        var longName = tree.R("LongFileName.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapRealPath = real => real is not null && PathIdentity.Comparer.Equals(real, shaped) ? longName : real,
+            OverrideOpenedNamesPinned = true,
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+        var inspected = false;
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteIf(
+            "ALIAS~1.TXT",
+            _ =>
+            {
+                inspected = true;
+                return true;
+            },
+            refuseReduced: false);
+
+        // Assert
+        Assert.False(deleted);
+        Assert.Equal(PathFault.ShortName, decision.Fault);
+        Assert.Equal("write the full long name", decision.Hint);
+        Assert.False(inspected);
+        Assert.Equal("ALIAS", File.ReadAllText(shaped));
+        Assert.Equal("LONG", File.ReadAllText(longName));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
     ///     Validates that opening a replacement shows an empty file at the destination at once (the previous content is
     ///     gone, a new name and its missing folders are created) and leaves no temporary file behind.
     /// </summary>

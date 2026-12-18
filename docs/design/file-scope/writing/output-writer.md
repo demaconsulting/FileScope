@@ -137,12 +137,15 @@ is removed as the link and a hard link removes only that name.
 
 1. `Reach` without creating folders (and `refuseReduced`); a refusal is returned.
 2. Open the final name relative to the parent handle with
-   `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path)`, which decides on
-   the opened handle exactly as a walk to it would (kind, locality, mount, settled-name confirmation, real path under a
-   root, hard links, and in the block mode the spelling). A link is refused with `LinkRefused` and the hint above; every
-   other refusal (`NotFound`, `NotRegularFile`, `HardLinkRefused`, `OutsideRoots`, `NetworkRefused`, `MountCrossing`,
-   `Changed`) is returned as is. Because the segments are passed as from a listing, a short-name alias as the final name
-   in the block mode is refused as `Changed` rather than `ShortName` (still refused).
+   `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path,
+   requestedFromListing: false)`, which decides on the opened handle exactly as a walk to it would (kind, locality,
+   mount, settled-name confirmation, real path under a root, hard links, and in the block mode the spelling). A link is
+   refused with `LinkRefused` and the hint above; every other refusal (`NotFound`, `NotRegularFile`, `HardLinkRefused`,
+   `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`, `Changed`) is returned as is. The caller wrote the
+   final name, so the spelling is classified as for a path walk: a final name written as a short-name alias is refused
+   with `ShortName` and its normal hint, never `Changed`, and any other mismatch is `Changed`. Under the Windows path
+   rules `Reach` already refuses the alias lexically, before any I/O; the spelling check decides where the lexical rules
+   do not flag it, such as a short-name file system accepted with reduced guarantees on Linux or macOS.
 3. When `refuseReduced` is set and the parent or the opened entry ran with reduced guarantees, refuse with
    `NetworkRefused` before the predicate runs.
 4. Take the facts of the decision as the inspected facts, and run the predicate on an `InspectionStream` over the

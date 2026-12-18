@@ -41,8 +41,8 @@ omitted.
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, `PathWalker.CheckPath(path)`,
   `PathWalker.OpenFollowing(resolved, intent, input)`, `PathWalker.Resolve(root, relative, intent, input)`, and
-  `PathWalker.OpenChild(folder, root, requested, name, intent, input)`, which Writing and Traversal use to reach
-  entries.
+  `PathWalker.OpenChild(folder, root, requested, name, intent, input, requestedFromListing)`, which Writing and
+  Traversal use to reach entries.
 - **Consumes** Paths (parsing, normalization, identity, faults), the primitives, and Writing (`ParentWalker`,
   `OutputWriter`, `AtomicWriteStream`, `TreeDeleter`), Glob (`PatternList`, `GlobOptions`), and Traversal
   (`GlobEnumerator` for `Scope.Glob`); deny patterns and the planned `InPlaceRewriter` once they land.

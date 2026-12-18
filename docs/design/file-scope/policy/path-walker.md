@@ -127,18 +127,20 @@ contained scope, which never opens by path.
    this marker is the only report that a given operation crossed a file system mounted inside a local root (threat
    model R15).
 
-**`OpenChild(folder, root, requested, name, intent, input)`** - opens one name relative to a held folder with the
-primitives' no-follow `OpenChild`, computes `Crosses` against the held folder, and decides on the opened entry with the
-same `Decide` step as the end of a walk
+**`OpenChild(folder, root, requested, name, intent, input, requestedFromListing = true)`** - opens one name relative to
+a held folder with the primitives' no-follow `OpenChild`, computes `Crosses` against the held folder, and decides on the
+opened entry with the same `Decide` step as the end of a walk
 (step 6 above: locality, mount boundary, settled name confirmation, real path under a root, kind, hard links, and in
 the block mode the
 spelling against `requested`), marked reduced when the root is not local or the primitives are the name-based
 fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result and is never opened; a missing name or a
 non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. The
-spelling is classified by `CheckOpened` (step 7 of `CheckOpened`) exactly as for a path walk, except that `OpenChild`
-passes `requestedFromListing` as true: the requested names are a base the path walk already checked plus names from
+spelling is classified by `CheckOpened` (step 7 of `CheckOpened`) as for a path walk, with `requestedFromListing`
+passed through. By default it is true: the requested names are a base the path walk already checked plus names from
 the held folder's own listing, so in the block mode a real path that no longer spells them is always `Changed` (the
-entry or a folder above it was renamed or exchanged after it was listed or opened), never `ShortName`. The path walk
+entry or a folder above it was renamed or exchanged after it was listed or opened), never `ShortName`. A caller that
+wrote the names itself passes false, as `OutputWriter.DeleteIf` does for the final name of a conditional deletion, and
+the mismatch is classified exactly as the path walk classifies it. The path walk
 (`Resolve`, including the kernel fast path, and so `TryOpen`) passes false, so it reports `Changed` for a rename and
 `ShortName` only when the first differing requested segment is short-name-shaped (a written alias; a renamed
 literal short-shaped name is the documented residual and is also `ShortName`).

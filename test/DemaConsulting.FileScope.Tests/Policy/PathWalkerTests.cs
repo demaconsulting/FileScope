@@ -708,6 +708,42 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a child name the caller wrote (not read from a listing), shaped as a short-name alias and whose
+    ///     opened folder is another name, is refused with ShortName in the block mode, as a path walk classifies it, with
+    ///     no handle leaked, on every operating system (the alias is simulated by reporting the real path of the
+    ///     long-named folder).
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_WrittenAliasShapedName_RefusedShortName()
+    {
+        // Arrange: report the folder literally named 'ALIAS~1' at the real path of 'LongFolderName'
+        using var tree = new TestTree();
+        tree.Write("ALIAS~1/a.txt");
+        tree.Write("LongFolderName/a.txt");
+        var shaped = tree.R("ALIAS~1");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapRealPath = real => Remap(real, shaped, tree.R("LongFolderName")),
+        };
+        using var block = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        WalkResult result;
+        ChildStatus status;
+        using (var folder = block.Walker.Open(".", OpenIntent.ReadFolder))
+        {
+            (status, result) = block.Walker.OpenChild(
+                folder, block.Roots.Roots[0], ["ALIAS~1"], "ALIAS~1", OpenIntent.ReadFolder, "ALIAS~1", requestedFromListing: false);
+        }
+
+        // Assert
+        Assert.Equal(ChildStatus.Opened, status);
+        Assert.Equal(PathFault.ShortName, result.Decision.Fault);
+        Assert.Null(result.Handle);
+        Assert.Empty(primitives.Leaked(block.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
     ///     Validates that a folder reported as renamed after the path walk opened it (the leaf, or a folder above it)
     ///     is refused with Changed in the block mode, with no handle leaked, and allowed in the within mode, which has no
     ///     spelling check, with and without the kernel fast path.

@@ -550,7 +550,8 @@ internal sealed class OutputWriter
     ///         <see cref="ParentWalker.Reach"/> (never by full path); open the final name relative to the parent handle
     ///         without following a link, with <see cref="OpenIntent.DeleteFile"/>, and decide on the opened handle with
     ///         <see cref="PathWalker.OpenChild"/> as a read decides (a regular file, not a link, on a local file system and
-    ///         under a root in the contained modes, with more than one hard link refused unless allowed); refuse a reduced
+    ///         under a root in the contained modes, with more than one hard link refused unless allowed, and in the block
+    ///         mode the spelling classified as for a path walk, because the caller wrote the name); refuse a reduced
     ///         operation when asked, before the predicate runs; read the file's facts; run the predicate on a read-only,
     ///         seekable stream over the opened handle (see <see cref="InspectionStream"/>), positioned at the start and
     ///         closed when the predicate returns; read the facts again and require the kind, identity, link count,
@@ -576,7 +577,8 @@ internal sealed class OutputWriter
     ///     the operation ran with reduced guarantees) when it was inspected, deleted or declined; or not deleted with the
     ///     refusal: <see cref="PathFault.LinkRefused"/> for a link at the name, <see cref="PathFault.NotRegularFile"/>,
     ///     <see cref="PathFault.NotFound"/>, <see cref="PathFault.HardLinkRefused"/>, <see cref="PathFault.Changed"/> for
-    ///     a file changed or replaced during the inspection, the refusals of <see cref="ParentWalker.Reach"/> and of the
+    ///     a file changed or replaced during the inspection, <see cref="PathFault.ShortName"/> for a final name written as
+    ///     a short-name alias, the refusals of <see cref="ParentWalker.Reach"/> and of the
     ///     opened entry's decision, and <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set
     ///     and the operation ran with reduced guarantees.
     /// </returns>
@@ -595,9 +597,11 @@ internal sealed class OutputWriter
             return (false, parent.Decision);
         }
 
-        // Open the name relative to the verified folder without following it and decide on the opened handle as a read
+        // Open the name relative to the verified folder without following it and decide on the opened handle as a read;
+        // the caller wrote the name, so a spelling mismatch is classified as for a path walk (a short-name alias is ShortName)
         var folder = parent.Folder!;
-        var (status, opened) = Parents.Walker.OpenChild(folder, parent.Root, parent.Requested, parent.Name, OpenIntent.DeleteFile, path);
+        var (status, opened) = Parents.Walker.OpenChild(
+            folder, parent.Root, parent.Requested, parent.Name, OpenIntent.DeleteFile, path, requestedFromListing: false);
         if (status == ChildStatus.Link)
         {
             return (false, PathDecision.Refuse(PathFault.LinkRefused, path, LinkAtNameHint));

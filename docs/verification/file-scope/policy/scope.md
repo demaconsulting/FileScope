@@ -226,6 +226,10 @@ that open the stream through the scope (see its verification design):
 - `Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved` - a read-only scope is `Denied`,
   `../outside/empty` and `out/empty` through a link to the outside are `OutsideRoots` in the within mode, the latter is
   `LinkRefused` in the block mode, and `.` is `NotRegularFile`; every folder is kept.
+- `Scope_DeleteEmptyFolder_RealShortName_RefusedShortNameFolderKept` - on Windows, the real 8.3 name `LONGFO~1` of an
+  empty folder is refused in the within and block modes with `ShortName` and the hint `write the full long name` by
+  `TryDeleteEmptyFolder`, and `DeleteEmptyFolder` throws `PathException` with `ShortName`; the folder is kept. The test
+  is skipped elsewhere and where 8.3 short names are disabled on the volume.
 
 **FileScope-Policy-Scope-DeleteIf** - a file is deleted only when its inspection accepts it:
 
@@ -247,6 +251,10 @@ that open the stream through the scope (see its verification design):
   fails and the inspected file is deleted, the new file kept under its own name.
 - `Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept` - an exception of the predicate propagates from both
   forms and the file is kept.
+- `Scope_DeleteIf_RealShortName_RefusedShortNamePredicateNotRun` - on Windows, the real 8.3 name `LONGFI~1.TXT` of a
+  file is refused in the within and block modes with `ShortName` and the hint `write the full long name` by
+  `TryDeleteIf` (`deleted` false), and `DeleteIf` throws `PathException` with `ShortName`; the predicate never runs and
+  the file is kept. The test is skipped elsewhere and where 8.3 short names are disabled on the volume.
 
 **FileScope-Policy-Scope-Errors** - the documented error guarantees:
 

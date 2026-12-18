@@ -221,11 +221,13 @@ internal sealed class PathWalker
     ///     confirmation, real path under a root, hard links, and in the block mode the spelling), so a child decision
     ///     cannot be weaker than a path decision; a child on another local mount than the folder (a mount point inside
     ///     the walked tree) is refused with <see cref="PathFault.MountCrossing"/> unless it is itself a held root. The
-    ///     spelling is classified by <see cref="AccessEvaluator.CheckOpened"/> exactly as for a path walk, except that
-    ///     the names come from the folder's own listing (<c>requestedFromListing</c>): in the block mode a child whose
+    ///     spelling is classified by <see cref="AccessEvaluator.CheckOpened"/> as for a path walk. By default the names
+    ///     come from the folder's own listing (<paramref name="requestedFromListing"/>): in the block mode a child whose
     ///     real path no longer spells its requested names is refused with <see cref="PathFault.Changed"/>, never
-    ///     <see cref="PathFault.ShortName"/>, because the entry or a folder above it was renamed or exchanged. A walk from a root that is not
-    ///     local, or on the name-based fallback, is marked reduced.
+    ///     <see cref="PathFault.ShortName"/>, because the entry or a folder above it was renamed or exchanged. A caller
+    ///     that wrote the names itself passes false, and the mismatch is classified exactly as <see cref="Resolve"/>
+    ///     classifies it (<see cref="PathFault.ShortName"/> for a written segment shaped as a short-name alias). A walk
+    ///     from a root that is not local, or on the name-based fallback, is marked reduced.
     /// </remarks>
     /// <param name="folder">The held folder; it stays owned by the caller.</param>
     /// <param name="root">The root the folder was reached under, or <see langword="null"/> in the follow mode.</param>
@@ -233,10 +235,15 @@ internal sealed class PathWalker
     /// <param name="name">The single name to open.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path of the child as reported to the caller, for decisions.</param>
+    /// <param name="requestedFromListing">
+    ///     True (the default) when the requested names come from a folder listing, as in a recursive walk; false when the
+    ///     caller wrote them, as for the final name of a conditional deletion.
+    /// </param>
     /// <returns>
     ///     The status of the open and the result: with <see cref="ChildStatus.Opened"/>, the decided result (the handle is
     ///     owned by the caller when allowed; in the block mode a child renamed or exchanged after it was listed or opened
-    ///     is refused with <see cref="PathFault.Changed"/>); with <see cref="ChildStatus.Link"/>, a refusal with
+    ///     is refused with <see cref="PathFault.Changed"/>, and a written short-name alias with
+    ///     <see cref="PathFault.ShortName"/> when <paramref name="requestedFromListing"/> is false); with <see cref="ChildStatus.Link"/>, a refusal with
     ///     <see cref="PathFault.LinkRefused"/> (nothing was opened); with <see cref="ChildStatus.NotFound"/> or
     ///     <see cref="ChildStatus.NotDirectory"/>, a refusal with <see cref="PathFault.NotFound"/>.
     /// </returns>
@@ -249,7 +256,8 @@ internal sealed class PathWalker
         IReadOnlyList<string> requested,
         string name,
         OpenIntent intent,
-        string input)
+        string input,
+        bool requestedFromListing = true)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(requested);
@@ -262,7 +270,7 @@ internal sealed class PathWalker
             // The child must be on its folder's mount unless it is a held root (decided after its locality)
             var crossed = child.Handle!.CloseOnFailure(handle => Crosses(folder, handle));
             var reduced = root is not null && StartsReduced(root);
-            return (child.Status, Decide(child.Handle, root, requested, intent, input, reduced, crossed, requestedFromListing: true));
+            return (child.Status, Decide(child.Handle, root, requested, intent, input, reduced, crossed, requestedFromListing));
         }
 
         return child.Status switch

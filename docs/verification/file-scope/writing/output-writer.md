@@ -79,6 +79,11 @@ no temporary file remains after success or failure, and every refusal carries th
     deleted; no handle leaks.
   - `OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained` - on the injected name-based fallback an
     accepted file is deleted and a declined one kept, both allowed and reduced in the contained modes.
+  - `OutputWriter_DeleteIf_AliasShapedFinalName_RefusedShortNameFileKept` - on every operating system, a final name
+    written as `ALIAS~1.TXT` whose opened file is reported at the real path of `LongFileName.txt` (an injected alias,
+    with the name treated as pinned) is refused in the block mode with `ShortName` and the hint
+    `write the full long name`, never `Changed`; the predicate does not run, both files are kept, and no handle leaks.
+    Under the Windows rules the written path is refused lexically; elsewhere the spelling check decides.
 - `FileScope-Writing-OutputWriter-Confirm`:
   - `OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned` - the temporary name re-created as
     another file just before the replacement is refused with `Changed` on Linux and macOS; on Windows the swap fails
@@ -96,7 +101,7 @@ no temporary file remains after success or failure, and every refusal carries th
     and then deleted; both are allowed and reduced in the within and block modes only.
   - `OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained` and
     `OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained` - see the empty-folder and conditional
-    deletion below.
+    deletion above.
 - `FileScope-Writing-OutputWriter-CreateNew`:
   - `OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists` - in every mode a new file in a missing folder is
     created and written through the stream; an existing file and a folder link are refused with `Exists`; nothing

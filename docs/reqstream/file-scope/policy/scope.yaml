@@ -260,14 +260,16 @@ sections:
                   The Scope unit shall delete an empty folder through the Writing subsystem in every link mode, in a
                   throwing and a decision-returning form, refusing a folder with entries with the NotEmpty fault, a
                   link at the name with the LinkRefused fault in every mode (neither removed nor followed), a missing
-                  name or a name that is not a folder with the NotFound fault, a root, a path outside the roots, and
-                  every deletion in a read-only scope, without removing anything when it refuses.
+                  name or a name that is not a folder with the NotFound fault, a short (8.3) name alias in the contained
+                  modes with the ShortName fault, a root, a path outside the roots, and every deletion in a read-only
+                  scope, without removing anything when it refuses.
                 justification: |
                   Tools remove a folder they emptied without risking entries another process added or a link swapped in
                   (issue 30); the forms and refusals match those of Delete and DeleteTree.
                 tests:
                   - Scope_DeleteEmptyFolder_EmptyNonEmptyLinkFileMissing_PerMode
                   - Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved
+                  - "windows@Scope_DeleteEmptyFolder_RealShortName_RefusedShortNameFolderKept"
 
               - id: FileScope-Policy-Scope-DeleteIf
                 title: >-
@@ -276,7 +278,8 @@ sections:
                   that returns whether the file was deleted and a decision-returning form that reports an inspected file
                   as allowed with the outcome, refusing without running the predicate a link at the name (LinkRefused in
                   every mode), a folder or special file, a missing file, a hard-linked file in the contained modes
-                  unless hard links are allowed, and every deletion in a read-only scope; it shall never delete a file
+                  unless hard links are allowed, a short (8.3) name alias in the contained modes with the ShortName
+                  fault, and every deletion in a read-only scope; it shall never delete a file
                   changed or replaced during the inspection, and a predicate's exception shall propagate with the file
                   kept.
                 justification: |
@@ -289,6 +292,7 @@ sections:
                   - Scope_DeleteIf_WrittenDuringInspection_NeverDeletesChangedContent
                   - Scope_DeleteIf_ReplacedDuringInspection_ReplacementKept
                   - Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept
+                  - "windows@Scope_DeleteIf_RealShortName_RefusedShortNamePredicateNotRun"
 
               - id: FileScope-Policy-Scope-Errors
                 title: >-

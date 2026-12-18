@@ -600,6 +600,37 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that a real 8.3 short name of an empty folder is refused by the empty-folder deletion in the
+    ///     contained modes with ShortName and its normal hint, never Changed, by both the Try and the throwing forms, and
+    ///     that the folder is kept (Windows only; skipped when 8.3 short names are disabled on the volume).
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteEmptyFolder_RealShortName_RefusedShortNameFolderKept()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "short names");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("LongFolderName");
+        Assert.SkipUnless(Directory.Exists(tree.R("LONGFO~1")), "8.3 short names are disabled");
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var removed = scope.TryDeleteEmptyFolder("LONGFO~1", out var decision);
+            var error = Assert.Throws<PathException>(() => scope.DeleteEmptyFolder("LONGFO~1"));
+
+            // Assert
+            Assert.False(removed, mode.ToString());
+            Assert.Equal(PathFault.ShortName, decision.Fault);
+            Assert.Equal("write the full long name", decision.Hint);
+            Assert.Equal(PathFault.ShortName, error.Fault);
+            Assert.True(Directory.Exists(tree.R("LongFolderName")), mode.ToString());
+        }
+    }
+
+    /// <summary>
     ///     Validates the conditional deletion in every link mode: the throwing form deletes a file the predicate accepts and
     ///     returns false, keeping the file, for one it declines; the Try form reports an inspected file as allowed with
     ///     the outcome in its deleted flag.
@@ -720,6 +751,46 @@ public class ScopeTests
             Assert.Equal(PathFault.LinkRefused, error.Fault);
             Assert.NotNull(new FileInfo(tree.R("fl.txt")).LinkTarget);
             Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a real 8.3 short name of a file is refused by the conditional deletion in the contained modes
+    ///     with ShortName and its normal hint, never Changed, by both the Try and the throwing forms, without running the
+    ///     predicate, and that the file is kept (Windows only; skipped when 8.3 short names are disabled on the volume).
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_RealShortName_RefusedShortNamePredicateNotRun()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "short names");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("LongFileName.txt", "KEEP");
+        Assert.SkipUnless(File.Exists(tree.R("LONGFI~1.TXT")), "8.3 short names are disabled");
+        var runs = 0;
+        bool Count(Stream stream)
+        {
+            runs++;
+            return true;
+        }
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var inspected = scope.TryDeleteIf("LONGFI~1.TXT", Count, out var deleted, out var decision);
+            var error = Assert.Throws<PathException>(() => scope.DeleteIf("LONGFI~1.TXT", Count));
+
+            // Assert
+            Assert.False(inspected, mode.ToString());
+            Assert.False(deleted, mode.ToString());
+            Assert.Equal(PathFault.ShortName, decision.Fault);
+            Assert.Equal("write the full long name", decision.Hint);
+            Assert.Equal(PathFault.ShortName, error.Fault);
+            Assert.Equal(0, runs);
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("LongFileName.txt")));
         }
     }
 
