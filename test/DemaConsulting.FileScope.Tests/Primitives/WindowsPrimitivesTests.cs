@@ -610,7 +610,7 @@ public class WindowsPrimitivesTests
     ///     it, and that the file is unchanged afterwards.
     /// </summary>
     [Fact]
-    public void WindowsPrimitives_OpenChild_DeleteIntent_OtherWritersRenamersAndDeletersDenied()
+    public void WindowsPrimitives_OpenChild_DeleteIntent_OthersCannotWriteRenameOrDelete()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
 

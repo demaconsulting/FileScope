@@ -745,7 +745,7 @@ public class ScopeTests
                 "f.txt",
                 _ =>
                 {
-                    appendError = Record.Exception(() => File.AppendAllText(tree.R("f.txt"), "NEW"));
+                    appendError = Record.Exception(() => File.AppendAllText(tree.R("f.txt"), " NEW"));
                     return true;
                 },
                 out var deleted,
@@ -765,7 +765,7 @@ public class ScopeTests
                 Assert.False(inspected, mode.ToString());
                 Assert.False(deleted);
                 Assert.Equal(PathFault.Changed, decision.Fault);
-                Assert.Equal("OLDNEW", File.ReadAllText(tree.R("f.txt")));
+                Assert.Equal("OLD NEW", File.ReadAllText(tree.R("f.txt")));
             }
         }
     }

@@ -638,7 +638,7 @@ public class PosixPrimitivesTests
         // Act: change each name or file after its inspection, then try to delete it
         File.WriteAllText(tree.R("new.tmp"), "NEW");
         File.Move(tree.R("new.tmp"), tree.R("replaced.txt"), overwrite: true);
-        File.AppendAllText(tree.R("grown.txt"), "MORE");
+        File.AppendAllText(tree.R("grown.txt"), " MORE");
         File.Delete(tree.R("linked.txt"));
         File.CreateSymbolicLink(tree.R("linked.txt"), tree.O("secret.txt"));
         File.Delete(tree.R("gone.txt"));
@@ -657,7 +657,7 @@ public class PosixPrimitivesTests
         Assert.Equal(ChangeStatus.Changed, linkedStatus);
         Assert.Equal(ChangeStatus.NotFound, goneStatus);
         Assert.Equal("NEW", File.ReadAllText(tree.R("replaced.txt")));
-        Assert.Equal("OLDMORE", File.ReadAllText(tree.R("grown.txt")));
+        Assert.Equal("OLD MORE", File.ReadAllText(tree.R("grown.txt")));
         Assert.NotNull(new FileInfo(tree.R("linked.txt")).LinkTarget);
         Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
     }
