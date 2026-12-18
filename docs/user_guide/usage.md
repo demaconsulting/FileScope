@@ -428,8 +428,9 @@ using (file)
 
 The decision is made on the file that was opened, so a link planted between the request and the open cannot redirect
 the read. Each read, listing, metadata query, write, creation, and deletion has a `Try` form (`TryReadAllText`,
-`TryList`, `TryGetInfo`, `TryWriteFile`, `TryOpenWriteAtomic`, `TryWrite`, `TryCreateNew`, `TryDelete`, `TryDeleteTree`,
-`TryGetRealPath`, `TryIsSameFile`, `TryCreateOrReplace`, and the others) that returns the decision
+`TryList`, `TryGetInfo`, `TryWriteFile`, `TryOpenWriteAtomic`, `TryWrite`, `TryCreateNew`, `TryDelete`,
+`TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteTree`, `TryGetRealPath`, `TryIsSameFile`, `TryCreateOrReplace`, and
+the others) that returns the decision
 instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolderExists` answer the existence questions the same
 way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
 throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
@@ -470,9 +471,9 @@ No operation runs with reduced guarantees without a report:
 - When `HasRaceSafety` is true, the operation reports it: every `Try` form in its decision, and `OpenRead`, `List`,
   `GetInfo`, and `Glob` in their result objects.
 - The forms whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`,
-  `WriteAllText`, `CreateNew`, and `Delete`) refuse such an operation in a scope that reports race safety with
-  `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A write, creation, or deletion is
-  refused before anything is changed.
+  `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf`) refuse such an operation in a scope that
+  reports race safety with `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A write,
+  creation, or deletion is refused before anything is changed, and `DeleteIf` before its predicate runs.
 
 A host that accepts reduced guarantees therefore uses the `Try` forms or the result objects wherever a mount inside a
 root may be met. Where the platform reports mounts, reduced guarantees never cover a mount of a local file system inside
@@ -494,6 +495,49 @@ scope.Delete("artifacts/old-report.md");   // a link is removed itself, never it
 ```
 
 `Delete` removes one file or link; a folder is refused.
+
+## Deleting an Empty Folder
+
+```csharp
+scope.DeleteEmptyFolder("artifacts/staging");   // only if it is a folder, not a link, and empty
+
+if (!scope.TryDeleteEmptyFolder("artifacts/cache", out var decision) && decision.Fault == PathFault.NotEmpty)
+{
+    log.Info("The cache folder still has entries; it was kept.");
+}
+```
+
+`DeleteEmptyFolder` removes a folder only when it is a real folder with no entries at the moment it is removed: the
+operating system decides on the entry itself, in the same step as the removal, so a folder that gains an entry or is
+swapped for a link at the last moment is kept. A folder with entries is refused with `NotEmpty` (a
+`PathAccessException`; delete its entries first or use `DeleteTree`). A symbolic link or junction at the name is refused
+with `LinkRefused` in every link mode and is neither removed nor followed (use `Delete` to remove the link itself). A
+file or a missing name is `NotFound`. Otherwise it is refused like `Delete`: a read-only scope, a path outside the
+roots, a root itself, and a link on the way that the link mode refuses.
+
+## Deleting a File Only If It Is Unchanged
+
+```csharp
+// Delete the generated file only if it still has the content this tool wrote
+var deleted = scope.DeleteIf("out/report.html", stream =>
+    Convert.ToHexString(SHA256.HashData(stream)) == recordedHash);
+```
+
+`DeleteIf` opens the file, gives the predicate a read-only, seekable stream over it positioned at the start, and deletes
+that same file only when the predicate returns true; it returns true when the file was deleted and false when the
+predicate declined it. The stream is valid only during the call (it is disposed afterwards; disposing it in the
+predicate is harmless), and an exception of the predicate propagates with the file kept. `TryDeleteIf` returns true when
+the file was inspected, with `deleted` telling a deleted file from a declined one, and false with the refusal otherwise.
+
+The inspection and the deletion are bound to one file. A file that changes while the predicate reads it, or is replaced
+at its name before it is deleted, is never deleted in its stead: the deletion is refused with `Changed` and nothing is
+deleted. On Windows the file is held, from the open to the deletion, so that nobody else can write, rename, or delete
+it, and a file another program already holds open for writing fails with a sharing violation (`IOException`, error 32).
+On Linux and macOS the file is checked again immediately before it is deleted; a program that replaces the file in the
+instant between that check and the deletion can lose its new file (threat model R23), and a program that already has the
+file open can keep writing to it after it is deleted. The file must be a regular file: a symbolic link or junction at
+the name is refused with `LinkRefused` and kept, a folder with `NotRegularFile`, and in the contained modes a file with
+more than one hard link with `HardLinkRefused` unless `AllowHardLinks` is set.
 
 ## Deleting a Folder Tree
 

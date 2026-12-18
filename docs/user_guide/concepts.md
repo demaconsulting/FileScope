@@ -231,8 +231,19 @@ fault, and a contained scope refuses a hard-linked file unless `AllowHardLinks` 
 `ScratchDirectory` creates a unique, owner-only folder under the system temporary folder and removes it, without
 following links, when it is disposed. `Scope.DeleteTree` removes a folder tree and never follows a link: a symbolic
 link or junction inside the tree is removed as a link, and its target is untouched. `Delete` still removes only one
-file or link and refuses a folder. In a test, `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create fixtures
+file or link and refuses a folder, and `DeleteEmptyFolder` removes a folder only when it is empty and not a link,
+decided by the operating system on the folder itself, so entries added by another process are never removed with it.
+In a test, `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create fixtures
 below the folder and return the full path (see *Testing Code That Uses FileScope*).
+
+## Conditional Deletion
+
+`Scope.DeleteIf` deletes a file only when the caller's inspection of the opened file accepts it, and deletes that same
+file: the predicate reads the file through a read-only stream over the handle the deletion holds, never by path. On
+Windows nobody else can write, rename, or delete the file from the open to the deletion, so there is no gap between the
+inspection and the deletion. On Linux and macOS, which cannot delete through a handle, a change during the inspection
+and a different file at the name just before the deletion are refused with `Changed`; the instant between that last
+check and the deletion remains, which can only affect a writer that may already delete the file (threat model R23).
 
 ## Path Forms
 
@@ -363,6 +374,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `UndefinedVariable`, `InvalidOption` | An undefined `${NAME}` (planned), or an invalid option value |
 | `InvalidPattern` | A glob pattern that cannot be parsed (for example `**` inside a segment or an unclosed `[`) |
 | `MountCrossing` | A folder or file on another mounted local file system inside a root, in a contained mode |
+| `NotEmpty` | A folder that still has entries where an empty folder is required (`DeleteEmptyFolder`) |
 | `Unsupported` | A contained scope on a platform without the race-safe operations |
 
 A refused input throws `PathException`, which derives from `ArgumentException`; a refused access throws
