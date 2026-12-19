@@ -106,9 +106,9 @@ internal sealed class OutputWriter
     ///     opening it, so they are kept even for a file the process may
     ///     not read; create a temporary file of the stable pattern <c>.fs-&lt;12 lowercase hex digits&gt;.tmp</c> (see
     ///     <see cref="IsTemporaryName"/>) exclusively in the folder (owner-only when it will
-    ///     receive the destination's permissions); write the content through its handle and, when durable, flush it
-    ///     (<see cref="IFileSystemPrimitives.FlushFile"/>); apply the kept
-    ///     permissions; replace the destination name with the temporary name in one step; when durable, flush the folder
+    ///     receive the destination's permissions); write the content through its handle; apply the kept permissions; when
+    ///     durable, flush the file (<see cref="IFileSystemPrimitives.FlushFile"/>), so the flush covers the content and the
+    ///     kept mode; replace the destination name with the temporary name in one step; when durable, flush the folder
     ///     (<see cref="IFileSystemPrimitives.FlushFolder"/>, a no-op on Windows and the name-based fallback); and, where
     ///     opened names are not
     ///     pinned and identities come from handles, confirm from the destination name's metadata, without following a
@@ -170,16 +170,17 @@ internal sealed class OutputWriter
             FileIdentity identity = default;
             try
             {
-                // Write, and for a durable write flush, before publishing, so the destination never names a partial file
+                // Write, apply the kept permissions, and for a durable write flush, before publishing, so the destination
+                // never names a partial file and the flush also covers the kept mode
                 temporary.Write(content);
-                if (Durable)
-                {
-                    Primitives.FlushFile(temporary);
-                }
-
                 if (permissions is { } mode)
                 {
                     Primitives.SetPermissions(temporary, mode);
+                }
+
+                if (Durable)
+                {
+                    Primitives.FlushFile(temporary);
                 }
 
                 if (confirm)
@@ -391,7 +392,8 @@ internal sealed class OutputWriter
     ///     Publishes a written temporary file as the destination and closes it.
     /// </summary>
     /// <remarks>
-    ///     The last steps of an atomic write: when durable, flush the content to storage; apply the kept permissions; replace
+    ///     The last steps of an atomic write: apply the kept permissions; when durable, flush the file to storage, so the
+    ///     flush covers the content and the kept mode; replace
     ///     the destination name with the temporary name in one step; when durable, flush the folder (a no-op on Windows and
     ///     the name-based fallback); and, where opened names are not pinned and identities
     ///     come from handles, confirm from the destination name's metadata, without following a link, that it holds the
@@ -413,14 +415,15 @@ internal sealed class OutputWriter
         FileIdentity identity = default;
         try
         {
-            if (Durable)
-            {
-                Primitives.FlushFile(temporary);
-            }
-
+            // Apply the kept permissions before the durable flush, so the flush also covers the kept mode
             if (permissions is { } mode)
             {
                 Primitives.SetPermissions(temporary, mode);
+            }
+
+            if (Durable)
+            {
+                Primitives.FlushFile(temporary);
             }
 
             if (confirm)

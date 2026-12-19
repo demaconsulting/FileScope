@@ -43,8 +43,8 @@ The unit holds no other state and is thread-safe while the scope's root set is o
 3. Create a temporary file named by the stable pattern (`.fs-` + 12 random lowercase hexadecimal digits + `.tmp`, see
    *Temporary-Name Contract*) with `CreateFile`, owner-only when permissions were kept; a collision draws
    another name, at most eight times (then `Changed`); a vanished folder is `Changed`.
-4. Write the content through the temporary handle (`FsHandle.Write`) and, when durable, flush it with
-   `Primitives.FlushFile`, apply the kept permissions,
+4. Write the content through the temporary handle (`FsHandle.Write`), apply the kept permissions and, when durable,
+   flush the file with `Primitives.FlushFile` (after the permissions, so the flush covers the kept mode too),
    read the temporary file's identity (where the replacement is confirmed), and `ReplaceName` it over the destination
    name. If any of these steps throws, the temporary handle is closed, the temporary name is removed (best effort), and
    the exception propagates. When durable, `Primitives.FlushFolder` then flushes the folder (after the replacement, so
@@ -118,8 +118,8 @@ before the exception propagates. The commit happens when the stream is disposed 
 written once; an output that must survive a crash uses `OpenReplace`.
 
 **`Publish(folder, temporary, temporaryName, destinationName, permissions, path)`** (internal, called by
-`AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): flush
-the temporary file to storage when durable (`Primitives.FlushFile`), apply the kept permissions, read the temporary
+`AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): apply
+the kept permissions, flush the temporary file to storage when durable (`Primitives.FlushFile`), read the temporary
 file's identity where the replacement is confirmed, and `ReplaceName` it over the destination; on any failure close the
 temporary handle, remove the temporary name (best effort), and rethrow; otherwise close the temporary handle, flush the
 folder when durable (`Primitives.FlushFolder`), and confirm the destination as in step 5, returning `Changed` when it

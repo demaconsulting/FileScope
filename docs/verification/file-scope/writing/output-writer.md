@@ -176,6 +176,9 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed` - when every folder flush fails, a
     durable exclusive creation and a durable replacement at open throw the flush's `IOException` after their change
     (the new file stays at its name) and no handle leaks.
+  - `OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush` (Linux and macOS) - a durable
+    whole-file write and a durable stream commit over files with mode 0640 set the kept permissions, flush the file,
+    and replace the destination, in that order, and both destinations keep mode 0640.
 - `FileScope-Writing-OutputWriter-TemporaryName`:
   - `OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern` - `.fs-0123456789ab.tmp` and
     `.fs-ffffffffffff.tmp` are temporary names; uppercase digits, 11 or 13 digits, a non-hexadecimal digit, `.TMP`,

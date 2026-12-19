@@ -75,9 +75,10 @@ reached, before any folder is created inside it, and the change that `OutputWrit
    metadata fails the write before anything is created, so an existing file never receives default permissions.
 3. Create a temporary file of the stable pattern `.fs-<12 lowercase hex digits>.tmp` exclusively beneath the parent,
    owner-only when it will receive the destination's permissions.
-4. Write the content and, when durable (the default), flush it to storage with the primitive `FlushFile`
-   (`FlushFileBuffers`, `fsync`, or `F_FULLFSYNC`).
-5. Apply the saved permissions (less the setuid, setgid, and sticky bits), or the default permissions for a new file.
+4. Write the content and apply the saved permissions (less the setuid, setgid, and sticky bits), or the default
+   permissions for a new file.
+5. When durable (the default), flush the file to storage with the primitive `FlushFile` (`FlushFileBuffers`, `fsync`,
+   or `F_FULLFSYNC`), after the permissions, so the flush covers both the content and the kept mode.
 6. Replace the destination name with the temporary name beneath the parent, in one step, and, when durable, flush the
    parent with the primitive `FlushFolder` (`fsync` on Linux, `F_FULLFSYNC` on macOS, nothing on Windows and the
    name-based fallback), so the rename survives a power loss.
@@ -175,7 +176,7 @@ The user's file is rewritten, the link that pointed to it stays a link, and edit
 `OpenWriteAtomic(path)` runs the steps of `OutputWriter` up to the temporary file (steps 1 to 3 above) and returns a
 write-only stream over the temporary file that owns the verified folder handle and the temporary file's handle. The
 stream buffers a small amount and writes the temporary file through its handle. `Commit` is the rest of the atomic
-write: flush the content to storage, apply the kept permissions, replace the destination name with the temporary name in
+write: apply the kept permissions, flush the file to storage, replace the destination name with the temporary name in
 one step, and confirm the replacement (steps 4, 5, 6, and 8 above), then close the folder. Disposing the stream without
 a commit, or a failed write or commit, discards it: the temporary file is closed and its name removed, so the previous
 content of the destination is intact. `Scope.Write(path, action)` opens the stream, calls the action, and commits when

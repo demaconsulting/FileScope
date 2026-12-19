@@ -46,7 +46,7 @@ scope's `Durability` is `Durable`, the default).
 
 1. A stream already committed returns the allowed decision again; a discarded stream throws `ObjectDisposedException`.
 2. Write the buffered bytes (a failure discards the stream and propagates).
-3. `OutputWriter.Publish`: when durable, flush the content to storage; apply the kept permissions; replace the
+3. `OutputWriter.Publish`: apply the kept permissions; when durable, flush the file to storage; replace the
    destination name with the temporary name in one step; when durable, flush the folder (Linux and macOS); and, where
    opened names are not pinned and identities come from handles, confirm that the destination holds the written file
    (see *OutputWriter*).

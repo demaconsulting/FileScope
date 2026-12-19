@@ -1997,6 +1997,55 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a durable replacement that keeps the destination's permission bits applies them before the
+    ///     content flush, so the flush also covers the kept mode, both for a whole-file write and for the commit of an
+    ///     atomic write stream.
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: two existing destinations with a mode to keep; the permission and flush steps are recorded
+        using var tree = new TestTree();
+        tree.Write("out/whole.txt", "OLD");
+        tree.Write("out/streamed.txt", "OLD");
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        File.SetUnixFileMode(tree.R("out/whole.txt"), mode);
+        File.SetUnixFileMode(tree.R("out/streamed.txt"), mode);
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = new List<string>();
+        primitives.Before = (operation, _) =>
+        {
+            if (operation is PrimitiveOperation.SetPermissions or PrimitiveOperation.FlushFile or PrimitiveOperation.ReplaceName)
+            {
+                steps.Add(operation.ToString());
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act: a whole-file write, then a streamed write committed through Publish
+        var whole = scope.Writer.WriteFile("out/whole.txt", "NEW"u8, refuseReduced: false);
+        var wholeSteps = steps.ToList();
+        steps.Clear();
+        var (stream, opened) = scope.Writer.OpenWriteAtomic("out/streamed.txt", refuseReduced: false);
+        using (stream)
+        {
+            stream!.Write("NEW"u8);
+            stream.Commit();
+        }
+
+        // Assert: the kept mode is set before the file flush, and both happen before the replacement
+        Assert.True(whole.IsAllowed);
+        Assert.True(opened.IsAllowed);
+        Assert.Equal(["SetPermissions", "FlushFile", "ReplaceName"], wholeSteps);
+        Assert.Equal(["SetPermissions", "FlushFile", "ReplaceName"], steps);
+        Assert.Equal(mode, File.GetUnixFileMode(tree.R("out/whole.txt")));
+        Assert.Equal(mode, File.GetUnixFileMode(tree.R("out/streamed.txt")));
+    }
+
+    /// <summary>
     ///     Records the creations, replacements, and folder flushes of a change, in order: "CreateFile", "CreateFolder",
     ///     "ReplaceName", and "FlushFolder:" with the real path of the flushed folder.
     /// </summary>
