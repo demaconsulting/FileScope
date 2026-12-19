@@ -260,14 +260,16 @@ sections:
                   The Scope unit shall delete an empty folder through the Writing subsystem in every link mode, in a
                   throwing and a decision-returning form, refusing a folder with entries with the NotEmpty fault, a
                   link at the name with the LinkRefused fault in every mode (neither removed nor followed), a missing
-                  name or a name that is not a folder with the NotFound fault, a short (8.3) name alias in the contained
-                  modes with the ShortName fault, a root, a path outside the roots, and every deletion in a read-only
-                  scope, without removing anything when it refuses.
+                  name or a name that is not a folder (also a file another process holds open without sharing deletion)
+                  with the NotFound fault, a short (8.3) name alias in the contained modes with the ShortName fault, a
+                  root, a path outside the roots, and every deletion in a read-only scope, without removing anything
+                  when it refuses.
                 justification: |
                   Tools remove a folder they emptied without risking entries another process added or a link swapped in
                   (issue 30); the forms and refusals match those of Delete and DeleteTree.
                 tests:
                   - Scope_DeleteEmptyFolder_EmptyNonEmptyLinkFileMissing_PerMode
+                  - Scope_DeleteEmptyFolder_FileHeldOpen_NotFoundFileKept
                   - Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved
                   - "windows@Scope_DeleteEmptyFolder_RealShortName_RefusedShortNameFolderKept"
 

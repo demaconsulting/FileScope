@@ -238,6 +238,9 @@ that open the stream through the scope (see its verification design):
   `Path 'd' is a folder that is not empty; delete its entries first or use DeleteTree.`; a link to an empty outside
   folder is refused with `LinkRefused` by both forms with the same message, and the link and its target are kept; a
   file throws `FileNotFoundException`; a missing name is `NotFound`.
+- `Scope_DeleteEmptyFolder_FileHeldOpen_NotFoundFileKept` - in every link mode a file another handle holds sharing
+  reading only (without delete sharing on Windows) is refused by `TryDeleteEmptyFolder` with `NotFound` and by
+  `DeleteEmptyFolder` with `FileNotFoundException`, not a sharing violation, on every platform; the file is kept.
 - `Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved` - a read-only scope is `Denied`,
   `../outside/empty` and `out/empty` through a link to the outside are `OutsideRoots` in the within mode, the latter is
   `LinkRefused` in the block mode, and `.` is `NotRegularFile`; every folder is kept.

@@ -613,6 +613,35 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that the empty-folder deletion refuses a file another handle holds open sharing reading only (without
+    ///     sharing deletion on Windows) as not found in every mode, by both forms, rather than failing with a sharing
+    ///     violation, and keeps the file.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteEmptyFolder_FileHeldOpen_NotFoundFileKept()
+    {
+        // Arrange: root/f.txt is held open by another handle that shares reading only
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var holder = new FileStream(tree.R("f.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var removed = scope.TryDeleteEmptyFolder("f.txt", out var decision);
+            var error = Record.Exception(() => scope.DeleteEmptyFolder("f.txt"));
+
+            // Assert
+            Assert.False(removed, mode.ToString());
+            Assert.Equal(PathFault.NotFound, decision.Fault);
+            Assert.IsType<FileNotFoundException>(error);
+            Assert.True(File.Exists(tree.R("f.txt")), mode.ToString());
+        }
+    }
+
+    /// <summary>
     ///     Validates that the empty-folder deletion is refused, nothing removed, by a read-only scope (Denied), for a
     ///     folder outside the roots (OutsideRoots), for a root itself, and through a link to the outside on the way in the
     ///     block mode (LinkRefused).

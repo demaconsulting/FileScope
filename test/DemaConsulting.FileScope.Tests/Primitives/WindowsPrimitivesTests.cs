@@ -605,6 +605,36 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the empty-folder deletion never opens a file with delete access: a file another handle holds
+    ///     without sharing deletion is reported as not a folder (not a sharing violation) and kept, with the extended and
+    ///     with the legacy disposition class.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_DeleteEmptyFolder_FileHeldWithoutDeleteSharing_NotFolderAndKept()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: root/f.txt is held open by another handle that shares reading only
+        using var tree = new TestTree();
+        tree.Write("f.txt", "held");
+        var primitives = new WindowsPrimitives();
+        var legacy = new WindowsPrimitives { UseLegacyDisposition = true };
+        using var root = primitives.OpenRoot(tree.Root);
+        using var holder = new FileStream(tree.R("f.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        // Act
+        var extended = primitives.DeleteEmptyFolder(root, "f.txt");
+        var legacyStatus = legacy.DeleteEmptyFolder(root, "f.txt");
+
+        // Assert
+        Assert.Equal(ChangeStatus.NotFolder, extended);
+        Assert.Equal(ChangeStatus.NotFolder, legacyStatus);
+        Assert.True(File.Exists(tree.R("f.txt")));
+        using var reader = new StreamReader(holder);
+        Assert.Equal("held", reader.ReadToEnd());
+    }
+
+    /// <summary>
     ///     Validates that a file opened for a conditional deletion cannot be written, renamed, or deleted by anyone else
     ///     while the handle is held (each attempt is a sharing violation), that a reader sharing deletion can still read
     ///     it, and that the file is unchanged afterwards.
