@@ -366,9 +366,10 @@ else
 
 The destination is replaced when the stream is opened: a temporary file is created beside it and renamed over it at
 once, with the same handling of the destination as `WriteFile`. If opening fails before the replacement, the previous
-file is intact; the one failure after it is the confirmation on Linux and macOS that the destination still holds the new
-file, which reports `Changed` when another writer swapped the name, and then the previous file has already been
-replaced. The stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first
+file is intact. The failures after it are the confirmation on Linux and macOS that the destination still holds the new
+file, which reports `Changed` when another writer swapped the name, and, when durable, an `IOException` from flushing
+the folder on Linux and macOS (the new, empty file stays); in both cases the previous file has already been replaced.
+The stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first
 flushed byte and survives a program crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry
 is flushed. With the default durability the folder is flushed when the stream is opened (Linux and macOS), so the
 replaced name survives a power loss; to keep the entries through a power loss as well, call `FileStream.Flush(true)` on
@@ -512,7 +513,8 @@ folder is itself a root. The name-based fallback cannot compare mounts (see *Con
 using var stream = scope.CreateNew("notes/today.md");   // fails with Exists if the name exists; no check-then-write
 ```
 
-Like the atomic writes, `CreateNew` creates the missing parent folders.
+Like the atomic writes, `CreateNew` creates the missing parent folders. When durable, a failure to flush the folder
+after the creation on Linux and macOS throws `IOException` after the file was created; the new, empty file stays.
 
 ## Deleting a File or Link
 
@@ -596,7 +598,9 @@ temporary name with more than one hard link is skipped unless `AllowHardLinks` i
 removed; a negative age throws `ArgumentOutOfRangeException`. An entry the operating system does not let the process
 open, read, or delete (for example another user's file in a sticky folder) is skipped, as is one that disappears
 meanwhile, and the cleanup continues with the others; only the files actually removed are counted. A folder that cannot
-be reached or listed still fails the call.
+be reached or listed still fails the call. Because each refused entry is skipped, a folder whose entries the process may
+not delete (for example one without write or search permission on Linux and macOS, or with an ACL denying deletion on
+Windows) leaves them all in place and the call succeeds with 0 removed rather than failing.
 
 Choose an age longer than any write of your tool can take. A zero or small age also reaches the temporary file of a
 write that is still running in another process or thread. On Windows that write holds its file open, so it is skipped

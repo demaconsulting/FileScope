@@ -1085,6 +1085,10 @@ public sealed class Scope : IDisposable
     ///     Creates a new file exclusively, creating missing folders, and throws when the scope refuses it or the name
     ///     exists.
     /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryCreateNew"/>. When durable, a folder flush that fails on Linux and macOS throws
+    ///     <see cref="IOException"/> after the file was created; the new, empty file stays.
+    /// </remarks>
     /// <param name="path">The new file as written.</param>
     /// <returns>A write stream that owns the new file's handle; dispose it to close the file.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
@@ -1113,7 +1117,8 @@ public sealed class Scope : IDisposable
     ///     <see cref="Durability.Durable"/>, the folder is flushed after the creation (on Linux and macOS), so the new
     ///     name survives a power loss or an operating-system crash; to keep the written content too, flush the stream to
     ///     storage (<see cref="FileStream.Flush(bool)"/> with true). With <see cref="Durability.Relaxed"/> nothing is
-    ///     flushed.
+    ///     flushed. When durable, a folder flush that fails on Linux and macOS throws <see cref="IOException"/> after the
+    ///     file was created; the new, empty file stays.
     /// </remarks>
     /// <param name="path">The new file as written.</param>
     /// <param name="stream">The write stream when allowed; otherwise <see langword="null"/>.</param>
@@ -1143,8 +1148,9 @@ public sealed class Scope : IDisposable
     ///         default <see cref="Durability.Durable"/>, the destination's folder is flushed after the replacement at
     ///         open (on Linux and macOS), so the replaced name survives a power loss or an operating-system crash; to keep
     ///         the written content too, flush the stream to storage (<see cref="FileStream.Flush(bool)"/> with true). With
-    ///         <see cref="Durability.Relaxed"/> nothing is flushed at open. Nothing is
-    ///         committed later. A symbolic link, junction, or hard link
+    ///         <see cref="Durability.Relaxed"/> nothing is flushed at open. When durable, a folder flush that fails on
+    ///         Linux and macOS throws <see cref="IOException"/> after the previous file was replaced; the new, empty file
+    ///         stays. Nothing is committed later. A symbolic link, junction, or hard link
     ///         at the destination is replaced as a name and never written through: its target, and the other names of a
     ///         hard-linked file, keep their content. An existing regular file keeps its permissions on Linux and macOS
     ///         (less the setuid, setgid, and sticky bits).
@@ -1183,7 +1189,8 @@ public sealed class Scope : IDisposable
     /// <remarks>
     ///     See <see cref="CreateOrReplace"/>. A replacement that ran with reduced guarantees is performed and marked here;
     ///     <see cref="CreateOrReplace"/>, whose bare stream cannot report it, refuses it before any change in a scope that
-    ///     reports race safety.
+    ///     reports race safety. When durable, a folder flush that fails on Linux and macOS throws
+    ///     <see cref="IOException"/> after the previous file was replaced; the new, empty file stays.
     /// </remarks>
     /// <param name="path">The destination as written.</param>
     /// <param name="stream">The write stream when allowed; otherwise <see langword="null"/>.</param>
@@ -1538,7 +1545,9 @@ public sealed class Scope : IDisposable
     ///         owns in a sticky folder, or a file the process may not read on Linux and macOS), a file another handle
     ///         holds open without delete sharing on Windows, and an entry that vanished meanwhile. The count includes
     ///         only the files actually removed. A refusal of the folder itself, reaching or listing it, still refuses or
-    ///         throws.
+    ///         throws. Because each refused entry is skipped, a folder whose entries the process may not delete (for
+    ///         example one without write or search permission on Linux and macOS, or with an ACL denying deletion on
+    ///         Windows) leaves them all in place and the cleanup succeeds with 0 removed rather than failing.
     ///     </para>
     ///     <para>
     ///         A cleanup that ran with reduced guarantees (the name-based fallback, or a folder or file not on a known
