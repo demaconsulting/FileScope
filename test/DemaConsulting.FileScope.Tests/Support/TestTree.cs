@@ -284,7 +284,7 @@ internal sealed class TestTree : IDisposable
     {
         try
         {
-            // An explicit delete ignores DEMA_KEEP_TEMP, which other tests set while they run
+            // An explicit delete ignores DEMA_KEEP_TEMP, which a developer or the KeepTempEnvironment tests may set
             _scratch.Delete();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PathException or PathAccessException)
