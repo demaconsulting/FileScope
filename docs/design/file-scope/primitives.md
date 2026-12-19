@@ -210,7 +210,7 @@ on `FsHandle` so the Writing subsystem's tests observe them. Every implementatio
 `fsync` fallback on macOS). `PosixPrimitives` flushes a folder with `fsync` on its descriptor (folders are opened
 `O_RDONLY | O_DIRECTORY`, never `O_PATH`), retrying `EINTR` and ignoring `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, and `ENOSYS`
 (a file system that cannot flush a folder); `MacPrimitives` overrides it with `fcntl(F_FULLFSYNC)` in its two-argument
-form and the same `fsync` fallback.
+form, retried on `EINTR`, with the same `fsync` fallback when the file system refuses it and any other error reported.
 Windows offers a standard user no supported folder flush and the name-based fallback cannot open a folder as a file, so
 both do nothing (threat model R25).
 

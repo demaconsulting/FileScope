@@ -113,10 +113,15 @@ sections:
               - id: FileScope-Primitives-MacPrimitives-FullFsync
                 title: >-
                   On macOS the MacPrimitives unit shall flush an open folder with fcntl F_FULLFSYNC, in its
-                  two-argument form, and fall back to fsync when the file system refuses it.
+                  two-argument form, retry it when it is interrupted (EINTR), fall back to fsync when the file system
+                  refuses it (EINVAL, ENOTTY, ENOTSUP, ENOSYS, or EOPNOTSUPP), and report any other failure as an
+                  IOException.
                 justification: |
                   A plain fsync on macOS does not make the drive write its cache; .NET flushes files with F_FULLFSYNC
                   and an fsync fallback, so the folder flush of a durable write is consistent with its file flush
-                  (issue 33).
+                  (issue 33). Only a refusal falls back: an interrupted call would otherwise lose the drive-cache
+                  flush, and a real error such as EIO would be hidden when the following fsync succeeds. The pure
+                  classification test verifies the error numbers on every runner.
                 tests:
                   - "macos@MacPrimitives_FlushFolder_FullFsync_Succeeds"
+                  - "macos@MacPrimitives_ClassifyFullFsyncFailure_MacErrors_RetryFallBackOrReport"
