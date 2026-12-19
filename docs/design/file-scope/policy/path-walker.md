@@ -46,11 +46,18 @@ decision, so `Scope.Check`, `ParentWalker`, and every operation refuse the same 
 Writing subsystem reaches the folders of an output in the follow mode; it throws `InvalidOperationException` for a
 contained scope, which never opens by path.
 
-**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input)`**:
+**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing = 0)`**
+(`inputTrailing` is the number of written segments of `input` after the walked ones: 0 for a whole path, 1 for the
+parent of a change's target, see *ParentWalker*):
 
 1. With no segments, reopen the root handle so the caller owns what is returned.
 2. When `UseKernelFastPath` is set and the primitives report `KernelResolve`, call `TryKernelResolve`: `Opened` is
-   decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path can never
+   decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path reports
+   only that some component is a link, so `RefusedByKernel` walks the path again component by component (refusals are
+   rare) and returns that walk's `LinkRefused` when it names a link; otherwise (the link was removed or replaced in
+   between, or it lies above the written text, or the walk fails with an `UnauthorizedAccessException` or `IOException`
+   because the tree changed) it closes any handle the walk opened and returns `LinkRefused` without a link path, the
+   message of 0.1.0, so naming the link never turns the refusal into an exception. The fast path can never
    widen access, and it never crosses a mount point (Linux `RESOLVE_NO_XDEV`, which also refuses a bind mount of the
    same file system; macOS defers on a device change), so every folder it passes is on the root's mount and a crossing
    is always walked. As defense in depth the opened entry is still compared with the root's mount (`Crosses`).
@@ -74,9 +81,13 @@ contained scope, which never opens by path.
      induction every entry of a walk is on the mount of the root it started from or was mapped onto. Primitives
      without `HandleMount` (the name-based fallback) report no crossing; such a scope exists only with the opt-in and
      reports no race safety.
-4. On a link, ask `CheckLink` (block refuses with `LinkRefused`), read the target with `ReadLink`, and splice it into
-   the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then
-   refused with `Changed`. The 41st link is refused with `LinkRefused` and a hint to remove the loop.
+4. On a link, name it (issue 34): until a target has been spliced the queue holds exactly the segments of `relative`
+   after the link, so `PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing)` is the caller's text through
+   it (null for a link above the written text, and for every link after a splice, whose name the caller never wrote).
+   Ask `CheckLink(input, linkPath)` (block refuses with `LinkRefused` naming it), read the target with `ReadLink`, and
+   splice it into the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8
+   times, then refused with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the
+   link path of the first link met, which is always a written component.
 5. Splicing: a relative target continues from the link's folder; an absolute target is mapped by text onto a root's
    requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so
    a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
@@ -133,7 +144,8 @@ opened entry with the same `Decide` step as the end of a walk
 (step 6 above: locality, mount boundary, settled name confirmation, real path under a root, kind, hard links, and in
 the block mode the
 spelling against `requested`), marked reduced when the root is not local or the primitives are the name-based
-fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result and is never opened; a missing name or a
+fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result whose `LinkPath` is `input` (the named
+entry is the link) and is never opened; a missing name or a
 non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. The
 spelling is classified by `CheckOpened` (step 7 of `CheckOpened`) as for a path walk, with `requestedFromListing`
 passed through. By default it is true: the requested names are a base the path walk already checked plus names from

@@ -367,6 +367,138 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem names a link it refuses by the caller's text: a link in the folders of a write's
+    ///     destination is named as the written folder path, and a link at the name of an empty-folder deletion as the path
+    ///     itself, and nothing is written or removed.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_LinkComponent_LinkInChainOrAtName_Named()
+    {
+        // Arrange: root/out is a link to the outside folder
+        using var tree = new TestTree();
+        tree.FolderLink("out", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var write = scope.Writer.WriteFile("out/reports/r.txt", "R"u8, refuseReduced: false);
+        var folder = scope.Writer.DeleteEmptyFolder("out", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, write.Fault);
+        Assert.Equal("out", write.LinkPath);
+        Assert.Equal(PathFault.LinkRefused, folder.Fault);
+        Assert.Equal("out", folder.LinkPath);
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.True(Directory.Exists(tree.R("out")));
+    }
+
+    /// <summary>
+    ///     Validates that a streaming atomic write in progress keeps its content in one temporary file of the stable
+    ///     pattern beside the destination, which the subsystem's predicate recognizes, and that nothing is left once the
+    ///     write is discarded.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_TemporaryNames_WriteInProgress_StablePatternBesideDestination()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var (stream, decision) = scope.Writer.OpenWriteAtomic("out/a.txt", refuseReduced: false);
+        var during = Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).ToList();
+        stream!.Dispose();
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        var name = Assert.Single(during);
+        Assert.Matches("^\\.fs-[0-9a-f]{12}\\.tmp$", name);
+        Assert.True(OutputWriter.IsTemporaryName(name!));
+        Assert.Empty(Directory.GetFileSystemEntries(tree.R("out")));
+    }
+
+    /// <summary>
+    ///     Validates that the subsystem removes the old temporary file a killed write left beside an output, keeping the
+    ///     output, a young temporary file of a write still in progress (whose commit then succeeds), a subfolder, and a
+    ///     link of the same pattern to the outside.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_StaleTemporaries_CrashLeftovers_RemovedOtherEntriesKept()
+    {
+        // Arrange: an output, a write in progress, an old leftover, and a link named like a temporary file
+        using var tree = new TestTree();
+        using var scope = tree.Open(LinkMode.Within);
+        scope.Writer.WriteFile("out/report.txt", "REPORT"u8, refuseReduced: false);
+        var (inProgress, _) = scope.Writer.OpenWriteAtomic("out/next.txt", refuseReduced: false);
+        tree.Write("out/.fs-0123456789ab.tmp", "PARTIAL");
+        File.SetLastWriteTimeUtc(tree.R("out/.fs-0123456789ab.tmp"), DateTime.UtcNow.AddHours(-2));
+        tree.Folder("out/sub");
+        tree.FolderLink("out/.fs-ba9876543210.tmp", tree.Outside);
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.FromHours(1), refuseReduced: false);
+        using (inProgress)
+        {
+            inProgress!.Write("NEXT"u8);
+            inProgress.Commit();
+        }
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal(
+            [".fs-ba9876543210.tmp", "next.txt", "report.txt", "sub"],
+            Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal("REPORT", File.ReadAllText(tree.R("out/report.txt")));
+        Assert.Equal("NEXT", File.ReadAllText(tree.R("out/next.txt")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that the subsystem's atomic writes (whole and streamed, into a missing folder) give the same result
+    ///     in both durabilities, flushing the content and the folders when durable and nothing when relaxed.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_Durability_DurableAndRelaxed_SameAtomicResult()
+    {
+        foreach (var durability in Enum.GetValues<Durability>())
+        {
+            // Arrange: count the flushes
+            using var tree = new TestTree();
+            tree.Write("out/report.txt", "OLD-AND-LONGER");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var (files, folders) = (0, 0);
+            primitives.Before = (operation, _) =>
+            {
+                files += operation == PrimitiveOperation.FlushFile ? 1 : 0;
+                folders += operation == PrimitiveOperation.FlushFolder ? 1 : 0;
+            };
+            using var scope = tree.Open(LinkMode.Within, primitives, durability: durability);
+
+            // Act
+            var whole = scope.Writer.WriteFile("out/report.txt", "WHOLE"u8, refuseReduced: false);
+            var (stream, opened) = scope.Writer.OpenWriteAtomic("new/streamed.txt", refuseReduced: false);
+            using (stream)
+            {
+                stream!.Write("STREAMED"u8);
+                stream.Commit();
+            }
+
+            // Assert: the same files either way; durable flushes both contents, the two destination folders, and the
+            // root, where 'new' was created
+            var label = durability.ToString();
+            Assert.True(whole.IsAllowed, label);
+            Assert.True(opened.IsAllowed, label);
+            Assert.Equal("WHOLE", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal("STREAMED", File.ReadAllText(tree.R("new/streamed.txt")));
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+            Assert.Equal(durability == Durability.Durable ? (2, 3) : (0, 0), (files, folders));
+        }
+    }
+
+    /// <summary>
     ///     Validates that, when asked, the subsystem refuses with NetworkRefused every change whose folder is reached with
     ///     reduced guarantees and leaves that folder unchanged, while the same changes proceed marked reduced when not
     ///     asked.
@@ -377,6 +509,7 @@ public class WritingSubsystemTests
         // Arrange: root/mnt and everything below it is reported on an unknown file system, with the opt-in
         using var tree = new TestTree();
         tree.Write("mnt/f.txt", "OLD");
+        tree.Write("mnt/.fs-000000000001.tmp", "STALE");
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
         var mnt = tree.R("mnt");
@@ -391,13 +524,16 @@ public class WritingSubsystemTests
         // Act
         var refusedWrite = writer.WriteFile("mnt/sub/f.txt", "NEW"u8, refuseReduced: true);
         var refusedDelete = writer.Delete("mnt/f.txt", refuseReduced: true);
+        var (refusedCount, refusedCleanup) = writer.DeleteStaleTemporaries("mnt", TimeSpan.Zero, refuseReduced: true);
         var unchanged = Directory.GetFileSystemEntries(mnt).Select(entry => Path.GetFileName(entry)).ToList();
         var markedWrite = writer.WriteFile("mnt/f.txt", "NEW"u8, refuseReduced: false);
 
         // Assert
         Assert.Equal(PathFault.NetworkRefused, refusedWrite.Fault);
         Assert.Equal(PathFault.NetworkRefused, refusedDelete.Fault);
-        Assert.Equal(["f.txt"], unchanged);
+        Assert.Equal(PathFault.NetworkRefused, refusedCleanup.Fault);
+        Assert.Equal(0, refusedCount);
+        Assert.Equal([".fs-000000000001.tmp", "f.txt"], unchanged.Order(StringComparer.Ordinal));
         Assert.True(markedWrite.IsAllowed);
         Assert.True(markedWrite.ReducedGuarantees);
         Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/f.txt")));

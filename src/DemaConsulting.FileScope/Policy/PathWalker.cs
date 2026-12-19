@@ -160,13 +160,24 @@ internal sealed class PathWalker
     /// <summary>
     ///     Resolves normalized segments below a held root, applying the link mode, and decides on the opened entry.
     /// </summary>
+    /// <remarks>
+    ///     A link refused on the way is named in the refusal (<see cref="PathDecision.LinkPath"/>) by the caller's own
+    ///     text through it: the segments of <paramref name="relative"/> after the link, plus
+    ///     <paramref name="inputTrailing"/>, are the surviving segments of <paramref name="input"/> after it. When the
+    ///     kernel fast path refuses a link without saying which, the path is walked again component by component to find
+    ///     it; if that walk does not meet the same refusal (the link changed in between), the refusal names no link.
+    /// </remarks>
     /// <param name="root">The held root to start from.</param>
     /// <param name="relative">The collapsed segments below the root (no '.' or '..').</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it, for decisions.</param>
+    /// <param name="inputTrailing">
+    ///     How many written segments of <paramref name="input"/> follow the last of <paramref name="relative"/>: zero when
+    ///     the walk resolves the whole path, more when it reaches only a folder of it (the parent of a change's target).
+    /// </param>
     /// <returns>The open handle when allowed; otherwise the refusal.</returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
-    public WalkResult Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input)
+    public WalkResult Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing = 0)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(relative);
@@ -197,16 +208,55 @@ internal sealed class PathWalker
                         return Decide(fast.Handle, root, relative, intent, input, reduced, crossed, requestedFromListing: false);
                     }
                 case KernelStatus.Refused:
-                    return WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input));
+                    return RefusedByKernel(root, relative, intent, input, inputTrailing);
                 default:
                     break;
             }
         }
 
-        var walk = Walk(root, relative, intent, input);
+        var walk = Walk(root, relative, intent, input, inputTrailing);
         return walk.Handle is null
             ? WalkResult.Refused(walk.Decision)
             : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees, walk.Crossed, requestedFromListing: false);
+    }
+
+    /// <summary>
+    ///     Builds the refusal of a path whose link the kernel fast path refused, naming the link when a walk finds it.
+    /// </summary>
+    /// <remarks>
+    ///     The fast path reports only that some component is a link (<c>ELOOP</c>). Refusals are rare, so the path is
+    ///     walked again component by component, which applies the same link mode and finds the first link; its refusal,
+    ///     with the link named, is returned. When the walk does not end in a named link refusal (the link was removed or
+    ///     replaced in between, or it lies above the written path), any handle it opened is closed and the fast path's
+    ///     refusal is returned without a link path, as before; so is it when the walk fails with an operating-system
+    ///     denial or error because the files changed in between, so the caller always gets the link refusal.
+    /// </remarks>
+    /// <param name="root">The held root.</param>
+    /// <param name="relative">The collapsed segments below the root.</param>
+    /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="inputTrailing">How many written segments follow the last of <paramref name="relative"/>.</param>
+    /// <returns>A refused result with <see cref="PathFault.LinkRefused"/>.</returns>
+    private WalkResult RefusedByKernel(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing)
+    {
+        (FsHandle? Handle, HeldRoot? Root, PathDecision Decision, bool Crossed) walk;
+        try
+        {
+            walk = Walk(root, relative, intent, input, inputTrailing);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Only naming the link failed: the kernel's refusal stands
+            return WalkResult.Refused(PathDecision.RefuseLink(input, linkPath: null));
+        }
+
+        if (walk.Handle is null && walk.Decision.Fault == PathFault.LinkRefused && walk.Decision.LinkPath is not null)
+        {
+            return WalkResult.Refused(walk.Decision);
+        }
+
+        walk.Handle?.Dispose();
+        return WalkResult.Refused(PathDecision.RefuseLink(input, linkPath: null));
     }
 
     /// <summary>
@@ -244,7 +294,7 @@ internal sealed class PathWalker
     ///     owned by the caller when allowed; in the block mode a child renamed or exchanged after it was listed or opened
     ///     is refused with <see cref="PathFault.Changed"/>, and a written short-name alias with
     ///     <see cref="PathFault.ShortName"/> when <paramref name="requestedFromListing"/> is false); with <see cref="ChildStatus.Link"/>, a refusal with
-    ///     <see cref="PathFault.LinkRefused"/> (nothing was opened); with <see cref="ChildStatus.NotFound"/> or
+    ///     <see cref="PathFault.LinkRefused"/> whose <see cref="PathDecision.LinkPath"/> is <paramref name="input"/> (nothing was opened); with <see cref="ChildStatus.NotFound"/> or
     ///     <see cref="ChildStatus.NotDirectory"/>, a refusal with <see cref="PathFault.NotFound"/>.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument other than <paramref name="root"/> is null.</exception>
@@ -275,7 +325,7 @@ internal sealed class PathWalker
 
         return child.Status switch
         {
-            ChildStatus.Link => (child.Status, WalkResult.Refused(PathDecision.Refuse(PathFault.LinkRefused, input))),
+            ChildStatus.Link => (child.Status, WalkResult.Refused(PathDecision.RefuseLink(input, input))),
             ChildStatus.AccessDenied => throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system."),
             _ => (child.Status, WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input))),
         };
@@ -622,10 +672,13 @@ internal sealed class PathWalker
     /// <param name="relative">The segments below the root.</param>
     /// <param name="intent">What the caller will do with the final entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="inputTrailing">How many written segments of <paramref name="input"/> follow the last of <paramref name="relative"/>.</param>
     /// <returns>
     ///     The final handle, the root it was reached under, and whether the final entry crossed onto another mount than
     ///     the folder it was opened from (see <see cref="Crosses"/>), or a refusal (with
-    ///     <see cref="PathFault.MountCrossing"/> when a folder passed is on another local mount than its folder); an
+    ///     <see cref="PathFault.MountCrossing"/> when a folder passed is on another local mount than its folder, and with
+    ///     <see cref="PathFault.LinkRefused"/> naming the refused link in the caller's text when it is a written
+    ///     component, see <see cref="PathDecision.LinkPath"/>); an
     ///     allowed decision is marked <see cref="PathDecision.ReducedGuarantees"/> when a folder passed is not local, or a
     ///     link target was mapped onto a root that is not local, and reduced guarantees were accepted.
     /// </returns>
@@ -633,7 +686,8 @@ internal sealed class PathWalker
         HeldRoot start,
         IReadOnlyList<string> relative,
         OpenIntent intent,
-        string input)
+        string input,
+        int inputTrailing)
     {
         var root = start;
         var stack = new List<FsHandle>();
@@ -641,6 +695,11 @@ internal sealed class PathWalker
         var links = 0;
         var retries = 0;
         var reduced = false;
+
+        // Until a link target is spliced in, the queue holds exactly the segments of 'relative' after the current name,
+        // so a link's written text can be found; the first link met is the one a loop refusal names
+        var spliced = false;
+        string? firstLinkPath = null;
         try
         {
             while (queue.Count > 0)
@@ -713,8 +772,16 @@ internal sealed class PathWalker
                         break;
                 }
 
-                // A link: refused in block mode; in within mode its target is walked from a held handle
-                var linkDecision = Evaluator.CheckLink(input);
+                // A link: refused in block mode; in within mode its target is walked from a held handle. A written link
+                // is named by the caller's text through it: the names still queued, and the written names after the
+                // walked segments, are the surviving segments of the input after it
+                var linkPath = spliced ? null : PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing, Roots.Rules);
+                if (links == 0)
+                {
+                    firstLinkPath = linkPath;
+                }
+
+                var linkDecision = Evaluator.CheckLink(input, linkPath);
                 if (!linkDecision.IsAllowed)
                 {
                     return (null, null, linkDecision, false);
@@ -735,18 +802,19 @@ internal sealed class PathWalker
 
                 if (++links > MaxLinks)
                 {
-                    return (null, null, PathDecision.Refuse(
-                        PathFault.LinkRefused,
+                    return (null, null, PathDecision.RefuseLink(
                         input,
+                        firstLinkPath,
                         $"remove the link loop (a walk follows at most {MaxLinks} links)"), false);
                 }
 
-                var (spliced, mappedRoot) = Splice(target, queue, stack, input);
-                if (!spliced.IsAllowed)
+                var (splice, mappedRoot) = Splice(target, queue, stack, input);
+                if (!splice.IsAllowed)
                 {
-                    return (null, null, spliced, false);
+                    return (null, null, splice, false);
                 }
 
+                spliced = true;
                 root = mappedRoot ?? root;
                 reduced |= mappedRoot is not null && StartsReduced(mappedRoot);
             }

@@ -229,3 +229,14 @@ sections:
                   denies reading or is held without sharing is still inspected as the existing file it is.
                 tests:
                   - "windows@WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity"
+
+              - id: FileScope-Primitives-WindowsPrimitives-Flush
+                title: >-
+                  On Windows the WindowsPrimitives unit shall flush an open file with FlushFileBuffers through its
+                  handle, and accept a folder flush without performing one and without changing the folder.
+                justification: |
+                  Windows offers a standard user no supported folder flush (FlushFileBuffers on a folder needs write
+                  access to it, on a volume administrator rights); NTFS and ReFS journal the rename, and the residual is
+                  threat model R25 (issue 33).
+                tests:
+                  - "windows@WindowsPrimitives_FlushFileAndFolder_HeldHandles_SucceedFolderUnchanged"

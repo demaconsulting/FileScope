@@ -7,6 +7,138 @@ namespace DemaConsulting.FileScope.Tests.Writing;
 public class ParentWalkerTests
 {
     /// <summary>
+    ///     Validates that a folder that is itself the target is reached open, a root included, with an empty name, the root
+    ///     it was reached under, and its own segments, in every link mode; a file or a missing folder is not found, and a
+    ///     path outside the roots is refused in the contained modes.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachFolder_RootAndSubfolder_OpenedWithSegments()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/b/f.txt");
+            using var scope = tree.Open(mode);
+            var primitives = scope.Roots.Primitives;
+
+            // Act
+            using var root = scope.Parents.ReachFolder(".", refuseReduced: false);
+            using var sub = scope.Parents.ReachFolder("a/b", refuseReduced: false);
+            using var file = scope.Parents.ReachFolder("a/b/f.txt", refuseReduced: false);
+            using var missing = scope.Parents.ReachFolder("a/missing", refuseReduced: false);
+            using var outside = scope.Parents.ReachFolder(tree.Outside, refuseReduced: false);
+
+            // Assert
+            Assert.True(root.Decision.IsAllowed, mode.ToString());
+            Assert.True(sub.Decision.IsAllowed, mode.ToString());
+            Assert.Equal(tree.Root, primitives.GetRealPath(root.Folder!));
+            Assert.Equal(tree.R("a/b"), primitives.GetRealPath(sub.Folder!));
+            Assert.Equal(string.Empty, sub.Name);
+            Assert.Equal(["a", "b"], sub.Requested.TakeLast(2));
+            if (mode == LinkMode.Follow)
+            {
+                Assert.Null(sub.Root);
+                Assert.True(outside.Decision.IsAllowed);
+            }
+            else
+            {
+                Assert.Same(scope.Roots.Roots[0], sub.Root);
+                Assert.Empty(root.Requested);
+                Assert.Equal(["a", "b"], sub.Requested);
+                Assert.Equal(PathFault.OutsideRoots, outside.Decision.Fault);
+            }
+
+            Assert.Equal(PathFault.NotFound, file.Decision.Fault);
+            Assert.Null(file.Folder);
+            Assert.Equal(PathFault.NotFound, missing.Decision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, when durable, every folder created on the way is followed by a flush of the folder it was
+    ///     created in, so a durable write never loses a created folder's name; existing folders are not flushed.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_CreateMissingDurable_FlushesParentOfEachCreatedFolder()
+    {
+        // Arrange: root/a exists; a/x and a/x/y are created
+        using var tree = new TestTree();
+        tree.Folder("a");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            if (operation is PrimitiveOperation.CreateFolder or PrimitiveOperation.FlushFolder)
+            {
+                steps.Add($"{operation}:{argument}");
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        using var result = scope.Parents.Reach("a/x/y/f.txt", createMissing: true, refuseReduced: false);
+
+        // Assert
+        Assert.True(result.Decision.IsAllowed);
+        Assert.Equal(
+            ["CreateFolder:x", "FlushFolder:" + tree.R("a"), "CreateFolder:y", "FlushFolder:" + tree.R("a/x")],
+            steps);
+    }
+
+    /// <summary>
+    ///     Validates that, when relaxed, folders created on the way are not flushed.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_CreateMissingRelaxed_NoFolderFlush()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var flushes = 0;
+        primitives.Before = (operation, _) => flushes += operation == PrimitiveOperation.FlushFolder ? 1 : 0;
+        using var scope = tree.Open(LinkMode.Block, primitives, durability: Durability.Relaxed);
+
+        // Act
+        using var result = scope.Parents.Reach("x/y/f.txt", createMissing: true, refuseReduced: false);
+
+        // Assert
+        Assert.True(result.Decision.IsAllowed);
+        Assert.True(Directory.Exists(tree.R("x/y")));
+        Assert.Equal(0, flushes);
+    }
+
+    /// <summary>
+    ///     Validates that a link in the folders of a change's target is refused in the block mode naming the caller's
+    ///     text through the link, whether the link is the parent itself, a folder above a missing parent, or met while
+    ///     the missing folders are created.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_LinkInParentChain_LinkPathIsWrittenPrefix()
+    {
+        // Arrange: root/docs/shared is a link to root/real
+        using var tree = new TestTree();
+        tree.Folder("real");
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.R("real"));
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            using var scope = tree.Open(LinkMode.Block, platform, fast);
+
+            // Act
+            using var parent = scope.Parents.Reach("docs/shared/f.txt", createMissing: false, refuseReduced: false);
+            using var deeper = scope.Parents.Reach("docs/shared/new/f.txt", createMissing: true, refuseReduced: false);
+
+            // Assert
+            Assert.True(parent.Decision.Fault == PathFault.LinkRefused, name);
+            Assert.True(parent.Decision.LinkPath == "docs/shared", name);
+            Assert.True(deeper.Decision.Fault == PathFault.LinkRefused, name);
+            Assert.True(deeper.Decision.LinkPath == "docs/shared", name);
+            Assert.False(Directory.Exists(tree.R("real/new")), name);
+        }
+    }
+
+    /// <summary>
     ///     Validates that the folder of a target is returned open, as the folder itself, with the final name, in every
     ///     link mode.
     /// </summary>

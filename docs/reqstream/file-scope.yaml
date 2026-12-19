@@ -158,6 +158,25 @@ sections:
         tests:
           - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
 
+      - id: FileScope-System-LinkComponent
+        title: >-
+          When the library refuses a path with the LinkRefused fault because of a symbolic link or junction that is a
+          component of the path the caller wrote, it shall name that component as the caller wrote it (the written
+          prefix through the link) in the message, the decision, and the exception, and never name the link's target.
+        tags: [system, security]
+        justification: |
+          A user told only that a long path passes through some refused link cannot tell which folder to fix (issue
+          34). Naming the component in the caller's own text helps without disclosing anything: a link's target may lie
+          outside the roots and must never appear in a message an agent host passes to a language model. Where the link
+          cannot be named in the written text (above it, or changed before it could be found again) the message names
+          only the path, as before.
+        children:
+          - FileScope-Paths-LinkComponent
+          - FileScope-Policy-LinkComponent
+          - FileScope-Writing-LinkAtName
+        tests:
+          - FileScope_LinkRefused_LinkInPath_MessageNamesLinkNotTarget
+
       - id: FileScope-System-TrustedDefault
         title: >-
           The library shall default to a trusted scope that follows links and does not enforce roots.
@@ -357,11 +376,11 @@ sections:
         tags: [system, security]
         justification: |
           Every operation must report whether its guarantee was reduced. The forms that return plain data or nothing
-          (reading whole files, the existence test, writing, exclusive creation, deletion, empty-folder deletion, and
-          conditional deletion) cannot carry the report, and in a scope that reports race safety nothing else would tell
-          the caller, so they refuse, as the operation is refused without the opt-in, and the message names the Try
-          form, which performs and reports it. In a scope that reports no race safety the scope's report covers every
-          operation, so they proceed.
+          (reading whole files, the existence test, writing, exclusive creation, deletion, empty-folder deletion,
+          conditional deletion, and the stale-temporary cleanup) cannot carry the report, and in a scope that reports
+          race safety nothing else would tell the caller, so they refuse, as the operation is refused without the
+          opt-in, and the message names the Try form, which performs and reports it. In a scope that reports no race
+          safety the scope's report covers every operation, so they proceed.
         children:
           - FileScope-Policy-UnreportedReductions
           - FileScope-Writing-RefuseReduced
@@ -642,7 +661,8 @@ sections:
         tags: [system]
         justification: |
           Report writers in every tool overwrite in place and so write through links and hard links, and a
-          killed run leaves half-written files (decision C10; SpdxTool B9).
+          killed run leaves half-written files (decision C10; SpdxTool B9). What survives a power loss is
+          FileScope-System-Durability.
         children:
           - FileScope-Writing-AtomicReplace
           - FileScope-Writing-CreateParents
@@ -652,6 +672,28 @@ sections:
         tests:
           - FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough
           - FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged
+
+      - id: FileScope-System-Durability
+        title: >-
+          By default the library shall flush an atomic write's content to storage before replacing the destination
+          and, on Linux and macOS, flush the destination folder after the replacement and the parent of every folder
+          the write created, and flush the destination folder after a replacement at open or an exclusive creation
+          (whose content the caller flushes); when the caller chooses relaxed durability it shall flush nothing and
+          still replace the destination in one step.
+        tags: [system]
+        justification: |
+          A durable write must leave the new, complete file after a power loss or an operating-system crash: on Linux
+          and macOS a rename is durable only once its folder is flushed, so flushing the content alone, as 0.1.0 did,
+          could lose the replacement (issue 33). Tools that write many small outputs they can regenerate may trade
+          that promise for speed while keeping the atomic replacement, so a reader never sees a partial file. Windows
+          offers no supported folder flush to a standard user; that residual and the relaxed consequences are threat
+          model R25.
+        children:
+          - FileScope-Writing-Durability
+          - FileScope-Policy-Durability
+          - FileScope-Primitives-Flush
+        tests:
+          - FileScope_Durability_DefaultAndRelaxed_OutputReplacedAtomically
 
       - id: FileScope-System-CreateNew
         title: >-
@@ -716,6 +758,46 @@ sections:
           - FileScope-Policy-HardLinks
         tests:
           - FileScope_DeleteIf_AcceptedDeclinedAndChanged_DeletesOnlyTheAcceptedFile
+
+      - id: FileScope-System-TemporaryNames
+        title: >-
+          The library shall name every temporary file it creates for an output '.fs-', then exactly 12 lowercase
+          hexadecimal digits, then '.tmp', and shall provide a predicate, usable without a scope, that is true for a
+          single name of exactly that pattern and false for any other name or a path.
+        tags: [system]
+        justification: |
+          A run killed before an atomic write commits leaves its temporary file behind. Tools must keep such leftovers
+          out of their own listings and outputs and clean them up, which they can only do safely when the name is a
+          documented, stable contract they can test exactly (issue 32): a loose pattern would let a tool remove a
+          user's file that merely looks similar. The pattern is stable from 0.2.0.
+        children:
+          - FileScope-Writing-TemporaryNames
+          - FileScope-Policy-TemporaryNames
+        tests:
+          - FileScope_StaleTemporaries_CrashLeftoverBesideOutput_CleanedUpOutputKept
+
+      - id: FileScope-System-StaleTemporaries
+        title: >-
+          The library shall remove, from the direct entries of one folder reached through the scope, only the regular
+          files whose name matches the temporary-name pattern exactly and whose last write is at least a caller-given
+          age ago, never a link, a folder, or an entry in a subfolder, never following a link, refusing a negative age,
+          skipping an entry the operating system refuses to open, read, or remove, and reporting how many it removed.
+        tags: [system, security]
+        justification: |
+          Tools need a cleanup for the leftovers of killed writes (issue 32) that cannot be turned into a deletion of
+          anything else: the folder is reached and checked like any other path of the scope (roots, link mode,
+          read-only), each candidate is decided on its opened handle, and each name is removed relative to the folder
+          handle only while it still holds the decided file. A forged age or a file renamed to the pattern needs write
+          permission on the folder, which already allows deleting it, so the cleanup amplifies nothing (threat model
+          R24). A zero age can reach the in-flight temporary file of a concurrent writer (kept on Windows, where the
+          writer holds it open; removed on Linux and macOS, failing that writer's commit), so the age is the caller's
+          choice and documented. One entry's refusal must not end the cleanup of the others.
+        children:
+          - FileScope-Writing-StaleTemporaries
+          - FileScope-Policy-StaleTemporaries
+          - FileScope-Policy-LinkModes
+        tests:
+          - FileScope_StaleTemporaries_CrashLeftoverBesideOutput_CleanedUpOutputKept
 
       - id: FileScope-System-DeleteTree
         title: >-

@@ -183,14 +183,89 @@ sections:
               - id: FileScope-Writing-OutputWriter-RefuseReduced
                 title: >-
                   When asked, the OutputWriter unit shall refuse a write, creation, replacement at open, deletion,
-                  empty-folder deletion, or conditional deletion whose folder was reached with reduced guarantees
-                  without creating a temporary file, replacing, creating, or removing any name, and without running a
-                  deletion's predicate.
+                  empty-folder deletion, conditional deletion, or stale-temporary cleanup whose folder (or, for the
+                  cleanup, a file it would remove) was reached with reduced guarantees without creating a temporary
+                  file, replacing, creating, or removing any name, and without running a deletion's predicate.
                 justification: |
                   A caller whose result cannot report a reduced guarantee must not change anything through a folder
                   that is not on a known local file system (FileScope-System-UnreportedReductions).
                 tests:
                   - OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved
+                  - OutputWriter_DeleteStaleTemporaries_ReducedWithRefuseReduced_RefusedNothingRemoved
+
+              - id: FileScope-Writing-OutputWriter-LinkAtName
+                title: >-
+                  The OutputWriter unit shall refuse a link at the name of an empty-folder deletion or a conditional
+                  deletion with LinkRefused naming the path itself as the link, with the hint to use Delete.
+                justification: |
+                  The named entry is the link, so the message says so rather than that the path passes through one
+                  (issue 34).
+                tests:
+                  - OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath
+
+              - id: FileScope-Writing-OutputWriter-Durability
+                title: >-
+                  When durable, the OutputWriter unit shall flush an atomic write's temporary file, after applying the
+                  kept permissions, before the replacement and the destination folder after it, flush the destination
+                  folder after a replacement at open and after an exclusive creation, and flush the parent of every
+                  folder it creates on the way; when relaxed it shall flush none of them. It shall never flush the
+                  content of a replacement at open or an exclusive creation, whose stream the caller flushes.
+                justification: |
+                  The content flush keeps a published name from naming an empty or partial file, or a file with the
+                  owner-only creation mode instead of the kept mode, and the folder flush keeps the rename or the new
+                  name itself after a power loss (issue 33: after the rename and after creating a new entry); the
+                  streams of a replacement at open and an exclusive creation belong to the caller, who flushes their
+                  content. A failed folder flush is reported, never ignored.
+                tests:
+                  - OutputWriter_WriteFile_Durable_FlushesFileThenReplacesThenFlushesFolder
+                  - OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes
+                  - OutputWriter_OpenReplaceAndCreateNew_Durable_FolderFlushedAfterChange
+                  - OutputWriter_OpenReplaceAndCreateNew_Relaxed_NothingFlushed
+                  - OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed
+                  - OutputWriter_WriteFile_DurableFolderFlushFails_ThrowsDestinationReplacedNoLeak
+                  - "ubuntu@OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush"
+                  - "macos@OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush"
+
+              - id: FileScope-Writing-OutputWriter-TemporaryName
+                title: >-
+                  The OutputWriter unit shall name the temporary file of every write it creates one for '.fs-', then 12
+                  random lowercase hexadecimal digits, then '.tmp', and decide that a single name is a temporary name
+                  only when it matches exactly that pattern, by ordinal and case-sensitive comparison.
+                justification: |
+                  One definition generates and recognizes the names, so a cleanup never misses a leftover and never
+                  matches a user's file of a similar name (issue 32).
+                tests:
+                  - OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern
+                  - OutputWriter_WriteFile_TemporaryName_MatchesStablePattern
+
+              - id: FileScope-Writing-OutputWriter-StaleTemporaries
+                title: >-
+                  The OutputWriter unit shall remove from a reached folder only the direct entries that the listing
+                  reports as regular files with a temporary name, that open without following a link and are decided as
+                  a metadata query is (a hard-linked file skipped in the contained modes unless hard links are allowed),
+                  and whose last write is at least the minimum age ago, each relative to the folder handle and only
+                  while the name's metadata still shows the regular file of the decided identity; it shall return the
+                  number removed and never remove or follow a link or a folder or enter a subfolder. It shall skip, and
+                  continue with the other entries, an entry the operating system refuses to open, read the metadata of,
+                  or remove (access denied, or on Windows held open without delete sharing) and an entry that vanished,
+                  counting only the files actually removed.
+                justification: |
+                  A leftover is removed without ever widening what the scope may delete: a link or folder is never a
+                  candidate, and a name replaced after the decision keeps its new file (threat model R24). A refusal
+                  that concerns one entry, such as the in-flight temporary file a Windows writer still holds or another
+                  user's file in a sticky folder, must not end the cleanup of the others.
+                tests:
+                  - OutputWriter_DeleteStaleTemporaries_OldYoungAndOtherNames_OnlyOldTemporariesRemoved
+                  - OutputWriter_DeleteStaleTemporaries_LinkAndFolderWithTemporaryName_Kept
+                  - OutputWriter_DeleteStaleTemporaries_NestedTemporary_KeptNotRecursive
+                  - OutputWriter_DeleteStaleTemporaries_HardLinkedTemporary_KeptUnlessHardLinksAllowed
+                  - OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept
+                  - OutputWriter_DeleteStaleTemporaries_EntryRefusedOrVanished_SkippedOthersRemoved
+                  - "windows@OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_KeptOthersRemovedCommitSucceeds"
+                  - "ubuntu@OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept"
+                  - "macos@OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept"
+                  - "ubuntu@OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved"
+                  - "macos@OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved"
 
               - id: FileScope-Writing-OutputWriter-OpenReplace
                 title: >-

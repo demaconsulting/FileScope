@@ -47,3 +47,11 @@ the exact form, root, segments, hazard flags, and fault asserted; any other exce
 - `PathSyntax_Parse_TrailingDotOrSpace_FlagsHazard` - a final dot or space sets `TrailingDotOrSpace`; a `..` segment
   sets no hazard.
 - `PathSyntax_Parse_PosixRules_NoHazards` - `a:b/PROGRA~1/file.` under the POSIX rules reports no hazard.
+
+##### FileScope-Paths-PathSyntax-SegmentPrefix: The Written Text Through a Segment
+
+- `PathSyntax_PrefixThroughSegment_RelativeDotsAndAbsolute_ReturnsWrittenPrefix` - the written prefix through a segment
+  of relative paths, paths with `.`, `..`, duplicate and trailing separators, and rooted POSIX, drive, and network paths
+  under both rule sets is the caller's text up to that segment.
+- `PathSyntax_PrefixThroughSegment_TooFewSegments_ReturnsNull` - too few surviving segments, a negative count, empty
+  text, and an incomplete network path return nothing; a null path throws `ArgumentNullException`.

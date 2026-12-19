@@ -6,14 +6,14 @@
 
 The Writing subsystem owns every operation that changes the file system: atomic output replacement (whole and
 streamed), exclusive creation, in-place rewriting for fix options, single, empty-folder, conditional, and tree deletion,
-and scratch folders. In the contained
+the cleanup of stale temporary files, and scratch folders. In the contained
 modes it performs every change relative to a folder handle that was reached by a checked, no-follow walk from a root.
 
 It contains these units; all but `InPlaceRewriter` are implemented:
 
 - **ParentWalker** (implemented) - reaches and creates the parent folder of a target
 - **OutputWriter** (implemented) - atomic replace, streaming atomic write, replace-at-open, exclusive creation, single
-  deletion, empty-folder deletion, and conditional deletion
+  deletion, empty-folder deletion, conditional deletion, and the stale-temporary cleanup
 - **AtomicWriteStream** (implemented) - the public write-only stream of a streaming atomic write
 - **TreeDeleter** (implemented) - link-safe recursive deletion
 - **ScratchDirectory** (implemented) - unique temporary folders that are deleted without following links, with link
@@ -25,8 +25,8 @@ It contains these units; all but `InPlaceRewriter` are implemented:
 ### Interfaces
 
 - **Exposes** the writing operations of `Scope` (`WriteFile`, `WriteAllText`, `Write(path, Action<Stream>)`,
-  `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteTree`, and their
-  `Try` forms), the public types
+  `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteTree`,
+  `DeleteStaleTemporaries`, and their `Try` forms, and the static `IsTemporaryName`), the public types
   `AtomicWriteStream`, `ScratchDirectory` (with `PathOf`, `NativePathOf`, `Write`, `WriteText`, `CreateFolder`,
   `TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`), and `LinkKind`;
   `ReplaceInPlace` is planned. Replace-at-open (`CreateOrReplace`) is offered: it replaces the destination name when the
@@ -34,11 +34,13 @@ It contains these units; all but `InPlaceRewriter` are implemented:
   neither is a public `Move` or `Replace` (decision C10): such operations write through a link or hard link at the
   destination, or leave a truncated output when the run is killed.
 - **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced)`, returning a `ParentResult` with the
-  open parent folder handle, the final name, the decision, and the root and segments it was reached under;
+  open parent folder handle, the final name, the decision, and the root and segments it was reached under, and
+  `ParentWalker.ReachFolder(path, refuseReduced)`, which returns a folder that is itself the target the same way;
   `OutputWriter.WriteFile(path, content, refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`,
   `OutputWriter.OpenReplace(path, refuseReduced)`, `OutputWriter.CreateNew(path, refuseReduced)`,
   `OutputWriter.Delete(path, refuseReduced)`, `OutputWriter.DeleteEmptyFolder(path, refuseReduced)`, and
-  `OutputWriter.DeleteIf(path, predicate, refuseReduced)`, which return decisions
+  `OutputWriter.DeleteIf(path, predicate, refuseReduced)`, and
+  `OutputWriter.DeleteStaleTemporaries(path, minimumAge, refuseReduced)`, which return decisions
   (and, for the openers, a stream) for `Scope`; `OutputWriter.Publish` and `OutputWriter.Discard`, which
   `AtomicWriteStream` calls; `TreeDeleter.DeleteTree(path, refuseReduced)`, which returns a decision for `Scope`; and
   `LinkCreator.TryCreate`, `TrySetJunction`, `FindLinkAncestor`, and `IsSupported`, which `ScratchDirectory` calls.
@@ -52,12 +54,13 @@ It contains these units; all but `InPlaceRewriter` are implemented:
 In the contained modes the walk starts at the held handle of the root that contains the target (`RootSet.RootFor`) and
 resolves the parent folder with `PathWalker`, which applies the link mode to every segment. A missing folder is created
 beneath its parent when `createMissing` is set (then opened without following, so a folder swapped in after creation is
-detected), and the walk continues from it. The result is the verified handle of the parent folder and the final name;
-every change is then made relative to that handle. In the follow mode the parent is opened by path, following links,
-and missing folders are created relative to the handle of their parent opened the same way. When `refuseReduced` is
-set (by the throwing forms of `Scope`, whose results cannot report a reduced guarantee), a folder reached with reduced
-guarantees is refused with `NetworkRefused` as soon as it is reached, before any folder is created inside it, and the
-change that `OutputWriter` would make next is not made. See *ParentWalker* below.
+detected), and the walk continues from it; when durable, the parent of each created folder is flushed. The result is the
+verified handle of the parent folder and the final name; every change is then made relative to that handle. In the
+follow mode the parent is opened by path, following links, and missing folders are created relative to the handle of
+their parent opened the same way. When `refuseReduced` is set (by the throwing forms of `Scope`, whose results cannot
+report a reduced guarantee), a folder reached with reduced guarantees is refused with `NetworkRefused` as soon as it is
+reached, before any folder is created inside it, and the change that `OutputWriter` would make next is not made. See
+*ParentWalker* below.
 
 #### OutputWriter
 
@@ -70,11 +73,15 @@ change that `OutputWriter` would make next is not made. See *ParentWalker* below
    without opening it, to apply to the new file with the setuid, setgid, and sticky bits cleared; this works for a file
    the process cannot read, and a denial of the
    metadata fails the write before anything is created, so an existing file never receives default permissions.
-3. Create `.fs-{random}.tmp` exclusively beneath the parent, owner-only when it will receive the destination's
-   permissions.
-4. Write the content and flush it to storage (`FlushFileBuffers` or `fsync`).
-5. Apply the saved permissions (less the setuid, setgid, and sticky bits), or the default permissions for a new file.
-6. Replace the destination name with the temporary name beneath the parent, in one step.
+3. Create a temporary file of the stable pattern `.fs-<12 lowercase hex digits>.tmp` exclusively beneath the parent,
+   owner-only when it will receive the destination's permissions.
+4. Write the content and apply the saved permissions (less the setuid, setgid, and sticky bits), or the default
+   permissions for a new file.
+5. When durable (the default), flush the file to storage with the primitive `FlushFile` (`FlushFileBuffers`, `fsync`,
+   or `F_FULLFSYNC`), after the permissions, so the flush covers both the content and the kept mode.
+6. Replace the destination name with the temporary name beneath the parent, in one step, and, when durable, flush the
+   parent with the primitive `FlushFolder` (`fsync` on Linux, `F_FULLFSYNC` on macOS, nothing on Windows and the
+   name-based fallback), so the rename survives a power loss.
 7. On any failure, delete the temporary name beneath the parent and rethrow.
 8. Where opened names are not pinned and identities come from handles (Linux and macOS rename by name), confirm from the
    destination name's metadata, without following a link, that it holds the written file; otherwise refuse with
@@ -88,16 +95,19 @@ regular file and its target is never written. A folder or special file at the de
 including a link, is `Exists`. The returned stream owns the handle.
 
 `OpenReplace(path)` (`Scope.CreateOrReplace`, requirement `FileScope-Writing-ReplaceAtOpen`) is steps 1 to 3 above
-(reach the parent, inspect the destination, create `.fs-{hex}.tmp` exclusively), then applies the kept permissions and
-replaces the destination name with the still-empty temporary file at once (step 6; on Windows a rename of the open
+(reach the parent, inspect the destination, create the temporary file exclusively), then applies the kept permissions
+and replaces the destination name with the still-empty temporary file at once (step 6; on Windows a rename of the open
 handle), confirms the replacement on POSIX (step 8), and returns the temporary handle as a write-only, seekable
 `FileStream` that the caller owns. Nothing is published later, so the content is in the destination from the first
-flushed byte and survives a crash or a missed dispose; no `fsync` happens at open. A failure before the replacement
-removes the temporary file, keeps the previous destination, and propagates. A link or hard link at the name is
-replaced as a name, never written through. On Windows the handle holds `DELETE` access with share read and write, so
-the file cannot be replaced or deleted while the stream is open, and another process can open it for reading only
-when it shares `FileShare.Delete`. A crash between creating the temporary file and replacing the name can leave an empty
-`.fs-*.tmp` file, as an atomic write can.
+flushed byte and survives a program crash or a missed dispose. When durable, the folder is flushed after the
+replacement, so the replaced name survives a power loss; the content is the caller's to flush (a caller that needs
+power-loss durability of the written bytes flushes the stream with `FileStream.Flush(true)`). A failure before the
+replacement
+removes the temporary file, keeps the previous destination, and propagates. A link or hard link at the name is replaced
+as a name, never written through. On Windows the handle holds `DELETE` access with share read and write, so the file
+cannot be replaced or deleted while the stream is open, and another process can open it for reading only when it shares
+`FileShare.Delete`. A crash between creating the temporary file and replacing the name can leave an empty temporary file
+of the stable pattern, as an atomic write can.
 
 `Delete(path)` reaches the parent without creating folders and removes the final name without following it: a link is
 removed as the link, a folder is refused with `NotRegularFile`, and a missing entry is `NotFound`. See *OutputWriter*
@@ -118,6 +128,36 @@ the name with the primitive `DeleteOpened` only while it still holds that file; 
 handle shares reading only and is deleted through itself, so there is no window; on Linux and macOS the last check is
 an `fstatat` of the name immediately before `unlinkat` (threat model R23).
 
+`DeleteStaleTemporaries(path, minimumAge)` (requirement `FileScope-Writing-StaleTemporaries`, issue 32) reaches the
+folder itself with `ParentWalker.ReachFolder`, lists its direct entries only, and keeps the names that match the stable
+temporary-name pattern exactly and that the listing reports as regular files; each is opened with `PathWalker.OpenChild`
+and the `Facts` intent (never following a link; decided as a metadata query, so hard links are skipped in the contained
+modes unless allowed) and kept when its last write time is at least `minimumAge` ago. Then each kept name is removed
+with `DeleteChild` relative to the folder handle, only while `StatChild` still shows the regular file of the decided
+identity. A link or a folder is never a candidate, and nothing below a subfolder is considered (threat model R24). A
+refusal that concerns one entry (access denied on its open, metadata read, or removal, a temporary file that a Windows
+writer still holds open without delete sharing, or an entry that vanished) skips that entry and the cleanup continues;
+only the files actually removed are counted.
+
+#### Durability
+
+`ScopeOptions.Durability` (issue 33) reaches the subsystem through the `ParentWalker` constructor, and `OutputWriter`
+reads it from there. The flushes are primitives (`FlushFile`, `FlushFolder`), not calls on the handle, so tests observe
+them through `FaultInjectingPrimitives`:
+
+| Operation | Durable (default) | Relaxed |
+| --- | --- | --- |
+| `WriteFile`, `WriteAllText` | `FlushFile`, `ReplaceName`, `FlushFolder` | `ReplaceName` |
+| `AtomicWriteStream.Commit`, `Write` | `FlushFile`, `ReplaceName`, `FlushFolder` | `ReplaceName` |
+| A folder created by `ParentWalker` | `FlushFolder` of its parent | nothing |
+| `CreateOrReplace` | `ReplaceName`, `FlushFolder` (content: the caller's stream) | `ReplaceName` |
+| `CreateNew` | `CreateFile`, `FlushFolder` (content: the caller's stream) | `CreateFile` |
+| Deletions, `DeleteStaleTemporaries` | nothing | nothing |
+
+`FlushFolder` follows the rename (or the creation) outside the cleanup of the temporary file, because the change already
+happened; an `IOException` from it propagates and means the destination was replaced or created but its durability not
+confirmed. Windows and the name-based fallback flush no folder (threat model R25).
+
 #### InPlaceRewriter
 
 `ReplaceInPlace(path, expectedOriginal, content)`:
@@ -134,9 +174,9 @@ The user's file is rewritten, the link that pointed to it stays a link, and edit
 #### AtomicWriteStream
 
 `OpenWriteAtomic(path)` runs the steps of `OutputWriter` up to the temporary file (steps 1 to 3 above) and returns a
-write-only stream over `.fs-{random}.tmp` that owns the verified folder handle and the temporary file's handle. The
+write-only stream over the temporary file that owns the verified folder handle and the temporary file's handle. The
 stream buffers a small amount and writes the temporary file through its handle. `Commit` is the rest of the atomic
-write: flush the content to storage, apply the kept permissions, replace the destination name with the temporary name in
+write: apply the kept permissions, flush the file to storage, replace the destination name with the temporary name in
 one step, and confirm the replacement (steps 4, 5, 6, and 8 above), then close the folder. Disposing the stream without
 a commit, or a failed write or commit, discards it: the temporary file is closed and its name removed, so the previous
 content of the destination is intact. `Scope.Write(path, action)` opens the stream, calls the action, and commits when
@@ -185,8 +225,9 @@ into a mount-point reparse point with `DeviceIoControl`), or a symbolic link (th
 started. `CanCreateLink` probes a kind by creating one in a private folder below the scratch folder and caches the
 answer per kind for the process; `IsLinkRequired` reads `FILESCOPE_REQUIRE_LINKS`. See *LinkCreator* below.
 
-- **Temporary name** - `.fs-{random}.tmp` instead of `.{name}.{random}.tmp`, because a destination name of 255
-  characters would make the temporary name too long to create.
+- **Temporary name** - `.fs-<12 lowercase hex digits>.tmp` instead of `.{name}.{random}.tmp`, because a destination
+  name of 255 characters would make the temporary name too long to create; the pattern is a stable contract from 0.2.0
+  (issue 32), so tools can recognize and clean up the leftovers of killed writes.
 - **Owner-only only when needed** - a temporary file is owner-only when it replaces an existing file whose permissions
   it then receives; a temporary file for a new output gets the default permissions it would get anyway, because no
   race-free way to read the umask exists on macOS.

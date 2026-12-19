@@ -44,9 +44,13 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
   - `FileSystemPrimitives_Capabilities_RaceSafe_IsCompositeOfReadAndWriteOperations` - `RaceSafe` equals
     `RaceSafeRead` with `RelativeCreate`, `RelativeReplace`, and `RelativeDelete`.
 - `FileScope-Primitives-FileSystemPrimitives-WriteHandle`:
-  - `FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry` - content written with `WriteAndFlush`
+  - `FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry` - content written with `Write`
     and through `OpenWriteStream` reaches the created files, the stream takes ownership of its handle, and both fail
     with `InvalidOperationException` on a handle without a native handle.
+- `FileScope-Primitives-FileSystemPrimitives-Flush`:
+  - `FileSystemPrimitives_FlushToDisk_FileAndNoNativeHandle_FlushedOrRefused` - a written file is flushed through its
+    native handle and keeps its content; a handle without a native file handle throws `InvalidOperationException` and a
+    null handle `ArgumentNullException`.
 - `FileScope-Primitives-FileSystemPrimitives-DeleteTreeEntry`:
   - `TreeDeleter_DeleteTree_NestedTree_RemovedWholeSiblingKept` - the removal step removes files, links, and emptied
     folders through the platform primitives that `FileSystemPrimitives` selects, in every link mode.

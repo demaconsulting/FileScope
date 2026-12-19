@@ -279,6 +279,30 @@ fails with `IOException` (a sharing violation) and the old content stays. A read
 with `UnauthorizedAccessException`; on Linux and macOS it is replaced and keeps its permissions (less the setuid,
 setgid, and sticky bits).
 
+## Choosing Durability
+
+By default every atomic write (`WriteFile`, `WriteAllText`, `Write`, and the commit of `OpenWriteAtomic`) is durable:
+the content is flushed to storage before the destination is replaced and, on Linux and macOS, the folder is flushed
+after it, so a power loss or an operating-system crash right after the write leaves the new, complete file. A tool that
+writes many small outputs it can regenerate (a cache, an index, intermediate files) can trade that for speed:
+
+```csharp
+using var scope = Scope.Create(new ScopeOptions
+{
+    BaseDirectory = workingDirectory,
+    Durability = Durability.Relaxed,   // no flushes; the replacement is still one step
+});
+scope.WriteAllText("cache/index.json", json);
+```
+
+With `Durability.Relaxed` the replacement stays atomic: another program reading the file sees the old or the new
+content, never a partial file, and a killed tool never leaves a partial file. Only a power loss or an operating-system
+crash can leave the destination empty, partial, or old. `scope.Durability` reports the choice. On Windows the folder is
+never flushed (no supported way exists for a standard user); see *Platform Notes*. `CreateOrReplace` and `CreateNew`
+follow the durability for the name only: when durable they flush the folder (Linux and macOS) after replacing or
+creating the file, so the name survives a power loss, and when relaxed they flush nothing. Their content is yours to
+flush: call `FileStream.Flush(true)` on their stream when the written bytes must survive a power loss.
+
 ## Writing a Large Output as a Stream
 
 `WriteFile` takes the whole content as a span. An output that should not be held in memory twice (a large PDF, an
@@ -342,12 +366,15 @@ else
 
 The destination is replaced when the stream is opened: a temporary file is created beside it and renamed over it at
 once, with the same handling of the destination as `WriteFile`. If opening fails before the replacement, the previous
-file is intact; the one failure after it is the confirmation on Linux and macOS that the destination still holds the new
-file, which reports `Changed` when another writer swapped the name, and then the previous file has already been
-replaced. The
-stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first flushed byte
-and survives a crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry is flushed. Unlike
-`OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.
+file is intact. The failures after it are the confirmation on Linux and macOS that the destination still holds the new
+file, which reports `Changed` when another writer swapped the name, and, when durable, an `IOException` from flushing
+the folder on Linux and macOS (the new, empty file stays); in both cases the previous file has already been replaced.
+The stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first
+flushed byte and survives a program crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry
+is flushed. With the default durability the folder is flushed when the stream is opened (Linux and macOS), so the
+replaced name survives a power loss; to keep the entries through a power loss as well, call `FileStream.Flush(true)` on
+the stream after the entries that matter.
+Unlike `OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.
 
 A symbolic link, junction, or hard link at the destination is replaced as a name and never written through, the same
 as in `WriteFile`. This differs from `new FileStream(path, FileMode.Create)`, which writes through a link. On Linux
@@ -356,8 +383,8 @@ and macOS the permissions of an existing file are kept (less the setuid, setgid,
 On Windows the handle holds delete access, so the file cannot be replaced or deleted while it is open. Another process
 (and a read through the same scope) can open it for reading only when its share mode includes `FileShare.Delete` in
 addition to read and write; otherwise the open fails with a sharing violation (error 32) until the stream is
-disposed. A crash between creating the temporary file and renaming it can leave an empty `.fs-*.tmp` file in the
-destination folder; it is harmless.
+disposed. A crash between creating the temporary file and renaming it can leave an empty temporary file (named as
+*Cleaning Up After a Crash* describes) in the destination folder; it is harmless.
 
 **Reading the log while the tool runs (Windows).** A reader that tails the log must request
 `FileShare.ReadWrite | FileShare.Delete`:
@@ -486,7 +513,8 @@ folder is itself a root. The name-based fallback cannot compare mounts (see *Con
 using var stream = scope.CreateNew("notes/today.md");   // fails with Exists if the name exists; no check-then-write
 ```
 
-Like the atomic writes, `CreateNew` creates the missing parent folders.
+Like the atomic writes, `CreateNew` creates the missing parent folders. When durable, a failure to flush the folder
+after the creation on Linux and macOS throws `IOException` after the file was created; the new, empty file stays.
 
 ## Deleting a File or Link
 
@@ -539,6 +567,46 @@ instant between that check and the deletion can lose its new file (threat model 
 file open can keep writing to it after it is deleted. The file must be a regular file: a symbolic link or junction at
 the name is refused with `LinkRefused` and kept, a folder with `NotRegularFile`, and in the contained modes a file with
 more than one hard link with `HardLinkRefused` unless `AllowHardLinks` is set.
+
+## Cleaning Up After a Crash
+
+Every write that replaces a destination (`WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, `CreateOrReplace`)
+first creates a temporary file beside it, named `.fs-`, then exactly 12 lowercase hexadecimal digits, then `.tmp` (for
+example `.fs-3f9a0c12be47.tmp`). A run killed before the replacement leaves that file behind. The name is a stable
+contract from 0.2.0, so a tool can recognize the leftovers and remove them:
+
+```csharp
+// Keep leftovers of killed writes out of a listing or an archive
+var outputs = scope.List("out").Where(entry => !Scope.IsTemporaryName(entry.Name));
+
+// Remove the leftovers in 'out' that were last written more than an hour ago
+var removed = scope.DeleteStaleTemporaries("out", TimeSpan.FromHours(1));
+
+// The Try form reports the decision instead of throwing
+if (!scope.TryDeleteStaleTemporaries("out", TimeSpan.FromHours(1), out var count, out var decision))
+{
+    Console.Error.WriteLine($"Error: {decision.Message}");
+}
+```
+
+`Scope.IsTemporaryName` is static: it needs no scope and tests a single name (not a path), case-sensitively, against
+exactly that pattern. `DeleteStaleTemporaries` reaches the folder through the scope like any other path (the roots,
+the link mode, and a read-only scope apply as for `Delete`), considers its direct entries only (never a subfolder), and
+removes an entry only when its name matches the pattern exactly, it is a regular file (never a symbolic link, junction,
+or folder, which are never followed), and its last write time is at least the given age ago. In the contained modes a
+temporary name with more than one hard link is skipped unless `AllowHardLinks` is set. It returns the number of files
+removed; a negative age throws `ArgumentOutOfRangeException`. An entry the operating system does not let the process
+open, read, or delete (for example another user's file in a sticky folder) is skipped, as is one that disappears
+meanwhile, and the cleanup continues with the others; only the files actually removed are counted. A folder that cannot
+be reached or listed still fails the call. Because each refused entry is skipped, a folder whose entries the process may
+not delete (for example one without write or search permission on Linux and macOS, or with an ACL denying deletion on
+Windows) leaves them all in place and the call succeeds with 0 removed rather than failing.
+
+Choose an age longer than any write of your tool can take. A zero or small age also reaches the temporary file of a
+write that is still running in another process or thread. On Windows that write holds its file open, so it is skipped
+and the write commits normally. On Linux and macOS it is removed, and that write then fails with an `IOException` while
+its destination keeps its previous content. Anyone who can set a file's age or rename a file to the pattern can already
+delete it, so the cleanup gives nobody a way to delete a file they could not delete anyway (threat model R24).
 
 ## Deleting a Folder Tree
 

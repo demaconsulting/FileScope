@@ -708,6 +708,21 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks><c>FlushFileBuffers</c> through <c>RandomAccess.FlushToDisk</c>.</remarks>
+    public void FlushFile(FsHandle file) => FileSystemPrimitives.FlushToDisk(file);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Does nothing. Windows has no supported, documented way for a standard user to flush a folder's entries:
+    ///     <c>FlushFileBuffers</c> on a folder handle needs write access to the folder (which the held folder handles do not
+    ///     request and a read-only grant does not give), and on a volume handle administrator rights. NTFS and ReFS journal
+    ///     the rename as a metadata change and the content was flushed before it, so recovery after a power loss yields the
+    ///     old or the new complete file; whether the rename itself survives depends on when the journal is committed
+    ///     (threat model R25).
+    /// </remarks>
+    public void FlushFolder(FsHandle folder) => ArgumentNullException.ThrowIfNull(folder);
+
+    /// <inheritdoc/>
     /// <remarks>
     ///     Opens the name relative to the held folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c>, classifies the
     ///     opened entry (a symbolic link or junction is removed as the link; any other folder is not removed), and marks

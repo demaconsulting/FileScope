@@ -78,7 +78,7 @@ public class FileSystemPrimitivesTests
         // Act
         using (first)
         {
-            first.WriteAndFlush("FIRST"u8);
+            first.Write("FIRST"u8);
         }
 
         using (var stream = second.OpenWriteStream())
@@ -90,8 +90,34 @@ public class FileSystemPrimitivesTests
         Assert.Equal("FIRST", File.ReadAllText(tree.R("a.txt")));
         Assert.Equal("SECOND", File.ReadAllText(tree.R("b.txt")));
         Assert.True(second.IsDisposed);
-        Assert.Throws<InvalidOperationException>(() => new FsHandle(tree.Root, null).WriteAndFlush("X"u8));
+        Assert.Throws<InvalidOperationException>(() => new FsHandle(tree.Root, null).Write("X"u8));
         Assert.Throws<InvalidOperationException>(() => new FsHandle(tree.Root, null).OpenWriteStream());
+    }
+
+    /// <summary>
+    ///     Validates the shared file flush of every implementation: a written file is flushed through its native handle
+    ///     and keeps its content, a handle without a native file handle is refused with InvalidOperationException, and a
+    ///     null handle with ArgumentNullException.
+    /// </summary>
+    [Fact]
+    public void FileSystemPrimitives_FlushToDisk_FileAndNoNativeHandle_FlushedOrRefused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using (var file = primitives.CreateFile(root, "a.txt", CreatePermissions.Default).Handle!)
+        {
+            file.Write("FLUSHED"u8);
+
+            // Act
+            FileSystemPrimitives.FlushToDisk(file);
+        }
+
+        // Assert
+        Assert.Equal("FLUSHED", File.ReadAllText(tree.R("a.txt")));
+        Assert.Throws<InvalidOperationException>(() => FileSystemPrimitives.FlushToDisk(new FsHandle(tree.Root, null)));
+        Assert.Throws<ArgumentNullException>(() => FileSystemPrimitives.FlushToDisk(null!));
     }
 
     /// <summary>

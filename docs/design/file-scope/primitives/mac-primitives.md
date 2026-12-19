@@ -44,6 +44,15 @@ x64.
 
 #### Key Methods
 
+- **`FlushFolder(folder)`** (0.2.0, issue 33): `fcntl(fd, F_FULLFSYNC)` (command 51) in its two-argument form, the
+  flush that makes the drive write its cache and that .NET uses for files (`RandomAccess.FlushToDisk`). When it fails,
+  the pure `ClassifyFullFsyncFailure(errno)` decides the next step from the macOS error number: `EINTR` (4) retries
+  `F_FULLFSYNC`; a refusal by the file system (such as a network or FAT volume: `EINVAL` 22, `ENOTTY` 25, `ENOTSUP` 45,
+  `ENOSYS` 78, or `EOPNOTSUPP` 102) falls back to the base class's `fsync`, retried on `EINTR` with `EINVAL`,
+  `ENOTSUP`/`EOPNOTSUPP`, and `ENOSYS` ignored; and any other error (such as `EIO` or `ENOSPC`) throws the `IOException`
+  of `fcntl(F_FULLFSYNC)`, so a real flush failure is never hidden by an `fsync` that happens to succeed.
+  `F_FULLFSYNC` takes no third argument, so the variadic calling convention of Arm64 (see the `openat` mode below) does
+  not matter.
 - **`O_NOFOLLOW_ANY` probe (constructor)**: opening `/etc` (a symbolic link on macOS) with `O_NOFOLLOW_ANY` must fail
   with `ELOOP`, which detects a kernel that silently ignores the flag, and opening `hosts` relative to `/private/etc`
   with the flag must succeed. The real-path probe opens `/private/etc` and requires its real path to be

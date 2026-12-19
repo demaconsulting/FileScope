@@ -61,13 +61,26 @@ sections:
 
               - id: FileScope-Primitives-FileSystemPrimitives-WriteHandle
                 title: >-
-                  The FileSystemPrimitives unit shall write and flush content through an owned handle, and provide a
+                  The FileSystemPrimitives unit shall write content through an owned handle, and provide a
                   write stream that takes ownership of the handle, both writing the entry the handle refers to.
                 justification: |
-                  A file created relative to a verified folder must be written through its own handle, never by name,
-                  and flushed before its name replaces an output so a crash never publishes a partial file.
+                  A file created relative to a verified folder must be written through its own handle, never by name;
+                  flushing it before its name replaces an output is a separate primitive
+                  (FileScope-Primitives-FileSystemPrimitives-Flush), so a durable write can be observed doing it.
                 tests:
                   - FileSystemPrimitives_FsHandle_WriteAndOpenWriteStream_WriteOpenedEntry
+
+              - id: FileScope-Primitives-FileSystemPrimitives-Flush
+                title: >-
+                  The FileSystemPrimitives unit shall flush an open file's content and metadata to storage through its
+                  native handle, refusing a handle without one with InvalidOperationException, as the file flush of
+                  every implementation.
+                justification: |
+                  A durable atomic write flushes its temporary file before the rename publishes it, so a power loss
+                  never leaves the destination naming an empty or partial file (issue 33); one shared flush keeps the
+                  implementations consistent (F_FULLFSYNC on macOS, as .NET does).
+                tests:
+                  - FileSystemPrimitives_FlushToDisk_FileAndNoNativeHandle_FlushedOrRefused
 
               - id: FileScope-Primitives-FileSystemPrimitives-DeleteTreeEntry
                 title: >-

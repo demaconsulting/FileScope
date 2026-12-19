@@ -2,7 +2,7 @@ package FileScope_PathErrors {
     private import SoftwareItemMetadata::*;
 
     part def PathErrors {
-        doc /* Fault codes, PathException, PathAccessException, PathDecision, and the one-line message catalog shared by every subsystem. */
+        doc /* Fault codes, PathException, PathAccessException, PathDecision, and the one-line message catalog shared by every subsystem; a LinkRefused refusal can name the refused link as the caller wrote it (LinkPath on the decision and the access exception). */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Paths/PathErrors.cs");

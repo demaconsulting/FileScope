@@ -3,7 +3,7 @@ package FileScope_PathSyntax {
     private import SoftwareItemMetadata::*;
 
     part def PathSyntax {
-        doc /* Classifies a path (relative, fully qualified, extended-length, network, device, drive- or root-relative) and splits it into root and segments. */
+        doc /* Classifies a path (relative, fully qualified, extended-length, network, device, drive- or root-relative) and splits it into root and segments; returns the caller's text through a surviving segment, so a refusal names a component as written. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Paths/PathSyntax.cs");

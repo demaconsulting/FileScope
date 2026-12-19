@@ -214,3 +214,17 @@ sections:
               - FileScope-Paths-PathErrors-Contract
             tests:
               - PathsSubsystem_Faults_ExceptionCarriesFaultInputMessageHint
+
+          - id: FileScope-Paths-LinkComponent
+            title: >-
+              The Paths subsystem shall name a refused link component in the caller's own text: find the written prefix
+              of a path through a segment given by how many written segments follow it, and carry that prefix in a
+              LinkRefused decision, its message, and the exception of the throwing form.
+            justification: |
+              Decomposes FileScope-System-LinkComponent (issue 34): the decision types and the message catalog belong to
+              the Paths subsystem, and only the caller's text can name the component without revealing a link target.
+            children:
+              - FileScope-Paths-PathErrors-LinkPath
+              - FileScope-Paths-PathSyntax-SegmentPrefix
+            tests:
+              - PathsSubsystem_LinkComponent_DecisionAndException_CarryLinkPath

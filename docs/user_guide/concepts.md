@@ -183,22 +183,23 @@ A generated output (a report, a log, a results file) is written to a new tempora
 moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
 file, never written through, in every mode. A streaming write (`Scope.OpenWriteAtomic` and `Scope.Write`) works the same
 way: the data goes to a temporary file next to the destination, and `Commit()` flushes it to storage and replaces the
-destination in one step; disposing the stream without a commit discards the temporary file and leaves the old content
-intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are created. On Linux and
-macOS a replaced output keeps the permission bits of the file it replaces, even when the program cannot read that file,
-except the setuid, setgid, and sticky bits, which are cleared so new content never runs with the old file's owner or
-group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not available** in the current API) is meant for a tool
-that fixes a file in place (a `--fix` option): it will rewrite the file the link points to, after checking that the file
-has not changed since it was read. Until it exists, a fixer writes its result with `WriteFile` or `Write`, which
-replaces the name (a link at the name is replaced, not followed) and does not detect a change made after the read; see
-the threat model, residual risk R22. There is deliberately no stream that truncates a destination in place, because it
-would write through links and hard links. A log that must be in the file from the first flushed byte uses
-`Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the same
-temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
-through, and the returned write stream is a normal seekable one whose content survives a crash. The previous file
-survives a failed open that fails before the replacement; a `Changed` refusal after it means the previous file was
-already replaced. On Windows that stream holds delete access, so readers must open it with `FileShare.Delete` as well as
-read and write until it is disposed (see *Platform Notes*).
+destination in one step (see *Durability* below); disposing the stream without a commit discards the temporary file and
+leaves the old content intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are
+created. On Linux and macOS a replaced output keeps the permission bits of the file it replaces, even when the program
+cannot read that file, except the setuid, setgid, and sticky bits, which are cleared so new content never runs with the
+old file's owner or group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not available** in the current API)
+is meant for a tool that fixes a file in place (a `--fix` option): it will rewrite the file the link points to, after
+checking that the file has not changed since it was read. Until it exists, a fixer writes its result with `WriteFile` or
+`Write`, which replaces the name (a link at the name is replaced, not followed) and does not detect a change made after
+the read; see the threat model, residual risk R22. There is deliberately no stream that truncates a destination in
+place, because it would write through links and hard links. A log that must be in the file from the first flushed byte
+uses `Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the
+same temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
+through, and the returned write stream is a normal seekable one whose content survives a program crash (with the default
+durability on Linux and macOS the replaced name also survives a power loss; the written content then needs the caller's
+own `FileStream.Flush(true)`). The previous file survives a failed open that fails before the replacement; a `Changed`
+refusal after it means the previous file was already replaced. On Windows that stream holds delete access, so readers
+must open it with `FileShare.Delete` as well as read and write until it is disposed (see *Platform Notes*).
 
 ## Existence Checks
 
@@ -244,6 +245,33 @@ Windows nobody else can write, rename, or delete the file from the open to the d
 inspection and the deletion. On Linux and macOS, which cannot delete through a handle, a change during the inspection
 and a different file at the name just before the deletion are refused with `Changed`; the instant between that last
 check and the deletion remains, which can only affect a writer that may already delete the file (threat model R23).
+
+## Durability
+
+An atomic write is always one step: a concurrent reader sees the old or the new complete file, and a killed program
+leaves the old file. What a power loss or an operating-system crash can leave depends on `ScopeOptions.Durability`:
+
+- **`Durable`** (the default) flushes the new content to storage before the rename and, on Linux and macOS, flushes the
+  folder after it (and the parent of every folder the write created), so the destination holds the new, complete file.
+  On Windows the folder cannot be flushed by a standard user; the rename is journaled, so the destination holds the old
+  or the new complete file (see *Platform Notes*).
+- **`Relaxed`** flushes nothing, which is faster for many small outputs that a tool can regenerate. After a power loss
+  or an operating-system crash the destination may be empty, partial, or the old file.
+
+`CreateOrReplace` and `CreateNew` follow the durability for the name only: when durable they flush the folder (Linux and
+macOS) after replacing or creating the file, so the name survives a power loss, and when relaxed they flush nothing.
+Their content belongs to the caller, who calls `FileStream.Flush(true)` on the stream when the written bytes must
+survive a power loss.
+
+## Temporary Files of Writes
+
+Every write that replaces a destination creates its new content in a temporary file beside the destination first and
+renames it over the destination in one step. The temporary file is named `.fs-`, then exactly 12 lowercase hexadecimal
+digits, then `.tmp`; this pattern is a stable contract from 0.2.0. A run killed between creating the temporary file and
+the rename leaves it behind, harmlessly: it never replaces or changes the destination. `Scope.IsTemporaryName`
+recognizes such a name, and `Scope.DeleteStaleTemporaries` removes those older than an age the caller chooses from one
+folder, never touching a link, a folder, or any other name, and skipping an entry it may not open or delete (see
+*Cleaning Up After a Crash* in the usage chapter).
 
 ## Path Forms
 
@@ -362,7 +390,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `DeviceNamespace` | A device path such as `\\.\` or `\\?\GLOBALROOT` |
 | `AlternateStream`, `ShortName` | An alternate data stream, or a short name in a contained mode |
 | `InvalidName`, `ReservedName`, `TooLong` | A name that is not valid or not portable |
-| `LinkRefused` | A link where the link mode does not allow it |
+| `LinkRefused` | A link where the link mode does not allow it (named in `LinkPath` as written, 0.2.0) |
 | `HardLinkRefused` | A file with more than one hard link in a contained mode |
 | `OutsideRoots` | A path, or the file actually opened, outside every root |
 | `NetworkRefused` | A network share or a file system not known to be local, in a contained mode |
@@ -385,6 +413,14 @@ answers what `Exists` asks). An allowed decision also reports whether the operat
 (`ReducedGuarantees`). The throwing forms that return plain data cannot carry that report, so in a scope that reports
 race safety they refuse a reduced operation with `NetworkRefused` instead; this is the only case in which a decision
 differs from what its throwing form does.
+
+A `LinkRefused` refusal names the refused link when it is a component of the path the caller wrote (0.2.0): the
+decision's and the exception's `LinkPath` is the caller's own text up to and including the link, for example
+`docs/shared` for `docs/shared/a.md`, and the message says the path passes through that link (or is that link). The
+link's target is never named, so a message passed to a language model discloses nothing outside the roots. `LinkPath`
+is null for other faults and when the link cannot be named in the caller's text: a link above the written path (in the
+base folder or a root), or one that changed before the walk could find it again. `LinkPath` takes part in the
+decision's equality and appears in its `ToString`.
 
 These guarantees hold for every refusal:
 

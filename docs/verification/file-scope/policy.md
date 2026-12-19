@@ -110,6 +110,19 @@ Each requirement is followed by the test that verifies it.
   in a scope that reports race safety, with reduced guarantees accepted and a folder inside the root classified as not
   local, `ReadAllText` and `WriteAllText` in that folder are refused with `NetworkRefused` and the file is unchanged,
   while `TryReadAllText` and `TryWriteAllText` perform the same operations and mark them reduced.
+  `PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved` shows the same for the stale-temporary
+  cleanup: `DeleteStaleTemporaries` of such a folder throws `NetworkRefused` and keeps its temporary file, and
+  `TryDeleteStaleTemporaries` removes it and marks the decision reduced.
+- **FileScope-Policy-Durability** - `PolicySubsystem_Durability_DefaultRelaxedAndUndefined_ValidatedAndReported`:
+  within-mode scopes created with the default and with relaxed durability report `Durable` and `Relaxed` and both write
+  an output whole; an undefined durability is refused with `InvalidOption`.
+- **FileScope-Policy-TemporaryNames** - `PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope`:
+  without a scope, `Scope.IsTemporaryName` is true for two names of the exact pattern and false for uppercase digits, 11
+  digits, another extension, a path, and an ordinary name.
+- **FileScope-Policy-StaleTemporaries** - `PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved`: a
+  within-mode scope removes the old temporary file of a folder under the root (returning 1), refuses `../outside` with
+  `OutsideRoots`, and a block-mode scope refuses a folder reached through a link to the outside with `LinkRefused`; the
+  outside folder, which holds a temporary file of the same name, is unchanged.
 - **FileScope-Policy-TryExistence** - `PolicySubsystem_TryExists_RefusedAndMissing_FalseWithDecision`: the
   non-throwing existence checks answer a missing entry as `false` with an allowed decision, and answer a refused path
   (outside the roots, a link in a blocking scope) as not answered with the refusal, through the walker and the scope's
@@ -120,6 +133,10 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-Glob** - `PolicySubsystem_Glob_LinkModesApplied`: a link named by a pattern is entered in the
   follow and within modes and refused in the block mode, and a link to the outside met while following links is
   entered in the follow mode, refused with `OutsideRoots` in the within mode, and with `LinkRefused` in the block mode.
+
+- **FileScope-Policy-LinkComponent** - `PolicySubsystem_LinkComponent_LinkInPath_DecisionNamesWrittenLink`: a link
+  refused in the block mode is named by the caller's own text through it for a read below the link, a metadata query of
+  the link itself, and a fully qualified path, and never by its target.
 
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

@@ -5,7 +5,7 @@ package FileScope_AtomicWriteStream {
     private import SoftwareItemMetadata::*;
 
     part def AtomicWriteStream {
-        doc /* A write-only stream over a temporary file next to an output's destination: a commit flushes it and replaces the destination in one step, and disposal without a commit discards it, so the previous content is never lost. No in-place truncating stream exists (decision C10). */
+        doc /* A write-only stream over a temporary file next to an output's destination: a commit, when the scope's durability is durable (the default), flushes it, replaces the destination in one step, and, still when durable, flushes the folder (on Linux and macOS), and disposal without a commit discards it, so the previous content is never lost. No in-place truncating stream exists (decision C10). */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Writing/AtomicWriteStream.cs");

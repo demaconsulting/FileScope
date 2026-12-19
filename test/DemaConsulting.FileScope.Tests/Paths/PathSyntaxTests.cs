@@ -6,6 +6,51 @@ namespace DemaConsulting.FileScope.Tests.Paths;
 public class PathSyntaxTests
 {
     /// <summary>
+    ///     Validates that the prefix through a surviving segment is the caller's own text: relative paths, '.' and '..'
+    ///     segments, duplicate and trailing separators, and rooted paths under both rule sets.
+    /// </summary>
+    /// <param name="windows">True for the Windows rules.</param>
+    /// <param name="path">The path as written.</param>
+    /// <param name="trailing">How many surviving segments follow the wanted one.</param>
+    /// <param name="expected">The expected prefix.</param>
+    [Theory]
+    [InlineData(false, "docs/shared/a.md", 1, "docs/shared")]
+    [InlineData(false, "docs/shared/a.md", 0, "docs/shared/a.md")]
+    [InlineData(false, "docs/shared/a.md", 2, "docs")]
+    [InlineData(false, "./docs//shared/", 0, "./docs//shared")]
+    [InlineData(false, "docs/../shared/a.md", 1, "docs/../shared")]
+    [InlineData(false, "../x/a.md", 1, "../x")]
+    [InlineData(false, "/root/docs/link/a", 1, "/root/docs/link")]
+    [InlineData(true, @"docs\shared\a.md", 1, @"docs\shared")]
+    [InlineData(true, @"C:\root\link\a.md", 1, @"C:\root\link")]
+    [InlineData(true, "C:/root/link", 0, "C:/root/link")]
+    [InlineData(true, @"\\server\share\link\a", 1, @"\\server\share\link")]
+    public void PathSyntax_PrefixThroughSegment_RelativeDotsAndAbsolute_ReturnsWrittenPrefix(bool windows, string path, int trailing, string expected)
+    {
+        // Act
+        var prefix = PathSyntax.PrefixThroughSegment(path, trailing, windows ? PathRules.Windows : PathRules.Posix);
+
+        // Assert
+        Assert.Equal(expected, prefix);
+    }
+
+    /// <summary>
+    ///     Validates that no prefix is returned when the path has too few surviving segments (a component above the
+    ///     written text), for a negative count, for empty text, and for text that cannot be classified.
+    /// </summary>
+    [Fact]
+    public void PathSyntax_PrefixThroughSegment_TooFewSegments_ReturnsNull()
+    {
+        // Act / Assert
+        Assert.Null(PathSyntax.PrefixThroughSegment("a/b", 2, PathRules.Posix));
+        Assert.Null(PathSyntax.PrefixThroughSegment("a/../b", 1, PathRules.Posix));
+        Assert.Null(PathSyntax.PrefixThroughSegment("../..", 0, PathRules.Posix));
+        Assert.Null(PathSyntax.PrefixThroughSegment("a", -1, PathRules.Posix));
+        Assert.Null(PathSyntax.PrefixThroughSegment(string.Empty, 0, PathRules.Posix));
+        Assert.Null(PathSyntax.PrefixThroughSegment(@"\\server", 0, PathRules.Windows));
+        Assert.Throws<ArgumentNullException>(() => PathSyntax.PrefixThroughSegment(null!, 0, PathRules.Posix));
+    }
+    /// <summary>
     ///     Validates that every Windows path form is classified by the first matching rule, with its ordinary root.
     /// </summary>
     [Fact]

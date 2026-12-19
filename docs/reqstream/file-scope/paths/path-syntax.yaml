@@ -54,3 +54,16 @@ sections:
                   - PathSyntax_Parse_ShortNameShape_FlagsHazard
                   - PathSyntax_Parse_TrailingDotOrSpace_FlagsHazard
                   - PathSyntax_Parse_PosixRules_NoHazards
+
+              - id: FileScope-Paths-PathSyntax-SegmentPrefix
+                title: >-
+                  The PathSyntax unit shall return the caller's text of a path up to and including the surviving segment
+                  that a given number of surviving segments follow, keeping the root as written, skipping empty and '.'
+                  segments, letting '..' remove the surviving segment before it, under the Windows and the POSIX rules,
+                  and return nothing when the path has too few surviving segments or cannot be classified.
+                justification: |
+                  A walk knows how many segments follow the link it refused; this finds the same component in the text
+                  the caller wrote, so a refusal never names a resolved or link-target form (issue 34).
+                tests:
+                  - PathSyntax_PrefixThroughSegment_RelativeDotsAndAbsolute_ReturnsWrittenPrefix
+                  - PathSyntax_PrefixThroughSegment_TooFewSegments_ReturnsNull

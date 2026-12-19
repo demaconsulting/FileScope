@@ -2,8 +2,8 @@
 # Subsystem Requirements for Writing
 #
 # The Writing subsystem owns every operation that changes the file system. This release implements
-# atomic outputs (whole and streamed), exclusive creation, single, empty-folder, conditional, and tree deletion, and
-# scratch folders
+# atomic outputs (whole and streamed), exclusive creation, single, empty-folder, conditional, and tree deletion, the
+# cleanup of stale temporary files, and scratch folders
 # (with link fixtures for tests) relative to a verified folder handle; in-place rewriting is added with the pull request
 # that implements it.
 
@@ -105,6 +105,66 @@ sections:
               - FileScope-Writing-ParentWalker-Reach
             tests:
               - WritingSubsystem_DeleteIf_InspectedFile_DeletedOnlyWhenAcceptedAndUnchanged
+
+          - id: FileScope-Writing-LinkAtName
+            title: >-
+              When the Writing subsystem refuses a change with LinkRefused, it shall name the link by the caller's text:
+              a link in the folders of the target by the written folder path through it, and a link at the name of an
+              empty-folder or conditional deletion by the path itself.
+            justification: |
+              Decomposes FileScope-System-LinkComponent (issue 34): a change is refused by the walk of its folders or at
+              its final name, and both must name the link the same way a read does.
+            children:
+              - FileScope-Writing-OutputWriter-LinkAtName
+              - FileScope-Writing-ParentWalker-LinkComponent
+            tests:
+              - WritingSubsystem_LinkComponent_LinkInChainOrAtName_Named
+
+          - id: FileScope-Writing-Durability
+            title: >-
+              When durable, the Writing subsystem shall flush an atomic write's content (whole or streamed) to storage
+              before the replacement, its destination folder after the replacement, and the parent of every folder it
+              created; when relaxed it shall flush nothing; and in both it shall replace the destination in one step.
+              When durable, a replacement at open and an exclusive creation shall flush the destination folder after
+              their change, leaving their content to the caller's stream.
+            justification: |
+              Decomposes FileScope-System-Durability (issue 33): the rename, the new name, and the created folders are
+              folder changes, which survive a power loss on Linux and macOS only once their folders are flushed.
+            children:
+              - FileScope-Writing-OutputWriter-Durability
+              - FileScope-Writing-AtomicWriteStream-Commit
+              - FileScope-Writing-ParentWalker-FlushCreated
+            tests:
+              - WritingSubsystem_Durability_DurableAndRelaxed_SameAtomicResult
+
+          - id: FileScope-Writing-TemporaryNames
+            title: >-
+              The Writing subsystem shall create the temporary file of an atomic write, a streaming atomic write, and a
+              replacement at open in the destination folder with a name of the temporary-name pattern ('.fs-', 12
+              lowercase hexadecimal digits, '.tmp') and recognize exactly that pattern on a single name.
+            justification: |
+              Decomposes FileScope-System-TemporaryNames: the names are generated and recognized from one definition,
+              so a cleanup always matches what a write creates (issue 32).
+            children:
+              - FileScope-Writing-OutputWriter-TemporaryName
+            tests:
+              - WritingSubsystem_TemporaryNames_WriteInProgress_StablePatternBesideDestination
+
+          - id: FileScope-Writing-StaleTemporaries
+            title: >-
+              The Writing subsystem shall reach a folder through its verified handles, list its direct entries only,
+              and remove, relative to the folder handle, each regular file of the temporary-name pattern whose last
+              write is at least the minimum age ago, decided on its handle opened without following a link and only
+              while its name still holds that file, never removing or following a link and never touching a folder,
+              another name, or a young temporary file of a write in progress, and skipping an entry the operating
+              system refuses to open, read, or remove so the cleanup continues with the others.
+            justification: |
+              Decomposes FileScope-System-StaleTemporaries (issue 32; threat model R24).
+            children:
+              - FileScope-Writing-OutputWriter-StaleTemporaries
+              - FileScope-Writing-ParentWalker-ReachFolder
+            tests:
+              - WritingSubsystem_StaleTemporaries_CrashLeftovers_RemovedOtherEntriesKept
 
           - id: FileScope-Writing-StreamingWrite
             title: >-
@@ -218,8 +278,9 @@ sections:
           - id: FileScope-Writing-RefuseReduced
             title: >-
               When asked, the Writing subsystem shall refuse with the NetworkRefused fault a write, creation, or
-              deletion (of a file, an empty folder, or an inspected file) whose folder was reached with reduced
-              guarantees, before creating, replacing, or removing any name and before a deletion's predicate runs.
+              deletion (of a file, an empty folder, an inspected file, or stale temporary files) whose folder was
+              reached with reduced guarantees, before creating, replacing, or removing any name and before a deletion's
+              predicate runs.
             justification: |
               Decomposes FileScope-System-UnreportedReductions: the throwing forms of the scope cannot report a reduced
               guarantee, so they ask for the refusal, which must come before any change.

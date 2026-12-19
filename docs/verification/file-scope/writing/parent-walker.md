@@ -30,6 +30,17 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_Reach_ContainedAndFollow_ReportsRootAndSegments` - in the contained modes an existing and a created
     folder are reported with the held root and the target's segments below it (ending with the final name); in the
     follow mode with no root and the segments below the volume root; a refusal carries neither.
+- `FileScope-Writing-ParentWalker-ReachFolder`:
+  - `ParentWalker_ReachFolder_RootAndSubfolder_OpenedWithSegments` - in every link mode `.` (the root) and `a/b` are
+    returned open as the folders themselves with an empty name; `a/b` carries its own segments (`a`, `b`) and, in the
+    contained modes, the held root (the root has no segments); a file and a missing folder are `NotFound` with no
+    handle; the outside folder is `OutsideRoots` in the contained modes and opened in the follow mode.
+- `FileScope-Writing-ParentWalker-FlushCreated`:
+  - `ParentWalker_Reach_CreateMissingDurable_FlushesParentOfEachCreatedFolder` - reaching `a/x/y/f.txt` with `a`
+    existing creates `x` and flushes `a`, then creates `y` and flushes `a/x`, in that order; the existing folder is not
+    flushed.
+  - `ParentWalker_Reach_CreateMissingRelaxed_NoFolderFlush` - with relaxed durability `x/y` is created and no folder is
+    flushed.
 - `FileScope-Writing-ParentWalker-CreateMissing`:
   - `ParentWalker_Reach_MissingFolders_CreatedOnlyWhenAsked` - in every link mode `x/y/f.txt` is `NotFound` without
     creation and creates `x/y` with it.
@@ -45,3 +56,7 @@ is checked), every refusal carries the expected fault, no folder is created outs
     system and reduced guarantees accepted, asking for the refusal refuses an existing parent below `root/mnt` and a
     missing one with `NetworkRefused` (hint naming the `Try` form), `root/mnt/sub` is not created, and no handle leaks;
     without the request the same reach creates the folders and is marked reduced, and a local reach is not marked.
+- `FileScope-Writing-ParentWalker-LinkComponent`:
+  - `ParentWalker_Reach_LinkInParentChain_LinkPathIsWrittenPrefix` - a link in the folders of a change's target is
+    refused in the block mode naming the caller's text through the link, whether the link is the parent itself, a folder
+    above a missing parent, or met while the missing folders are created.

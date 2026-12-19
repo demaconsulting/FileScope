@@ -58,6 +58,18 @@ Returns true when the last `~` is not the first character, is followed by at lea
 the segment or start an extension that contains no further dot (`PROGRA~1` and `REPORT~12.TXT`; not `~backup` or
 `a~b.txt`).
 
+##### PrefixThroughSegment(string path, int trailingSegments, PathRules rules)
+
+Returns the caller's own text of `path` up to and including the surviving segment that `trailingSegments` surviving
+segments follow (0.2.0, issue 34), so a refusal can name a component (the link a walk refused) exactly as the caller
+wrote it. The root text is everything before the classified tail (the tail is a suffix of the text, so its length is
+`path.Length - tail.Length`) and is kept as written; the tail is scanned with the rules' separators, empty and `.`
+segments do not survive, and `..` removes the surviving segment before it (or nothing above the written text, as a
+collapse against a base folder does). For `docs/../shared/a.md` and one trailing segment the result is `docs/../shared`.
+**Returns:** a prefix of `path` ending at a segment boundary, or null for a negative count, empty text, text that cannot
+be classified (a `PathException` is caught), or a path with too few surviving segments. **Throws:**
+`ArgumentNullException` when `path` or `rules` is null. Pure and thread-safe.
+
 ##### Hazard Detection
 
 For each segment other than `.` and `..`, a `:` sets `AlternateStream` (the drive colon is part of the root and never
@@ -79,5 +91,5 @@ comes from the shared catalog (see *PathErrors*). No error is handled locally. H
 
 - *PathNormalizer* and *FsPath* - every lexical operation starts with `Parse`
 - Policy subsystem (`AccessEvaluator`, `PathWalker`, `RootSet`) - classification, segments, and hazards of written
-  paths
+  paths; `PathWalker` also names a refused link with `PrefixThroughSegment`
 - Primitives subsystem - `PathRules` for the separator of each platform implementation

@@ -411,4 +411,57 @@ public class MacPrimitivesTests
         Assert.NotEqual(slashMount, devMount);
         Assert.Equal(primitives.GetInfo(dev).Identity.Volume, devMount);
     }
+
+    /// <summary>
+    ///     Validates that the macOS folder flush (fcntl F_FULLFSYNC, falling back to fsync) succeeds on a folder of the
+    ///     temporary volume and on a folder that holds a just-renamed file.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_FlushFolder_FullFsync_Succeeds()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var folder = primitives.OpenChild(root, "a", OpenIntent.ReadFolder).Handle!;
+
+        // Act
+        var error = Record.Exception(() =>
+        {
+            primitives.FlushFolder(root);
+            primitives.FlushFolder(folder);
+        });
+
+        // Assert
+        Assert.Null(error);
+        Assert.True(File.Exists(tree.R("a/f.txt")));
+    }
+
+    /// <summary>
+    ///     Validates the decision after a failed fcntl F_FULLFSYNC, with the macOS error numbers (sys/errno.h): an
+    ///     interrupted call (EINTR) is retried; a refusal by the file system (EINVAL, ENOTTY, ENOTSUP, ENOSYS, and
+    ///     EOPNOTSUPP) falls back to fsync; and a real failure (EIO, ENOSPC, EACCES, EBADF) is reported rather than hidden by
+    ///     the fallback. Pure; runs on every operating system.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_ClassifyFullFsyncFailure_MacErrors_RetryFallBackOrReport()
+    {
+        // Arrange: EINTR; EINVAL, ENOTTY, ENOTSUP, ENOSYS, and EOPNOTSUPP; EIO, ENOSPC, EACCES, and EBADF
+        const int interrupted = 4;
+        int[] refusals = [22, 25, 45, 78, 102];
+        int[] failures = [5, 28, 13, 9];
+
+        // Act
+        var retry = MacPrimitives.ClassifyFullFsyncFailure(interrupted);
+        var refused = refusals.Select(MacPrimitives.ClassifyFullFsyncFailure).ToArray();
+        var failed = failures.Select(MacPrimitives.ClassifyFullFsyncFailure).ToArray();
+
+        // Assert
+        Assert.Equal(MacPrimitives.FullFsyncFailure.Retry, retry);
+        Assert.All(refused, action => Assert.Equal(MacPrimitives.FullFsyncFailure.FallBack, action));
+        Assert.All(failed, action => Assert.Equal(MacPrimitives.FullFsyncFailure.Report, action));
+    }
 }

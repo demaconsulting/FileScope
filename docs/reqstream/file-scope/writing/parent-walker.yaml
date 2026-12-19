@@ -27,6 +27,40 @@ sections:
                   - ParentWalker_Reach_LinkToOutsideInChain_AppliedPerMode
                   - ParentWalker_Reach_FolderNotLocal_RefusedOrMarkedReduced
 
+              - id: FileScope-Writing-ParentWalker-LinkComponent
+                title: >-
+                  When the ParentWalker unit reaches the folder of a target through a link the link mode refuses, it
+                  shall name the link by the caller's text through it, counting the written segments of the target after
+                  the folder it walks, also while it creates missing folders.
+                justification: |
+                  The parent walk resolves only part of the written path, so it must tell the walk how much of the text
+                  follows (issue 34).
+                tests:
+                  - ParentWalker_Reach_LinkInParentChain_LinkPathIsWrittenPrefix
+
+              - id: FileScope-Writing-ParentWalker-FlushCreated
+                title: >-
+                  When durable, the ParentWalker unit shall flush the folder in which it created a missing folder after
+                  each creation, and when relaxed it shall flush no folder.
+                justification: |
+                  A created folder's name is a change of its parent folder, so a durable write into a new folder must
+                  flush that parent or a power loss can lose the folder with the output in it (issue 33).
+                tests:
+                  - ParentWalker_Reach_CreateMissingDurable_FlushesParentOfEachCreatedFolder
+                  - ParentWalker_Reach_CreateMissingRelaxed_NoFolderFlush
+
+              - id: FileScope-Writing-ParentWalker-ReachFolder
+                title: >-
+                  The ParentWalker unit shall return a folder that is itself the target as an open handle, a root
+                  included, reached with the PathWalker unit from the held root in the contained modes and by path in
+                  the follow mode, with the root it was reached under and its own segments below that root, refusing a
+                  file or a missing folder with the NotFound fault and a path outside the roots, and creating nothing.
+                justification: |
+                  An operation on the entries of one folder (the stale-temporary cleanup) decides on that folder under
+                  the link mode exactly as a change decides on the folder of its target.
+                tests:
+                  - ParentWalker_ReachFolder_RootAndSubfolder_OpenedWithSegments
+
               - id: FileScope-Writing-ParentWalker-CreateMissing
                 title: >-
                   When asked, the ParentWalker unit shall create each missing folder relative to the verified handle of

@@ -17,6 +17,7 @@ place where a contained scope fails closed (decision D5), as the approved design
 | `IsReadOnly` | `bool` | True when every change is refused with `Denied`. |
 | `HasRaceSafety` | `bool` | Platform and roots at creation (`RootSet.HasRaceSafety`). |
 | `Roots` | `IReadOnlyList<string>` | Real paths of the roots captured at creation; empty in the follow mode. |
+| `Durability` | `Durability` | What the atomic writes promise after a power loss, from the options (0.2.0). |
 
 A scope owns a `RootSet`, an `AccessEvaluator`, a `PathWalker`, and an `OutputWriter` and a `TreeDeleter` over one
 `ParentWalker`; it is
@@ -47,6 +48,9 @@ public void DeleteEmptyFolder(string path);                        // empty, not
 public bool TryDeleteEmptyFolder(string path, out PathDecision decision);
 public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deleted (true) or declined (false)
 public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
+public static bool IsTemporaryName(string name);                  // exactly .fs-<12 lowercase hex>.tmp
+public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge); // number of temporary files removed
+public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision);
 public Stream CreateOrReplace(string path);                        // replaced at open; write-only, seekable
 public bool TryCreateOrReplace(string path, out Stream? stream, out PathDecision decision);
 public bool TryExists(string path, out bool exists, out PathDecision decision);
@@ -59,13 +63,15 @@ public bool TryFolderExists(string path, out bool exists, out PathDecision decis
 **`Create(ScopeOptions)`** (and `Trusted(base)`, `Trusted()`, `Contained(base, roots, mode = Block)`, and the internal
 `Create(options, primitives, useKernelFastPath)` that tests use):
 
-1. Refuse null options, base, or roots with `ArgumentNullException`, and an undefined link mode with `InvalidOption`.
+1. Refuse null options, base, or roots with `ArgumentNullException`, and an undefined link mode or durability with
+   `InvalidOption` (hints `use follow, within, or block` and `use durable or relaxed`).
 2. In a contained mode, require every `RaceSafe` operation of the primitives; without them throw `PathException` with
    `Unsupported` unless `AcceptReducedGuarantees` is set, in which case use `ManagedPrimitives`.
 3. Open the `RootSet` (base, roots, and mode rules; real paths; held handles; locality classification).
 4. In a contained mode without the opt-in, refuse the first root that is not local with `PathAccessException`
    (`NetworkRefused`, the root as given), closing every root first.
-5. Build the evaluator (hard links, read-only) and the walker.
+5. Build the evaluator (hard links, read-only) and the walker, and pass the options' durability to the one
+   `ParentWalker` that the `OutputWriter` and the `TreeDeleter` share (`Scope.Durability` reads it back).
 
 `Trusted()` is `Trusted(Environment.CurrentDirectory)`: the one place a command-line tool reads the working directory,
 read once at the call, so a later change of the working directory does not move the scope. A trusted scope holds no
@@ -133,10 +139,11 @@ of `FinalPath` values it recognizes two hard links of one file; with the name-ba
 from the path, so hard links are not recognized there.
 
 **Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryRemoveEmptyFolder`,
-`TryRemoveIf`, `TryOpenAtomic`, and `TryRemoveTree` refuse a read-only scope with `Denied` (after the lexical decision,
-`CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced` flag.
-`TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`, `TryDelete`,
-`TryDeleteEmptyFolder`, `TryDeleteIf`, `TryOpenWriteAtomic`, and `TryDeleteTree` pass `false`.
+`TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, and `TryRemoveTree` refuse a read-only scope with `Denied` (after the
+lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced`
+flag. `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
+`TryDelete`, `TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteStaleTemporaries`, `TryOpenWriteAtomic`, and
+`TryDeleteTree` pass `false`.
 
 **Empty-folder deletion** (requirement `FileScope-Policy-Scope-DeleteEmptyFolder`, issue 30) - `TryDeleteEmptyFolder`
 runs `TryRemoveEmptyFolder`: `CheckChange`, then `OutputWriter.DeleteEmptyFolder(path, refuseReduced)` (see
@@ -152,6 +159,17 @@ a null predicate throws `ArgumentNullException` before any I/O, then `CheckChang
 (true) from a declined one (false), and false with the refusal otherwise. `DeleteIf` returns the `deleted` answer and
 throws the refusal's exception; it passes `refuseReduced` set to `RefusesUnreported`, so the refusal of a reduced
 operation comes before the predicate runs. A predicate's exception propagates from both forms and nothing is deleted.
+
+**Stale-temporary cleanup** (requirements `FileScope-Policy-Scope-IsTemporaryName` and
+`FileScope-Policy-Scope-StaleTemporaries`, issue 32) - the static `IsTemporaryName(name)` delegates to
+`OutputWriter.IsTemporaryName`, so the contract a tool filters with is the one the writes use, and needs no scope.
+`TryDeleteStaleTemporaries` runs `TryRemoveStale`: a null folder throws `ArgumentNullException` and a negative
+`minimumAge` throws `ArgumentOutOfRangeException`, both before any I/O (a programming error, not a refusal); then
+`CheckChange` (so a read-only scope refuses with `Denied`), then
+`OutputWriter.DeleteStaleTemporaries(folder, minimumAge, refuseReduced)` (see *OutputWriter*). It returns true with the
+number removed when the folder was cleaned up, also when nothing was old enough, and false with the refusal otherwise.
+`DeleteStaleTemporaries` returns the number and throws the refusal's exception, passing `refuseReduced` set to
+`RefusesUnreported`.
 
 **Replace at open** (requirement `FileScope-Policy-Scope-ReplaceAtOpen`) - `TryCreateOrReplace` runs `TryReplace`:
 `CheckChange` (read-only scope, link mode, roots), then `OutputWriter.OpenReplace(path, refuseReduced)` (see
@@ -183,9 +201,9 @@ refusal, so the decision and the exception carry the same fault, message, and hi
 the reduced flag add one refusal (see *Reduced Guarantees*): `ReadAllBytes` and `ReadAllText` open through the private
 `OpenForPlainResult` and read with the static `ReadBytes` and `ReadText` helpers that their `Try` forms share; `Exists`
 runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `CreateOrReplace`, `Delete`, `DeleteEmptyFolder`,
-`DeleteIf`, `Write`, and `DeleteTree` call the private cores with `refuseReduced` set to `RefusesUnreported` (the
-scope's `HasRaceSafety`). `FileExists`, `FolderExists`, `GetRealPath`, and `IsSameFile` refuse a reduced result in the
-same way as `Exists`.
+`DeleteIf`, `DeleteStaleTemporaries`, `Write`, and `DeleteTree` call the private cores with `refuseReduced` set to
+`RefusesUnreported` (the scope's `HasRaceSafety`). `FileExists`, `FolderExists`, `GetRealPath`, and `IsSameFile` refuse
+a reduced result in the same way as `Exists`.
 
 **Glob** - `Glob(patterns, options)` checks its arguments and the disposal, then delegates to
 `GlobEnumerator.Run(patterns, options ?? GlobOptions.Default, walker)` with the scope's `PathWalker`, so every base,
@@ -204,13 +222,13 @@ An operation that runs with reduced guarantees is always reported:
   walks the operation used (see *PathWalker*, step 7, and *ParentWalker*).
 - A form whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`,
   `GetRealPath`, `IsSameFile`, `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateOrReplace`, `Delete`,
-  `DeleteEmptyFolder`, `DeleteIf`, and `DeleteTree`, which return `byte[]`, `string`, `bool`, a bare `Stream`, or
-  nothing) refuses such an operation in a scope that reports race safety with `PathDecision.RefuseUnreported`:
-  `NetworkRefused`, a `PathAccessException`, with a hint that names the `Try` form. In such a scope only a folder or
-  entry that is not local can reduce an operation, which is exactly what `NetworkRefused` names, and it is what the
-  operation gets without the opt-in. `OpenWriteAtomic` returns a stream that carries its own `ReducedGuarantees` and is
-  not refused. The `TryExists`, `TryFileExists`, and `TryFolderExists` forms report a reduced answer in their decision
-  and are not refused.
+  `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, and `DeleteTree`, which return `byte[]`, `string`, `bool`,
+  a bare `Stream`, or nothing) refuses such an operation in a scope that reports race safety with
+  `PathDecision.RefuseUnreported`: `NetworkRefused`, a `PathAccessException`, with a hint that names the `Try` form. In
+  such a scope only a folder or entry that is not local can reduce an operation, which is exactly what `NetworkRefused`
+  names, and it is what the operation gets without the opt-in. `OpenWriteAtomic` returns a stream that carries its own
+  `ReducedGuarantees` and is not refused. The `TryExists`, `TryFileExists`, and `TryFolderExists` forms report a reduced
+  answer in their decision and are not refused.
 - Writes, creations, and deletions are refused by `ParentWalker` as soon as the reduced folder is reached, before any
   folder, temporary file, or name is created, replaced, or removed. A read is refused after the walk opened the file
   and before any content is read (`OpenForPlainResult` closes it). `Exists` is refused after `TryGetInfo` returned the
@@ -234,7 +252,9 @@ Refusals become decisions in the `Try` forms and `PathException`, `PathAccessExc
 the throwing forms. The documented error guarantees hold for both: a missing entry throws `FileNotFoundException`
 whose `FileName` is the path as the caller wrote it and whose message is the shared catalog text of the fault (the
 decision's message), and every refusal carries its `Fault` and its `Input` as written on the exception and on the
-decision (`PathException`, `PathAccessException`, `PathDecision`). Operating-system errors that are not decisions
+decision (`PathException`, `PathAccessException`, `PathDecision`). A `LinkRefused` refusal carries the same
+`LinkPath` and message on the decision and on the exception (requirement `FileScope-Policy-Scope-LinkComponent`): the
+throwing forms raise `decision.ToException()`, which keeps it. Operating-system errors that are not decisions
 (`UnauthorizedAccessException` from the operating
 system, `IOException`) propagate from both forms. A null path or text throws `ArgumentNullException`; an undefined
 `ScopeAccess` passed to `Check` throws `ArgumentOutOfRangeException`; any operation

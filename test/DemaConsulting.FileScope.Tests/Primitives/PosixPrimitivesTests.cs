@@ -9,6 +9,53 @@ namespace DemaConsulting.FileScope.Tests.Primitives;
 public class PosixPrimitivesTests
 {
     /// <summary>
+    ///     Validates that a written file and the folder that holds it are flushed through their held descriptors without an
+    ///     error (fsync of the folder descriptor; F_FULLFSYNC first on macOS), around a replacement, and that the flushes
+    ///     change nothing.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_FlushFileAndFolder_HeldHandles_Succeed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var folder = primitives.ReopenDirectory(root);
+        using var file = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
+        file.Write("NEW"u8);
+
+        // Act
+        primitives.FlushFile(file);
+        primitives.ReplaceName(root, file, "tmp", "out.txt");
+        primitives.FlushFolder(folder);
+        primitives.FlushFolder(root);
+
+        // Assert
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out.txt")));
+        Assert.Equal(["out.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates that an <c>fsync</c> error meaning the file system cannot synchronize a folder at all (EINVAL,
+    ///     ENOTSUP/EOPNOTSUPP, and ENOSYS, with the values of the running system) is ignored, so a completed write is not
+    ///     turned into an error, while an interrupted call, an I/O error, a full device, and a denial are not.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_CannotSynchronize_UnsupportedErrors_IgnoredOthersReported()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: EINVAL, then ENOTSUP, EOPNOTSUPP (macOS only; the same value as ENOTSUP on Linux), and ENOSYS
+        int[] unsupported = OperatingSystem.IsMacOS() ? [22, 45, 102, 78] : [22, 95, 38];
+
+        // Act and Assert: EINTR, EIO, ENOSPC, and EACCES are reported
+        Assert.All(unsupported, errno => Assert.True(PosixPrimitives.CannotSynchronize(errno), $"errno {errno}"));
+        Assert.All(new[] { 4, 5, 28, 13 }, errno => Assert.False(PosixPrimitives.CannotSynchronize(errno), $"errno {errno}"));
+    }
+
+    /// <summary>
     ///     Validates that a final symbolic link is reported as a link for every intent, including the folder intent
     ///     where Linux reports ENOTDIR before ELOOP.
     /// </summary>
@@ -228,7 +275,7 @@ public class PosixPrimitivesTests
         var primitives = FileSystemPrimitives.ForCurrentPlatform();
         using var root = primitives.OpenRoot(tree.Root);
         using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
-        temporary.WriteAndFlush("NEW"u8);
+        temporary.Write("NEW"u8);
         using var holder = new FileStream(tree.R("held.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
         // Act: replace, then close the written file as the output writer does

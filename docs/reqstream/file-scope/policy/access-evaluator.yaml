@@ -166,12 +166,14 @@ sections:
 
               - id: FileScope-Policy-AccessEvaluator-Links
                 title: >-
-                  The AccessEvaluator unit shall refuse a met link with LinkRefused in block mode and allow it to be
-                  walked in within mode.
+                  The AccessEvaluator unit shall refuse a met link with LinkRefused in block mode, naming the written
+                  link path it is given in the decision and its message, and allow it to be walked in within mode.
                 justification: |
-                  The link mode decides what a met link means.
+                  The link mode decides what a met link means; the refusal names the component the caller wrote
+                  (issue 34).
                 tests:
                   - AccessEvaluator_CheckLink_BlockRefusesWithinAllows
+                  - AccessEvaluator_CheckLink_BlockMode_RefusedWithLinkPath
 
               - id: FileScope-Policy-AccessEvaluator-ReadOnly
                 title: >-

@@ -35,6 +35,7 @@ sections:
                 tests:
                   - TreeWalker_Walk_ChildSwappedForLinkAfterListing_NotEntered
                   - TreeWalker_Walk_LinkCycle_EnteredOnce
+                  - TreeWalker_Walk_BlockModeLink_RefusalMessageNamesLink
 
               - id: FileScope-Traversal-TreeWalker-Cycles
                 title: >-

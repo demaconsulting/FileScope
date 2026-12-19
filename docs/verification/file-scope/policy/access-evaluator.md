@@ -138,6 +138,9 @@ as local:
 
 - `AccessEvaluator_CheckLink_BlockRefusesWithinAllows` - block mode refuses a link with `LinkRefused`; within mode
   allows it to be walked.
+- `AccessEvaluator_CheckLink_BlockMode_RefusedWithLinkPath` - block mode carries the given link path in the refusal and
+  its message (`passes through the symbolic link or junction 'docs/shared'`, or `is a symbolic link or junction` when it
+  is the whole path), keeps the unnamed message without one, and within mode allows the link with no link path.
 
 **FileScope-Policy-AccessEvaluator-ReadOnly** - a read-only scope refuses changes:
 

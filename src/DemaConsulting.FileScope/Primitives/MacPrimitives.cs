@@ -22,6 +22,21 @@ namespace DemaConsulting.FileScope;
 /// </remarks>
 internal sealed partial class MacPrimitives : PosixPrimitives
 {
+    /// <summary>The fcntl command that asks the drive to write its cache to permanent storage (F_FULLFSYNC, sys/fcntl.h).</summary>
+    private const int FFullFsync = 51;
+
+    /// <summary>Inappropriate ioctl for the device (ENOTTY, sys/errno.h), a refused F_FULLFSYNC.</summary>
+    private const int ENotTy = 25;
+
+    /// <summary>Operation not supported (ENOTSUP, sys/errno.h), a refused F_FULLFSYNC.</summary>
+    private const int ENotSup = 45;
+
+    /// <summary>Function not implemented (ENOSYS, sys/errno.h), a refused F_FULLFSYNC.</summary>
+    private const int ENoSys = 78;
+
+    /// <summary>Operation not supported on socket (EOPNOTSUPP, sys/errno.h), a refused F_FULLFSYNC.</summary>
+    private const int EOpNotSupp = 102;
+
     /// <summary>Refuse a link in any component of the path (O_NOFOLLOW_ANY).</summary>
     private const int ONoFollowAny = 0x20000000;
 
@@ -124,6 +139,59 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
     /// <inheritdoc/>
     public override bool HardLinkPathsAmbiguous => true;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     A plain <c>fsync</c> on macOS hands the data to the drive but does not make the drive write its cache, so the
+    ///     folder is flushed with <c>fcntl(F_FULLFSYNC)</c> first, the same flush .NET applies to files
+    ///     (<c>RandomAccess.FlushToDisk</c>). A failure is classified by <see cref="ClassifyFullFsyncFailure"/>: an
+    ///     interrupted call (<c>EINTR</c>) is retried, a refusal by the file system (for example a network or FAT volume)
+    ///     falls back to <c>fsync</c> (retried on <c>EINTR</c> with <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>, and
+    ///     <c>ENOSYS</c> ignored as on Linux), and any other error (such as <c>EIO</c>) is reported, never hidden by a
+    ///     plain <c>fsync</c> that happens to succeed. <c>fcntl</c> is called in its two-argument form: <c>F_FULLFSYNC</c>
+    ///     takes no third argument, so the variadic calling convention of Arm64 does not matter.
+    /// </remarks>
+    /// <exception cref="IOException">Thrown when <c>F_FULLFSYNC</c> or the <c>fsync</c> fallback fails.</exception>
+    public override void FlushFolder(FsHandle folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        while (folder.Use(fd => MacNative.FControl((int)fd, FFullFsync)) == -1)
+        {
+            // Decide from errno whether to try again, settle for fsync, or report the failure
+            var errno = Marshal.GetLastPInvokeError();
+            switch (ClassifyFullFsyncFailure(errno))
+            {
+                case FullFsyncFailure.Retry:
+                    continue;
+
+                case FullFsyncFailure.FallBack:
+                    SyncDescriptor(folder);
+                    return;
+
+                default:
+                    throw Error(errno, "fcntl(F_FULLFSYNC)", ".");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Decides what the folder flush does after <c>fcntl(F_FULLFSYNC)</c> failed with a macOS error number.
+    /// </summary>
+    /// <remarks>
+    ///     Pure, so the decision is verified on every platform. <c>EINTR</c> (4) means the call was interrupted and is
+    ///     retried. <c>EINVAL</c> (22), <c>ENOTTY</c> (25), <c>ENOTSUP</c> (45), <c>ENOSYS</c> (78), and
+    ///     <c>EOPNOTSUPP</c> (102) mean the file system does not support the full flush, so the plain <c>fsync</c> is the
+    ///     best flush available. Every other error (for example <c>EIO</c> or <c>ENOSPC</c>) means the flush itself failed
+    ///     and is reported, so a durable write never silently loses its flush.
+    /// </remarks>
+    /// <param name="errno">The macOS error number of the failed call.</param>
+    /// <returns>The action to take.</returns>
+    internal static FullFsyncFailure ClassifyFullFsyncFailure(int errno) => errno switch
+    {
+        EIntr => FullFsyncFailure.Retry,
+        EInval or ENotTy or ENotSup or ENoSys or EOpNotSupp => FullFsyncFailure.FallBack,
+        _ => FullFsyncFailure.Report,
+    };
 
     /// <inheritdoc/>
     protected override int ONoFollow => 0x100;
@@ -422,6 +490,22 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     }
 
     /// <summary>
+    ///     The action the folder flush takes after <c>fcntl(F_FULLFSYNC)</c> failed, decided by
+    ///     <see cref="ClassifyFullFsyncFailure"/>.
+    /// </summary>
+    internal enum FullFsyncFailure
+    {
+        /// <summary>The call was interrupted (EINTR): call F_FULLFSYNC again.</summary>
+        Retry,
+
+        /// <summary>The file system refuses the full flush: flush with fsync instead.</summary>
+        FallBack,
+
+        /// <summary>The flush failed: report the error as an IOException.</summary>
+        Report,
+    }
+
+    /// <summary>
     ///     The macOS-only C library entry points.
     /// </summary>
     private static partial class MacNative
@@ -493,6 +577,14 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int FStat(int fd, [Out] byte[] buffer);
+
+        /// <summary>Runs an fcntl command that takes no argument (fcntl, two-argument form, used for F_FULLFSYNC).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="command">The command.</param>
+        /// <returns>The command's result, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FControl(int fd, int command);
 
         /// <summary>Reads the status of a descriptor (fstat$INODE64, x64).</summary>
         /// <param name="fd">The descriptor.</param>

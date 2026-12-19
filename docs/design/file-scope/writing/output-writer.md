@@ -3,9 +3,10 @@
 #### Purpose
 
 `OutputWriter` (internal, `src/DemaConsulting.FileScope/Writing/OutputWriter.cs`) writes outputs atomically (whole or
-streamed), replaces an output at open time, creates files exclusively, and deletes single entries (a file or link, an
-empty folder, or a file the caller's inspection accepts), every change relative to the folder handle that
-`ParentWalker` verified.
+streamed), replaces an output at open time, creates files exclusively, deletes single entries (a file or link, an
+empty folder, or a file the caller's inspection accepts), and removes the stale temporary files of killed writes,
+every change relative to the folder handle that `ParentWalker` verified. It also owns the stable temporary-name
+contract that its writes create and its cleanup recognizes.
 Writing a file in place writes through a symbolic link or a hard link at its name, and a killed run leaves a truncated
 output; replacing the name with a complete new file avoids both.
 
@@ -14,9 +15,13 @@ output; replacing the name with a complete new file avoids both.
 | Member | Type | Description |
 | --- | --- | --- |
 | `Parents` | `ParentWalker` | The unit that reaches the verified folder of a target. |
+| `TemporaryPrefix` | `const string` | `.fs-`, the start of every temporary name (internal). |
+| `TemporarySuffix` | `const string` | `.tmp`, the end of every temporary name (internal). |
+| `TemporaryDigits` | `const int` | 12, the lowercase hexadecimal digits of randomness in a temporary name (internal). |
 | `MaxTemporaryAttempts` | `const int` | 8, how many random temporary names are tried. |
 | `LinkAtNameHint` | `const string` | The hint of a link refused by a deletion that never removes one. |
 | `InspectionStream` | nested `Stream` | The read-only view of the opened file that a `DeleteIf` predicate reads. |
+| `StaleTemporary` | nested record struct | A cleanup candidate: name, decided identity, and reduced flag. |
 
 The unit holds no other state and is thread-safe while the scope's root set is open.
 
@@ -35,12 +40,15 @@ The unit holds no other state and is thread-safe while the scope's root set is o
    (`UnauthorizedAccessException`) throws `UnauthorizedAccessException` naming the path as written, with the primitive's
    exception inside, before anything is created; a regular file whose permission bits are not reported outside Windows
    throws `IOException`. An existing file never receives default permissions.
-3. Create `.fs-{12 random hex digits}.tmp` with `CreateFile`, owner-only when permissions were kept; a collision draws
+3. Create a temporary file named by the stable pattern (`.fs-` + 12 random lowercase hexadecimal digits + `.tmp`, see
+   *Temporary-Name Contract*) with `CreateFile`, owner-only when permissions were kept; a collision draws
    another name, at most eight times (then `Changed`); a vanished folder is `Changed`.
-4. Write and flush the content through the temporary handle (`FsHandle.WriteAndFlush`), apply the kept permissions,
+4. Write the content through the temporary handle (`FsHandle.Write`), apply the kept permissions and, when durable,
+   flush the file with `Primitives.FlushFile` (after the permissions, so the flush covers the kept mode too),
    read the temporary file's identity (where the replacement is confirmed), and `ReplaceName` it over the destination
    name. If any of these steps throws, the temporary handle is closed, the temporary name is removed (best effort), and
-   the exception propagates.
+   the exception propagates. When durable, `Primitives.FlushFolder` then flushes the folder (after the replacement, so
+   outside that cleanup; a failure propagates with the destination already replaced).
 5. Where opened names are not pinned and the primitives read identity from a handle (`HandleIdentity`), read the
    destination name's metadata again with `StatChild` and refuse with `Changed` unless it is not a link and has the
    temporary file's identity, so an output whose kept permissions forbid reading it is still confirmed; a denial of the
@@ -71,27 +79,34 @@ without the content and the later commit. `Scope` has already checked the change
 2. `InspectDestination` as in step 2 of `WriteFile`: a folder or special file is refused with `NotRegularFile`; a
    regular file's permission bits are kept (Linux and macOS) less the setuid, setgid, and sticky bits; a link or hard
    link at the name needs nothing, because the name is replaced and the link's target is never written.
-3. `CreateTemporary` creates `.fs-{12 random hex digits}.tmp` exclusively, owner-only when permissions were kept.
+3. `CreateTemporary` creates a temporary file of the stable pattern exclusively, owner-only when permissions were kept.
 4. Apply the kept permissions to the temporary handle, read its identity where the replacement is confirmed, and
    `Primitives.ReplaceName(folder, temporary, temporaryName, destinationName)` at once. Any failure before the
    replacement closes the temporary handle, removes the temporary name (best effort), keeps the previous destination,
    and propagates.
 5. On POSIX only (`ConfirmsReplacement`), `NameIs` confirms from the destination name's metadata that it holds the new
-   file; otherwise the handle is closed and `Changed` is returned with no stream, as in `WriteFile`. This step follows
-   the replacement, so after a `Changed` the previous file has already been replaced (it is kept only for failures
+   file; otherwise the handle is closed and `Changed` is returned with no stream, as in `WriteFile`. When durable,
+   `Primitives.FlushFolder` first flushes the folder, so the replaced name survives a power loss (a no-op on Windows
+   and the name-based fallback); a failing flush closes the handle and propagates. This step follows the replacement,
+   so after a `Changed` or a failed flush the previous file has already been replaced (it is kept only for failures
    before step 4 completes).
 6. Return `FsHandle.OpenWriteStream()` as the stream: a write-only, seekable `FileStream` that owns the handle, so the
    caller disposes it, with the allowed decision marked reduced when reaching the folder was.
 
 Nothing is published later, so the content is in the destination from the first flushed byte and survives a crash or a
-missed dispose; no `fsync` happens at open. This is replace-at-open, not in-place truncation (decision C10 holds:
-nothing truncates a file in place): a symbolic link, junction, or hard link at the name is replaced as a name, and its
-target and the other names of a hard-linked file keep their content. This is deliberately different from
-`FileMode.Create`, which writes through links. The returned type is `Stream`, so no public type is added.
+missed dispose. When durable, the folder flush of step 5 makes the replaced name survive a power loss (and `Reach`
+flushes the parent of every folder it created); when relaxed nothing is flushed. The content is never flushed by the
+writer: power-loss durability of the written bytes is the caller's `FileStream.Flush(true)` on the returned stream.
+This is replace-at-open, not in-place truncation (decision C10 holds: nothing truncates a file
+in place): a symbolic link, junction, or hard link at the name is replaced as a name, and its target and the other names
+of a hard-linked file keep their content. This is deliberately different from `FileMode.Create`, which writes through
+links. The returned type is `Stream`, so no public type is added.
 
 **`CreateNew(string path, bool refuseReduced)`** - `Reach` with missing folders created (and `refuseReduced`), then one
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
-entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`.
+entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`. When durable, a `Done` creation
+is followed by `Primitives.FlushFolder` on the folder, so the new name survives a power loss; a failing flush closes the
+new handle and propagates (the new, empty file stays). The content is the caller's to flush, as for `OpenReplace`.
 
 **`OpenWriteAtomic(string path, bool refuseReduced)`** - steps 1 to 3 of `WriteFile` (reach the folder with missing
 folders created, inspect the destination, create the temporary file), returning an `AtomicWriteStream` (write-only and
@@ -103,12 +118,12 @@ before the exception propagates. The commit happens when the stream is disposed 
 written once; an output that must survive a crash uses `OpenReplace`.
 
 **`Publish(folder, temporary, temporaryName, destinationName, permissions, path)`** (internal, called by
-`AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): flush
-the temporary file to storage (`RandomAccess.FlushToDisk`), apply the kept permissions, read the temporary file's
-identity where the replacement is confirmed, and `ReplaceName` it over the destination; on any failure close the
-temporary handle, remove the temporary name (best effort), and rethrow; otherwise close the temporary handle and confirm
-the destination as in step 5, returning `Changed` when it does not hold the written file. The folder handle stays with
-the caller.
+`AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): apply
+the kept permissions, flush the temporary file to storage when durable (`Primitives.FlushFile`), read the temporary
+file's identity where the replacement is confirmed, and `ReplaceName` it over the destination; on any failure close the
+temporary handle, remove the temporary name (best effort), and rethrow; otherwise close the temporary handle, flush the
+folder when durable (`Primitives.FlushFolder`), and confirm the destination as in step 5, returning `Changed` when it
+does not hold the written file. The folder handle stays with the caller.
 
 **`Discard(folder, temporary, temporaryName)`** (internal) - close the temporary file, then remove its name (best
 effort); the destination is never touched.
@@ -130,7 +145,8 @@ is removed as the link and a hard link removes only that name.
    the root set holds every root without sharing deletion, so no nested root can be renamed onto the name.
    A denial of the metadata throws `UnauthorizedAccessException` naming the path as written.
 3. `DeleteEmptyFolder` of the final name, one primitive call that decides on the entry itself: `Done` is allowed (marked
-   reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` with the hint
+   reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` (built with
+   `PathDecision.RefuseLink(path, path, ...)`, so the path itself is named as the link) with the hint
    `use Delete to remove the link itself` (no link mode makes this operation follow or remove a link), `NotFolder` and
    `NotFound` are `NotFound` (the convention for a folder intent on a non-folder, as `List` reports a file), and
    `AccessDenied` throws `UnauthorizedAccessException`.
@@ -140,17 +156,17 @@ is removed as the link and a hard link removes only that name.
 
 1. `Reach` without creating folders (and `refuseReduced`); a refusal is returned.
 2. Open the final name relative to the parent handle with
-   `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path,
-   requestedFromListing: false)`, which decides on the opened handle exactly as a walk to it would (kind, locality,
-   mount, settled-name confirmation, real path under a root, hard links, and in the block mode the spelling). A link is
-   refused with `LinkRefused` and the hint above; a folder, also one another handle holds without delete sharing (such
-   as a nested root reached through another spelling), is refused with `NotRegularFile`; every other refusal
-   (`NotFound`, `HardLinkRefused`,
-   `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`, `Changed`) is returned as is. The caller wrote the
-   final name, so the spelling is classified as for a path walk: a final name written as a short-name alias is refused
-   with `ShortName` and its normal hint, never `Changed`, and any other mismatch is `Changed`. Under the Windows path
-   rules `Reach` already refuses the alias lexically, before any I/O; the spelling check decides where the lexical rules
-   do not flag it, such as a short-name file system accepted with reduced guarantees on Linux or macOS.
+   `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path, requestedFromListing:
+   false)`, which decides on the opened handle exactly as a walk to it would (kind, locality, mount, settled-name
+   confirmation, real path under a root, hard links, and in the block mode the spelling). A link is refused with
+   `LinkRefused`, the path itself as its `LinkPath`, and the hint above; a folder, also one another handle holds without
+   delete sharing (such as a nested root reached through another spelling), is refused with `NotRegularFile`; every
+   other refusal (`NotFound`, `HardLinkRefused`, `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`,
+   `Changed`) is returned as is. The caller wrote the final name, so the spelling is classified as for a path walk: a
+   final name written as a short-name alias is refused with `ShortName` and its normal hint, never `Changed`, and any
+   other mismatch is `Changed`. Under the Windows path rules `Reach` already refuses the alias lexically, before any
+   I/O; the spelling check decides where the lexical rules do not flag it, such as a short-name file system accepted
+   with reduced guarantees on Linux or macOS.
 3. When `refuseReduced` is set and the parent or the opened entry ran with reduced guarantees, refuse with
    `NetworkRefused` before the predicate runs.
 4. Take the facts of the decision as the inspected facts, and run the predicate on an `InspectionStream` over the
@@ -172,6 +188,56 @@ the handle the deletion still needs when the caller disposes it.
 A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`, `CreateFile`, `ReplaceName`,
 `DeleteChild`, `DeleteEmptyFolder`, or the predicate of `DeleteIf` runs, so with `refuseReduced` set a change through a
 folder reached with reduced guarantees creates, replaces, and removes nothing.
+
+**`IsTemporaryName(string name)`** (internal static, requirement `FileScope-Writing-OutputWriter-TemporaryName`, issue
+32) is true exactly when the name is 20 characters long, starts with `TemporaryPrefix`, ends with `TemporarySuffix`
+(both ordinal, case-sensitive), and the 12 characters between are `0-9` or `a-f`; a null name throws
+`ArgumentNullException`. `Scope.IsTemporaryName` delegates to it.
+
+**`DeleteStaleTemporaries(string path, TimeSpan minimumAge, bool refuseReduced)`** (requirement
+`FileScope-Writing-OutputWriter-StaleTemporaries`, issue 32) returns `(int Deleted, PathDecision Decision)`:
+
+1. A negative `minimumAge` throws `ArgumentOutOfRangeException` before any I/O.
+2. `Parents.ReachFolder(path, refuseReduced)` opens the folder itself under the link mode (a root is allowed); a refusal
+   is returned with zero, and with `refuseReduced` a reduced folder is refused before it is listed.
+3. **Decide** (`FindStaleTemporaries`): `ListNames` of the held folder, direct entries only. A candidate's name matches
+   `IsTemporaryName`, its listing kind is `File`, and it is not marked `OtherFileSystem`, so a link, a folder, and any
+   other entry are never opened or followed. Each candidate is opened with `PathWalker.OpenChild(folder, root,
+   [..segments, name], name, OpenIntent.Facts, display, requestedFromListing: true)`, decided exactly as a metadata
+   query: a link at the name (swapped in after the listing), a file with more than one hard link in the contained modes
+   unless `AllowHardLinks`, an entry on another mount, or one not on a known local file system without the opt-in are
+   skipped, and so is a name whose open the operating system refuses (`IsEntryRefusal`: an
+   `UnauthorizedAccessException`, such as a file the process may not read on Linux and macOS, or on Windows an
+   `IOException` for a sharing violation). The opened facts must still be a `File`, and
+   `DateTime.UtcNow - LastWriteTimeUtc >= minimumAge`, so a time
+   in the future is never old enough. The name, identity, and reduced flag are recorded and the handle is closed.
+4. With `refuseReduced` set, any reduced candidate refuses the whole cleanup with `NetworkRefused` before anything is
+   removed.
+5. **Remove** (`RemoveStaleTemporary`): for each candidate, `StatChild(folder, name)` (without following a link) must
+   still report a `File` of the recorded identity, otherwise the name is skipped; then `DeleteChild(folder, name)`, the
+   parent-handle primitive that never follows a link and never takes a full path. Only `Done` counts; `NotFound`,
+   `IsFolder`, and `AccessDenied` (for example `unlinkat` refused in a sticky folder) skip the entry, as does an entry
+   refusal thrown by either call (a denied `StatChild`, or on Windows the sharing violation of a temporary file its
+   writer still holds open without delete sharing). Other operating-system errors propagate, and entries already
+   removed stay removed. A refusal of the folder itself (step 2, or `ListNames`) still refuses or throws.
+6. Return the count with the allowed decision for the folder as written, marked reduced when the folder or a candidate
+   was.
+
+`DeleteChild` was chosen over `DeleteOpened`: the cleanup decides on the name's identity just before removing it and
+needs no inspection handle held across the removal, so the window between the identity check and the removal lets only
+someone who may already delete in the folder change what is removed (threat model R24). A refusal that concerns one
+entry skips it rather than ending the cleanup. On Windows the in-flight temporary file of a concurrent writer is held
+open without delete sharing, so it is skipped and that writer's commit succeeds; Linux and macOS have no share modes,
+so a temporary file older than the age is removed even while a writer holds it, and that writer's commit then fails
+with an `IOException` (its destination is kept).
+
+#### Temporary-Name Contract
+
+Every temporary file is named `.fs-` + 12 lowercase hexadecimal digits from `RandomNumberGenerator.GetHexString` +
+`.tmp` (48 random bits, at most eight attempts), built from the same constants that `IsTemporaryName` checks. The name
+is short, so a destination name of 255 characters stays creatable, and starts with a dot, so it is hidden on Linux and
+macOS. The pattern is a stable contract from 0.2.0 (issue 32): it is never changed in a minor or patch version, so a
+tool may filter its listings with `Scope.IsTemporaryName` and clean up with `Scope.DeleteStaleTemporaries`.
 
 #### Replace Semantics per Operating System
 
@@ -229,22 +295,24 @@ Windows, a destination another process holds without delete sharing (a sharing v
 and `UnauthorizedAccessException` for a read-only destination on Windows (see *Replace Semantics per Operating
 System*). A failure before the replacement
 leaves the destination unchanged and no temporary file behind; this holds for `OpenReplace` too, where the failure
-propagates and no stream is returned. A crash between creating the temporary file and replacing the name can leave an
-empty `.fs-*.tmp` file beside the destination, as an atomic write can; it is benign and never replaces
-or alters the destination (threat model R20).
+propagates and no stream is returned. A crash between creating the temporary file and replacing the name can leave a
+temporary file of the stable pattern beside the destination, as an atomic write can; it is benign and never replaces
+or alters the destination (threat model R20), and `DeleteStaleTemporaries` removes it once it is old enough (R24).
 
 #### Dependencies
 
-- **Writing** - `ParentWalker` and `ParentResult` (with its `Root` and `Requested`); `AtomicWriteStream`, which
-  `OpenWriteAtomic` creates.
-- **Policy** - `PathWalker.OpenChild`, which `DeleteIf` uses to open and decide on the final name, and `RootSet.IsRoot`,
-  which `DeleteEmptyFolder` uses to refuse a held root.
-- **Paths** - `PathDecision`, `PathFault`.
-- **Primitives** - `StatChild`, `GetInfo`, `SetPermissions`, `CreateFile`, `ReplaceName`,
-  `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`, `OpenedNamesPinned`, `Capabilities`
-  (`HandleIdentity`), and `FsHandle` (`WriteAndFlush`, `OpenWriteStream`, `Native`).
+- **Writing** - `ParentWalker` (`Reach`, and `ReachFolder` for the cleanup) and `ParentResult` (with its `Root` and
+  `Requested`); `AtomicWriteStream`, which `OpenWriteAtomic` creates.
+- **Policy** - `PathWalker.OpenChild`, which `DeleteIf` and `DeleteStaleTemporaries` use to open and decide on a name,
+  `RootSet.IsRoot`, which `DeleteEmptyFolder` uses to refuse a held root, and `Durability` (ScopeOptions), read through
+  `ParentWalker.Durability`, which decides whether a write flushes its content and its folder.
+- **Paths** - `PathDecision`, `PathFault`, and `FsPath.Join` (the path of a cleanup candidate as reported).
+- **Primitives** - `StatChild`, `GetInfo`, `ListNames`, `SetPermissions`, `CreateFile`, `ReplaceName`,
+  `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`, `OpenIntent.Facts`, `OpenedNamesPinned`,
+  `FlushFile`, `FlushFolder`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`Write`, `OpenWriteStream`, `Native`).
 
 #### Callers
 
 The `Scope` facade, for `WriteFile`, `WriteAllText`, `OpenWriteAtomic`, `Write`, `CreateNew`, `CreateOrReplace`,
-`Delete`, `DeleteEmptyFolder`, `DeleteIf`, and their `Try` forms; `AtomicWriteStream`, for `Publish` and `Discard`.
+`Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, `IsTemporaryName`, and their `Try` forms;
+`AtomicWriteStream`, for `Publish` and `Discard`.

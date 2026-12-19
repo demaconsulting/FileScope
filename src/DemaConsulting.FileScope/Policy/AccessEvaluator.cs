@@ -212,9 +212,16 @@ internal sealed class AccessEvaluator
     ///     Decides on a link met during a walk.
     /// </summary>
     /// <param name="input">The path as the caller wrote it.</param>
-    /// <returns>Refused with <see cref="PathFault.LinkRefused"/> in block mode; allowed otherwise.</returns>
-    public PathDecision CheckLink(string input) =>
-        Roots.Mode == LinkMode.Block ? PathDecision.Refuse(PathFault.LinkRefused, input) : PathDecision.Allow(input);
+    /// <param name="linkPath">
+    ///     The caller's text through the link component (a prefix of <paramref name="input"/>, see
+    ///     <see cref="PathDecision.LinkPath"/>), or <see langword="null"/> when the link cannot be named in it.
+    /// </param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.LinkRefused"/> in block mode, naming <paramref name="linkPath"/> in the
+    ///     decision and its message; allowed otherwise.
+    /// </returns>
+    public PathDecision CheckLink(string input, string? linkPath) =>
+        Roots.Mode == LinkMode.Block ? PathDecision.RefuseLink(input, linkPath) : PathDecision.Allow(input);
 
     /// <summary>
     ///     Decides whether two observations of the facts of one open handle, taken before and after its real path was

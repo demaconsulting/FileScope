@@ -26,6 +26,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>Operation not permitted (EPERM), which macOS returns for unlink of a folder.</summary>
     protected const int EPerm = 1;
 
+    /// <summary>An interrupted system call (EINTR), retried.</summary>
+    protected const int EIntr = 4;
+
     /// <summary>No such file or folder (ENOENT).</summary>
     protected const int ENoEnt = 2;
 
@@ -67,6 +70,21 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
 
     /// <summary>Invalid argument (EINVAL), returned by readlinkat for a name that is not a link.</summary>
     protected const int EInval = 22;
+
+    /// <summary>Operation not supported on Linux (ENOTSUP, the same value as EOPNOTSUPP).</summary>
+    private const int LinuxENotSup = 95;
+
+    /// <summary>Function not implemented on Linux (ENOSYS).</summary>
+    private const int LinuxENoSys = 38;
+
+    /// <summary>Operation not supported on macOS (ENOTSUP).</summary>
+    private const int MacENotSup = 45;
+
+    /// <summary>Operation not supported on socket on macOS (EOPNOTSUPP), which some file systems return.</summary>
+    private const int MacEOpNotSupp = 102;
+
+    /// <summary>Function not implemented on macOS (ENOSYS).</summary>
+    private const int MacENoSys = 78;
 
     /// <summary>The longest link target read, in bytes.</summary>
     private const int MaxLinkBytes = 4096;
@@ -471,6 +489,61 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             ? new UnauthorizedAccessException($"Replacing '{destinationName}' is denied (errno {errno}).")
             : Error(errno, "renameat", destinationName);
     }
+
+    /// <inheritdoc/>
+    public void FlushFile(FsHandle file) => FileSystemPrimitives.FlushToDisk(file);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>fsync</c> on the folder descriptor (opened <c>O_RDONLY | O_DIRECTORY</c>, never <c>O_PATH</c>, so it can be
+    ///     synchronized), retried while it is interrupted (<c>EINTR</c>). <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>,
+    ///     and <c>ENOSYS</c> mean the file system cannot synchronize a folder (some FUSE, 9p, and network file systems);
+    ///     there is nothing more to do, so they are ignored and a completed write is not turned into an error. macOS
+    ///     overrides this to use <c>F_FULLFSYNC</c> first.
+    /// </remarks>
+    public virtual void FlushFolder(FsHandle folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        SyncDescriptor(folder);
+    }
+
+    /// <summary>
+    ///     Synchronizes an open descriptor with <c>fsync</c>, retrying an interrupted call and ignoring a file system that
+    ///     cannot synchronize it.
+    /// </summary>
+    /// <param name="handle">The open descriptor.</param>
+    /// <exception cref="IOException">
+    ///     Thrown for an error other than <c>EINTR</c>, <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>, and <c>ENOSYS</c>.
+    /// </exception>
+    protected static void SyncDescriptor(FsHandle handle)
+    {
+        while (handle.Use(fd => Native.FSync((int)fd)) != 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            if (errno == EIntr)
+            {
+                continue;
+            }
+
+            if (CannotSynchronize(errno))
+            {
+                return;
+            }
+
+            throw Error(errno, "fsync", ".");
+        }
+    }
+
+    /// <summary>
+    ///     Decides whether an <c>fsync</c> error number means the file system cannot synchronize the descriptor at all
+    ///     (<c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>, or <c>ENOSYS</c>, whose values differ between Linux and
+    ///     macOS), rather than that a flush failed.
+    /// </summary>
+    /// <param name="errno">The error number.</param>
+    /// <returns>True when there is nothing to synchronize on this file system.</returns>
+    internal static bool CannotSynchronize(int errno) =>
+        errno == EInval ||
+        (OperatingSystem.IsMacOS() ? errno is MacENotSup or MacEOpNotSupp or MacENoSys : errno is LinuxENotSup or LinuxENoSys);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1195,6 +1268,13 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         [LibraryImport("libc", EntryPoint = "close", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int Close(int fd);
+
+        /// <summary>Synchronizes a descriptor's data and metadata with storage (fsync).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FSync(int fd);
 
         /// <summary>Duplicates a descriptor (dup).</summary>
         /// <param name="fd">The descriptor.</param>

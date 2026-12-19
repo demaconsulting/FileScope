@@ -66,6 +66,12 @@ internal enum PrimitiveOperation
 
     /// <summary>Removing a name that still holds an opened and inspected file.</summary>
     DeleteOpened,
+
+    /// <summary>Flushing an open file to storage.</summary>
+    FlushFile,
+
+    /// <summary>Flushing the entries of an open folder to storage.</summary>
+    FlushFolder,
 }
 
 /// <summary>
@@ -140,6 +146,13 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     ///     <see cref="ChangeStatus.AccessDenied"/> without removing anything).
     /// </summary>
     public bool DenyDeleteTreeEntry { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that decides, from the name, whether a single-entry removal is denied by the operating
+    ///     system (reported as <see cref="ChangeStatus.AccessDenied"/> without removing anything), as <c>unlinkat</c> is
+    ///     for a file another user owns in a sticky folder.
+    /// </summary>
+    public Func<string, bool>? DenyDeleteChild { get; set; }
 
     /// <summary>
     ///     Gets or sets a function that replaces the mount identifier the wrapped primitives report for a handle, given
@@ -361,10 +374,30 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>The hooks receive the real path of the flushed file.</remarks>
+    public void FlushFile(FsHandle file)
+    {
+        var realPath = _inner.GetRealPath(file);
+        Before?.Invoke(PrimitiveOperation.FlushFile, realPath);
+        _inner.FlushFile(file);
+        After?.Invoke(PrimitiveOperation.FlushFile, realPath);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The hooks receive the real path of the flushed folder.</remarks>
+    public void FlushFolder(FsHandle folder)
+    {
+        var realPath = _inner.GetRealPath(folder);
+        Before?.Invoke(PrimitiveOperation.FlushFolder, realPath);
+        _inner.FlushFolder(folder);
+        After?.Invoke(PrimitiveOperation.FlushFolder, realPath);
+    }
+
+    /// <inheritdoc/>
     public ChangeStatus DeleteChild(FsHandle folder, string name)
     {
         Before?.Invoke(PrimitiveOperation.DeleteChild, name);
-        var status = _inner.DeleteChild(folder, name);
+        var status = DenyDeleteChild?.Invoke(name) == true ? ChangeStatus.AccessDenied : _inner.DeleteChild(folder, name);
         After?.Invoke(PrimitiveOperation.DeleteChild, name);
         return status;
     }

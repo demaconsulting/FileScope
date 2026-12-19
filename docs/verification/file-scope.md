@@ -67,6 +67,11 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 ### Policy and Containment
 
 - **LinkModes**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses`.
+- **LinkComponent**: `FileScope_LinkRefused_LinkInPath_MessageNamesLinkNotTarget` - a contained block-mode scope refuses
+  a read through `docs/shared`, a link to the outside, with a `PathAccessException` whose `LinkPath` is `docs/shared`
+  and whose message is exactly
+  `Path 'docs/shared/secret.txt' passes through the symbolic link or junction 'docs/shared' that the scope refuses; ...`;
+  the Try form reports the same link path and message, and the outside folder is named nowhere.
 - **TrustedDefault**: `FileScope_TrustedDefault_BaseOnly_FollowsLinksWithoutRoots` - `Scope.Trusted` with only a base
   folder is in the follow mode with no roots, reads through a folder link to the outside, and writes through it.
 - **Roots**: `FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots`,
@@ -266,6 +271,16 @@ safety only, and report their outcome counts.
   while the predicate inspects it is never deleted with its new content: on Linux and macOS the deletion is refused with
   `Changed` and the new content is kept, and on Windows the append fails while the file is held, so the inspected
   content is what is deleted.
+- **Durability**: `FileScope_Durability_DefaultAndRelaxed_OutputReplacedAtomically` - in the follow mode, with the
+  default durability a whole and a streamed write flush two files and two folders (observed on the primitives), and
+  with relaxed durability nothing; in both, a hard link to an outside file at the destination is replaced without
+  writing through it, the streamed output is written, and no temporary file remains.
+- **TemporaryNames** and **StaleTemporaries**:
+  `FileScope_StaleTemporaries_CrashLeftoverBesideOutput_CleanedUpOutputKept`
+  - in every link mode a streaming atomic write in progress keeps its content in exactly one entry beside the output
+  that `Scope.IsTemporaryName` recognizes; that file, left behind as a killed run leaves it and dated two hours ago, is
+  the only entry the cleanup with a one-hour age removes (it returns 1); the output and another file are kept, and a
+  later write of the output succeeds.
 - **StreamingWrite** (part of **AtomicOutputs**): the system scenario of the scratch workspace below writes an output
   through `Scope.Write`; publishing, discarding, and the link guarantees of the stream are verified by the Writing
   subsystem and unit tests.

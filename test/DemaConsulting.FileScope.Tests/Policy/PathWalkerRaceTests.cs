@@ -1104,6 +1104,12 @@ public class PathWalkerRaceTests
             inner.ReplaceName(folder, source, sourceName, destinationName);
 
         /// <inheritdoc/>
+        public void FlushFile(FsHandle file) => inner.FlushFile(file);
+
+        /// <inheritdoc/>
+        public void FlushFolder(FsHandle folder) => inner.FlushFolder(folder);
+
+        /// <inheritdoc/>
         public ChangeStatus DeleteChild(FsHandle folder, string name) => inner.DeleteChild(folder, name);
 
         /// <inheritdoc/>

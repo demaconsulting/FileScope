@@ -301,8 +301,8 @@ internal sealed class TreeWalker
             }
         }
 
-        // The block mode refuses every link it meets
-        var link = _walker.Evaluator.CheckLink(display);
+        // The block mode refuses every link it meets; the link is the entry the walk reports
+        var link = _walker.Evaluator.CheckLink(display, display);
         if (!link.IsAllowed)
         {
             _report.Refused(display, link);

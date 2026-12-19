@@ -73,7 +73,10 @@ public sealed record ScopeOptions
     // planned, not available in 0.1.0 (threat model R21): public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }
     public bool AcceptReducedGuarantees { get; init; }
+    public Durability Durability { get; init; } = Durability.Durable;   // 0.2.0: Relaxed skips every flush
 }
+
+public enum Durability { Durable, Relaxed }                  // 0.2.0
 
 public sealed class Scope : IDisposable
 {
@@ -88,6 +91,7 @@ public sealed class Scope : IDisposable
     public bool IsReadOnly { get; }
     public bool HasRaceSafety { get; }                       // false only with AcceptReducedGuarantees (platform or roots)
     public IReadOnlyList<string> Roots { get; }              // real paths captured at creation
+    public Durability Durability { get; }                    // 0.2.0: from ScopeOptions.Durability
 
     public string Resolve(string path);                      // lexical; throws PathException
     public PathDecision Check(string path, ScopeAccess access);
@@ -118,6 +122,9 @@ public sealed class Scope : IDisposable
     public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
     public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deletes the inspected file if accepted
     public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
+    public static bool IsTemporaryName(string name);         // exactly .fs-<12 lowercase hex>.tmp (stable from 0.2.0)
+    public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge);   // old temporary files of one folder
+    public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision);
     public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
     // planned, not available in 0.1.0 (threat model R22)
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
@@ -167,7 +174,9 @@ The implemented scope API deviates from the approved sketch in these points (see
 reasons): `PathDecision`, `ScopedFile`, `ScopedListing`, and `ScopedEntryInfo` carry `ReducedGuarantees`; `List` returns
 a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`, and `IsReadOnly` are added; `Delete`
 removes one entry while `DeleteTree` arrives with a later step; `DeleteEmptyFolder` and `DeleteIf` (0.2.0) add the
-safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it; and `DenyPatterns`,
+safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it;
+`IsTemporaryName` and `DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed
+writes; and `DenyPatterns`,
 `ReplaceInPlace`, and `FileAccessCommandLine` arrive with later steps.
 
 ### Paths
@@ -352,9 +361,14 @@ public class PathAccessException : UnauthorizedAccessException
     public PathFault Fault { get; }
     public string Input { get; }
     public string? Hint { get; }
+    public string? LinkPath { get; }                         // 0.2.0: the refused link as written
 }
 
-public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint);
+public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint)
+{
+    public bool ReducedGuarantees { get; init; }
+    public string? LinkPath { get; init; }                   // 0.2.0: LinkRefused only; a prefix of Input
+}
 
 public sealed record PathDiagnostic(PathDiagnosticKind Kind, string Path, string Message)
 {
@@ -448,15 +462,19 @@ and the following segregation controls the security risks identified in the *Thr
 2. **Decision**: lexical and pre-checks as for a read, and the read-only rule (`Denied`).
 3. **Reach**: `ParentWalker` walks to the destination folder through `PathWalker`, creating missing folders
    exclusively and holding each folder handle.
-4. **Write**: `OutputWriter` creates a temporary file exclusively in that folder, writes it, and flushes it to disk.
-5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle; on Linux and
-   macOS the destination's identity is then confirmed, because the rename is by name.
+4. **Write**: `OutputWriter` creates a temporary file exclusively in that folder, writes it, and (durable, the default)
+   flushes it to disk.
+5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle; when durable,
+   the folder is flushed on Linux and macOS (`fsync`, `F_FULLFSYNC` on macOS) so the rename survives a power loss; on
+   Linux and macOS the destination's identity is then confirmed, because the rename is by name. With relaxed durability
+   nothing is flushed and the replacement is still one step.
 6. **Output**: the destination is a regular file with the new content, and the decision reports whether the walk
    relied on a reduced guarantee; on failure the temporary file is removed.
 
 **Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
-handle (a link is removed itself, never its target).
+handle (a link is removed itself, never its target). A durable creation flushes the folder after it (Linux and macOS),
+so the new name survives a power loss; its content is the caller's to flush.
 
 **Empty-folder deletion** (`Scope.DeleteEmptyFolder`) reaches the parent folder without creating folders and removes
 the name in one operating-system call relative to the parent handle that decides on the entry itself: only a folder that
@@ -470,15 +488,26 @@ over that handle. When the predicate accepts, the file's facts must be unchanged
 Windows the handle shares reading only and the deletion is set on it; on Linux and macOS the name's metadata is compared
 with the inspected file immediately before `unlinkat`, and any difference is `Changed` (threat model R23).
 
+**Stale-temporary cleanup** (`Scope.DeleteStaleTemporaries`) reaches the folder itself through `PathWalker` (a root is
+allowed) without creating anything, lists its direct entries through the held handle, and keeps only regular files
+whose name is exactly the stable temporary-name pattern. Each is opened relative to the folder without following a link
+and decided as a metadata query (hard links skipped in the contained modes unless allowed); a file whose last write is
+at least the minimum age ago is removed with a no-follow removal relative to the folder handle, only while the name's
+metadata still shows that file. Links, folders, and subfolders are never touched (threat model R24). An entry the
+operating system refuses to open, read, or remove (including, on Windows, a temporary file a running write holds) is
+skipped and the cleanup continues.
+
 **Replace at open** (`Scope.CreateOrReplace`) runs the decision, reach, and temporary-file steps of the output write,
 then replaces the destination name with the still-empty temporary file at once and returns the temporary file's handle
 as a write-only, seekable stream; nothing is committed later, so the content is in the destination from the first
-flushed byte, and a failure before the replacement removes the temporary file and keeps the previous destination. A link
-or hard link at the name is replaced as a name.
+flushed byte, and a failure before the replacement removes the temporary file and keeps the previous destination. When
+durable, the folder is flushed after the replacement (Linux and macOS), so the replaced name survives a power loss; the
+content is the caller's to flush. A link or hard link at the name is replaced as a name.
 
 **Streaming write** (`Scope.OpenWriteAtomic`, `Scope.Write`) runs the decision, reach, and temporary-file steps of the
 output write and returns an `AtomicWriteStream`; the content is written to the temporary file in pieces, and the commit
-(at the end of `Write`'s action, or an explicit `Commit`) flushes it, replaces the destination name, and confirms it. A
+(at the end of `Write`'s action, or an explicit `Commit`) flushes it (when durable), replaces the destination name,
+flushes the folder (when durable, on Linux and macOS), and confirms it. A
 stream disposed without a commit, or a failing action, removes the temporary file and leaves the destination as it was.
 
 **Tree deletion** (`Scope.DeleteTree`) reaches the parent folder without creating folders and removes the target

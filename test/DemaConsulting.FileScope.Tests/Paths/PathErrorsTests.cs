@@ -51,14 +51,68 @@ public class PathErrorsTests
             "Path '../secret.txt' is outside the allowed roots; add a folder that contains it to the allowed roots.",
             PathDecision.Refuse(PathFault.OutsideRoots, "../secret.txt").Message);
         Assert.Equal(
-            "Path 'docs/shared' passes through a symbolic link or junction that the scope refuses; name the link's target directly or use a link mode that allows links.",
-            PathDecision.Refuse(PathFault.LinkRefused, "docs/shared").Message);
+            "Path 'docs/shared/a.md' passes through the symbolic link or junction 'docs/shared' that the scope refuses; name the link's target directly or use a link mode that allows links.",
+            PathDecision.RefuseLink("docs/shared/a.md", "docs/shared").Message);
         Assert.Equal(
             "Path 'docs/missing.md' does not exist.",
             PathDecision.Refuse(PathFault.NotFound, "docs/missing.md").Message);
         Assert.Equal(
             "Path 'notes.md' names a file with more than one hard link; copy the file instead of hard-linking it.",
             PathDecision.Refuse(PathFault.HardLinkRefused, "notes.md").Message);
+    }
+
+    /// <summary>
+    ///     Validates that a link refusal with a link path names it in the message (as a component before the end, or as
+    ///     the path itself), carries it in the decision and in the exception of the throwing form with the same message,
+    ///     round-trips it through the exception, and takes it into the decision's equality.
+    /// </summary>
+    [Fact]
+    public void PathErrors_LinkRefused_LinkPath_NamedInMessageAndException()
+    {
+        // Act
+        var through = PathDecision.RefuseLink("docs/shared/a.md", "docs/shared");
+        var itself = PathDecision.RefuseLink("out/link", "out/link", "use Delete to remove the link itself");
+        var access = Assert.IsType<PathAccessException>(through.ToException());
+        var roundTrip = access.ToDecision();
+
+        // Assert
+        Assert.Equal("docs/shared", through.LinkPath);
+        Assert.Equal(
+            "Path 'docs/shared/a.md' passes through the symbolic link or junction 'docs/shared' that the scope refuses; name the link's target directly or use a link mode that allows links.",
+            through.Message);
+        Assert.Equal(
+            "Path 'out/link' is a symbolic link or junction that the scope refuses; use Delete to remove the link itself.",
+            itself.Message);
+        Assert.Equal("docs/shared", access.LinkPath);
+        Assert.Equal(through.Message, access.Message);
+        Assert.Equal(through, roundTrip);
+        Assert.NotEqual(through, through with { LinkPath = null });
+        Assert.Contains("LinkPath = docs/shared", through.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Validates that a link refusal without a link path keeps the message it had before link paths existed, and that
+    ///     every other refusal, an allowed decision, and an exception built with a public constructor have no link path.
+    /// </summary>
+    [Fact]
+    public void PathErrors_LinkRefused_NoLinkPath_MessageUnchanged()
+    {
+        // Act
+        var unnamed = PathDecision.RefuseLink("docs/shared", null);
+        var legacy = PathDecision.Refuse(PathFault.LinkRefused, "docs/shared");
+        var other = PathDecision.Refuse(PathFault.OutsideRoots, "../x");
+        var constructed = new PathAccessException(PathFault.LinkRefused, "docs/shared");
+
+        // Assert
+        Assert.Equal(legacy, unnamed);
+        Assert.Null(unnamed.LinkPath);
+        Assert.Equal(
+            "Path 'docs/shared' passes through a symbolic link or junction that the scope refuses; name the link's target directly or use a link mode that allows links.",
+            unnamed.Message);
+        Assert.Null(other.LinkPath);
+        Assert.Null(PathDecision.Allow("x").LinkPath);
+        Assert.Null(constructed.LinkPath);
+        Assert.Equal(unnamed.Message, constructed.Message);
     }
 
     /// <summary>

@@ -15,6 +15,11 @@ FileScope library; its test projects are out of scope.
 | A5 | The set of files a compliance tool selects | Completeness, determinism |
 | A6 | The user's network credentials (sent automatically when a path reaches a share) | Confidentiality |
 
+Refusal messages are part of what an agent host passes to a language model, so they must not disclose A1: a message
+names only text the caller wrote. In particular the refused link of a `LinkRefused` refusal (`PathDecision.LinkPath`,
+0.2.0) is always a prefix of the caller's own input, never a link's target, whose text may name a location outside the
+roots.
+
 ## Trust Boundaries
 
 FileScope serves two different trust situations, selected by the link mode of the scope.
@@ -112,7 +117,8 @@ actually opened, never on path text alone.
   link in the chain is refused; in within mode its target is read and re-walked from a held handle (an absolute target
   from a root's handle), so the walk can only reach entries under a root. The final operation (exclusive create, rename,
   delete) is performed relative to the last folder handle, so no name is ever resolved twice. An output is written to a
-  new temporary file created exclusively in that folder, flushed to disk, and renamed over the destination name relative
+  new temporary file created exclusively in that folder, flushed to disk (unless the caller chose relaxed durability,
+  R25), and renamed over the destination name relative
   to the same handle; the temporary file is owner-only when it replaces an existing file, and it is removed when the
   write fails. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename the
   destination is opened again relative to the folder handle and its identity must be the temporary file's, or the write
@@ -126,7 +132,10 @@ actually opened, never on path text alone.
   conditional deletion (`Scope.DeleteIf`) opens the file relative to the held parent without following a link, decides
   on it as a read, lets the caller inspect it through that handle, and deletes it only when it is unchanged and its name
   still holds it; on Windows the handle shares reading only and the deletion is set on it, and on Linux and macOS the
-  last check precedes `unlinkat` by a window (R23).
+  last check precedes `unlinkat` by a window (R23). The stale-temporary cleanup (`Scope.DeleteStaleTemporaries`)
+  reaches its folder the same way, considers only direct entries that are regular files of the stable temporary-name
+  pattern, decides on each opened without following a link, and removes each relative to the held folder only while
+  its name still holds that file (R24).
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
 - **Globs** (`Scope.Glob`) open each pattern's literal base through the same walk as a read, then list each folder
@@ -455,7 +464,8 @@ there is no command line to inject into.
   rename, for example with a link or with a file of its own. The rename then moves that entry, not FileScope's data,
   onto the destination name - still inside the verified folder, so nothing outside the roots is read or changed - and
   the identity confirmation after the rename reports the write as `Changed` rather than as written. The temporary name
-  is random (`.fs-{12 hex digits}.tmp`) and the file is owner-only when it replaces an existing file, which narrows but
+  is random (`.fs-<12 lowercase hex digits>.tmp`, a stable pattern from 0.2.0) and the file is owner-only when it
+  replaces an existing file, which narrows but
   does not close this window. Such a writer could equally replace the destination after a successful write, so the
   exposure is limited to a false `Changed` and a destination whose content that writer chose. The confirmation needs
   identities read from handles. On the name-based fallback (R11) identity is derived from the path, so the confirmation
@@ -484,8 +494,9 @@ there is no command line to inject into.
   same verified-folder write path as `WriteFile` (reach, inspect the destination, exclusive temporary file, rename
   relative to the folder handle, and the POSIX identity confirmation of R17), so it adds no new threat. A link or hard
   link at the destination is replaced as a name and its target is never written. A crash between creating the temporary
-  file and replacing the name can leave an empty `.fs-*.tmp` file beside the destination, as an atomic write can; it
-  never replaces or changes the destination and is benign. On Windows the open stream holds delete access, so while it
+  file and replacing the name can leave an empty temporary file of the stable pattern beside the destination, as an
+  atomic write can; it never replaces or changes the destination and is benign, and `Scope.DeleteStaleTemporaries`
+  removes it once it is old enough (R24). On Windows the open stream holds delete access, so while it
   is open the destination cannot be replaced or deleted and another process can read it only with `FileShare.Delete`
   (the availability trade of R9).
 - **R21 - No deny patterns in 0.1.0 (T5, T8).** The approved design excludes subtrees of a root, such as `.git` or a
@@ -547,6 +558,43 @@ there is no command line to inject into.
   root whose folder is unlinked, so later operations under it fail (correctness and availability, not escape). On
   Windows there is no window: the root set holds every root without sharing deletion, so a nested root can be neither
   renamed onto the name nor opened for deletion.
+- **R24 - Stale-temporary cleanup (no amplification).** `Scope.DeleteStaleTemporaries` reaches the folder through held,
+  verified handles inside the scope (roots, link mode, and read-only rule as for any deletion), lists its direct entries
+  only, and considers only names that match the stable pattern `.fs-<12 lowercase hex digits>.tmp` exactly and that the
+  listing reports as regular files. Each is opened relative to the folder without following a link and decided as a
+  metadata query (a hard link is skipped in the contained modes unless allowed), and removed with a no-follow
+  `unlinkat` (or a no-follow deletion on Windows) relative to the folder handle, only while `fstatat` of the name (or
+  the attributes-only open on Windows) still shows the regular file of the decided identity. A link, a folder, an entry
+  of a subfolder, and anything outside the folder are never removed or followed, so the safety rests on never following
+  a link and staying in the scope, not on the age or the name. **No privilege amplification**: a forged last-write time
+  (`touch`) or a file renamed to the pattern needs write permission on the folder, which already lets that user delete
+  the entry, and a name replaced between the last check and the removal can likewise only be placed by such a user.
+  **Residuals**: that window (the same class as R23) can remove a benign writer's new file renamed onto a temporary
+  name, which no writer of the library does; and a zero or small minimum age reaches the in-flight temporary file of a
+  concurrent writer. On Windows that writer holds it open without delete sharing, so it is skipped and its commit
+  succeeds; on Linux and macOS it is removed, and that writer's commit then fails with an `IOException` while its
+  destination is kept (availability for that writer, never data outside the scope). The age is the caller's choice and
+  is documented. A refusal that concerns one entry (access denied on its open, metadata read, or removal, such as
+  another user's file in a sticky folder; a Windows sharing violation; an entry that vanished) skips that entry, so one
+  entry cannot end the cleanup of the others; entries the process may not read or delete simply stay.
+- **R25 - Durability after a power loss or an operating-system crash.** A durable atomic write (the default,
+  `ScopeOptions.Durability`) flushes the temporary file before the rename and, on Linux and macOS, the folder after it
+  (`fsync` of the held folder descriptor; `fcntl(F_FULLFSYNC)` with an `fsync` fallback on macOS, as .NET flushes files)
+  and the parent of every folder the write created, so the destination survives with the new, complete content. The
+  residuals: **Relaxed** is an explicit opt-in that flushes nothing; atomicity still holds (a concurrent reader never
+  sees a partial file and a killed program never leaves one), but after a power loss or an operating-system crash the
+  destination may be empty, partial, or the old file. **Windows** has no supported per-folder flush for a standard user
+  (`FlushFileBuffers` on a folder needs write access to it, on a volume administrator rights), so no folder is flushed:
+  the content is flushed before the rename and NTFS and ReFS journal the rename, so recovery yields the old or the new
+  complete file, but the rename itself may be rolled back. The **name-based fallback** cannot open a folder to flush it
+  (its contained use is reported reduced, R11). A file system that **ignores flush requests** (some FUSE, network, or
+  virtualized storage; a folder `fsync` failing with `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, or `ENOSYS` is ignored) gives no
+  durability, as R16 limits other promises. `CreateOrReplace` and `CreateNew`, when durable, flush the folder after the
+  replacement at open or the creation (and the parent of every folder they create), so the name survives; their content
+  belongs to the caller, who flushes the returned stream (`FileStream.Flush(true)`), and relaxed they flush nothing. A
+  failure of the folder flush after the rename or the creation is reported as an `IOException`: the destination was
+  replaced or created, but its durability could not be confirmed. None of this affects containment: flushes never
+  resolve a name.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple
@@ -565,7 +613,7 @@ modes never read or listed a secret or changed the outside folder.
 | Identity, link count | Volume serial and file index | `fstat` | `fstat` |
 | List an open folder | `FileFullDirectoryInfo` | `fdopendir` | `fdopendir` |
 | Create exclusively | `NtCreateFile`, `FILE_CREATE` | `openat`, `O_CREAT`, `O_EXCL`, `O_NOFOLLOW` | Same as Linux |
-| Replace a name beneath | `FileRenameInformationEx` (note 6) | `renameat` after `fsync` | Same as Linux |
+| Replace a name beneath | `FileRenameInformationEx` (note 6) | `renameat` after `fsync` (note 7) | Same as Linux |
 | Delete beneath | `FileDispositionInformationEx` (note 6) | `unlinkat` | `unlinkat` |
 | Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
 | Local file system (note 5) | Name, device, remote checks | `fstatfs` type allowlist | `fstatfs` name, flags |
@@ -616,6 +664,9 @@ Notes:
    handle of the temporary file with the folder handle as root and a bare name, and
    `FileDispositionInformationEx` with POSIX semantics; both fall back to `FileRenameInformation` and
    `FileDispositionInformation` on file systems that reject the extended classes.
+7. Added in 0.2.0 (issue 33): a durable write also flushes the folder after the rename (and a durable replacement at
+   open or exclusive creation after its change), `fsync` of the held folder descriptor on Linux and
+   `fcntl(F_FULLFSYNC)` with an `fsync` fallback on macOS; Windows flushes no folder (R25).
 
 ### Caveats Found by the Spike
 

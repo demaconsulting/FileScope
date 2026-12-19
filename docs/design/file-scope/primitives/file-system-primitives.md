@@ -91,8 +91,11 @@ reading only, and Linux and macOS compare the name's metadata immediately before
 `SetPermissions` read and set the permission bits (Linux and macOS). `StatChild(folder, name)` reports the
 `ChildMetadata(Kind, Identity, Permissions)` of a name without opening the entry for reading and without following a
 link (`null` for a missing name, `UnauthorizedAccessException` when the metadata is denied), so an output's destination
-is inspected and confirmed even when the process may not read it. `FsHandle.WriteAndFlush` writes content at the
-start of the entry with `RandomAccess.Write` and flushes it with `RandomAccess.FlushToDisk`; `FsHandle.OpenWriteStream`
+is inspected and confirmed even when the process may not read it. `FsHandle.Write` writes content at the start of the
+entry with `RandomAccess.Write` (it no longer flushes, 0.2.0); `FlushFile` flushes an open file and `FlushFolder` an
+open folder's entries (issue 33), the file flush shared by every implementation as the static
+`FileSystemPrimitives.FlushToDisk` (`RandomAccess.FlushToDisk`, refusing a handle without a native file handle with
+`InvalidOperationException`); `FsHandle.OpenWriteStream`
 returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite adds `RelativeCreate`,
 `RelativeReplace`, and `RelativeDelete` to `RaceSafeRead`.
 

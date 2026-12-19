@@ -67,3 +67,7 @@ variables) arrive with their implementation.
   and `../evil` is refused.
 - `PathsSubsystem_Faults_ExceptionCarriesFaultInputMessageHint` (`FileScope-Paths-Faults`) - a refused join carries
   the fault, the input as written, the exact one-line message, and a hint.
+- `PathsSubsystem_LinkComponent_DecisionAndException_CarryLinkPath` (`FileScope-Paths-LinkComponent`) - the written
+  prefix through the second surviving segment is `docs/./shared` under the POSIX rules and `C:\work\shared` under the
+  Windows rules; a link refusal built from it carries it in the decision, names it in the message, and the exception of
+  the throwing form carries the same link path and message and round-trips to the same decision.

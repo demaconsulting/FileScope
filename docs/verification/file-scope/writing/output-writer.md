@@ -156,3 +156,68 @@ no temporary file remains after success or failure, and every refusal carries th
     (no stream), a deletion, a write into a missing folder, an empty-folder deletion, and a conditional deletion (whose
     predicate never runs) with `NetworkRefused`; the content and names below `root/mnt` are unchanged (no `.fs-*.tmp`
     file, no new folder), and no handle leaks.
+  - `OutputWriter_DeleteStaleTemporaries_ReducedWithRefuseReduced_RefusedNothingRemoved` - with the folder on the
+    injected name-based fallback, and with only the old temporary file reported on an unknown file system, asking for
+    the refusal refuses the cleanup with `NetworkRefused` and keeps the file (returning 0); without the request the
+    cleanup removes it (returning 1) and marks the decision reduced.
+- `FileScope-Writing-OutputWriter-Durability`:
+  - `OutputWriter_WriteFile_Durable_FlushesFileThenReplacesThenFlushesFolder` - in every link mode a write into an
+    existing folder flushes the temporary file, replaces the destination, and flushes that folder (recorded by its real
+    path), in that order.
+  - `OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes` - in every link mode a relaxed write replaces a longer file
+    whole with no flush and no temporary file left.
+  - `OutputWriter_OpenReplaceAndCreateNew_Durable_FolderFlushedAfterChange` - in every link mode, durable, a
+    replacement at open records the temporary file's creation, the replacement, and a flush of the destination folder;
+    an exclusive creation records the creation and a flush of the folder; and an exclusive creation in a missing folder
+    records the folder's creation, a flush of its parent, the creation, and a flush of the new folder. No file is
+    flushed.
+  - `OutputWriter_OpenReplaceAndCreateNew_Relaxed_NothingFlushed` - relaxed, a replacement at open, an exclusive
+    creation, and a replacement at open in two missing folders record their creations and replacements and no flush.
+  - `OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed` - when every folder flush fails, a
+    durable exclusive creation and a durable replacement at open throw the flush's `IOException` after their change
+    (the new file stays at its name) and no handle leaks.
+  - `OutputWriter_WriteFile_DurableFolderFlushFails_ThrowsDestinationReplacedNoLeak` - when every folder flush fails,
+    a durable atomic write over an existing file throws the flush's `IOException` after the replacement: the
+    destination holds the new content, no temporary file is left, and no handle leaks.
+  - `OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush` (Linux and macOS) - a durable
+    whole-file write and a durable stream commit over files with mode 0640 set the kept permissions, flush the file,
+    and replace the destination, in that order, and both destinations keep mode 0640.
+- `FileScope-Writing-OutputWriter-TemporaryName`:
+  - `OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern` - `.fs-0123456789ab.tmp` and
+    `.fs-ffffffffffff.tmp` are temporary names; uppercase digits, 11 or 13 digits, a non-hexadecimal digit, `.TMP`,
+    `.FS-`, a trailing space, a leading folder, a missing dot, and the empty name are not.
+  - `OutputWriter_WriteFile_TemporaryName_MatchesStablePattern` - the files created (observed before each `CreateFile`)
+    by an atomic write, a streaming atomic write, and a replacement at open are three names, each matching
+    `^\.fs-[0-9a-f]{12}\.tmp$` and recognized by `IsTemporaryName`.
+- `FileScope-Writing-OutputWriter-StaleTemporaries`:
+  - `OutputWriter_DeleteStaleTemporaries_OldYoungAndOtherNames_OnlyOldTemporariesRemoved` - in every link mode, with a
+    one-hour age, the two temporary files dated two and three hours ago are removed (returning 2) and a young one, one
+    dated in the future, one with an uppercase digit, one with 13 digits, and an ordinary file are kept; the decision is
+    allowed and not reduced.
+  - `OutputWriter_DeleteStaleTemporaries_LinkAndFolderWithTemporaryName_Kept` - in every link mode, with a zero age, a
+    folder and a folder link to the outside named like temporary files are kept (returning 0), and the old temporary
+    file inside the link's outside target is not removed.
+  - `OutputWriter_DeleteStaleTemporaries_NestedTemporary_KeptNotRecursive` - an old temporary file of the folder is
+    removed and one in its subfolder is kept.
+  - `OutputWriter_DeleteStaleTemporaries_HardLinkedTemporary_KeptUnlessHardLinksAllowed` - an old temporary name that
+    is a hard link to an outside file is kept in the within and block modes, and removed (only that name; the outside
+    file is unchanged) in the follow mode and with `AllowHardLinks`.
+  - `OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept` - a new file renamed over the old
+    temporary name just before the removal step reads it (deterministic race injection) is kept with its content
+    (returning 0), and no handle leaks.
+  - `OutputWriter_DeleteStaleTemporaries_EntryRefusedOrVanished_SkippedOthersRemoved` - of five old temporary files,
+    one whose open is denied, one whose metadata read is denied, one whose removal is denied (as in a sticky folder),
+    and one deleted just before its removal are skipped, the fifth is removed (returning 1), the decision is allowed,
+    and no handle leaks (deterministic fault injection, every platform).
+  - `OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_KeptOthersRemovedCommitSucceeds` (Windows) - with a
+    zero age during an atomic write, the writer's temporary file (held without delete sharing) is kept while an old
+    leftover is removed (returning 1), and the writer's commit then succeeds with no temporary file left.
+  - `OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept` (Linux and macOS) -
+    with a zero age during an atomic write, the writer's temporary file is removed (returning 1), the writer's commit
+    then throws an `IOException`, and the destination keeps its previous content.
+  - `OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved` (Linux and macOS) - an old temporary
+    file of mode 0000 is skipped and the other one removed (returning 1); skipped when the process can read it anyway.
+- `FileScope-Writing-OutputWriter-LinkAtName`:
+  - `OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath` - an empty-folder deletion and a conditional
+    deletion that find a link at the name refuse it in every link mode naming the path itself as the link, with the hint
+    to use `Delete`.

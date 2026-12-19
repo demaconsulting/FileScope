@@ -268,6 +268,38 @@ internal interface IFileSystemPrimitives
     void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName);
 
     /// <summary>
+    ///     Flushes the content and metadata of an open file to storage.
+    /// </summary>
+    /// <remarks>
+    ///     A durable atomic write flushes its temporary file before the rename publishes it, so a power loss or an
+    ///     operating-system crash never leaves the destination naming an empty or partial file. Every implementation uses
+    ///     <c>RandomAccess.FlushToDisk</c>: <c>FlushFileBuffers</c> on Windows, <c>fsync</c> on Linux, and
+    ///     <c>fcntl(F_FULLFSYNC)</c> on macOS (falling back to <c>fsync</c> where the file system refuses it). It is a
+    ///     primitive, not a call on the handle, so tests observe when it happens.
+    /// </remarks>
+    /// <param name="file">The open file; it must hold a native file handle.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the handle holds no native file handle.</exception>
+    /// <exception cref="IOException">Thrown when the flush fails, for example on a full disk or a failing device.</exception>
+    void FlushFile(FsHandle file);
+
+    /// <summary>
+    ///     Flushes the entries of an open folder (the names it holds) to storage.
+    /// </summary>
+    /// <remarks>
+    ///     A rename or a creation changes the folder, not the file, so on Linux and macOS a durable write flushes the
+    ///     folder after the rename (and the parent of every folder it created), or a power loss can lose the new name. Linux
+    ///     calls <c>fsync</c> on the folder descriptor (retried on <c>EINTR</c>; <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>,
+    ///     and <c>ENOSYS</c>, a file system that cannot flush folders, are ignored); macOS calls <c>fcntl(F_FULLFSYNC)</c>
+    ///     and falls back to <c>fsync</c>, as .NET does
+    ///     for files. Windows has no supported way for a standard user to flush a folder (<c>FlushFileBuffers</c> on a
+    ///     folder needs write access to it, and on the volume administrator rights); NTFS and ReFS journal the rename, so
+    ///     its implementation does nothing, and so does the name-based fallback, which cannot open a folder as a file.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <exception cref="IOException">Thrown when the operating system reports a failure other than those ignored.</exception>
+    void FlushFolder(FsHandle folder);
+
+    /// <summary>
     ///     Removes one name from an open folder without following it: a link is removed as the link, never its target.
     /// </summary>
     /// <param name="folder">The open folder.</param>
@@ -539,17 +571,18 @@ internal sealed class FsHandle : IDisposable
     }
 
     /// <summary>
-    ///     Writes the whole content at the start of the entry through the handle and flushes it to storage.
+    ///     Writes the whole content at the start of the entry through the handle.
     /// </summary>
     /// <remarks>
     ///     Used for the temporary file of an atomic replace before its name replaces the destination: writing through
-    ///     the handle never resolves a name, and the flush (<c>FlushFileBuffers</c> or <c>fsync</c>) makes the content
-    ///     durable before the rename publishes it, so a crash never leaves a renamed but empty output.
+    ///     the handle never resolves a name. The content is not flushed here; a durable write flushes it with
+    ///     <see cref="IFileSystemPrimitives.FlushFile"/> before the rename publishes it, so a crash never leaves a renamed
+    ///     but empty output.
     /// </remarks>
     /// <param name="content">The content.</param>
     /// <exception cref="InvalidOperationException">Thrown when the handle holds no native handle.</exception>
-    /// <exception cref="IOException">Thrown when writing or flushing fails, for example on a full disk.</exception>
-    public void WriteAndFlush(ReadOnlySpan<byte> content)
+    /// <exception cref="IOException">Thrown when writing fails, for example on a full disk.</exception>
+    public void Write(ReadOnlySpan<byte> content)
     {
         if (Native is null)
         {
@@ -557,7 +590,6 @@ internal sealed class FsHandle : IDisposable
         }
 
         RandomAccess.Write(Native, content, fileOffset: 0);
-        RandomAccess.FlushToDisk(Native);
     }
 
     /// <summary>
@@ -907,6 +939,24 @@ internal static class FileSystemPrimitives
     /// </summary>
     /// <returns>The shared, thread-safe implementation.</returns>
     public static IFileSystemPrimitives ForCurrentPlatform() => Current.Value;
+
+    /// <summary>
+    ///     Flushes an open file's content and metadata to storage through its native handle, the shared
+    ///     <see cref="IFileSystemPrimitives.FlushFile"/> of every implementation.
+    /// </summary>
+    /// <remarks>
+    ///     <c>RandomAccess.FlushToDisk</c> calls <c>FlushFileBuffers</c> on Windows, <c>fsync</c> on Linux, and
+    ///     <c>fcntl(F_FULLFSYNC)</c> with an <c>fsync</c> fallback on macOS.
+    /// </remarks>
+    /// <param name="file">The open file.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="file"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the handle holds no native file handle.</exception>
+    /// <exception cref="IOException">Thrown when the flush fails.</exception>
+    public static void FlushToDisk(FsHandle file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        RandomAccess.FlushToDisk(file.Native ?? throw new InvalidOperationException("The handle has no native file handle to flush."));
+    }
 
     /// <summary>
     ///     Creates the implementation for the current platform.

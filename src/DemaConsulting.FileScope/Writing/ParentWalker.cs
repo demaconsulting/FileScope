@@ -20,17 +20,28 @@ internal sealed class ParentWalker
     ///     Initializes a new instance of the <see cref="ParentWalker"/> class.
     /// </summary>
     /// <param name="walker">The walker of the scope, which also carries its roots, evaluator, and primitives.</param>
+    /// <param name="durability">
+    ///     What the scope's writes promise after a power loss: <see cref="Durability.Durable"/> (the default) flushes the
+    ///     parent of every folder created on the way, <see cref="Durability.Relaxed"/> flushes nothing.
+    /// </param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="walker"/> is null.</exception>
-    public ParentWalker(PathWalker walker)
+    public ParentWalker(PathWalker walker, Durability durability = Durability.Durable)
     {
         ArgumentNullException.ThrowIfNull(walker);
         Walker = walker;
+        Durability = durability;
     }
 
     /// <summary>
     ///     Gets the walker of the scope.
     /// </summary>
     public PathWalker Walker { get; }
+
+    /// <summary>
+    ///     Gets what the scope's writes promise after a power loss or an operating-system crash, which the writer reads
+    ///     too.
+    /// </summary>
+    public Durability Durability { get; }
 
     /// <summary>
     ///     Gets the scope's roots, link mode, and primitives.
@@ -53,7 +64,9 @@ internal sealed class ParentWalker
     ///     reserved device name under Windows rules (<see cref="PathFault.ReservedName"/>, because Windows would open the
     ///     device); then the folder is opened with the folder intent and, when it is missing and
     ///     <paramref name="createMissing"/> is set, every missing folder is created relative to the verified handle of its
-    ///     parent and reached again. When <paramref name="refuseReduced"/> is set, a reach that ran with reduced guarantees
+    ///     parent and reached again; with <see cref="Durability.Durable"/> that parent is flushed after each creation
+    ///     (<see cref="IFileSystemPrimitives.FlushFolder"/>), so a durable write never loses a created folder's name in a
+    ///     power loss. When <paramref name="refuseReduced"/> is set, a reach that ran with reduced guarantees
     ///     is refused with <see cref="PathDecision.RefuseUnreported"/> as soon as the reduced folder is reached, before
     ///     any folder is created inside it, so a caller whose result cannot report the reduction changes nothing.
     /// </remarks>
@@ -105,7 +118,7 @@ internal sealed class ParentWalker
 
         // Open the parent directly; only a missing folder needs the creating walk
         var parents = segments.Take(segments.Count - 1).ToList();
-        var direct = OpenFolder(resolved, root, parents, path);
+        var direct = OpenFolder(resolved, root, parents, path, inputTrailing: 1);
         if (direct.Decision.IsAllowed)
         {
             // A caller that cannot report a reduction refuses it before any change
@@ -121,6 +134,65 @@ internal sealed class ParentWalker
         return direct.Decision.Fault == PathFault.NotFound && createMissing
             ? CreateMissing(resolved, root, parents, name, path, refuseReduced)
             : ParentResult.Refused(direct.Decision);
+    }
+
+    /// <summary>
+    ///     Reaches a folder that is itself the target of an operation (not the parent of a final name) and returns it
+    ///     open.
+    /// </summary>
+    /// <remarks>
+    ///     For an operation on the entries of one folder, such as the stale-temporary cleanup. In order: the lexical
+    ///     decision of <see cref="PathWalker.CheckPath"/>; then the folder itself is opened with the folder intent from the
+    ///     held root that contains it in the contained modes (a root itself is allowed, because only its entries are
+    ///     touched) or by path in the follow mode, so the link mode applies to every segment exactly as for any other
+    ///     operation, and nothing is created. When <paramref name="refuseReduced"/> is set, a folder reached with reduced
+    ///     guarantees is refused with <see cref="PathDecision.RefuseUnreported"/> before the caller uses it.
+    /// </remarks>
+    /// <param name="path">The folder path as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse, with <see cref="PathFault.NetworkRefused"/>, a folder reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The open folder (owned by the caller) with an empty <see cref="ParentResult.Name"/> and the allowed decision,
+    ///     marked <see cref="PathDecision.ReducedGuarantees"/> when the walk ran with reduced guarantees, together with the
+    ///     root it was reached under and its own segments below that root (so the caller can open each entry with
+    ///     <see cref="PathWalker.OpenChild"/>); or the refusal (for example <see cref="PathFault.NotFound"/> for a missing
+    ///     folder or a file), with no handle left open.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the walk.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public ParentResult ReachFolder(string path, bool refuseReduced)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        // The lexical decision is the walker's, so this refuses the same forms as every other operation
+        var (resolved, written) = Walker.CheckPath(path);
+        if (!written.IsAllowed)
+        {
+            return ParentResult.Refused(written);
+        }
+
+        // The folder's segments below the root in the contained modes, below the volume root otherwise
+        HeldRoot? root = null;
+        IReadOnlyList<string> segments = resolved!.Segments;
+        if (Roots.IsContained)
+        {
+            (root, segments) = Roots.RootFor(resolved)!.Value;
+        }
+
+        var opened = OpenFolder(resolved, root, segments, path, inputTrailing: 0);
+        if (!opened.Decision.IsAllowed)
+        {
+            return ParentResult.Refused(opened.Decision);
+        }
+
+        // A caller that cannot report a reduction refuses it before it uses the folder
+        if (refuseReduced && opened.Decision.ReducedGuarantees)
+        {
+            opened.Handle!.Dispose();
+            return ParentResult.Refused(PathDecision.RefuseUnreported(path));
+        }
+
+        return new ParentResult(opened.Handle, string.Empty, opened.Decision) { Root = root, Requested = segments };
     }
 
     /// <summary>
@@ -154,10 +226,14 @@ internal sealed class ParentWalker
     /// <param name="root">The held root in the contained modes, or <see langword="null"/> in the follow mode.</param>
     /// <param name="segments">The folder's segments below the root or the volume root.</param>
     /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="inputTrailing">
+    ///     How many written segments of <paramref name="input"/> follow the folder (one for the parent of the final name),
+    ///     so a link refused on the way is named by the caller's text through it (<see cref="PathDecision.LinkPath"/>).
+    /// </param>
     /// <returns>The walk result: the open folder or the refusal.</returns>
-    private WalkResult OpenFolder(ResolvedPath resolved, HeldRoot? root, IReadOnlyList<string> segments, string input) =>
+    private WalkResult OpenFolder(ResolvedPath resolved, HeldRoot? root, IReadOnlyList<string> segments, string input, int inputTrailing) =>
         root is not null
-            ? Walker.Resolve(root, segments, OpenIntent.ReadFolder, input)
+            ? Walker.Resolve(root, segments, OpenIntent.ReadFolder, input, inputTrailing)
             : Walker.OpenFollowing(new ResolvedPath(resolved.Root, segments, resolved.Rules), OpenIntent.ReadFolder, input);
 
     /// <summary>
@@ -180,7 +256,7 @@ internal sealed class ParentWalker
         string input,
         bool refuseReduced)
     {
-        var start = OpenFolder(resolved, root, [], input);
+        var start = OpenFolder(resolved, root, [], input, inputTrailing: parents.Count + 1);
         if (!start.Decision.IsAllowed)
         {
             return ParentResult.Refused(start.Decision);
@@ -202,7 +278,7 @@ internal sealed class ParentWalker
                 // Reach the next folder; when it is missing, create it in the folder already verified and reach it again,
                 // so whatever now has the name is decided by the walker under the link mode
                 var prefix = parents.Take(depth).ToList();
-                var next = OpenFolder(resolved, root, prefix, input);
+                var next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                 if (!next.Decision.IsAllowed && next.Decision.Fault == PathFault.NotFound)
                 {
                     switch (Primitives.CreateFolder(current!, prefix[^1]))
@@ -211,8 +287,17 @@ internal sealed class ParentWalker
                             throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system.");
                         case ChangeStatus.NotFound:
                             return ParentResult.Refused(PathDecision.Refuse(PathFault.Changed, input));
+                        case ChangeStatus.Done:
+                            // A durable write must not lose the new folder's name in a power loss: flush its parent
+                            if (Durability == Durability.Durable)
+                            {
+                                Primitives.FlushFolder(current!);
+                            }
+
+                            next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
+                            break;
                         default:
-                            next = OpenFolder(resolved, root, prefix, input);
+                            next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                             break;
                     }
                 }
@@ -276,7 +361,8 @@ internal sealed record ParentResult(FsHandle? Folder, string Name, PathDecision 
 
     /// <summary>
     ///     Gets the target's segments, ending with <see cref="Name"/>, below <see cref="Root"/> in the contained modes or
-    ///     below the volume root in the follow mode; empty when refused.
+    ///     below the volume root in the follow mode (from <see cref="ParentWalker.ReachFolder"/>, the reached folder's own
+    ///     segments, as its name is empty); empty when refused.
     /// </summary>
     /// <remarks>
     ///     A caller that opens the final name relative to <see cref="Folder"/> passes them to

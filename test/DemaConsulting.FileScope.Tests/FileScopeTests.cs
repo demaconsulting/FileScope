@@ -1677,6 +1677,113 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the crash cleanup through the public API in every link mode: a streaming atomic write in progress keeps
+    ///     its content in a temporary file of the stable pattern beside the output, which a killed run leaves behind
+    ///     (recreated here after the stream is disposed, as a killed run never disposes it); once it is old enough the
+    ///     cleanup removes exactly that file, the output and other entries are kept, and a later write of the same output
+    ///     succeeds.
+    /// </summary>
+    [Fact]
+    public void FileScope_StaleTemporaries_CrashLeftoverBesideOutput_CleanedUpOutputKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: write an output, then abandon a second write of it after part of the content
+            using var tree = new TestTree();
+            tree.Write("out/notes.txt", "NOTES");
+            using var scope = tree.OpenScope(mode);
+            scope.WriteAllText("out/report.txt", "FIRST");
+            string? leftover;
+            using (var abandoned = scope.OpenWriteAtomic("out/report.txt"))
+            {
+                abandoned.Write("PART"u8);
+                leftover = Directory.GetFiles(tree.R("out")).Select(Path.GetFileName).Single(name => Scope.IsTemporaryName(name!));
+            }
+
+            tree.Write("out/" + leftover, "PART");
+            File.SetLastWriteTimeUtc(tree.R("out/" + leftover), DateTime.UtcNow.AddHours(-2));
+
+            // Act
+            var removed = scope.DeleteStaleTemporaries("out", TimeSpan.FromHours(1));
+            scope.WriteAllText("out/report.txt", "SECOND");
+
+            // Assert
+            Assert.Equal(1, removed);
+            Assert.Equal(
+                ["notes.txt", "report.txt"],
+                Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            Assert.Equal("SECOND", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal("NOTES", File.ReadAllText(tree.R("out/notes.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates the durability option through the public API: by default an atomic write flushes the content and the
+    ///     destination folder (observed on the primitives), a relaxed scope flushes nothing, and in both a hard link at the
+    ///     destination is replaced, never written through, and no temporary file remains.
+    /// </summary>
+    [Fact]
+    public void FileScope_Durability_DefaultAndRelaxed_OutputReplacedAtomically()
+    {
+        foreach (var durability in Enum.GetValues<Durability>())
+        {
+            // Arrange: root/hl.txt is a second name of outside/secret.txt
+            using var tree = new TestTree();
+            tree.Folder("out");
+            tree.HardLink("out/hl.txt", tree.O("secret.txt"));
+            var before = tree.OutsideSnapshot();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var flushes = 0;
+            primitives.Before = (operation, _) =>
+                flushes += operation is PrimitiveOperation.FlushFile or PrimitiveOperation.FlushFolder ? 1 : 0;
+            using var scope = tree.OpenScope(LinkMode.Follow, primitives, durability: durability);
+
+            // Act
+            scope.WriteAllText("out/hl.txt", "NEW");
+            scope.Write("out/report.txt", stream => stream.Write("REPORT"u8));
+
+            // Assert
+            Assert.Equal(durability, scope.Durability);
+            Assert.Equal(durability == Durability.Durable ? 4 : 0, flushes);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/hl.txt")));
+            Assert.Equal("REPORT", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.Equal(["hl.txt", "report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>
+    ///     Validates through the public API that a block-mode scope names the refused link in the path the caller wrote:
+    ///     the message names the written link component and the exception and decision carry it as LinkPath, while the
+    ///     link's target, outside the roots, is named nowhere and nothing outside is read.
+    /// </summary>
+    [Fact]
+    public void FileScope_LinkRefused_LinkInPath_MessageNamesLinkNotTarget()
+    {
+        // Arrange: root/docs/shared is a link to the outside folder
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.Outside);
+        using var scope = Scope.Contained(tree.Root, [tree.Root]);
+
+        // Act
+        var error = Assert.Throws<PathAccessException>(() => scope.ReadAllText("docs/shared/secret.txt"));
+        var tried = scope.TryReadAllText("docs/shared/secret.txt", out var text, out var decision);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, error.Fault);
+        Assert.Equal("docs/shared", error.LinkPath);
+        Assert.Equal(
+            "Path 'docs/shared/secret.txt' passes through the symbolic link or junction 'docs/shared' that the scope refuses; name the link's target directly or use a link mode that allows links.",
+            error.Message);
+        Assert.False(tried);
+        Assert.Null(text);
+        Assert.Equal(error.LinkPath, decision.LinkPath);
+        Assert.Equal(error.Message, decision.Message);
+        Assert.DoesNotContain(tree.Outside, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     ///     Validates contained listing: a folder is listed with a link to the outside reported as a link and not
     ///     followed, and listing through that link is refused, so no outside name is revealed.
     /// </summary>

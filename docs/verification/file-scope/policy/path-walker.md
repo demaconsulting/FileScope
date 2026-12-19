@@ -371,3 +371,25 @@ requested segment is short-name-shaped and written by the caller, and `Changed` 
 - `PathWalker_Open_RefusalAndSuccess_ThrowOrReturn` - `Open` returns a readable handle when allowed and throws
   `PathAccessException` (`OutsideRoots`), `FileNotFoundException` (missing file), and `PathException` (`InvalidName`
   for an embedded null) for refusals.
+
+**FileScope-Policy-PathWalker-LinkComponent** - a refused link is named by the caller's text, never by its target:
+
+- `PathWalker_Resolve_BlockModeLinkInPath_LinkPathIsWrittenPrefix` - a link refused in the block mode is named by the
+  written text through it for a relative path, a path with `.` and `..` segments, and a fully qualified path, with and
+  without the kernel fast path (whose refusal is walked again to find the link); the throwing form carries the same link
+  path.
+- `PathWalker_Resolve_LinkToOutside_LinkPathNeverNamesTarget` - the link path and the message of a refused link to the
+  outside never contain the link's target.
+- `PathWalker_Resolve_WithinModeLinkLoop_LinkPathIsFirstLink` - a link loop refused after the link budget in the within
+  mode names the first link the walk met, a written component.
+- `PathWalker_Resolve_LinkAboveWrittenPath_LinkPathNull` - a link above the written path (the base folder reached
+  through a link inside the root) is refused without a link path, because the caller wrote no text for it.
+- `PathWalker_OpenChild_Link_LinkPathIsChildPath` - a link opened as a child of a held folder is refused naming the
+  child's path as the link.
+- `PathWalker_Resolve_KernelRefusalLinkRemovedBeforeWalkAgain_LinkRefusedWithoutLinkPath` (Linux and macOS, where the
+  kernel fast path exists) - a link the fast path refused but that is replaced by a folder before the walk that would
+  name it is still refused with `LinkRefused` and the message without a link path (deterministic race injection).
+- `PathWalker_Resolve_KernelRefusalWalkAgainDenied_LinkRefusedWithoutLinkPath` (Linux and macOS, where the kernel fast
+  path exists) - when opening a folder on the way is denied after the fast path refused the link, the walk that would
+  name it fails and the path is still refused with `LinkRefused` and the message without a link path, without an
+  exception and with no handle leaked (deterministic fault injection).

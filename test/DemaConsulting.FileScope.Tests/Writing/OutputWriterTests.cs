@@ -1390,6 +1390,780 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that an empty-folder deletion and a conditional deletion that find a link at the name refuse it in
+    ///     every link mode naming the path itself as the link, with the hint to use Delete.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/a/link is a link to an empty outside folder
+            using var tree = new TestTree();
+            tree.Folder("a");
+            Directory.CreateDirectory(tree.O("empty"));
+            tree.FolderLink("a/link", tree.O("empty"));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var folder = scope.Writer.DeleteEmptyFolder("a/link", refuseReduced: false);
+            var (deleted, conditional) = scope.Writer.DeleteIf("a/link", _ => true, refuseReduced: false);
+
+            // Assert
+            Assert.Equal(PathFault.LinkRefused, folder.Fault);
+            Assert.Equal("a/link", folder.LinkPath);
+            Assert.Equal("Path 'a/link' is a symbolic link or junction that the scope refuses; use Delete to remove the link itself.", folder.Message);
+            Assert.False(deleted);
+            Assert.Equal(PathFault.LinkRefused, conditional.Fault);
+            Assert.Equal("a/link", conditional.LinkPath);
+            Assert.Equal(folder.Message, conditional.Message);
+            Assert.True(Directory.Exists(tree.R("a/link")), mode.ToString());
+        }
+    }
+
+    /// <summary>
+    ///     Validates the stable temporary-name pattern: exactly '.fs-', twelve lowercase hexadecimal digits, and '.tmp',
+    ///     on a single name, and nothing else.
+    /// </summary>
+    /// <param name="name">The name to classify.</param>
+    /// <param name="expected">Whether it is a temporary name.</param>
+    [Theory]
+    [InlineData(".fs-0123456789ab.tmp", true)]
+    [InlineData(".fs-ffffffffffff.tmp", true)]
+    [InlineData(".fs-0123456789AB.tmp", false)]
+    [InlineData(".fs-0123456789a.tmp", false)]
+    [InlineData(".fs-0123456789abc.tmp", false)]
+    [InlineData(".fs-0123456789ag.tmp", false)]
+    [InlineData(".fs-0123456789ab.TMP", false)]
+    [InlineData(".FS-0123456789ab.tmp", false)]
+    [InlineData(".fs-0123456789ab.tmp ", false)]
+    [InlineData("out/.fs-0123456789ab.tmp", false)]
+    [InlineData("fs-0123456789ab.tmp", false)]
+    [InlineData("", false)]
+    public void OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern(string name, bool expected)
+    {
+        // Act
+        var actual = OutputWriter.IsTemporaryName(name);
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
+
+    /// <summary>
+    ///     Validates that every write that creates a temporary file (an atomic write, a streaming atomic write, and a
+    ///     replacement at open time) names it by the stable pattern.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_TemporaryName_MatchesStablePattern()
+    {
+        // Arrange: record the name of every file created
+        using var tree = new TestTree();
+        var created = new List<string>();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        primitives.Before = (operation, name) =>
+        {
+            if (operation == PrimitiveOperation.CreateFile)
+            {
+                created.Add(name!);
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        scope.Writer.WriteFile("a.txt", "A"u8, refuseReduced: false);
+        var (atomic, _) = scope.Writer.OpenWriteAtomic("b.txt", refuseReduced: false);
+        using (atomic)
+        {
+            atomic!.Commit();
+        }
+
+        var (replaced, _) = scope.Writer.OpenReplace("c.txt", refuseReduced: false);
+        replaced!.Dispose();
+
+        // Assert
+        Assert.Equal(3, created.Count);
+        Assert.All(created, name => Assert.Matches("^\\.fs-[0-9a-f]{12}\\.tmp$", name));
+        Assert.All(created, name => Assert.True(OutputWriter.IsTemporaryName(name), name));
+    }
+
+    /// <summary>
+    ///     Validates in every link mode that a stale-temporary cleanup removes only the temporary files that are old
+    ///     enough, keeping a young temporary file, a file dated in the future, and files whose names only resemble the
+    ///     pattern, and reports how many it removed.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_OldYoungAndOtherNames_OnlyOldTemporariesRemoved()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            WriteAged(tree, "out/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+            WriteAged(tree, "out/.fs-000000000002.tmp", TimeSpan.FromHours(3));
+            WriteAged(tree, "out/.fs-000000000003.tmp", TimeSpan.FromSeconds(1));
+            WriteAged(tree, "out/.fs-000000000004.tmp", -TimeSpan.FromHours(2));
+            WriteAged(tree, "out/.fs-00000000000A.tmp", TimeSpan.FromHours(2));
+            WriteAged(tree, "out/.fs-0000000000001.tmp", TimeSpan.FromHours(2));
+            WriteAged(tree, "out/report.txt", TimeSpan.FromHours(2));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.FromHours(1), refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.False(decision.ReducedGuarantees);
+            Assert.Equal(2, deleted);
+            Assert.Equal(
+                [".fs-0000000000001.tmp", ".fs-000000000003.tmp", ".fs-000000000004.tmp", ".fs-00000000000A.tmp", "report.txt"],
+                Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>
+    ///     Validates in every link mode that a folder and a link (to an outside folder holding an old temporary file) whose
+    ///     names match the pattern are never removed or followed by a stale-temporary cleanup.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_LinkAndFolderWithTemporaryName_Kept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/.fs-..1.tmp is a folder, root/.fs-..2.tmp a link to outside/t, which holds an old temporary
+            using var tree = new TestTree();
+            tree.Folder(".fs-000000000001.tmp");
+            Directory.CreateDirectory(tree.O("t"));
+            File.WriteAllText(tree.O("t/.fs-000000000003.tmp"), TestTree.Secret);
+            File.SetLastWriteTimeUtc(tree.O("t/.fs-000000000003.tmp"), DateTime.UtcNow.AddHours(-2));
+            tree.FolderLink(".fs-000000000002.tmp", tree.O("t"));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var (deleted, decision) = scope.Writer.DeleteStaleTemporaries(".", TimeSpan.Zero, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal(0, deleted);
+            Assert.True(Directory.Exists(tree.R(".fs-000000000001.tmp")), mode.ToString());
+            Assert.NotNull(new DirectoryInfo(tree.R(".fs-000000000002.tmp")).LinkTarget);
+            Assert.True(File.Exists(tree.O("t/.fs-000000000003.tmp")), mode.ToString());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a stale-temporary cleanup considers the direct entries of the folder only: an old temporary file
+    ///     in a subfolder is kept.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_NestedTemporary_KeptNotRecursive()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        WriteAged(tree, "a/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+        WriteAged(tree, "a/sub/.fs-000000000002.tmp", TimeSpan.FromHours(2));
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("a", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.False(File.Exists(tree.R("a/.fs-000000000001.tmp")));
+        Assert.True(File.Exists(tree.R("a/sub/.fs-000000000002.tmp")));
+    }
+
+    /// <summary>
+    ///     Validates that an old temporary name that is a hard link to an outside file is kept in the contained modes
+    ///     unless hard links are allowed, and that removing it (in the follow mode, or with hard links allowed) removes
+    ///     only that name and keeps the outside file.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_HardLinkedTemporary_KeptUnlessHardLinksAllowed()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var allowHardLinks in new[] { false, true })
+            {
+                // Arrange: root/.fs-..1.tmp is a second name of outside/secret.txt, dated two hours ago
+                using var tree = new TestTree();
+                tree.HardLink(".fs-000000000001.tmp", tree.O("secret.txt"));
+                File.SetLastWriteTimeUtc(tree.R(".fs-000000000001.tmp"), DateTime.UtcNow.AddHours(-2));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.Open(mode, allowHardLinks: allowHardLinks);
+
+                // Act
+                var (deleted, decision) = scope.Writer.DeleteStaleTemporaries(".", TimeSpan.FromHours(1), refuseReduced: false);
+
+                // Assert
+                var label = $"{mode}/allowHardLinks={allowHardLinks}";
+                var removed = mode == LinkMode.Follow || allowHardLinks;
+                Assert.True(decision.IsAllowed, label);
+                Assert.Equal(removed ? 1 : 0, deleted);
+                Assert.Equal(!removed, File.Exists(tree.R(".fs-000000000001.tmp")));
+                Assert.Equal(before, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an old temporary file replaced by another file between the decision and the removal is never
+    ///     removed in its stead: the name no longer holds the decided file, so the replacement is kept (deterministic race
+    ///     injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept()
+    {
+        // Arrange: just before the removal step reads the name, a new file is renamed over it
+        using var tree = new TestTree();
+        WriteAged(tree, ".fs-000000000001.tmp", TimeSpan.FromHours(2));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var replaced = false;
+        primitives.Before = (operation, name) =>
+        {
+            if (operation != PrimitiveOperation.StatChild || name != ".fs-000000000001.tmp" || replaced)
+            {
+                return;
+            }
+
+            replaced = true;
+            File.WriteAllText(tree.R("new.txt"), "REPLACEMENT");
+            File.Move(tree.R("new.txt"), tree.R(".fs-000000000001.tmp"), overwrite: true);
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries(".", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(replaced);
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(0, deleted);
+        Assert.Equal("REPLACEMENT", File.ReadAllText(tree.R(".fs-000000000001.tmp")));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that, when asked, a cleanup whose folder or a removable file was reached with reduced guarantees is
+    ///     refused with NetworkRefused before anything is removed, and that without the request it removes the files and
+    ///     reports the reduction.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_ReducedWithRefuseReduced_RefusedNothingRemoved()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        foreach (var reducedFolder in new[] { true, false })
+        {
+            // Arrange: either the folder runs on the name-based fallback, or only the temporary file is reported on an
+            // unknown file system (with the opt-in)
+            using var tree = new TestTree();
+            WriteAged(tree, "a/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+            var file = tree.R("a/.fs-000000000001.tmp");
+            IFileSystemPrimitives primitives = reducedFolder
+                ? ManagedPrimitives.Instance
+                : new FaultInjectingPrimitives(platform)
+                {
+                    MapLocality = (real, locality) =>
+                        real is not null && PathIdentity.Comparer.Equals(real, file) ? FileSystemLocality.Unknown : locality,
+                };
+            using var scope = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+            // Act
+            var (refusedCount, refused) = scope.Writer.DeleteStaleTemporaries("a", TimeSpan.FromHours(1), refuseReduced: true);
+            var existsAfterRefusal = File.Exists(file);
+            var (deleted, allowed) = scope.Writer.DeleteStaleTemporaries("a", TimeSpan.FromHours(1), refuseReduced: false);
+
+            // Assert
+            var label = $"reducedFolder={reducedFolder}";
+            Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+            Assert.Equal(0, refusedCount);
+            Assert.True(existsAfterRefusal, label);
+            Assert.True(allowed.IsAllowed, label);
+            Assert.True(allowed.ReducedGuarantees, label);
+            Assert.Equal(1, deleted);
+            Assert.False(File.Exists(file), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a refusal concerning one entry skips that entry and the cleanup continues: a temporary file whose
+    ///     open is denied, one whose metadata read is denied, one whose removal is denied (as in a sticky folder), and one
+    ///     that vanished before its removal are not counted, while the others are removed (deterministic fault injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_EntryRefusedOrVanished_SkippedOthersRemoved()
+    {
+        // Arrange: five old temporaries; 1 cannot be opened, 2 cannot be read again, 3 cannot be removed, 4 vanishes
+        using var tree = new TestTree();
+        for (var i = 1; i <= 5; i++)
+        {
+            WriteAged(tree, $"out/.fs-00000000000{i}.tmp", TimeSpan.FromHours(2));
+        }
+
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapOpenChild = (name, result) =>
+            {
+                if (name != ".fs-000000000001.tmp")
+                {
+                    return result;
+                }
+
+                result.Handle?.Dispose();
+                return new ChildResult(null, ChildStatus.AccessDenied);
+            },
+            DenyDeleteChild = name => name == ".fs-000000000003.tmp",
+            Before = (operation, name) =>
+            {
+                if (operation == PrimitiveOperation.StatChild && name == ".fs-000000000002.tmp")
+                {
+                    throw new UnauthorizedAccessException("injected denial");
+                }
+
+                if (operation == PrimitiveOperation.DeleteChild && name == ".fs-000000000004.tmp")
+                {
+                    File.Delete(tree.R("out/.fs-000000000004.tmp"));
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal(
+            [".fs-000000000001.tmp", ".fs-000000000002.tmp", ".fs-000000000003.tmp"],
+            Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates on Windows that the in-flight temporary file of a concurrent atomic write, which its writer holds
+    ///     open without delete sharing, is skipped by a cleanup with a zero age while an old leftover is removed, and that
+    ///     the writer's commit then succeeds.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_KeptOthersRemovedCommitSucceeds()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only: Linux and macOS remove a held file");
+
+        // Arrange: an old leftover, and an atomic write in progress
+        using var tree = new TestTree();
+        WriteAged(tree, "out/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+        using var scope = tree.Open(LinkMode.Block);
+        var (atomic, opened) = scope.Writer.OpenWriteAtomic("out/a.txt", refuseReduced: false);
+        using var stream = atomic!;
+        stream.Write("NEW"u8);
+        stream.Flush();
+        var held = Directory.GetFiles(tree.R("out")).Select(Path.GetFileName).Single(name => name != ".fs-000000000001.tmp");
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.Zero, refuseReduced: false);
+        var keptWhileHeld = File.Exists(tree.R("out/" + held));
+        stream.Commit();
+
+        // Assert
+        Assert.True(opened.IsAllowed);
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.True(keptWhileHeld);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/a.txt")));
+        Assert.Equal(["a.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates on Linux and macOS, which have no share modes, that the in-flight temporary file of a concurrent
+    ///     atomic write is removed by a cleanup with a zero age, and that the writer's commit then fails with an
+    ///     IOException while its destination is kept.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only: Windows keeps a held file");
+
+        // Arrange: an existing destination, and an atomic write of it in progress
+        using var tree = new TestTree();
+        tree.Write("out/a.txt", "OLD");
+        using var scope = tree.Open(LinkMode.Block);
+        var (atomic, opened) = scope.Writer.OpenWriteAtomic("out/a.txt", refuseReduced: false);
+        using var stream = atomic!;
+        stream.Write("NEW"u8);
+        stream.Flush();
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.Zero, refuseReduced: false);
+        Assert.ThrowsAny<IOException>(stream.Commit);
+
+        // Assert
+        Assert.True(opened.IsAllowed);
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("out/a.txt")));
+        Assert.Equal(["a.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates on Linux and macOS that an old temporary file the process may not read (mode 0000) is skipped by a
+    ///     cleanup, which still removes the other old temporary files (skipped when the process may read it anyway, for
+    ///     example when running as root).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: .fs-..1.tmp may not be read, .fs-..2.tmp may
+        using var tree = new TestTree();
+        WriteAged(tree, "out/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+        WriteAged(tree, "out/.fs-000000000002.tmp", TimeSpan.FromHours(2));
+        var locked = tree.R("out/.fs-000000000001.tmp");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        Assert.SkipWhen(CanOpen(locked), "the process may read a file of mode 0000 (privileged)");
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal([".fs-000000000001.tmp"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates that a durable atomic write (the default) flushes the temporary file before the replacement and the
+    ///     destination folder after it, in every link mode.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_Durable_FlushesFileThenReplacesThenFlushesFolder()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: an existing folder, so only the write's own steps are recorded
+            using var tree = new TestTree();
+            tree.Folder("out");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = RecordWriteSteps(primitives);
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var decision = scope.Writer.WriteFile("out/report.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal(["FlushFile", "ReplaceName", "FlushFolder:" + tree.R("out")], steps);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a relaxed atomic write flushes neither the file nor the folder and still replaces the
+    ///     destination whole, in every link mode.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("out/report.txt", "OLD-LONGER-CONTENT");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = RecordWriteSteps(primitives);
+            using var scope = tree.Open(mode, primitives, durability: Durability.Relaxed);
+
+            // Act
+            var decision = scope.Writer.WriteFile("out/report.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal(["ReplaceName"], steps);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal(["report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, when durable (the default), a replacement at open flushes the destination's folder after the
+    ///     replacement and an exclusive creation flushes it after the creation, and that a missing folder of either is
+    ///     created with its parent flushed, in every link mode; the content is never flushed, as it is the caller's.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_OpenReplaceAndCreateNew_Durable_FolderFlushedAfterChange()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: out/x.log exists; out/new/ is missing
+            using var tree = new TestTree();
+            tree.Write("out/x.log", "OLD");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = RecordChangeSteps(primitives);
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var (replaced, replacedDecision) = scope.Writer.OpenReplace("out/x.log", refuseReduced: false);
+            replaced!.Dispose();
+            var replaceSteps = steps.ToList();
+            steps.Clear();
+            var (created, createdDecision) = scope.Writer.CreateNew("out/n.txt", refuseReduced: false);
+            created!.Dispose();
+            var createSteps = steps.ToList();
+            steps.Clear();
+            var (nested, nestedDecision) = scope.Writer.CreateNew("out/new/n.txt", refuseReduced: false);
+            nested!.Dispose();
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(replacedDecision.IsAllowed, label);
+            Assert.True(createdDecision.IsAllowed, label);
+            Assert.True(nestedDecision.IsAllowed, label);
+            Assert.Equal(["CreateFile", "ReplaceName", "FlushFolder:" + tree.R("out")], replaceSteps);
+            Assert.Equal(["CreateFile", "FlushFolder:" + tree.R("out")], createSteps);
+            Assert.Equal(
+                ["CreateFolder", "FlushFolder:" + tree.R("out"), "CreateFile", "FlushFolder:" + tree.R("out/new")],
+                steps);
+            Assert.True(File.Exists(tree.R("out/new/n.txt")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, when relaxed, a replacement at open and an exclusive creation flush nothing, also when a missing
+    ///     folder is created on the way.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_OpenReplaceAndCreateNew_Relaxed_NothingFlushed()
+    {
+        // Arrange: out/x.log exists; a/b/ is missing
+        using var tree = new TestTree();
+        tree.Write("out/x.log", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = RecordChangeSteps(primitives);
+        using var scope = tree.Open(LinkMode.Block, primitives, durability: Durability.Relaxed);
+
+        // Act
+        var (replaced, replacedDecision) = scope.Writer.OpenReplace("out/x.log", refuseReduced: false);
+        replaced!.Dispose();
+        var (created, createdDecision) = scope.Writer.CreateNew("out/n.txt", refuseReduced: false);
+        created!.Dispose();
+        var (missing, missingDecision) = scope.Writer.OpenReplace("a/b/x.log", refuseReduced: false);
+        missing!.Dispose();
+
+        // Assert
+        Assert.True(replacedDecision.IsAllowed);
+        Assert.True(createdDecision.IsAllowed);
+        Assert.True(missingDecision.IsAllowed);
+        Assert.Equal(
+            ["CreateFile", "ReplaceName", "CreateFile", "CreateFolder", "CreateFolder", "CreateFile", "ReplaceName"],
+            steps);
+        Assert.True(File.Exists(tree.R("a/b/x.log")));
+    }
+
+    /// <summary>
+    ///     Validates that a durable exclusive creation whose folder flush fails reports the failure, keeps the new file,
+    ///     and closes its handle.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed()
+    {
+        // Arrange: every folder flush fails
+        using var tree = new TestTree();
+        tree.Folder("out");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            Before = (operation, _) =>
+            {
+                if (operation == PrimitiveOperation.FlushFolder)
+                {
+                    throw new IOException("flush failed");
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var created = Assert.Throws<IOException>(() => scope.Writer.CreateNew("out/n.txt", refuseReduced: false));
+        var replaced = Assert.Throws<IOException>(() => scope.Writer.OpenReplace("out/n.txt", refuseReduced: false));
+
+        // Assert: both changes happened before the flush; no handle leaks
+        Assert.Equal("flush failed", created.Message);
+        Assert.Equal("flush failed", replaced.Message);
+        Assert.Equal(["n.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that a durable atomic write whose folder flush fails after the replacement reports the failure, with
+    ///     the destination already holding the new content, no temporary file left, and no handle leaked.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_DurableFolderFlushFails_ThrowsDestinationReplacedNoLeak()
+    {
+        // Arrange: an existing destination; every folder flush fails
+        using var tree = new TestTree();
+        tree.Write("out/f.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            Before = (operation, _) =>
+            {
+                if (operation == PrimitiveOperation.FlushFolder)
+                {
+                    throw new IOException("flush failed");
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var failure = Assert.Throws<IOException>(() => scope.Writer.WriteFile("out/f.txt", "NEW"u8, refuseReduced: false));
+
+        // Assert: the replacement ran before the flush; nothing else is left behind and no handle leaks
+        Assert.Equal("flush failed", failure.Message);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/f.txt")));
+        Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that a durable replacement that keeps the destination's permission bits applies them before the
+    ///     content flush, so the flush also covers the kept mode, both for a whole-file write and for the commit of an
+    ///     atomic write stream.
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: two existing destinations with a mode to keep; the permission and flush steps are recorded
+        using var tree = new TestTree();
+        tree.Write("out/whole.txt", "OLD");
+        tree.Write("out/streamed.txt", "OLD");
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        File.SetUnixFileMode(tree.R("out/whole.txt"), mode);
+        File.SetUnixFileMode(tree.R("out/streamed.txt"), mode);
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = new List<string>();
+        primitives.Before = (operation, _) =>
+        {
+            if (operation is PrimitiveOperation.SetPermissions or PrimitiveOperation.FlushFile or PrimitiveOperation.ReplaceName)
+            {
+                steps.Add(operation.ToString());
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act: a whole-file write, then a streamed write committed through Publish
+        var whole = scope.Writer.WriteFile("out/whole.txt", "NEW"u8, refuseReduced: false);
+        var wholeSteps = steps.ToList();
+        steps.Clear();
+        var (stream, opened) = scope.Writer.OpenWriteAtomic("out/streamed.txt", refuseReduced: false);
+        using (stream)
+        {
+            stream!.Write("NEW"u8);
+            stream.Commit();
+        }
+
+        // Assert: the kept mode is set before the file flush, and both happen before the replacement
+        Assert.True(whole.IsAllowed);
+        Assert.True(opened.IsAllowed);
+        Assert.Equal(["SetPermissions", "FlushFile", "ReplaceName"], wholeSteps);
+        Assert.Equal(["SetPermissions", "FlushFile", "ReplaceName"], steps);
+        Assert.Equal(mode, File.GetUnixFileMode(tree.R("out/whole.txt")));
+        Assert.Equal(mode, File.GetUnixFileMode(tree.R("out/streamed.txt")));
+    }
+
+    /// <summary>
+    ///     Records the creations, replacements, and folder flushes of a change, in order: "CreateFile", "CreateFolder",
+    ///     "ReplaceName", and "FlushFolder:" with the real path of the flushed folder.
+    /// </summary>
+    /// <param name="primitives">The primitives to observe.</param>
+    /// <returns>The list the steps are appended to.</returns>
+    private static List<string> RecordChangeSteps(FaultInjectingPrimitives primitives)
+    {
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            switch (operation)
+            {
+                case PrimitiveOperation.CreateFile:
+                case PrimitiveOperation.CreateFolder:
+                case PrimitiveOperation.ReplaceName:
+                case PrimitiveOperation.FlushFile:
+                    steps.Add(operation.ToString());
+                    break;
+                case PrimitiveOperation.FlushFolder:
+                    steps.Add("FlushFolder:" + argument);
+                    break;
+                default:
+                    break;
+            }
+        };
+        return steps;
+    }
+
+    /// <summary>
+    ///     Records the flushes and replacements of a write, in order: "FlushFile", "ReplaceName", and "FlushFolder:" with
+    ///     the real path of the flushed folder.
+    /// </summary>
+    /// <param name="primitives">The primitives to observe.</param>
+    /// <returns>The list the steps are appended to.</returns>
+    private static List<string> RecordWriteSteps(FaultInjectingPrimitives primitives)
+    {
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            switch (operation)
+            {
+                case PrimitiveOperation.FlushFile:
+                case PrimitiveOperation.ReplaceName:
+                    steps.Add(operation.ToString());
+                    break;
+                case PrimitiveOperation.FlushFolder:
+                    steps.Add("FlushFolder:" + argument);
+                    break;
+                default:
+                    break;
+            }
+        };
+        return steps;
+    }
+
+    /// <summary>
+    ///     Writes a root-relative file and dates its last write a given time ago (a negative age dates it in the future).
+    /// </summary>
+    /// <param name="tree">The tree.</param>
+    /// <param name="relative">The root-relative path.</param>
+    /// <param name="age">How long ago the file was written last.</param>
+    private static void WriteAged(TestTree tree, string relative, TimeSpan age)
+    {
+        tree.Write(relative);
+        File.SetLastWriteTimeUtc(tree.R(relative), DateTime.UtcNow - age);
+    }
+
+    /// <summary>
+    ///     Decides whether the process may open a file for reading despite its permissions (for example as root).
+    /// </summary>
+    /// <param name="path">The file.</param>
+    /// <returns>True when the file could be opened.</returns>
+    private static bool CanOpen(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     ///     Lists every entry below a folder with the content of each file, to prove that nothing was changed.
     /// </summary>
     /// <param name="folder">The folder.</param>

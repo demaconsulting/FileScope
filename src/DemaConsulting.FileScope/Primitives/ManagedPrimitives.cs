@@ -289,6 +289,18 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>The file's open handle through <c>RandomAccess.FlushToDisk</c>, as the native implementations.</remarks>
+    public void FlushFile(FsHandle file) => FileSystemPrimitives.FlushToDisk(file);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Does nothing: .NET cannot open a folder as a file to flush it, and a managed folder handle holds only its path.
+    ///     A contained scope on this fallback reports reduced guarantees anyway; a durable write here flushes its content
+    ///     but not the folder (threat model R25).
+    /// </remarks>
+    public void FlushFolder(FsHandle folder) => ArgumentNullException.ThrowIfNull(folder);
+
+    /// <inheritdoc/>
     /// <remarks>
     ///     A link is removed as the link (<see cref="Directory.Delete(string)"/> for a folder link on Windows,
     ///     <see cref="File.Delete"/> otherwise, neither of which follows it); a folder that is not a link is not removed.

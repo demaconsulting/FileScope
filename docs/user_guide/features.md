@@ -76,6 +76,18 @@ reference in the package's `api/` folder documents the members.
   predicate a read-only stream over the file opened relative to its verified parent and delete that same file only when
   the predicate accepts it; a file changed or replaced during the inspection is refused with `Changed` and kept (no
   window on Windows; on Linux and macOS the remaining instant before the deletion is threat model R23)
+- **FS-FEAT-035**: Stable temporary names and stale-temporary cleanup (0.2.0): the temporary file of every write is
+  named `.fs-<12 lowercase hex digits>.tmp`, a stable contract; `Scope.IsTemporaryName` recognizes exactly that pattern
+  on a single name, and `Scope.DeleteStaleTemporaries` and `TryDeleteStaleTemporaries` remove, from the direct entries
+  of one folder reached through the scope, only regular files of that pattern older than a given age, never following or
+  removing a link or a folder and skipping an entry the process may not open or delete (threat model R24)
+- **FS-FEAT-036**: Durability option (0.2.0): `ScopeOptions.Durability` is `Durable` by default (the content is flushed
+  before an atomic write's replacement and, on Linux and macOS, the folder after it, so there the result survives a
+  power loss; on Windows the folder is not flushed and the journaled rename may be rolled back; `CreateOrReplace` and
+  `CreateNew` flush the folder after their change on Linux and macOS, leaving their content to the caller) or `Relaxed`
+  (no flushes, still an atomic replacement); `Scope.Durability` reports it (threat model R25)
+- **FS-FEAT-037**: Named link component (0.2.0): a `LinkRefused` refusal names the refused link as the caller wrote it
+  (`PathDecision.LinkPath` and `PathAccessException.LinkPath`, and the message), never by its target
 
 ## Planned, Not Yet Features
 

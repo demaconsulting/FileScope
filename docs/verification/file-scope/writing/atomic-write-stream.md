@@ -32,6 +32,16 @@ failure; a file outside the roots is never written; and every refusal carries th
     written.
   - `AtomicWriteStream_Commit_ExistingFileModeKept` (Linux and macOS) - a file with mode 0700 keeps the mode after a
     committed overwrite.
+  - `AtomicWriteStream_Commit_Durable_FlushesFileThenFolder` - in a scope with the default durability nothing is flushed
+    while the content is written and flushed with `Flush`; the commit flushes the temporary file, replaces the
+    destination, and then flushes the destination folder, in that order.
+  - `AtomicWriteStream_Commit_Relaxed_ReplacedWithoutFlushes` - in a relaxed scope the commit replaces a longer existing
+    file whole without any flush and leaves only the destination.
+  - `AtomicWriteStream_Commit_DurableFolderFlushFails_ThrowsDestinationReplacedDisposeQuiet` - when every folder flush
+    fails, a durable commit over an existing file throws the flush's `IOException` after the replacement: the
+    destination holds the new content and is the only entry of its folder, no handle leaks, and the stream is
+    discarded (not committed; a later commit and a write throw `ObjectDisposedException`; disposing it does not
+    throw).
 - `FileScope-Writing-AtomicWriteStream-Discard`:
   - `AtomicWriteStream_Dispose_WithoutCommit_DestinationIntactNoTemporaries` - disposing a stream with written content
     leaves the old content, and an uncommitted stream for a new name creates nothing.

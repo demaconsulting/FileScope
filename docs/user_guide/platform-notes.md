@@ -37,6 +37,18 @@ change during the inspection, or another file at the name just before the deleti
 instant between that last check and the deletion is threat model R23. Covered: the Windows sharing, the refused change,
 and the refused replacement are tested on each platform.
 
+**Durable writes.** By default an atomic write flushes the content with `FlushFileBuffers` before the rename. Windows
+offers no supported way for a standard user to flush a folder (`FlushFileBuffers` on a folder needs write access to it,
+and on a volume administrator rights), so the folder is not flushed: NTFS and ReFS journal the rename, so after a power
+loss or an operating-system crash the destination holds the old or the new complete file, never a partial one, but the
+rename itself may have been rolled back (threat model R25). With `Durability.Relaxed` the content is not flushed either.
+Covered: the file flush and the folder no-op are tested; a real power loss is not.
+
+**Cleaning up temporary files.** A write in progress holds its temporary file open without delete sharing, so
+`DeleteStaleTemporaries` skips it, even with a zero age, and that write commits normally; an entry another handle holds
+the same way, or one the process may not delete, is skipped too. Covered: a cleanup during a running atomic write is
+tested on Windows.
+
 ## Cost of Existence and Metadata Checks
 
 `Exists`, `FileExists`, `FolderExists`, their `Try` forms (`TryExists`, `TryFileExists`, `TryFolderExists`),
@@ -49,6 +61,25 @@ For thousands of paths, prefer `Glob` or `List`, which walk each folder once and
 results instead of asking again. No measurement is claimed here; measure a tool's own workload before optimizing.
 
 ## Linux and macOS
+
+**Durable writes.** By default an atomic write (`WriteFile`, `WriteAllText`, `Write`, `AtomicWriteStream.Commit`)
+flushes the content to storage before the rename and then flushes the destination folder with `fsync` on the held folder
+handle, so after a power loss or an operating-system crash the destination holds the new, complete file; a folder the
+write created is made durable the same way. `CreateOrReplace` and `CreateNew` flush the folder the same way after
+replacing or creating the file, so the name is durable; their content is the caller's `FileStream.Flush(true)`. On macOS
+the folder is flushed with `fcntl(F_FULLFSYNC)`, the flush .NET uses for files, falling back to `fsync` where the file
+system refuses it. A file system that cannot flush a folder (`fsync` failing with `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, or
+`ENOSYS`, as some FUSE, 9p, and network file systems do) is accepted silently and gives no folder durability. With
+`ScopeOptions.Durability = Durability.Relaxed` nothing is flushed. Covered: the order of the flushes is tested on every
+platform through the primitives, and the folder flush itself on Ubuntu (and on macOS in CI); a real power loss is not
+tested.
+
+**Cleaning up temporary files.** Linux and macOS have no share modes, so `DeleteStaleTemporaries` removes the temporary
+file of a write still in progress when it is older than the given age, and that write's commit then fails with an
+`IOException` while its destination keeps its previous content; choose an age longer than any write takes. A temporary
+file the process may not read, or may not delete (another user's file in a sticky folder), is skipped and the cleanup
+continues. Covered: the running write and an unreadable temporary file are tested on Ubuntu (and on macOS in CI), and a
+denied deletion through injected faults on every platform.
 
 **Permissions on atomic replace.** An output that replaces an existing file keeps the permission bits of the file it
 replaces, except the setuid, setgid, and sticky bits, which are cleared, so new content never runs with the old file's

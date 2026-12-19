@@ -6,7 +6,10 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.2.0 (unreleased)
 
-Adds two safe deletions to `Scope`. Existing behavior is unchanged; every addition is additive to the 0.1.0 API.
+Adds two safe deletions to `Scope`, a cleanup of the temporary files that killed writes leave behind, a durability
+option for atomic writes, and the name of the refused link in `LinkRefused`. Existing behavior is unchanged except that
+a durable write now also flushes its folder on Linux and macOS and a `LinkRefused` message names the link when it can;
+every addition is additive to the 0.1.0 API.
 
 ### 0.2.0 additions
 
@@ -24,6 +27,34 @@ Adds two safe deletions to `Scope`. Existing behavior is unchanged; every additi
   the deletion.
 - `PathFault.NotEmpty` (value 27): a folder that still has entries where an empty folder is required. It is an access
   refusal (`PathAccessException`) with the hint "delete its entries first or use DeleteTree".
+- Stable temporary names (issue 32): the temporary file that every replacing write creates beside its destination
+  (`WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, `CreateOrReplace`) is named `.fs-`, then exactly 12
+  lowercase hexadecimal digits, then `.tmp`. The pattern was already used and is now a stable contract. The new static
+  `Scope.IsTemporaryName(name)` is true exactly for a single name of that pattern.
+- `Scope.DeleteStaleTemporaries` and `TryDeleteStaleTemporaries` (issue 32): remove the leftovers of killed writes from
+  one folder, returning how many were removed. The folder is reached through the scope like any other path (roots, link
+  mode, read-only); only its direct entries are considered, and an entry is removed only when its name matches the
+  pattern exactly, it is a regular file (never a link or a folder, which are never followed), and its last write is at
+  least the given age ago, relative to the verified folder and only while the name still holds the file that was
+  checked. An entry the operating system does not let the process open, read, or delete (for example another user's
+  file in a sticky folder, or on Windows a temporary file a running write still holds) is skipped, as is one that
+  disappears meanwhile, and the cleanup continues; only the files actually removed are counted. A negative age throws
+  `ArgumentOutOfRangeException`.
+- `ScopeOptions.Durability`, `Scope.Durability`, and the `Durability` enumeration (issue 33): `Durable` (the default)
+  flushes an atomic write's content before the replacement, as before, and now also flushes the destination folder after
+  it on Linux and macOS (`fsync`; `F_FULLFSYNC` on macOS) and the parent of every folder the write created, so there the
+  replacement itself survives a power loss or an operating-system crash (Windows flushes no folder; see the known
+  limitations). `CreateOrReplace` and `CreateNew`, when durable, now flush the folder on Linux and macOS after replacing
+  or creating the file (and the parent of every folder they create), so the name survives too; their content remains the
+  caller's to flush (`FileStream.Flush(true)`). `Relaxed` flushes nothing and keeps the one-step replacement. An
+  undefined value is refused with `InvalidOption` when the scope is created.
+- `PathDecision.LinkPath` and `PathAccessException.LinkPath` (issue 34): a `LinkRefused` refusal caused by a link that
+  is a component of the path the caller wrote names that link in the caller's own text (the written prefix through it,
+  for example `docs/shared` for `docs/shared/a.md`), never by its target. The message changes accordingly: `Path
+  'docs/shared/a.md' passes through the symbolic link or junction 'docs/shared' that the scope refuses; ...`, or `Path
+  'docs/shared' is a symbolic link or junction that the scope refuses; ...` when the path is the link. `LinkPath` is an
+  init-only, non-positional property, so the shipped constructor and deconstruction are unchanged; it takes part in the
+  decision's equality and appears in `ToString`. Tools that compare refusal messages verbatim see the new text.
 
 ### 0.2.0 fixes
 
@@ -43,6 +74,27 @@ Adds two safe deletions to `Scope`. Existing behavior is unchanged; every additi
   root of the scope and removes it in two calls, so an empty nested root moved onto the name between them is removed.
   Moving it there already requires the permission to remove it, so there is no privilege amplification; the scope then
   holds a root whose folder is gone. Windows has no such window.
+- **Stale-temporary cleanup (threat model R24).** A zero or small minimum age also reaches the temporary file of a write
+  still running in another process or thread. On Windows that write holds the file open, so it is skipped and the write
+  commits normally. On Linux and macOS it is removed, and that write then fails with an `IOException` while its
+  destination keeps its previous content. Choose an age longer than any write can take. The age is the file's last write
+  time, which anyone
+  who may write the file can change, and a name checked just before its removal can be replaced in between; both need
+  write permission on the folder, which already allows deleting the file, so the cleanup deletes nothing such a user
+  could not already delete.
+- **Durability (threat model R25).** With `Durability.Relaxed` a power loss or an operating-system crash right after a
+  write can leave the destination empty, partial, or old (concurrent readers still never see a partial file). On Windows
+  no folder is flushed even when durable, because no supported API lets a standard user do it: NTFS journals the rename,
+  so the destination holds the old or the new complete file, but the rename may be rolled back. The name-based fallback
+  flushes no folder, and storage that ignores flush requests gives no durability (a folder `fsync` that the file system
+  does not support, `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, or `ENOSYS`, is ignored). A folder flush that fails after the
+  rename or the creation throws `IOException` with the destination already replaced or created. The durable default adds
+  one folder flush per write, replacement at open, and exclusive creation on Linux and macOS.
+- **Named link component.** `LinkPath` is null, and the message keeps the 0.1.0 wording, when the link cannot be named
+  in the caller's text: a link above the written path (reached in the base folder or a root), a link met after the walk
+  already followed another link, or a link the kernel fast path refused on Linux or macOS that changed before the walk
+  could find it again (or whose walk again failed with an operating-system error). A link loop in the within mode names
+  the first link the walk met.
 
 ## 0.1.0 (2026-12-15)
 

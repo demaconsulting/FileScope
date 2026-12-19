@@ -255,3 +255,26 @@ sections:
                   - PathWalker_Resolve_AliasShapedSegment_RefusedShortName
                   - "windows@PathWalker_Resolve_RealShortName_RefusedShortName"
                   - PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder
+
+              - id: FileScope-Policy-PathWalker-LinkComponent
+                title: >-
+                  When the PathWalker unit refuses a link with LinkRefused, it shall name the link by the caller's text
+                  through it when the link is a written component (also for a parent walk with written segments after
+                  it, for a kernel fast-path refusal by walking the path again, and for a loop refusal by the first link
+                  met), name a child opened as a link by its reported path, and name no link when it lies above the
+                  written path or the kernel refusal cannot be found again (also when walking the path again fails with
+                  an operating-system denial or error), never naming a link's target.
+                justification: |
+                  The walk is the only unit that knows which component was the link (issue 34); a refusal that cannot be
+                  attributed keeps its previous message rather than guessing, and naming the link never turns the
+                  kernel's refusal into an exception.
+                tests:
+                  - PathWalker_Resolve_BlockModeLinkInPath_LinkPathIsWrittenPrefix
+                  - PathWalker_Resolve_LinkToOutside_LinkPathNeverNamesTarget
+                  - PathWalker_Resolve_WithinModeLinkLoop_LinkPathIsFirstLink
+                  - PathWalker_Resolve_LinkAboveWrittenPath_LinkPathNull
+                  - PathWalker_OpenChild_Link_LinkPathIsChildPath
+                  - "ubuntu@PathWalker_Resolve_KernelRefusalLinkRemovedBeforeWalkAgain_LinkRefusedWithoutLinkPath"
+                  - "macos@PathWalker_Resolve_KernelRefusalLinkRemovedBeforeWalkAgain_LinkRefusedWithoutLinkPath"
+                  - "ubuntu@PathWalker_Resolve_KernelRefusalWalkAgainDenied_LinkRefusedWithoutLinkPath"
+                  - "macos@PathWalker_Resolve_KernelRefusalWalkAgainDenied_LinkRefusedWithoutLinkPath"

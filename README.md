@@ -41,6 +41,13 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 🗂️ **Empty-Folder Deletion**: `DeleteEmptyFolder` removes a folder only if it is empty and not a link
 - 🔏 **Delete If Unchanged**: `DeleteIf` lets you inspect the opened file and deletes that same file only if you
   accept it
+- 🧽 **Crash Cleanup**: temporary files are named by a stable pattern (`Scope.IsTemporaryName`), and
+  `DeleteStaleTemporaries` removes old leftovers of killed writes without ever following a link
+- 💾 **Durable or Relaxed Writes**: by default atomic writes flush their content, and on Linux and macOS also the
+  folder, so they survive a power loss (Windows journals the rename but cannot flush the folder; see *Platform Notes*);
+  `ScopeOptions.Durability = Durability.Relaxed` skips the flushes and keeps the atomic replace
+- 🔗 **Named Link Refusals**: a `LinkRefused` refusal names the refused link as you wrote it (`LinkPath`), never its
+  target
 - 🧰 **Scratch Fixture Helpers**: `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create test fixtures
   and return the full path
 - 🏷️ **Native Scratch Names**: `ScratchDirectory.NativePathOf` applies the platform's own naming rules where

@@ -3,10 +3,11 @@ package FileScope_ParentWalker {
     private import FileScope_PathErrors::PathErrors;
     private import FileScope_PathWalker::PathWalker;
     private import FileScope_PortableName::PortableName;
+    private import FileScope_ScopeOptions::ScopeOptions;
     private import SoftwareItemMetadata::*;
 
     part def ParentWalker {
-        doc /* Reaches, and when asked creates, the folder that holds a change's target through the PathWalker from the held root, and returns it as a verified open handle with the final name and the root and segments it was reached under. */
+        doc /* Reaches, and when asked creates, the folder that holds a change's target through the PathWalker from the held root, and returns it as a verified open handle with the final name and the root and segments it was reached under; also reaches a folder that is itself the target (for the stale-temporary cleanup) the same way; when durable, flushes the parent of every folder it creates. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Writing/ParentWalker.cs");
@@ -28,4 +29,7 @@ package FileScope_ParentWalker {
 
     // The reserved device names refused as final names under Windows rules.
     dependency ParentWalker to PortableName;
+
+    // The Durability of the scope, which decides whether the parent of every created folder is flushed.
+    dependency ParentWalker to ScopeOptions;
 }

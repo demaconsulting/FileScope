@@ -220,11 +220,30 @@ public class PathAccessException : UnauthorizedAccessException
     /// <param name="hint">The fix to suggest, or <see langword="null"/> for none.</param>
     /// <param name="innerException">The exception that caused this one, or <see langword="null"/>.</param>
     public PathAccessException(PathFault fault, string input, string? hint, Exception? innerException)
-        : base(PathMessages.Format(fault, input ?? string.Empty, hint), innerException)
+        : this(fault, input, hint, null, innerException)
+    {
+    }
+
+    /// <summary>
+    ///     Initializes a new instance of the <see cref="PathAccessException"/> class that names the refused link
+    ///     component, for the throwing form of an operation whose decision carries <see cref="PathDecision.LinkPath"/>.
+    /// </summary>
+    /// <remarks>
+    ///     Internal, so the public constructors keep their shipped shape; the message is built from the shared catalog
+    ///     with the link path, so it equals the decision's message.
+    /// </remarks>
+    /// <param name="fault">The reason for the refusal.</param>
+    /// <param name="input">The path as the caller wrote it; <see langword="null"/> is reported as empty.</param>
+    /// <param name="hint">The fix to suggest, or <see langword="null"/> for none.</param>
+    /// <param name="linkPath">The caller's text through the refused link component, or <see langword="null"/>.</param>
+    /// <param name="innerException">The exception that caused this one, or <see langword="null"/>.</param>
+    internal PathAccessException(PathFault fault, string input, string? hint, string? linkPath, Exception? innerException)
+        : base(PathMessages.Format(fault, input ?? string.Empty, hint, linkPath), innerException)
     {
         Fault = fault;
         Input = input ?? string.Empty;
         Hint = hint;
+        LinkPath = linkPath;
     }
 
     /// <summary>
@@ -243,10 +262,17 @@ public class PathAccessException : UnauthorizedAccessException
     public string? Hint { get; }
 
     /// <summary>
+    ///     Gets the symbolic link or junction a <see cref="PathFault.LinkRefused"/> refusal is about, as the caller wrote
+    ///     it, or <see langword="null"/>; the same value as <see cref="PathDecision.LinkPath"/> of the decision the
+    ///     non-throwing form reports (a prefix of <see cref="Input"/>, never a link's target).
+    /// </summary>
+    public string? LinkPath { get; }
+
+    /// <summary>
     ///     Gets the decision that the non-throwing form of the refused operation reports.
     /// </summary>
-    /// <returns>A refused decision with the same fault, input, message, and hint as this exception.</returns>
-    internal PathDecision ToDecision() => new(false, Fault, Input, Message, Hint);
+    /// <returns>A refused decision with the same fault, input, message, hint, and link path as this exception.</returns>
+    internal PathDecision ToDecision() => new(false, Fault, Input, Message, Hint) { LinkPath = LinkPath };
 }
 
 /// <summary>
@@ -274,6 +300,33 @@ public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, stri
     ///     safety a form whose result cannot carry this marker refuses it too (<see cref="RefuseUnreported"/>).
     /// </remarks>
     public bool ReducedGuarantees { get; init; }
+
+    /// <summary>
+    ///     Gets the symbolic link or junction a <see cref="PathFault.LinkRefused"/> refusal is about, as the caller wrote
+    ///     it, or <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         When set, it is a prefix of <see cref="Input"/> that ends at a segment boundary: the caller's own text up to
+    ///         and including the refused link component (relative to the base folder when the caller wrote a relative
+    ///         path, fully qualified when the caller wrote one), so a tool can tell the user which component to change,
+    ///         and <see cref="Message"/> names it. It equals <see cref="Input"/> when the named entry itself is the link.
+    ///         It is never derived from a link's target, so it reveals nothing the caller did not write.
+    ///     </para>
+    ///     <para>
+    ///         It is <see langword="null"/> for every other fault, for an allowed decision, and for a link refusal whose
+    ///         component cannot be named in the caller's text: a link above the written path (for example inside the base
+    ///         folder), a link met through another link's target, or a refusal that the operating system reported for the
+    ///         whole path when the link changed before it could be found again. The message then names only the path.
+    ///     </para>
+    ///     <para>
+    ///         Like <see cref="ReducedGuarantees"/> it is not part of the positional constructor or
+    ///         <c>Deconstruct</c>, and it takes part in equality, the hash code, and <c>ToString</c>, as every property of
+    ///         a record does: two decisions that differ only in it are not equal. The library never produces two such
+    ///         decisions, because whenever it sets the property it also names the link in the message.
+    ///     </para>
+    /// </remarks>
+    public string? LinkPath { get; init; }
 
     /// <summary>
     ///     Creates the decision that allows an input.
@@ -305,6 +358,33 @@ public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, stri
     {
         var resolvedHint = PathMessages.ResolveHint(fault, input, hint);
         return new PathDecision(false, fault, input, PathMessages.Format(fault, input, resolvedHint), resolvedHint);
+    }
+
+    /// <summary>
+    ///     Creates the <see cref="PathFault.LinkRefused"/> refusal of an input that names the refused link component.
+    /// </summary>
+    /// <remarks>
+    ///     The single source of a link refusal, so the message and <see cref="LinkPath"/> always agree: with a link path
+    ///     the message names it (or says the path itself is the link), without one it is the message of
+    ///     <see cref="Refuse"/>.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="linkPath">
+    ///     The caller's text through the link component (a prefix of <paramref name="input"/>), or <see langword="null"/>
+    ///     when it cannot be named.
+    /// </param>
+    /// <param name="hint">One fix to suggest, or <see langword="null"/> to use the catalog's default fix.</param>
+    /// <returns>A refused decision with <see cref="PathFault.LinkRefused"/> and the link path.</returns>
+    internal static PathDecision RefuseLink(string input, string? linkPath, string? hint = null)
+    {
+        var resolvedHint = PathMessages.ResolveHint(PathFault.LinkRefused, input, hint);
+        return new PathDecision(
+            false,
+            PathFault.LinkRefused,
+            input,
+            PathMessages.Format(PathFault.LinkRefused, input, resolvedHint, linkPath),
+            resolvedHint)
+        { LinkPath = linkPath };
     }
 
     /// <summary>
@@ -342,7 +422,7 @@ public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, stri
         {
             PathFault.NotFound => new FileNotFoundException(Message, Input),
             _ when PathMessages.IsInputFault(Fault) => new PathException(Fault, Input, Hint, null),
-            _ => new PathAccessException(Fault, Input, Hint, null),
+            _ => new PathAccessException(Fault, Input, Hint, LinkPath, null),
         };
     }
 }
@@ -361,15 +441,34 @@ internal static class PathMessages
     /// <summary>
     ///     Builds the one-line message for a fault, an input, and an optional fix.
     /// </summary>
+    /// <remarks>
+    ///     A <see cref="PathFault.LinkRefused"/> refusal with a link path names the link: "is a symbolic link or junction"
+    ///     when the path itself is the link, "passes through the symbolic link or junction '...'" when it is a component
+    ///     before the end. Without a link path, and for every other fault, the link path is ignored.
+    /// </remarks>
     /// <param name="fault">The reason for the refusal.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <param name="hint">The fix to append, or <see langword="null"/> for none.</param>
+    /// <param name="linkPath">The caller's text through a refused link component, or <see langword="null"/>.</param>
     /// <returns>The message, ending with a period.</returns>
-    public static string Format(PathFault fault, string input, string? hint)
+    public static string Format(PathFault fault, string input, string? hint, string? linkPath = null)
     {
-        var what = Describe(fault, Quote(input));
+        var what = fault == PathFault.LinkRefused && linkPath is not null
+            ? DescribeLink(input, linkPath)
+            : Describe(fault, Quote(input));
         return hint is null ? what + "." : $"{what}; {OneLine(hint)}.";
     }
+
+    /// <summary>
+    ///     Describes a refused link component of the quoted input (the message without its fix).
+    /// </summary>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="linkPath">The caller's text through the refused link component.</param>
+    /// <returns>The description, without a trailing period.</returns>
+    private static string DescribeLink(string input, string linkPath) =>
+        string.Equals(input, linkPath, StringComparison.Ordinal)
+            ? $"Path {Quote(input)} is a symbolic link or junction that the scope refuses"
+            : $"Path {Quote(input)} passes through the symbolic link or junction {Quote(linkPath)} that the scope refuses";
 
     /// <summary>
     ///     Returns the caller's hint, or the catalog's default fix for the fault when the caller gave none.

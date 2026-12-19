@@ -27,6 +27,7 @@ sections:
               - FileScope-Policy-Scope-DeleteTree
               - FileScope-Policy-Scope-DeleteEmptyFolder
               - FileScope-Policy-Scope-DeleteIf
+              - FileScope-Policy-Scope-StaleTemporaries
               - FileScope-Policy-ScopeOptions-LinkMode
             tests:
               - PolicySubsystem_LinkModes_LinkToOutside_AppliedToEveryIntent
@@ -330,6 +331,59 @@ sections:
               - FileScope-Policy-Scope-UnreportedReductions
             tests:
               - PolicySubsystem_UnreportedReductions_PlainFormsRefusedTryFormsMarked
+              - PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved
+
+          - id: FileScope-Policy-TemporaryNames
+            title: >-
+              The Policy subsystem shall offer, without a scope, a predicate that is true exactly for a single name of
+              the temporary-name pattern ('.fs-', 12 lowercase hexadecimal digits, '.tmp') and false for any other name
+              or a path.
+            justification: |
+              Decomposes FileScope-System-TemporaryNames: the scope is the public entry point of every write that
+              creates a temporary file, so it states the contract a tool filters its listings with.
+            children:
+              - FileScope-Policy-Scope-IsTemporaryName
+            tests:
+              - PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope
+
+          - id: FileScope-Policy-LinkComponent
+            title: >-
+              When the Policy subsystem refuses a path with LinkRefused because of a link that is a component of the
+              path the caller wrote, it shall name that component in the caller's text (relative or fully qualified as
+              written) in the decision, the exception, and the message, never by the link's target.
+            justification: |
+              Decomposes FileScope-System-LinkComponent (issue 34).
+            children:
+              - FileScope-Policy-PathWalker-LinkComponent
+              - FileScope-Policy-AccessEvaluator-Links
+              - FileScope-Policy-Scope-LinkComponent
+            tests:
+              - PolicySubsystem_LinkComponent_LinkInPath_DecisionNamesWrittenLink
+
+          - id: FileScope-Policy-Durability
+            title: >-
+              The Policy subsystem shall take the durability of a scope's atomic writes from its options, durable unless
+              relaxed is chosen, report it, and refuse an undefined durability with the InvalidOption fault.
+            justification: |
+              Decomposes FileScope-System-Durability (issue 33).
+            children:
+              - FileScope-Policy-ScopeOptions-Durability
+              - FileScope-Policy-Scope-Durability
+            tests:
+              - PolicySubsystem_Durability_DefaultRelaxedAndUndefined_ValidatedAndReported
+
+          - id: FileScope-Policy-StaleTemporaries
+            title: >-
+              The Policy subsystem shall remove stale temporary files only from a folder it reaches under the scope's
+              roots, link mode, and access rules, in a throwing and a decision-returning form, refusing a folder outside
+              the roots, through a link the link mode refuses, or in a read-only scope without removing anything.
+            justification: |
+              Decomposes FileScope-System-StaleTemporaries: the cleanup is a change made through the scope, so it is
+              decided exactly as a deletion is.
+            children:
+              - FileScope-Policy-Scope-StaleTemporaries
+            tests:
+              - PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved
 
           - id: FileScope-Policy-Glob
             title: >-

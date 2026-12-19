@@ -9,6 +9,61 @@ namespace DemaConsulting.FileScope.Tests.Writing;
 public class AtomicWriteStreamTests
 {
     /// <summary>
+    ///     Validates that a commit in a durable scope (the default) flushes the temporary file before the replacement and
+    ///     the destination folder after it, and that nothing is flushed while the content is written.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_Durable_FlushesFileThenFolder()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("out");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = RecordFlushes(primitives);
+        using var scope = tree.OpenScope(LinkMode.Block, primitives);
+
+        // Act
+        using var stream = scope.OpenWriteAtomic("out/report.txt");
+        stream.Write("NEW"u8);
+        stream.Flush();
+        var beforeCommit = steps.ToList();
+        stream.Commit();
+
+        // Assert
+        Assert.Equal(Durability.Durable, scope.Durability);
+        Assert.Empty(beforeCommit);
+        Assert.Equal(["FlushFile", "ReplaceName", "FlushFolder:" + tree.R("out")], steps);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a commit in a relaxed scope flushes neither the file nor the folder and still replaces the
+    ///     destination whole.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_Relaxed_ReplacedWithoutFlushes()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("out/report.txt", "OLD-AND-MUCH-LONGER-CONTENT");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = RecordFlushes(primitives);
+        using var scope = tree.OpenScope(LinkMode.Block, primitives, durability: Durability.Relaxed);
+
+        // Act
+        using (var stream = scope.OpenWriteAtomic("out/report.txt"))
+        {
+            stream.Write("NEW"u8);
+            stream.Commit();
+        }
+
+        // Assert
+        Assert.Equal(["ReplaceName"], steps);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+        Assert.Equal(["report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
     ///     Validates that committing replaces the destination whole with the streamed content, in every link mode, and
     ///     leaves no temporary file.
     /// </summary>
@@ -241,6 +296,48 @@ public class AtomicWriteStreamTests
     }
 
     /// <summary>
+    ///     Validates that a durable commit whose folder flush fails after the replacement propagates the failure, with the
+    ///     destination already holding the new content and no temporary file or handle left, and that the stream is then
+    ///     discarded: it is not committed, a later commit and a write are refused, and disposing it does not throw.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_DurableFolderFlushFails_ThrowsDestinationReplacedDisposeQuiet()
+    {
+        // Arrange: an existing destination; every folder flush fails
+        using var tree = new TestTree();
+        tree.Write("out/report.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            Before = (operation, _) =>
+            {
+                if (operation == PrimitiveOperation.FlushFolder)
+                {
+                    throw new IOException("flush failed");
+                }
+            },
+        };
+        using var scope = tree.OpenScope(LinkMode.Block, primitives);
+        var stream = scope.OpenWriteAtomic("out/report.txt");
+        stream.Write("NEW"u8);
+
+        // Act
+        var failure = Assert.Throws<IOException>(stream.Commit);
+        var again = Record.Exception(stream.Commit);
+        var write = Record.Exception(() => stream.Write("MORE"u8));
+        var disposal = Record.Exception(stream.Dispose);
+
+        // Assert: the replacement ran before the flush; the stream is discarded and nothing is left behind
+        Assert.Equal("flush failed", failure.Message);
+        Assert.False(stream.IsCommitted);
+        Assert.IsType<ObjectDisposedException>(again);
+        Assert.IsType<ObjectDisposedException>(write);
+        Assert.Null(disposal);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+        Assert.Equal(["report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+    }
+
+    /// <summary>
     ///     Validates that a commit refused after the replacement ran (the destination does not hold the written file) is a
     ///     terminal failure: it is not committed, every later commit reports the same refusal, writes are refused, and
     ///     disposal does not throw.
@@ -318,5 +415,28 @@ public class AtomicWriteStreamTests
         // Assert
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(tree.R("f.txt")));
         Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+    }
+
+    /// <summary>
+    ///     Records the flushes and replacements of a commit, in order: "FlushFile", "ReplaceName", and "FlushFolder:" with
+    ///     the real path of the flushed folder.
+    /// </summary>
+    /// <param name="primitives">The primitives to observe.</param>
+    /// <returns>The list the steps are appended to.</returns>
+    private static List<string> RecordFlushes(FaultInjectingPrimitives primitives)
+    {
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            if (operation is PrimitiveOperation.FlushFile or PrimitiveOperation.ReplaceName)
+            {
+                steps.Add(operation.ToString());
+            }
+            else if (operation == PrimitiveOperation.FlushFolder)
+            {
+                steps.Add("FlushFolder:" + argument);
+            }
+        };
+        return steps;
     }
 }
