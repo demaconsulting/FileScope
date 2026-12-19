@@ -1693,10 +1693,13 @@ public partial class FileScopeTests
             tree.Write("out/notes.txt", "NOTES");
             using var scope = tree.OpenScope(mode);
             scope.WriteAllText("out/report.txt", "FIRST");
-            var abandoned = scope.OpenWriteAtomic("out/report.txt");
-            abandoned.Write("PART"u8);
-            var leftover = Directory.GetFiles(tree.R("out")).Select(Path.GetFileName).Single(name => Scope.IsTemporaryName(name!));
-            abandoned.Dispose();
+            string? leftover;
+            using (var abandoned = scope.OpenWriteAtomic("out/report.txt"))
+            {
+                abandoned.Write("PART"u8);
+                leftover = Directory.GetFiles(tree.R("out")).Select(Path.GetFileName).Single(name => Scope.IsTemporaryName(name!));
+            }
+
             tree.Write("out/" + leftover, "PART");
             File.SetLastWriteTimeUtc(tree.R("out/" + leftover), DateTime.UtcNow.AddHours(-2));
 
