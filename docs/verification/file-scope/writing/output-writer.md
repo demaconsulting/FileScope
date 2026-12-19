@@ -156,3 +156,30 @@ no temporary file remains after success or failure, and every refusal carries th
     (no stream), a deletion, a write into a missing folder, an empty-folder deletion, and a conditional deletion (whose
     predicate never runs) with `NetworkRefused`; the content and names below `root/mnt` are unchanged (no `.fs-*.tmp`
     file, no new folder), and no handle leaks.
+  - `OutputWriter_DeleteStaleTemporaries_ReducedWithRefuseReduced_RefusedNothingRemoved` - with the folder on the
+    injected name-based fallback, and with only the old temporary file reported on an unknown file system, asking for
+    the refusal refuses the cleanup with `NetworkRefused` and keeps the file (returning 0); without the request the
+    cleanup removes it (returning 1) and marks the decision reduced.
+- `FileScope-Writing-OutputWriter-TemporaryName`:
+  - `OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern` - `.fs-0123456789ab.tmp` and
+    `.fs-ffffffffffff.tmp` are temporary names; uppercase digits, 11 or 13 digits, a non-hexadecimal digit, `.TMP`,
+    `.FS-`, a trailing space, a leading folder, a missing dot, and the empty name are not.
+  - `OutputWriter_WriteFile_TemporaryName_MatchesStablePattern` - the files created (observed before each `CreateFile`)
+    by an atomic write, a streaming atomic write, and a replacement at open are three names, each matching
+    `^\.fs-[0-9a-f]{12}\.tmp$` and recognized by `IsTemporaryName`.
+- `FileScope-Writing-OutputWriter-StaleTemporaries`:
+  - `OutputWriter_DeleteStaleTemporaries_OldYoungAndOtherNames_OnlyOldTemporariesRemoved` - in every link mode, with a
+    one-hour age, the two temporary files dated two and three hours ago are removed (returning 2) and a young one, one
+    dated in the future, one with an uppercase digit, one with 13 digits, and an ordinary file are kept; the decision is
+    allowed and not reduced.
+  - `OutputWriter_DeleteStaleTemporaries_LinkAndFolderWithTemporaryName_Kept` - in every link mode, with a zero age, a
+    folder and a folder link to the outside named like temporary files are kept (returning 0), and the old temporary
+    file inside the link's outside target is not removed.
+  - `OutputWriter_DeleteStaleTemporaries_NestedTemporary_KeptNotRecursive` - an old temporary file of the folder is
+    removed and one in its subfolder is kept.
+  - `OutputWriter_DeleteStaleTemporaries_HardLinkedTemporary_KeptUnlessHardLinksAllowed` - an old temporary name that
+    is a hard link to an outside file is kept in the within and block modes, and removed (only that name; the outside
+    file is unchanged) in the follow mode and with `AllowHardLinks`.
+  - `OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept` - a new file renamed over the old
+    temporary name just before the removal step reads it (deterministic race injection) is kept with its content
+    (returning 0), and no handle leaks.

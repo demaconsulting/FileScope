@@ -183,14 +183,45 @@ sections:
               - id: FileScope-Writing-OutputWriter-RefuseReduced
                 title: >-
                   When asked, the OutputWriter unit shall refuse a write, creation, replacement at open, deletion,
-                  empty-folder deletion, or conditional deletion whose folder was reached with reduced guarantees
-                  without creating a temporary file, replacing, creating, or removing any name, and without running a
-                  deletion's predicate.
+                  empty-folder deletion, conditional deletion, or stale-temporary cleanup whose folder (or, for the
+                  cleanup, a file it would remove) was reached with reduced guarantees without creating a temporary
+                  file, replacing, creating, or removing any name, and without running a deletion's predicate.
                 justification: |
                   A caller whose result cannot report a reduced guarantee must not change anything through a folder
                   that is not on a known local file system (FileScope-System-UnreportedReductions).
                 tests:
                   - OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved
+                  - OutputWriter_DeleteStaleTemporaries_ReducedWithRefuseReduced_RefusedNothingRemoved
+
+              - id: FileScope-Writing-OutputWriter-TemporaryName
+                title: >-
+                  The OutputWriter unit shall name the temporary file of every write it creates one for '.fs-', then 12
+                  random lowercase hexadecimal digits, then '.tmp', and decide that a single name is a temporary name
+                  only when it matches exactly that pattern, by ordinal and case-sensitive comparison.
+                justification: |
+                  One definition generates and recognizes the names, so a cleanup never misses a leftover and never
+                  matches a user's file of a similar name (issue 32).
+                tests:
+                  - OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern
+                  - OutputWriter_WriteFile_TemporaryName_MatchesStablePattern
+
+              - id: FileScope-Writing-OutputWriter-StaleTemporaries
+                title: >-
+                  The OutputWriter unit shall remove from a reached folder only the direct entries that the listing
+                  reports as regular files with a temporary name, that open without following a link and are decided as
+                  a metadata query is (a hard-linked file skipped in the contained modes unless hard links are allowed),
+                  and whose last write is at least the minimum age ago, each relative to the folder handle and only
+                  while the name's metadata still shows the regular file of the decided identity; it shall return the
+                  number removed and never remove or follow a link or a folder or enter a subfolder.
+                justification: |
+                  A leftover is removed without ever widening what the scope may delete: a link or folder is never a
+                  candidate, and a name replaced after the decision keeps its new file (threat model R24).
+                tests:
+                  - OutputWriter_DeleteStaleTemporaries_OldYoungAndOtherNames_OnlyOldTemporariesRemoved
+                  - OutputWriter_DeleteStaleTemporaries_LinkAndFolderWithTemporaryName_Kept
+                  - OutputWriter_DeleteStaleTemporaries_NestedTemporary_KeptNotRecursive
+                  - OutputWriter_DeleteStaleTemporaries_HardLinkedTemporary_KeptUnlessHardLinksAllowed
+                  - OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept
 
               - id: FileScope-Writing-OutputWriter-OpenReplace
                 title: >-

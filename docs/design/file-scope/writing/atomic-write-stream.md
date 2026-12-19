@@ -26,7 +26,8 @@ handle, the temporary and destination names, the permissions to apply (Linux and
 the number of bytes already written, and a state of `Open`, `Committed`, `Discarded`, or `Failed`. The stream owns the
 folder handle and the temporary file handle until it is committed or disposed. It is not safe for concurrent use.
 
-The temporary file is `.fs-{random}.tmp`, created exclusively in the destination's verified folder by
+The temporary file is named by the stable pattern `.fs-<12 lowercase hex digits>.tmp` (see *OutputWriter*), created
+exclusively in the destination's verified folder by
 `OutputWriter.OpenWriteAtomic` (see *OutputWriter*), owner-only when it will receive an existing file's permissions.
 
 #### Key Methods

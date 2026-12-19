@@ -59,6 +59,14 @@ refusal carries the expected `PathFault`.
   - `WritingSubsystem_DeleteIf_InspectedFile_DeletedOnlyWhenAcceptedAndUnchanged` - the predicate reads each opened
     file; the generated file it accepts is deleted, the edited file it declines is kept, and a link at the name is
     refused with `LinkRefused` without running the predicate, the outside unchanged.
+- `FileScope-Writing-TemporaryNames`:
+  - `WritingSubsystem_TemporaryNames_WriteInProgress_StablePatternBesideDestination` - while a streaming atomic write is
+    in progress its folder holds exactly one entry, whose name matches `^\.fs-[0-9a-f]{12}\.tmp$` and is recognized by
+    `OutputWriter.IsTemporaryName`; after the stream is disposed without a commit the folder is empty.
+- `FileScope-Writing-StaleTemporaries`:
+  - `WritingSubsystem_StaleTemporaries_CrashLeftovers_RemovedOtherEntriesKept` - the cleanup of a folder holding an
+    output, a write in progress, an old leftover, a subfolder, and a folder link to the outside named like a temporary
+    file removes only the leftover (returning 1); the write in progress then commits, and the outside is unchanged.
 - `FileScope-Writing-StreamingWrite` and `FileScope-Writing-TreeDeletion`:
   - `WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe` - in the within mode a streamed new
     output is published by its commit, a stream over an existing file that is disposed without a commit leaves the old
@@ -86,6 +94,8 @@ refusal carries the expected `PathFault`.
     added, and disposal through the tree deletion removes the workspace while the outside files are intact.
 - `FileScope-Writing-RefuseReduced`:
   - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - with `root/mnt` reported on an unknown file system and
-    reduced guarantees accepted, a write into a missing folder below it and a deletion in it are refused with
-    `NetworkRefused` when the refusal is asked for, and `root/mnt` still holds only its file; without the request the
+    reduced guarantees accepted, a write into a missing folder below it, a deletion in it, and a stale-temporary cleanup
+    of it are refused with
+    `NetworkRefused` when the refusal is asked for, and `root/mnt` still holds only its file and its old temporary file;
+    without the request the
     same write proceeds and is marked reduced.

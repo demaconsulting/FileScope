@@ -70,10 +70,11 @@ Each requirement is followed by the tests that verify it.
 
 - `Scope_PlainResultForms_ReducedInRaceSafeScope_RefusedNothingChanged` - in a scope that accepted reduced guarantees,
   reports race safety, and has `root/mnt` classified as not local, `ReadAllBytes`, `ReadAllText`, `Exists`,
-  `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf` below `root/mnt` each throw
-  `PathAccessException` with
+  `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, and `DeleteStaleTemporaries`
+  below `root/mnt` each throw `PathAccessException` with
   `NetworkRefused` and a hint naming the `Try` form; the names and contents below `root/mnt` are unchanged (no
-  temporary file, folder, or new file); and the matching `Try` forms then perform each operation and mark it reduced.
+  temporary file, folder, or new file, and the old temporary file is kept); and the matching `Try` forms then perform
+  each operation and mark it reduced (the cleanup removes the old temporary file).
 - `Scope_ResultObjectForms_ReducedInRaceSafeScope_ProceedMarked` - in the same kind of scope `OpenRead`, `List`, and
   `GetInfo` succeed and their result objects are marked reduced.
 - `Scope_PlainResultForms_ScopeWithoutRaceSafety_Proceed` - with the root classified as not local and the opt-in, the
@@ -259,6 +260,26 @@ that open the stream through the scope (see its verification design):
   `TryDeleteIf` (`deleted` false), and `DeleteIf` throws `PathException` with `ShortName`; the predicate never runs and
   the file is kept. The test is skipped elsewhere and where 8.3 short names are disabled on the volume.
 
+**FileScope-Policy-Scope-IsTemporaryName** - the static predicate of the temporary-name contract:
+
+- `Scope_IsTemporaryName_Null_ThrowsArgumentNull` - a null name throws `ArgumentNullException`; without a scope,
+  `.fs-0123456789ab.tmp` is a temporary name and `report.txt` is not.
+
+**FileScope-Policy-Scope-StaleTemporaries** - only old temporary files of one folder are removed:
+
+- `Scope_DeleteStaleTemporaries_NegativeAge_ThrowsArgumentOutOfRange` - a negative age throws
+  `ArgumentOutOfRangeException` from both forms and a day-old temporary file is kept.
+- `Scope_DeleteStaleTemporaries_ZeroAge_RemovesEveryTemporaryNotDatedInFuture` - in every link mode a zero age removes
+  a just-written and an hour-old temporary file (returning 2) and keeps one dated an hour in the future and an
+  ordinary file.
+- `Scope_DeleteStaleTemporaries_ReadOnlyOutsideRootsAndThroughLink_RefusedNothingRemoved` - a read-only scope is
+  `Denied` (zero removed), `../outside` and `out` through a link to the outside are `OutsideRoots` in the within mode,
+  the latter is `LinkRefused` in the block mode (also thrown as `PathAccessException`), a missing folder is `NotFound`,
+  and a file throws `FileNotFoundException`; the outside folder and the root's temporary file are unchanged.
+- `Scope_TryDeleteStaleTemporaries_Allowed_ReportsCountAndDecision` - the Try form returns true with 1 and an allowed,
+  unreduced decision whose input is the folder as written, and true with 0 for a folder holding only a young temporary
+  file, which is kept.
+
 **FileScope-Policy-Scope-Errors** - the documented error guarantees:
 
 - `Scope_Errors_MissingAndRefused_FileNameFaultAndInputAsWritten` - a missing file throws `FileNotFoundException` whose
@@ -314,6 +335,10 @@ that open the stream through the scope (see its verification design):
 - `ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - an inspected file whose name is swapped
   for a link to the outside just before the deletion is refused with `Changed` (Linux and macOS) or cannot be swapped
   because the held file pins it (Windows); a parent folder swapped for a link never makes the deletion reach outside.
+- `ScopeRace_DeleteStaleTemporaries_FolderSwappedForLinkToOutside_NeverDeletesOutside` - the cleaned folder swapped for
+  a link to the outside (which holds an old temporary file of the same name) before it is reached, listed, checked, or
+  removed from is either refused (`OutsideRoots` or `LinkRefused`) or cleaned in the folder that was verified, never
+  outside; the outside temporary file is kept and no handle leaks.
 - `ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside` - a real attacker swapping a folder with a link to the
   outside never makes a write land outside, in both contained modes, with and without the kernel fast path.
 - `ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside` - a real attacker never makes an exclusive

@@ -110,6 +110,16 @@ Each requirement is followed by the test that verifies it.
   in a scope that reports race safety, with reduced guarantees accepted and a folder inside the root classified as not
   local, `ReadAllText` and `WriteAllText` in that folder are refused with `NetworkRefused` and the file is unchanged,
   while `TryReadAllText` and `TryWriteAllText` perform the same operations and mark them reduced.
+  `PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved` shows the same for the stale-temporary
+  cleanup: `DeleteStaleTemporaries` of such a folder throws `NetworkRefused` and keeps its temporary file, and
+  `TryDeleteStaleTemporaries` removes it and marks the decision reduced.
+- **FileScope-Policy-TemporaryNames** - `PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope`:
+  without a scope, `Scope.IsTemporaryName` is true for two names of the exact pattern and false for uppercase digits, 11
+  digits, another extension, a path, and an ordinary name.
+- **FileScope-Policy-StaleTemporaries** - `PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved`: a
+  within-mode scope removes the old temporary file of a folder under the root (returning 1), refuses `../outside` with
+  `OutsideRoots`, and a block-mode scope refuses a folder reached through a link to the outside with `LinkRefused`; the
+  outside folder, which holds a temporary file of the same name, is unchanged.
 - **FileScope-Policy-TryExistence** - `PolicySubsystem_TryExists_RefusedAndMissing_FalseWithDecision`: the
   non-throwing existence checks answer a missing entry as `false` with an allowed decision, and answer a refused path
   (outside the roots, a link in a blocking scope) as not answered with the refusal, through the walker and the scope's

@@ -109,9 +109,10 @@ Each operation resolves the path against `BaseDirectory` and runs the written-pa
 - `List` opens the folder the same way and enumerates the opened handle, returning a `ScopedListing` of `ScopedEntry`
   values; links are reported as `Link` and not resolved.
 - `Exists` and `GetInfo` open the entry for its facts the same way and report them as a `ScopedEntryInfo`.
-- `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf` refuse a read-only scope with
-  `Denied` and otherwise delegate to the Writing subsystem's `OutputWriter`, which reaches the parent folder through
-  `ParentWalker`.
+- `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, and `DeleteStaleTemporaries`
+  refuse a read-only scope with `Denied` and otherwise delegate to the Writing subsystem's `OutputWriter`, which
+  reaches the parent folder (or, for the cleanup, the folder itself) through `ParentWalker`.
+- `IsTemporaryName` (static) recognizes the stable temporary-name pattern of the writes on a single name.
 - `Check` makes the lexical decision of an operation without I/O.
 
 Each operation has a `Try` form that returns a `PathDecision` (with `ReducedGuarantees`) instead of throwing.
@@ -173,7 +174,8 @@ The implementation of the Policy subsystem differs from the approved design prop
 - **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteEmptyFolder` removes a folder
   only when it is empty and not a link (a link at the name is `LinkRefused` in every mode, a folder with entries
   `NotEmpty`); `DeleteIf` removes a regular file only when the caller's inspection of the opened file accepts it and it
-  is unchanged (0.2.0, issues 30 and 31); `DeleteTree` removes a tree through the Writing subsystem's `TreeDeleter`.
+  is unchanged (0.2.0, issues 30 and 31); `DeleteStaleTemporaries` removes old temporary files of the stable pattern
+  from one folder (0.2.0, issue 32); `DeleteTree` removes a tree through the Writing subsystem's `TreeDeleter`.
 - **Adopter additions**: `Trusted()` (base: the working directory read once), `FileExists`, `FolderExists`,
   `GetRealPath` (for an entry that may not exist yet), `IsSameFile` (by `FileId`), `ScopedEntryInfo.FileId`,
   `OpenWriteAtomic`, and `Write(path, action)` were added after the first beta on adopter feedback (issue 11).
@@ -183,10 +185,10 @@ The implementation of the Policy subsystem differs from the approved design prop
   arrive in later steps.
 - **Throwing forms**: no operation runs with reduced guarantees without a report. The forms whose result cannot carry
   the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`, `GetRealPath`, `IsSameFile`,
-  `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, and `DeleteTree`)
-  refuse such an operation with `NetworkRefused`, before any change, in a scope that reports race safety, and point
-  to the `Try` forms, which perform and mark it; in a scope that reports no race safety the scope's report covers them.
-  `Exists` returns false only for `NotFound` and throws for every other refusal, so a refusal is never mistaken for
-  absence.
+  `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`,
+  `DeleteStaleTemporaries`, and `DeleteTree`) refuse such an operation with `NetworkRefused`, before any change, in a
+  scope that reports race safety, and point to the `Try` forms, which perform and mark it; in a scope that reports no
+  race safety the scope's report covers them. `Exists` returns false only for `NotFound` and throws for every other
+  refusal, so a refusal is never mistaken for absence.
 - **Links in the follow mode**: the trusted scope writes and deletes through links by design (decision C12); deleting a
   link removes the link, not its target, in every mode.

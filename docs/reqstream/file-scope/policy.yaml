@@ -27,6 +27,7 @@ sections:
               - FileScope-Policy-Scope-DeleteTree
               - FileScope-Policy-Scope-DeleteEmptyFolder
               - FileScope-Policy-Scope-DeleteIf
+              - FileScope-Policy-Scope-StaleTemporaries
               - FileScope-Policy-ScopeOptions-LinkMode
             tests:
               - PolicySubsystem_LinkModes_LinkToOutside_AppliedToEveryIntent
@@ -330,6 +331,33 @@ sections:
               - FileScope-Policy-Scope-UnreportedReductions
             tests:
               - PolicySubsystem_UnreportedReductions_PlainFormsRefusedTryFormsMarked
+              - PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved
+
+          - id: FileScope-Policy-TemporaryNames
+            title: >-
+              The Policy subsystem shall offer, without a scope, a predicate that is true exactly for a single name of
+              the temporary-name pattern ('.fs-', 12 lowercase hexadecimal digits, '.tmp') and false for any other name
+              or a path.
+            justification: |
+              Decomposes FileScope-System-TemporaryNames: the scope is the public entry point of every write that
+              creates a temporary file, so it states the contract a tool filters its listings with.
+            children:
+              - FileScope-Policy-Scope-IsTemporaryName
+            tests:
+              - PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope
+
+          - id: FileScope-Policy-StaleTemporaries
+            title: >-
+              The Policy subsystem shall remove stale temporary files only from a folder it reaches under the scope's
+              roots, link mode, and access rules, in a throwing and a decision-returning form, refusing a folder outside
+              the roots, through a link the link mode refuses, or in a read-only scope without removing anything.
+            justification: |
+              Decomposes FileScope-System-StaleTemporaries: the cleanup is a change made through the scope, so it is
+              decided exactly as a deletion is.
+            children:
+              - FileScope-Policy-Scope-StaleTemporaries
+            tests:
+              - PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved
 
           - id: FileScope-Policy-Glob
             title: >-

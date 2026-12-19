@@ -6,7 +6,8 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.2.0 (unreleased)
 
-Adds two safe deletions to `Scope`. Existing behavior is unchanged; every addition is additive to the 0.1.0 API.
+Adds two safe deletions to `Scope` and a cleanup of the temporary files that killed writes leave behind. Existing
+behavior is unchanged; every addition is additive to the 0.1.0 API.
 
 ### 0.2.0 additions
 
@@ -24,6 +25,16 @@ Adds two safe deletions to `Scope`. Existing behavior is unchanged; every additi
   the deletion.
 - `PathFault.NotEmpty` (value 27): a folder that still has entries where an empty folder is required. It is an access
   refusal (`PathAccessException`) with the hint "delete its entries first or use DeleteTree".
+- Stable temporary names (issue 32): the temporary file that every replacing write creates beside its destination
+  (`WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, `CreateOrReplace`) is named `.fs-`, then exactly 12
+  lowercase hexadecimal digits, then `.tmp`. The pattern was already used and is now a stable contract. The new static
+  `Scope.IsTemporaryName(name)` is true exactly for a single name of that pattern.
+- `Scope.DeleteStaleTemporaries` and `TryDeleteStaleTemporaries` (issue 32): remove the leftovers of killed writes from
+  one folder, returning how many were removed. The folder is reached through the scope like any other path (roots, link
+  mode, read-only); only its direct entries are considered, and an entry is removed only when its name matches the
+  pattern exactly, it is a regular file (never a link or a folder, which are never followed), and its last write is at
+  least the given age ago, relative to the verified folder and only while the name still holds the file that was
+  checked. A negative age throws `ArgumentOutOfRangeException`.
 
 ### 0.2.0 fixes
 
@@ -43,6 +54,12 @@ Adds two safe deletions to `Scope`. Existing behavior is unchanged; every additi
   root of the scope and removes it in two calls, so an empty nested root moved onto the name between them is removed.
   Moving it there already requires the permission to remove it, so there is no privilege amplification; the scope then
   holds a root whose folder is gone. Windows has no such window.
+- **Stale-temporary cleanup (threat model R24).** A zero or small minimum age also removes the temporary file of a write
+  still running in another process or thread; that write then fails with an `IOException` and its destination keeps its
+  previous content. Choose an age longer than any write can take. The age is the file's last write time, which anyone
+  who may write the file can change, and a name checked just before its removal can be replaced in between; both need
+  write permission on the folder, which already allows deleting the file, so the cleanup deletes nothing such a user
+  could not already delete.
 
 ## 0.1.0 (2026-12-15)
 

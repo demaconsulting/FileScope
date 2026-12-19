@@ -20,10 +20,11 @@ their tests one consistent, safe way to work with the file system.
 > gate `ScratchDirectory.RequireLink` with `LinkUnavailableException`, a fix for real-path and same-file queries while a
 > `CreateOrReplace` stream is open on Windows, and a fix that reports a folder renamed during a block-mode walk as
 > `Changed`. The stable `0.1.0` was released on 2026-12-15 and freezes the public API in `PublicAPI.Shipped.txt` (see
-> the User Guide chapter *Release Status and the Path to a Stable Version*). The unreleased 0.2.0 adds the safe
-> deletion of an empty folder (`Scope.DeleteEmptyFolder`, issue 30), the deletion of a file bound to the caller's
-> inspection of it (`Scope.DeleteIf`, issue 31), and the `PathFault.NotEmpty` fault. Every API in this document that
-> is not listed above is planned (see *Implementation Plan*), and a planned API, including deny patterns and
+> the User Guide chapter *Release Status and the Path to a Stable Version*). The unreleased 0.2.0 adds the safe deletion
+> of an empty folder (`Scope.DeleteEmptyFolder`, issue 30), the deletion of a file bound to the caller's inspection of
+> it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, and the stable temporary-name contract with its
+> cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32). Every API in this document that is not
+> listed above is planned (see *Implementation Plan*), and a planned API, including deny patterns and
 > `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation in the threat model.
 
 ## Purpose

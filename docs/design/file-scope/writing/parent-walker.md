@@ -49,6 +49,20 @@ unit holds no other state and is thread-safe while the walker's root set is open
    so a refused reach creates nothing inside a reduced folder. The parameter has no default, so no caller can forget
    it.
 
+**`ReachFolder(string path, bool refuseReduced)`** (requirement `FileScope-Writing-ParentWalker-ReachFolder`, issue 32)
+reaches a folder that is itself the target, for an operation on its entries (the stale-temporary cleanup):
+
+1. The lexical decision of `PathWalker.CheckPath`, as for `Reach`.
+2. The folder's own segments below the held root (`RootSet.RootFor`) in the contained modes, or below the volume root
+   in the follow mode; no segment means the root itself, which is allowed because only its entries are touched.
+3. Open the folder with the folder intent through the same `OpenFolder` as step 4 of `Reach` (`PathWalker.Resolve` from
+   the held root, or `PathWalker.OpenFollowing`), so the link mode applies to every segment; a file or a missing folder
+   is `NotFound`. Nothing is created.
+4. With `refuseReduced`, a folder reached with reduced guarantees is refused with `RefuseUnreported` and its handle
+   closed.
+5. Return a `ParentResult` with the folder, an empty `Name`, the decision, the `Root`, and `Requested` set to the
+   folder's own segments, so the caller opens each entry with `PathWalker.OpenChild` and `[..Requested, name]`.
+
 #### Error Handling
 
 Decisions are returned in `ParentResult`. A creation denied by the operating system throws
@@ -65,4 +79,4 @@ not return is closed, also on exceptions.
 #### Callers
 
 `OutputWriter`, for every write, exclusive creation, and deletion (including the empty-folder and conditional
-deletions).
+deletions) through `Reach`, and for the stale-temporary cleanup through `ReachFolder`.

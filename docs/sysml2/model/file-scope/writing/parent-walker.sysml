@@ -6,7 +6,7 @@ package FileScope_ParentWalker {
     private import SoftwareItemMetadata::*;
 
     part def ParentWalker {
-        doc /* Reaches, and when asked creates, the folder that holds a change's target through the PathWalker from the held root, and returns it as a verified open handle with the final name and the root and segments it was reached under. */
+        doc /* Reaches, and when asked creates, the folder that holds a change's target through the PathWalker from the held root, and returns it as a verified open handle with the final name and the root and segments it was reached under; also reaches a folder that is itself the target (for the stale-temporary cleanup) the same way. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Writing/ParentWalker.cs");

@@ -118,6 +118,9 @@ public sealed class Scope : IDisposable
     public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
     public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deletes the inspected file if accepted
     public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
+    public static bool IsTemporaryName(string name);         // exactly .fs-<12 lowercase hex>.tmp (stable from 0.2.0)
+    public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge);   // old temporary files of one folder
+    public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision);
     public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
     // planned, not available in 0.1.0 (threat model R22)
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
@@ -167,7 +170,9 @@ The implemented scope API deviates from the approved sketch in these points (see
 reasons): `PathDecision`, `ScopedFile`, `ScopedListing`, and `ScopedEntryInfo` carry `ReducedGuarantees`; `List` returns
 a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`, and `IsReadOnly` are added; `Delete`
 removes one entry while `DeleteTree` arrives with a later step; `DeleteEmptyFolder` and `DeleteIf` (0.2.0) add the
-safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it; and `DenyPatterns`,
+safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it;
+`IsTemporaryName` and `DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed
+writes; and `DenyPatterns`,
 `ReplaceInPlace`, and `FileAccessCommandLine` arrive with later steps.
 
 ### Paths
@@ -469,6 +474,13 @@ following a link and decides on the opened handle as a read does, then gives the
 over that handle. When the predicate accepts, the file's facts must be unchanged and its name must still hold it: on
 Windows the handle shares reading only and the deletion is set on it; on Linux and macOS the name's metadata is compared
 with the inspected file immediately before `unlinkat`, and any difference is `Changed` (threat model R23).
+
+**Stale-temporary cleanup** (`Scope.DeleteStaleTemporaries`) reaches the folder itself through `PathWalker` (a root is
+allowed) without creating anything, lists its direct entries through the held handle, and keeps only regular files
+whose name is exactly the stable temporary-name pattern. Each is opened relative to the folder without following a link
+and decided as a metadata query (hard links skipped in the contained modes unless allowed); a file whose last write is
+at least the minimum age ago is removed with a no-follow removal relative to the folder handle, only while the name's
+metadata still shows that file. Links, folders, and subfolders are never touched (threat model R24).
 
 **Replace at open** (`Scope.CreateOrReplace`) runs the decision, reach, and temporary-file steps of the output write,
 then replaces the destination name with the still-empty temporary file at once and returns the temporary file's handle

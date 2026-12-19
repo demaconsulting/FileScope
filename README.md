@@ -41,6 +41,8 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 🗂️ **Empty-Folder Deletion**: `DeleteEmptyFolder` removes a folder only if it is empty and not a link
 - 🔏 **Delete If Unchanged**: `DeleteIf` lets you inspect the opened file and deletes that same file only if you
   accept it
+- 🧽 **Crash Cleanup**: temporary files are named by a stable pattern (`Scope.IsTemporaryName`), and
+  `DeleteStaleTemporaries` removes old leftovers of killed writes without ever following a link
 - 🧰 **Scratch Fixture Helpers**: `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create test fixtures
   and return the full path
 - 🏷️ **Native Scratch Names**: `ScratchDirectory.NativePathOf` applies the platform's own naming rules where

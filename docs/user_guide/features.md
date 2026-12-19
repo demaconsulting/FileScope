@@ -76,6 +76,11 @@ reference in the package's `api/` folder documents the members.
   predicate a read-only stream over the file opened relative to its verified parent and delete that same file only when
   the predicate accepts it; a file changed or replaced during the inspection is refused with `Changed` and kept (no
   window on Windows; on Linux and macOS the remaining instant before the deletion is threat model R23)
+- **FS-FEAT-035**: Stable temporary names and stale-temporary cleanup (0.2.0): the temporary file of every write is
+  named `.fs-<12 lowercase hex digits>.tmp`, a stable contract; `Scope.IsTemporaryName` recognizes exactly that pattern
+  on a single name, and `Scope.DeleteStaleTemporaries` and `TryDeleteStaleTemporaries` remove, from the direct entries
+  of one folder reached through the scope, only regular files of that pattern older than a given age, never following or
+  removing a link or a folder (threat model R24)
 
 ## Planned, Not Yet Features
 

@@ -356,8 +356,8 @@ and macOS the permissions of an existing file are kept (less the setuid, setgid,
 On Windows the handle holds delete access, so the file cannot be replaced or deleted while it is open. Another process
 (and a read through the same scope) can open it for reading only when its share mode includes `FileShare.Delete` in
 addition to read and write; otherwise the open fails with a sharing violation (error 32) until the stream is
-disposed. A crash between creating the temporary file and renaming it can leave an empty `.fs-*.tmp` file in the
-destination folder; it is harmless.
+disposed. A crash between creating the temporary file and renaming it can leave an empty temporary file (named as
+*Cleaning Up After a Crash* describes) in the destination folder; it is harmless.
 
 **Reading the log while the tool runs (Windows).** A reader that tails the log must request
 `FileShare.ReadWrite | FileShare.Delete`:
@@ -539,6 +539,40 @@ instant between that check and the deletion can lose its new file (threat model 
 file open can keep writing to it after it is deleted. The file must be a regular file: a symbolic link or junction at
 the name is refused with `LinkRefused` and kept, a folder with `NotRegularFile`, and in the contained modes a file with
 more than one hard link with `HardLinkRefused` unless `AllowHardLinks` is set.
+
+## Cleaning Up After a Crash
+
+Every write that replaces a destination (`WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, `CreateOrReplace`)
+first creates a temporary file beside it, named `.fs-`, then exactly 12 lowercase hexadecimal digits, then `.tmp` (for
+example `.fs-3f9a0c12be47.tmp`). A run killed before the replacement leaves that file behind. The name is a stable
+contract from 0.2.0, so a tool can recognize the leftovers and remove them:
+
+```csharp
+// Keep leftovers of killed writes out of a listing or an archive
+var outputs = scope.List("out").Where(entry => !Scope.IsTemporaryName(entry.Name));
+
+// Remove the leftovers in 'out' that were last written more than an hour ago
+var removed = scope.DeleteStaleTemporaries("out", TimeSpan.FromHours(1));
+
+// The Try form reports the decision instead of throwing
+if (!scope.TryDeleteStaleTemporaries("out", TimeSpan.FromHours(1), out var count, out var decision))
+{
+    Console.Error.WriteLine($"Error: {decision.Message}");
+}
+```
+
+`Scope.IsTemporaryName` is static: it needs no scope and tests a single name (not a path), case-sensitively, against
+exactly that pattern. `DeleteStaleTemporaries` reaches the folder through the scope like any other path (the roots,
+the link mode, and a read-only scope apply as for `Delete`), considers its direct entries only (never a subfolder), and
+removes an entry only when its name matches the pattern exactly, it is a regular file (never a symbolic link, junction,
+or folder, which are never followed), and its last write time is at least the given age ago. In the contained modes a
+temporary name with more than one hard link is skipped unless `AllowHardLinks` is set. It returns the number of files
+removed; a negative age throws `ArgumentOutOfRangeException`.
+
+Choose an age longer than any write of your tool can take. A zero or small age also removes the temporary file of a
+write that is still running in another process or thread; that write then fails with an `IOException` and its
+destination keeps its previous content. Anyone who can set a file's age or rename a file to the pattern can already
+delete it, so the cleanup gives nobody a way to delete a file they could not delete anyway (threat model R24).
 
 ## Deleting a Folder Tree
 

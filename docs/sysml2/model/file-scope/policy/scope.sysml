@@ -16,7 +16,7 @@ package FileScope_Scope {
     private import SoftwareItemMetadata::*;
 
     part def Scope {
-        doc /* The public entry point: creates a scope (failing closed in the contained modes), and resolves, checks, reads, lists, queries (kind, identity, real path, and non-throwing existence answers), writes (whole, streamed, or as a write-only replace-at-open stream for a log written entry by entry), creates, and deletes (a file, an empty folder, a file accepted by the caller's inspection of it, or a tree) through it, reporting on every operation whether its guarantee was reduced. */
+        doc /* The public entry point: creates a scope (failing closed in the contained modes), and resolves, checks, reads, lists, queries (kind, identity, real path, and non-throwing existence answers), writes (whole, streamed, or as a write-only replace-at-open stream for a log written entry by entry), creates, and deletes (a file, an empty folder, a file accepted by the caller's inspection of it, a tree, or the stale temporary files of killed writes, whose stable name pattern it recognizes) through it, reporting on every operation whether its guarantee was reduced. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/Scope.cs", "src/DemaConsulting.FileScope/Policy/ScopedFile.cs", "src/DemaConsulting.FileScope/Policy/ScopedEntry.cs");

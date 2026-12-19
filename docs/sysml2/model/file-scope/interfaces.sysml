@@ -8,7 +8,7 @@ package FileScope_Interfaces {
     }
 
     port def ScopeApi {
-        doc /* Public scope operations: Scope (including the replace-at-open stream CreateOrReplace, the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists, and the safe deletions DeleteEmptyFolder and DeleteIf with their Try forms), ScopeOptions, LinkMode, and FileAccessCommandLine. */
+        doc /* Public scope operations: Scope (including the replace-at-open stream CreateOrReplace, the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists, the safe deletions DeleteEmptyFolder and DeleteIf, and the stale-temporary cleanup DeleteStaleTemporaries with their Try forms, and the static IsTemporaryName), ScopeOptions, LinkMode, and FileAccessCommandLine. */
     }
 
     port def GlobApi {

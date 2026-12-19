@@ -245,6 +245,15 @@ inspection and the deletion. On Linux and macOS, which cannot delete through a h
 and a different file at the name just before the deletion are refused with `Changed`; the instant between that last
 check and the deletion remains, which can only affect a writer that may already delete the file (threat model R23).
 
+## Temporary Files of Writes
+
+Every write that replaces a destination creates its new content in a temporary file beside the destination first and
+renames it over the destination in one step. The temporary file is named `.fs-`, then exactly 12 lowercase hexadecimal
+digits, then `.tmp`; this pattern is a stable contract from 0.2.0. A run killed between creating the temporary file and
+the rename leaves it behind, harmlessly: it never replaces or changes the destination. `Scope.IsTemporaryName`
+recognizes such a name, and `Scope.DeleteStaleTemporaries` removes those older than an age the caller chooses from one
+folder, never touching a link, a folder, or any other name (see *Cleaning Up After a Crash* in the usage chapter).
+
 ## Path Forms
 
 FileScope classifies each path before it uses it. Some forms are refused in every mode because they are ambiguous or

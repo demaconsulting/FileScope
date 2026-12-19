@@ -30,6 +30,11 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_Reach_ContainedAndFollow_ReportsRootAndSegments` - in the contained modes an existing and a created
     folder are reported with the held root and the target's segments below it (ending with the final name); in the
     follow mode with no root and the segments below the volume root; a refusal carries neither.
+- `FileScope-Writing-ParentWalker-ReachFolder`:
+  - `ParentWalker_ReachFolder_RootAndSubfolder_OpenedWithSegments` - in every link mode `.` (the root) and `a/b` are
+    returned open as the folders themselves with an empty name; `a/b` carries its own segments (`a`, `b`) and, in the
+    contained modes, the held root (the root has no segments); a file and a missing folder are `NotFound` with no
+    handle; the outside folder is `OutsideRoots` in the contained modes and opened in the follow mode.
 - `FileScope-Writing-ParentWalker-CreateMissing`:
   - `ParentWalker_Reach_MissingFolders_CreatedOnlyWhenAsked` - in every link mode `x/y/f.txt` is `NotFound` without
     creation and creates `x/y` with it.

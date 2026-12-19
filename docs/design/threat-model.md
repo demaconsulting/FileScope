@@ -126,7 +126,10 @@ actually opened, never on path text alone.
   conditional deletion (`Scope.DeleteIf`) opens the file relative to the held parent without following a link, decides
   on it as a read, lets the caller inspect it through that handle, and deletes it only when it is unchanged and its name
   still holds it; on Windows the handle shares reading only and the deletion is set on it, and on Linux and macOS the
-  last check precedes `unlinkat` by a window (R23).
+  last check precedes `unlinkat` by a window (R23). The stale-temporary cleanup (`Scope.DeleteStaleTemporaries`)
+  reaches its folder the same way, considers only direct entries that are regular files of the stable temporary-name
+  pattern, decides on each opened without following a link, and removes each relative to the held folder only while
+  its name still holds that file (R24).
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
 - **Globs** (`Scope.Glob`) open each pattern's literal base through the same walk as a read, then list each folder
@@ -455,7 +458,8 @@ there is no command line to inject into.
   rename, for example with a link or with a file of its own. The rename then moves that entry, not FileScope's data,
   onto the destination name - still inside the verified folder, so nothing outside the roots is read or changed - and
   the identity confirmation after the rename reports the write as `Changed` rather than as written. The temporary name
-  is random (`.fs-{12 hex digits}.tmp`) and the file is owner-only when it replaces an existing file, which narrows but
+  is random (`.fs-<12 lowercase hex digits>.tmp`, a stable pattern from 0.2.0) and the file is owner-only when it
+  replaces an existing file, which narrows but
   does not close this window. Such a writer could equally replace the destination after a successful write, so the
   exposure is limited to a false `Changed` and a destination whose content that writer chose. The confirmation needs
   identities read from handles. On the name-based fallback (R11) identity is derived from the path, so the confirmation
@@ -484,8 +488,9 @@ there is no command line to inject into.
   same verified-folder write path as `WriteFile` (reach, inspect the destination, exclusive temporary file, rename
   relative to the folder handle, and the POSIX identity confirmation of R17), so it adds no new threat. A link or hard
   link at the destination is replaced as a name and its target is never written. A crash between creating the temporary
-  file and replacing the name can leave an empty `.fs-*.tmp` file beside the destination, as an atomic write can; it
-  never replaces or changes the destination and is benign. On Windows the open stream holds delete access, so while it
+  file and replacing the name can leave an empty temporary file of the stable pattern beside the destination, as an
+  atomic write can; it never replaces or changes the destination and is benign, and `Scope.DeleteStaleTemporaries`
+  removes it once it is old enough (R24). On Windows the open stream holds delete access, so while it
   is open the destination cannot be replaced or deleted and another process can read it only with `FileShare.Delete`
   (the availability trade of R9).
 - **R21 - No deny patterns in 0.1.0 (T5, T8).** The approved design excludes subtrees of a root, such as `.git` or a
@@ -547,6 +552,21 @@ there is no command line to inject into.
   root whose folder is unlinked, so later operations under it fail (correctness and availability, not escape). On
   Windows there is no window: the root set holds every root without sharing deletion, so a nested root can be neither
   renamed onto the name nor opened for deletion.
+- **R24 - Stale-temporary cleanup (no amplification).** `Scope.DeleteStaleTemporaries` reaches the folder through held,
+  verified handles inside the scope (roots, link mode, and read-only rule as for any deletion), lists its direct entries
+  only, and considers only names that match the stable pattern `.fs-<12 lowercase hex digits>.tmp` exactly and that the
+  listing reports as regular files. Each is opened relative to the folder without following a link and decided as a
+  metadata query (a hard link is skipped in the contained modes unless allowed), and removed with a no-follow
+  `unlinkat` (or a no-follow deletion on Windows) relative to the folder handle, only while `fstatat` of the name (or
+  the attributes-only open on Windows) still shows the regular file of the decided identity. A link, a folder, an entry
+  of a subfolder, and anything outside the folder are never removed or followed, so the safety rests on never following
+  a link and staying in the scope, not on the age or the name. **No privilege amplification**: a forged last-write time
+  (`touch`) or a file renamed to the pattern needs write permission on the folder, which already lets that user delete
+  the entry, and a name replaced between the last check and the removal can likewise only be placed by such a user.
+  **Residuals**: that window (the same class as R23) can remove a benign writer's new file renamed onto a temporary
+  name, which no writer of the library does; and a zero or small minimum age removes the in-flight temporary file of a
+  concurrent writer, whose commit then fails with an `IOException` while its destination is kept (availability for that
+  writer, never data outside the scope). The age is the caller's choice and is documented.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

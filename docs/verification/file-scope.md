@@ -266,6 +266,12 @@ safety only, and report their outcome counts.
   while the predicate inspects it is never deleted with its new content: on Linux and macOS the deletion is refused with
   `Changed` and the new content is kept, and on Windows the append fails while the file is held, so the inspected
   content is what is deleted.
+- **TemporaryNames** and **StaleTemporaries**:
+  `FileScope_StaleTemporaries_CrashLeftoverBesideOutput_CleanedUpOutputKept`
+  - in every link mode a streaming atomic write in progress keeps its content in exactly one entry beside the output
+  that `Scope.IsTemporaryName` recognizes; that file, left behind as a killed run leaves it and dated two hours ago, is
+  the only entry the cleanup with a one-hour age removes (it returns 1); the output and another file are kept, and a
+  later write of the output succeeds.
 - **StreamingWrite** (part of **AtomicOutputs**): the system scenario of the scratch workspace below writes an output
   through `Scope.Write`; publishing, discarding, and the link guarantees of the stream are verified by the Writing
   subsystem and unit tests.

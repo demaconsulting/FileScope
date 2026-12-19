@@ -72,8 +72,8 @@ sections:
                 title: >-
                   In a scope that reports race safety, the Scope unit shall refuse with the NetworkRefused fault, before
                   any change, a reduced operation requested through ReadAllBytes, ReadAllText, Exists, WriteFile,
-                  WriteAllText, CreateNew, Delete, DeleteEmptyFolder, or DeleteIf (before its predicate runs), and in a
-                  scope that reports no race safety it shall perform it.
+                  WriteAllText, CreateNew, Delete, DeleteEmptyFolder, DeleteIf (before its predicate runs), or
+                  DeleteStaleTemporaries, and in a scope that reports no race safety it shall perform it.
                 justification: |
                   These forms return plain data or nothing and cannot carry the reduced mark, so in a scope whose own
                   report says race-safe a reduced operation would go unreported; the Try forms and the result objects
@@ -296,6 +296,32 @@ sections:
                   - Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept
                   - "windows@Scope_DeleteIf_RealShortName_RefusedShortNamePredicateNotRun"
 
+              - id: FileScope-Policy-Scope-IsTemporaryName
+                title: >-
+                  The Scope unit shall offer a static predicate that is true exactly for a single name of the
+                  temporary-name pattern and refuse a null name with ArgumentNullException.
+                justification: |
+                  A tool filters its listings for the leftovers of killed writes without a scope instance (issue 32).
+                tests:
+                  - Scope_IsTemporaryName_Null_ThrowsArgumentNull
+
+              - id: FileScope-Policy-Scope-StaleTemporaries
+                title: >-
+                  The Scope unit shall remove stale temporary files from one folder through the Writing subsystem in
+                  every link mode, in a throwing form that returns the number removed and a decision-returning form that
+                  reports it, refusing a negative minimum age with ArgumentOutOfRangeException before any I/O and,
+                  without removing anything, a folder outside the roots, through a link the link mode refuses, a missing
+                  folder or a file (NotFound), and every cleanup in a read-only scope; a zero age shall remove every
+                  temporary file not dated in the future.
+                justification: |
+                  The cleanup is a change made through the scope, decided as a deletion is (issue 32); a negative age is
+                  a programming error, not a refusal.
+                tests:
+                  - Scope_DeleteStaleTemporaries_NegativeAge_ThrowsArgumentOutOfRange
+                  - Scope_DeleteStaleTemporaries_ZeroAge_RemovesEveryTemporaryNotDatedInFuture
+                  - Scope_DeleteStaleTemporaries_ReadOnlyOutsideRootsAndThroughLink_RefusedNothingRemoved
+                  - Scope_TryDeleteStaleTemporaries_Allowed_ReportsCountAndDecision
+
               - id: FileScope-Policy-Scope-Errors
                 title: >-
                   The Scope unit shall report a missing entry as a FileNotFoundException whose FileName is the path as
@@ -350,8 +376,8 @@ sections:
                 title: >-
                   In the contained modes the Scope unit shall never create, change, or delete anything outside the roots
                   while folders on the way are swapped for links to the outside or links are planted at the final name,
-                  at any step of a write, an exclusive creation, or a deletion (of a file, an empty folder, or an
-                  inspected file).
+                  at any step of a write, an exclusive creation, or a deletion (of a file, an empty folder, an inspected
+                  file, or stale temporary files).
                 justification: |
                   Deterministic race injection at each step and real races against an attacker thread prove the
                   guarantee of contained changes.
@@ -362,6 +388,7 @@ sections:
                   - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_DeleteStaleTemporaries_FolderSwappedForLinkToOutside_NeverDeletesOutside
                   - ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside
                   - ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside
 
