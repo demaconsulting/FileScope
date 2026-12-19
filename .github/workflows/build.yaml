@@ -269,13 +269,6 @@ jobs:
             dotnet sbommark check "$package" --profile bsi-tr-03183-2 || true
           done
 
-      # FileAssert asserts that the package carries both SBOM formats (OTS evidence for SbomMark).
-      - name: Assert package SBOMs with FileAssert
-        run: >
-          dotnet fileassert
-          --results artifacts/fileassert-sbommark-${{ matrix.os }}.trx
-          sbommark
-
       # 'extract' writes the embedded SBOMs next to the package as standalone files that carry the SHA-512 of
       # the package (DemaConsulting.FileScope.<version>.cdx.json and .spdx.json); they are uploaded with the
       # package, so the release attaches them as assets.
@@ -285,6 +278,14 @@ jobs:
           for package in src/DemaConsulting.FileScope/bin/Release/*.nupkg; do
             dotnet sbommark extract "$package" --output src/DemaConsulting.FileScope/bin/Release
           done
+
+      # FileAssert asserts that the package carries both SBOM formats and that the extraction wrote exactly
+      # one standalone SBOM of each format, named after the package (OTS evidence for SbomMark).
+      - name: Assert package SBOMs with FileAssert
+        run: >
+          dotnet fileassert
+          --results artifacts/fileassert-sbommark-${{ matrix.os }}.trx
+          sbommark
 
       # === UPLOAD ARTIFACTS ===
       # This section uploads all generated artifacts for use by downstream jobs.

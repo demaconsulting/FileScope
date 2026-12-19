@@ -46,12 +46,13 @@ before the build. After `dotnet pack` it loops over the packages in
 `dotnet sbommark verify <package>` and `dotnet sbommark check <package> --profile ntia-2021`, which fail
 the build on any finding. A further informational step runs
 `dotnet sbommark check <package> --profile bsi-tr-03183-2` for each package and never fails the job.
-The build job also runs
-`dotnet fileassert --results artifacts/fileassert-sbommark-{os}.trx sbommark`, which asserts that the
-package contains both SBOMs and stores the results as OTS evidence. It then runs
+The build job then runs
 `dotnet sbommark extract <package> --output src/DemaConsulting.FileScope/bin/Release` for each package,
-and uploads the resulting `DemaConsulting.FileScope.<version>.cdx.json` and `.spdx.json` with the package,
-so that the release attaches them as assets. The documentation job runs
+and `dotnet fileassert --results artifacts/fileassert-sbommark-{os}.trx sbommark`, which asserts that the
+package contains both SBOMs and that the extraction wrote one `DemaConsulting.FileScope.<version>.cdx.json`
+and one `.spdx.json`, and stores the results as OTS evidence. The job uploads the two files with the
+package, so that the release attaches them as assets. The documentation job runs
 `dotnet sbommark report <package> --depth 1 --dependencies all --group license --build-dependencies` on
 the package of the Linux build, which is the package that the release publishes, and includes the result
-in the Build Notes. Each invocation is a single process call with no persistent state.
+in the Build Notes; its FileAssert `build-notes` assertions check that the report lists the build-time
+components. Each invocation is a single process call with no persistent state.
