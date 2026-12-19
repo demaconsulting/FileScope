@@ -3,6 +3,7 @@ package FileScope_ParentWalker {
     private import FileScope_PathErrors::PathErrors;
     private import FileScope_PathWalker::PathWalker;
     private import FileScope_PortableName::PortableName;
+    private import FileScope_ScopeOptions::ScopeOptions;
     private import SoftwareItemMetadata::*;
 
     part def ParentWalker {
@@ -28,4 +29,7 @@ package FileScope_ParentWalker {
 
     // The reserved device names refused as final names under Windows rules.
     dependency ParentWalker to PortableName;
+
+    // The Durability of the scope, which decides whether the parent of every created folder is flushed.
+    dependency ParentWalker to ScopeOptions;
 }

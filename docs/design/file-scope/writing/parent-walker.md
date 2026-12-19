@@ -77,7 +77,8 @@ not return is closed, also on exceptions.
 
 #### Dependencies
 
-- **Policy** - `PathWalker` (`CheckPath`, `Resolve`, `OpenFollowing`), and through it `RootSet` and `AccessEvaluator`.
+- **Policy** - `PathWalker` (`CheckPath`, `Resolve`, `OpenFollowing`), and through it `RootSet` and `AccessEvaluator`;
+  `Durability` (ScopeOptions), which decides whether the parent of every created folder is flushed.
 - **Paths** - `ResolvedPath`, `PathDecision`, `PathFault`, `PortableName.IsReserved`.
 - **Primitives** - `CreateFolder`, `FlushFolder`, and `FsHandle`.
 

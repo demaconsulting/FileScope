@@ -304,7 +304,8 @@ or alters the destination (threat model R20), and `DeleteStaleTemporaries` remov
 - **Writing** - `ParentWalker` (`Reach`, and `ReachFolder` for the cleanup) and `ParentResult` (with its `Root` and
   `Requested`); `AtomicWriteStream`, which `OpenWriteAtomic` creates.
 - **Policy** - `PathWalker.OpenChild`, which `DeleteIf` and `DeleteStaleTemporaries` use to open and decide on a name,
-  and `RootSet.IsRoot`, which `DeleteEmptyFolder` uses to refuse a held root.
+  `RootSet.IsRoot`, which `DeleteEmptyFolder` uses to refuse a held root, and `Durability` (ScopeOptions), read through
+  `ParentWalker.Durability`, which decides whether a write flushes its content and its folder.
 - **Paths** - `PathDecision`, `PathFault`, and `FsPath.Join` (the path of a cleanup candidate as reported).
 - **Primitives** - `StatChild`, `GetInfo`, `ListNames`, `SetPermissions`, `CreateFile`, `ReplaceName`,
   `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`, `OpenIntent.Facts`, `OpenedNamesPinned`,

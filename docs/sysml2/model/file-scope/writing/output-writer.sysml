@@ -4,6 +4,7 @@ package FileScope_OutputWriter {
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_PathErrors::PathErrors;
     private import FileScope_FsPath::FsPath;
+    private import FileScope_ScopeOptions::ScopeOptions;
     private import SoftwareItemMetadata::*;
 
     part def OutputWriter {
@@ -26,4 +27,7 @@ package FileScope_OutputWriter {
 
     // The path of a cleanup candidate as reported.
     dependency OutputWriter to FsPath;
+
+    // The Durability of the scope, which decides whether a write flushes its content and its folder.
+    dependency OutputWriter to ScopeOptions;
 }
