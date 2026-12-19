@@ -55,8 +55,9 @@ parent of a change's target, see *ParentWalker*):
    decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path reports
    only that some component is a link, so `RefusedByKernel` walks the path again component by component (refusals are
    rare) and returns that walk's `LinkRefused` when it names a link; otherwise (the link was removed or replaced in
-   between, or it lies above the written text) it closes any handle the walk opened and returns `LinkRefused` without a
-   link path, the message of 0.1.0. The fast path can never
+   between, or it lies above the written text, or the walk fails with an `UnauthorizedAccessException` or `IOException`
+   because the tree changed) it closes any handle the walk opened and returns `LinkRefused` without a link path, the
+   message of 0.1.0, so naming the link never turns the refusal into an exception. The fast path can never
    widen access, and it never crosses a mount point (Linux `RESOLVE_NO_XDEV`, which also refuses a bind mount of the
    same file system; macOS defers on a device change), so every folder it passes is on the root's mount and a crossing
    is always walked. As defense in depth the opened entry is still compared with the root's mount (`Crosses`).

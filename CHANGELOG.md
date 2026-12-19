@@ -93,7 +93,8 @@ every addition is additive to the 0.1.0 API.
 - **Named link component.** `LinkPath` is null, and the message keeps the 0.1.0 wording, when the link cannot be named
   in the caller's text: a link above the written path (reached in the base folder or a root), a link met after the walk
   already followed another link, or a link the kernel fast path refused on Linux or macOS that changed before the walk
-  could find it again. A link loop in the within mode names the first link the walk met.
+  could find it again (or whose walk again failed with an operating-system error). A link loop in the within mode names
+  the first link the walk met.
 
 ## 0.1.0 (2026-12-15)
 

@@ -246,6 +246,48 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a path the kernel fast path refused for a link is still refused with LinkRefused, without a link
+    ///     path, when the walk that would name the link fails because the operating system denies a folder on the way in
+    ///     between (Linux and macOS, where the fast path exists; deterministic fault injection).
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_KernelRefusalWalkAgainDenied_LinkRefusedWithoutLinkPath()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipUnless((platform.Capabilities & PrimitiveCapabilities.KernelResolve) != 0, "no kernel fast path on this platform");
+
+        // Arrange: root/docs/shared is a link; once the fast path refused it, opening root/docs is denied
+        using var tree = new TestTree();
+        tree.Write("real/a.md");
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.R("real"));
+        var primitives = new FaultInjectingPrimitives(platform);
+        var refused = false;
+        primitives.After = (operation, _) => refused |= operation == PrimitiveOperation.KernelResolve;
+        primitives.MapOpenChild = (name, result) =>
+        {
+            if (!refused || name != "docs")
+            {
+                return result;
+            }
+
+            result.Handle?.Dispose();
+            return new ChildResult(null, ChildStatus.AccessDenied);
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives, useKernelFastPath: true);
+
+        // Act
+        var decision = scope.Walker.TryOpen("docs/shared/a.md", OpenIntent.ReadFile).Decision;
+
+        // Assert
+        Assert.True(refused);
+        Assert.Equal(PathFault.LinkRefused, decision.Fault);
+        Assert.Null(decision.LinkPath);
+        Assert.StartsWith("Path 'docs/shared/a.md' passes through a symbolic link or junction that the scope refuses;", decision.Message, StringComparison.Ordinal);
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
     ///     Validates that a link above the written path (the base folder is reached through a link inside the root) is
     ///     refused in the block mode without a link path, because the caller wrote no text for it.
     /// </summary>

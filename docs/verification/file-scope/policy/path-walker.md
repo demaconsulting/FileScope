@@ -389,3 +389,7 @@ requested segment is short-name-shaped and written by the caller, and `Changed` 
 - `PathWalker_Resolve_KernelRefusalLinkRemovedBeforeWalkAgain_LinkRefusedWithoutLinkPath` (Linux and macOS, where the
   kernel fast path exists) - a link the fast path refused but that is replaced by a folder before the walk that would
   name it is still refused with `LinkRefused` and the message without a link path (deterministic race injection).
+- `PathWalker_Resolve_KernelRefusalWalkAgainDenied_LinkRefusedWithoutLinkPath` (Linux and macOS, where the kernel fast
+  path exists) - when opening a folder on the way is denied after the fast path refused the link, the walk that would
+  name it fails and the path is still refused with `LinkRefused` and the message without a link path, without an
+  exception and with no handle leaked (deterministic fault injection).

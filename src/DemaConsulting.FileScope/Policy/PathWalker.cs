@@ -228,7 +228,8 @@ internal sealed class PathWalker
     ///     walked again component by component, which applies the same link mode and finds the first link; its refusal,
     ///     with the link named, is returned. When the walk does not end in a named link refusal (the link was removed or
     ///     replaced in between, or it lies above the written path), any handle it opened is closed and the fast path's
-    ///     refusal is returned without a link path, as before.
+    ///     refusal is returned without a link path, as before; so is it when the walk fails with an operating-system
+    ///     denial or error because the files changed in between, so the caller always gets the link refusal.
     /// </remarks>
     /// <param name="root">The held root.</param>
     /// <param name="relative">The collapsed segments below the root.</param>
@@ -238,7 +239,17 @@ internal sealed class PathWalker
     /// <returns>A refused result with <see cref="PathFault.LinkRefused"/>.</returns>
     private WalkResult RefusedByKernel(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing)
     {
-        var walk = Walk(root, relative, intent, input, inputTrailing);
+        (FsHandle? Handle, HeldRoot? Root, PathDecision Decision, bool Crossed) walk;
+        try
+        {
+            walk = Walk(root, relative, intent, input, inputTrailing);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Only naming the link failed: the kernel's refusal stands
+            return WalkResult.Refused(PathDecision.RefuseLink(input, linkPath: null));
+        }
+
         if (walk.Handle is null && walk.Decision.Fault == PathFault.LinkRefused && walk.Decision.LinkPath is not null)
         {
             return WalkResult.Refused(walk.Decision);
