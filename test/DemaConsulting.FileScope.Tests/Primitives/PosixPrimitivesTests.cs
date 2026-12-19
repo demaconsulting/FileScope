@@ -663,6 +663,50 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a refused removal of an inspected file is classified by reading the name again: EPERM (which
+    ///     macOS returns for a folder) is changed when the name now holds a folder or another file, not found when the
+    ///     name is gone, and access denied only when the name still holds the inspected file; EISDIR is changed. The
+    ///     removal and the metadata are scripted through the unlink and fstatat seams, so both platforms' errors are
+    ///     exercised on Linux and macOS alike.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteOpened_UnlinkRefused_ChangedUnlessNameStillHoldsFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: the inspected file's metadata, and the metadata of a folder and another file at its name
+        const int OperationNotPermitted = 1;
+        const int IsAFolder = 21;
+        using var tree = new TestTree();
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var file = new PosixPrimitives.StatResult(Mode: 0x81A4, Device: 7, Inode: 42, Links: 1, ChangeStamp: 100, Size: 5, ModifyStamp: 90);
+        var folder = file with { Mode = 0x41ED };
+        var other = file with { Inode = 43 };
+        var expected = new EntryFacts(EntryKind.File, 1, new FileIdentity(7, 42), FileSystemLocality.Local)
+        {
+            ChangeStamp = 100,
+            Length = 5,
+            ModifyStamp = 90,
+        };
+        ChangeStatus Delete(int errno, PosixPrimitives.StatResult? after) =>
+            new ScriptedUnlinkPrimitives(errno, file, after).DeleteOpened(root, "f.txt", root, expected);
+
+        // Act
+        var folderSwapped = Delete(OperationNotPermitted, folder);
+        var fileSwapped = Delete(OperationNotPermitted, other);
+        var stillHeld = Delete(OperationNotPermitted, file);
+        var gone = Delete(OperationNotPermitted, null);
+        var isFolder = Delete(IsAFolder, null);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Changed, folderSwapped);
+        Assert.Equal(ChangeStatus.Changed, fileSwapped);
+        Assert.Equal(ChangeStatus.AccessDenied, stillHeld);
+        Assert.Equal(ChangeStatus.NotFound, gone);
+        Assert.Equal(ChangeStatus.Changed, isFolder);
+    }
+
+    /// <summary>
     ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
     ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
     /// </summary>
@@ -743,6 +787,91 @@ public class PosixPrimitivesTests
         /// <inheritdoc/>
         protected override StatResult? StatAt(FsHandle folder, string name) =>
             throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;
+
+        /// <inheritdoc/>
+        protected override string? GetRealPathOfDescriptor(int fd) => null;
+    }
+
+    /// <summary>
+    ///     POSIX primitives whose removal step of <c>DeleteOpened</c> fails with a scripted error number and whose
+    ///     <c>fstatat</c> returns scripted metadata (first the check before the removal, then any later reading), injected
+    ///     through the unlink and fstatat seams so that the classification of <c>DeleteOpened</c> itself is exercised.
+    /// </summary>
+    /// <remarks>
+    ///     Nothing on disk is touched: the folder handle is only passed through. The open flags and the directory entry
+    ///     layout are not reached by <c>DeleteOpened</c> and are zero; the other operations it does not reach are not
+    ///     supported.
+    /// </remarks>
+    private sealed class ScriptedUnlinkPrimitives : PosixPrimitives
+    {
+        /// <summary>The error number the removal fails with.</summary>
+        private readonly int _errno;
+
+        /// <summary>The metadata the name reports, in order; the last one repeats.</summary>
+        private readonly Queue<StatResult?> _stats;
+
+        /// <summary>
+        ///     Initializes a new instance of the <see cref="ScriptedUnlinkPrimitives"/> class.
+        /// </summary>
+        /// <param name="errno">The error number the removal fails with.</param>
+        /// <param name="before">The metadata of the name read before the removal.</param>
+        /// <param name="after">The metadata of the name read after the removal failed, or null for a missing name.</param>
+        public ScriptedUnlinkPrimitives(int errno, StatResult before, StatResult? after)
+        {
+            _errno = errno;
+            _stats = new Queue<StatResult?>([before, after]);
+        }
+
+        /// <inheritdoc/>
+        public override PrimitiveCapabilities Capabilities => PrimitiveCapabilities.HandleEnumeration;
+
+        /// <inheritdoc/>
+        public override bool HardLinkPathsAmbiguous => false;
+
+        /// <inheritdoc/>
+        protected override int ONoFollow => 0;
+
+        /// <inheritdoc/>
+        protected override int ODirectory => 0;
+
+        /// <inheritdoc/>
+        protected override int OCloExec => 0;
+
+        /// <inheritdoc/>
+        protected override int ONonBlock => 0;
+
+        /// <inheritdoc/>
+        protected override int OCreat => 0;
+
+        /// <inheritdoc/>
+        protected override int OExcl => 0;
+
+        /// <inheritdoc/>
+        protected override int ELoop => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentTypeOffset => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentNameOffset => 0;
+
+        /// <inheritdoc/>
+        public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) =>
+            KernelResult.Defer;
+
+        /// <inheritdoc/>
+        protected override int UnlinkName(FsHandle folder, string name) => _errno;
+
+        /// <inheritdoc/>
+        protected override StatResult Stat(nint fd) =>
+            throw new NotSupportedException("not reached by DeleteOpened");
+
+        /// <inheritdoc/>
+        protected override StatResult? StatAt(FsHandle folder, string name) =>
+            _stats.Count > 1 ? _stats.Dequeue() : _stats.Peek();
 
         /// <inheritdoc/>
         protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;

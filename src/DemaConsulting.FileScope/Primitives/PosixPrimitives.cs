@@ -587,7 +587,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     ///     removed. Then <c>unlinkat</c> without <c>AT_REMOVEDIR</c> removes the name without following it. A window
     ///     remains between the two calls in which a writer of the folder could put another file at the name; it is a
     ///     correctness residual, not a security one (threat model R23). <paramref name="entry"/> is not used: the caller
-    ///     already compared its facts before and after the inspection.
+    ///     already compared its facts before and after the inspection. A failure of <c>unlinkat</c> that can mean a folder
+    ///     swapped in at the name is classified: <c>EISDIR</c> (Linux) is <see cref="ChangeStatus.Changed"/>, and
+    ///     <c>EPERM</c> (macOS for a folder, or a real denial such as a sticky folder or an immutable flag) reads the name
+    ///     again, as <see cref="DeleteChild"/> does: a name that no longer holds the inspected file is
+    ///     <see cref="ChangeStatus.Changed"/>, a missing name <see cref="ChangeStatus.NotFound"/>, and the inspected file
+    ///     still at the name <see cref="ChangeStatus.AccessDenied"/>.
     /// </remarks>
     public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
     {
@@ -597,6 +602,41 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         ArgumentNullException.ThrowIfNull(expected);
 
         // The name must still hold the inspected file, unchanged, immediately before it is removed
+        var check = CompareName(folder, name, expected, whenHeld: ChangeStatus.Done);
+        if (check != ChangeStatus.Done)
+        {
+            return check;
+        }
+
+        // Remove the name without following it; a folder swapped in is never removed (unlinkat without AT_REMOVEDIR)
+        var errno = UnlinkName(folder, name);
+        return errno switch
+        {
+            0 => ChangeStatus.Done,
+            ENoEnt or ENotDir => ChangeStatus.NotFound,
+            EIsDir => ChangeStatus.Changed,
+            EPerm => CompareName(folder, name, expected, whenHeld: ChangeStatus.AccessDenied),
+            EAcces => ChangeStatus.AccessDenied,
+            _ => throw Error(errno, "unlinkat", name),
+        };
+    }
+
+    /// <summary>
+    ///     Reads the metadata of a name without following it and compares it with the inspected file: the check before the
+    ///     removal of <see cref="DeleteOpened"/>, and the classification of an <c>EPERM</c> failure of that removal (macOS
+    ///     reports a folder swapped in at the name with <c>EPERM</c>, which is a change, not a denial).
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <param name="expected">The facts of the inspected file.</param>
+    /// <param name="whenHeld">The status to report when the name still holds the inspected file, unchanged.</param>
+    /// <returns>
+    ///     <paramref name="whenHeld"/> when the name holds the inspected file; <see cref="ChangeStatus.NotFound"/> when the
+    ///     name is gone; <see cref="ChangeStatus.AccessDenied"/> when looking it up is denied; otherwise
+    ///     <see cref="ChangeStatus.Changed"/>.
+    /// </returns>
+    private ChangeStatus CompareName(FsHandle folder, string name, EntryFacts expected, ChangeStatus whenHeld)
+    {
         StatResult? current;
         try
         {
@@ -612,32 +652,39 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             return ChangeStatus.NotFound;
         }
 
-        var same = KindOf(stat.Mode) == EntryKind.File &&
-                   new FileIdentity(stat.Device, stat.Inode) == expected.Identity &&
-                   stat.Size == expected.Length &&
-                   stat.ChangeStamp == expected.ChangeStamp &&
-                   stat.ModifyStamp == expected.ModifyStamp &&
-                   stat.Links == expected.LinkCount;
-        if (!same)
-        {
-            return ChangeStatus.Changed;
-        }
-
-        // Remove the name without following it; a folder swapped in is never removed (unlinkat without AT_REMOVEDIR)
-        if (folder.Use(dir => Native.UnlinkAt((int)dir, name, 0)) == 0)
-        {
-            return ChangeStatus.Done;
-        }
-
-        var errno = Marshal.GetLastPInvokeError();
-        return errno switch
-        {
-            ENoEnt or ENotDir => ChangeStatus.NotFound,
-            EIsDir => ChangeStatus.Changed,
-            EAcces or EPerm => ChangeStatus.AccessDenied,
-            _ => throw Error(errno, "unlinkat", name),
-        };
+        return HoldsInspected(stat, expected) ? whenHeld : ChangeStatus.Changed;
     }
+
+    /// <summary>
+    ///     Tells whether the metadata of a name shows the inspected file, unchanged.
+    /// </summary>
+    /// <param name="stat">The metadata of the name, read without following a link.</param>
+    /// <param name="expected">The facts of the inspected file.</param>
+    /// <returns>
+    ///     True for a regular file with the same device and inode, size, change and modification times, and link count.
+    /// </returns>
+    private static bool HoldsInspected(StatResult stat, EntryFacts expected) =>
+        KindOf(stat.Mode) == EntryKind.File &&
+        new FileIdentity(stat.Device, stat.Inode) == expected.Identity &&
+        stat.Size == expected.Length &&
+        stat.ChangeStamp == expected.ChangeStamp &&
+        stat.ModifyStamp == expected.ModifyStamp &&
+        stat.Links == expected.LinkCount;
+
+    /// <summary>
+    ///     Removes a name that is not a folder relative to a folder descriptor with <c>unlinkat</c> without
+    ///     <c>AT_REMOVEDIR</c>, which never follows a link and never removes a folder: the removal step of
+    ///     <see cref="DeleteOpened"/>.
+    /// </summary>
+    /// <remarks>
+    ///     Virtual only so a test-only subclass can script the error number of the removal, as
+    ///     <see cref="ReadDirectoryEntry"/> is; the derived platform classes do not override it.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>Zero when the name was removed; otherwise the error number.</returns>
+    protected virtual int UnlinkName(FsHandle folder, string name) =>
+        folder.Use(dir => Native.UnlinkAt((int)dir, name, 0)) == 0 ? 0 : Marshal.GetLastPInvokeError();
 
     /// <summary>
     ///     Removes a folder name relative to a folder descriptor with <c>unlinkat</c> and <c>AT_REMOVEDIR</c>, which never

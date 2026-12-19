@@ -22,7 +22,9 @@ The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT`
   to a folder from `fstatat` with `AT_SYMLINK_NOFOLLOW`, without opening it; `null` for a missing name,
   `UnauthorizedAccessException` for `EACCES`, through the shared `StatAtFailure`), `ClassifyFileSystem` (the
   file-system locality from `fstatfs`), and `GetRealPathOfDescriptor`
-- optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`
+- optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`, and
+  `UnlinkName`, which defaults to `unlinkat(dir, name, 0)` (the removal step of `DeleteOpened`); they are seams for
+  test-only subclasses, and the platform classes do not override them
 
 The C library entry points are declared once in a nested `Native` class with source-generated `LibraryImport` and
 `DllImportSearchPath.SafeDirectories`: `open`, `openat`, `close`, `dup`, `readlinkat`, `readlink`, `fdopendir`,
@@ -98,8 +100,12 @@ success is `Done`, `ENOTEMPTY` or `EEXIST` `NotEmpty`, `ENOENT` `NotFound`, `EAC
 `OpenChild` with `OpenIntent.DeleteFile` opens as for `ReadFile` (`O_RDONLY | O_NOFOLLOW`). `DeleteOpened` reads the
 name with `StatAt` and requires a regular file whose `(st_dev, st_ino)`, `st_size`, `st_ctime`, and `st_mtime` (in
 nanoseconds) and `st_nlink` equal the inspected facts (`Changed` otherwise, `NotFound` for a missing name), then calls
-`unlinkat(dir, name, 0)` (`EISDIR` is `Changed`); POSIX has no deletion by descriptor, and the window between the two
-calls is threat model R23. `GetInfo` reports `st_mtime` in nanoseconds as `EntryFacts.ModifyStamp`.
+`unlinkat(dir, name, 0)` through `UnlinkName`: `ENOENT` or `ENOTDIR` is `NotFound`, `EACCES` `AccessDenied`, `EISDIR`
+(Linux, a folder swapped in) `Changed`, and `EPERM` (macOS for a folder, or a real denial such as a sticky folder or
+an immutable flag) is classified by reading the name again with `StatAt`, as `DeleteChild` does: `Changed` when it no
+longer holds the inspected file, `NotFound` when it is gone, and `AccessDenied` when it still does. POSIX has no
+deletion by descriptor, and the window between the two calls is threat model R23. `GetInfo` reports `st_mtime` in
+nanoseconds as `EntryFacts.ModifyStamp`.
 `StatChild(folder, name)` reads the
 name with the derived `StatAt` (`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening it: the kind from the `st_mode` type
 bits, the identity `(st_dev, st_ino)` as `GetInfo` reports it, and the permissions `st_mode & 07777`; it needs only
