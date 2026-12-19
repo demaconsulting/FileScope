@@ -95,6 +95,13 @@ every addition is additive to the 0.1.0 API.
   already followed another link, or a link the kernel fast path refused on Linux or macOS that changed before the walk
   could find it again (or whose walk again failed with an operating-system error). A link loop in the within mode names
   the first link the walk met.
+- **FAT short names on Linux and macOS (issue #38, threat model R21).** A FAT12, FAT16, or FAT32 volume finds an entry
+  by its 8.3 short alias (such as `LONGFI~1.TXT`) as well as by its long name; exFAT has no short names. Contained
+  scopes refuse the FAT family as an unknown file system, so an alias reaches an entry only in the `follow` mode
+  (including `Scope.Trusted()`) or with `AcceptReducedGuarantees`, reported as reduced. The `block`-mode spelling check
+  refuses an alias only when the real path spells the long name, and the Linux FAT driver can report the alias spelling
+  instead. No current rule refuses an entry by matching its name against a pattern, so the alias has no effect today;
+  the planned deny patterns must account for it (see the User Guide's platform notes).
 
 ## 0.1.0 (2026-12-15)
 
