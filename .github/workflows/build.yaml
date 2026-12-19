@@ -276,6 +276,16 @@ jobs:
           --results artifacts/fileassert-sbommark-${{ matrix.os }}.trx
           sbommark
 
+      # 'extract' writes the embedded SBOMs next to the package as standalone files that carry the SHA-512 of
+      # the package (DemaConsulting.FileScope.<version>.cdx.json and .spdx.json); they are uploaded with the
+      # package, so the release attaches them as assets.
+      - name: Extract package SBOMs with SbomMark
+        shell: bash
+        run: |
+          for package in src/DemaConsulting.FileScope/bin/Release/*.nupkg; do
+            dotnet sbommark extract "$package" --output src/DemaConsulting.FileScope/bin/Release
+          done
+
       # === UPLOAD ARTIFACTS ===
       # This section uploads all generated artifacts for use by downstream jobs.
       # Downstream projects: Add any additional artifact uploads here.
@@ -293,6 +303,8 @@ jobs:
           path: |
             src/DemaConsulting.FileScope/bin/Release/*.nupkg
             src/DemaConsulting.FileScope/bin/Release/*.snupkg
+            src/DemaConsulting.FileScope/bin/Release/*.cdx.json
+            src/DemaConsulting.FileScope/bin/Release/*.spdx.json
 
   # Runs CodeQL security and quality analysis, gathering results to include
   # in the code quality report.
@@ -483,11 +495,11 @@ jobs:
           echo "=== Build Notes Report ==="
           cat docs/build_notes/generated/build_notes.md
 
-      # SbomMark reports the SBOM embedded in this run's package (windows build, matching this job's OS).
+      # SbomMark reports the SBOM embedded in this run's package: the ubuntu build, which release.yaml publishes.
       - name: Download package for SBOM report
         uses: actions/download-artifact@v8
         with:
-          name: packages-windows-latest
+          name: packages-ubuntu-latest
           path: sbom-packages
 
       - name: Generate SBOM Report with SbomMark
@@ -499,7 +511,7 @@ jobs:
             echo "Expected exactly one .nupkg, found ${#packages[@]}"; exit 1
           fi
           dotnet sbommark report "${packages[0]}" \
-            --depth 1 --dependencies all --group license \
+            --depth 1 --dependencies all --group license --build-dependencies \
             --output docs/build_notes/generated/sbom.md
 
       - name: Display SBOM Report
