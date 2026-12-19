@@ -66,6 +66,12 @@ internal enum PrimitiveOperation
 
     /// <summary>Removing a name that still holds an opened and inspected file.</summary>
     DeleteOpened,
+
+    /// <summary>Flushing an open file to storage.</summary>
+    FlushFile,
+
+    /// <summary>Flushing the entries of an open folder to storage.</summary>
+    FlushFolder,
 }
 
 /// <summary>
@@ -358,6 +364,26 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
         _inner.ReplaceName(folder, source, sourceName, destinationName);
         After?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The hooks receive the real path of the flushed file.</remarks>
+    public void FlushFile(FsHandle file)
+    {
+        var realPath = _inner.GetRealPath(file);
+        Before?.Invoke(PrimitiveOperation.FlushFile, realPath);
+        _inner.FlushFile(file);
+        After?.Invoke(PrimitiveOperation.FlushFile, realPath);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The hooks receive the real path of the flushed folder.</remarks>
+    public void FlushFolder(FsHandle folder)
+    {
+        var realPath = _inner.GetRealPath(folder);
+        Before?.Invoke(PrimitiveOperation.FlushFolder, realPath);
+        _inner.FlushFolder(folder);
+        After?.Invoke(PrimitiveOperation.FlushFolder, realPath);
     }
 
     /// <inheritdoc/>

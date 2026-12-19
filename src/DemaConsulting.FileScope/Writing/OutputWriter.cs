@@ -10,8 +10,10 @@ namespace DemaConsulting.FileScope;
 /// <remarks>
 ///     Writing a file in place writes through a symbolic link or a hard link at its name into whatever file that link
 ///     names, and a run killed midway leaves a truncated output. An output is therefore written to a new temporary file
-///     created exclusively in the destination folder, flushed to storage, and then renamed over the destination name in
-///     one step, so a link or hard link at the destination is replaced as a name and its target is never written. Every
+///     created exclusively in the destination folder, flushed to storage (with <see cref="Durability.Durable"/>, the
+///     default), and then renamed over the destination name in one step, after which the folder itself is flushed where
+///     the platform allows it, so a link or hard link at the destination is replaced as a name and its target is never
+///     written. With <see cref="Durability.Relaxed"/> nothing is flushed and the replacement is still one step. Every
 ///     step is relative to the folder handle that <see cref="ParentWalker"/> verified, so no name is resolved by path
 ///     after the decision. Decisions are returned, not thrown; operating-system errors that are not decisions propagate.
 ///     Thread-safe while the scope's root set is open; concurrent writes of one destination each replace it whole.
@@ -82,6 +84,12 @@ internal sealed class OutputWriter
         (Primitives.Capabilities & PrimitiveCapabilities.HandleIdentity) != 0;
 
     /// <summary>
+    ///     Gets a value indicating whether atomic writes flush the content before and the folder after the replacement
+    ///     (<see cref="Durability.Durable"/>), rather than nothing (<see cref="Durability.Relaxed"/>).
+    /// </summary>
+    private bool Durable => Parents.Durability == Durability.Durable;
+
+    /// <summary>
     ///     Writes an output file atomically, creating its missing folders.
     /// </summary>
     /// <remarks>
@@ -91,8 +99,11 @@ internal sealed class OutputWriter
     ///     opening it, so they are kept even for a file the process may
     ///     not read; create a temporary file of the stable pattern <c>.fs-&lt;12 lowercase hex digits&gt;.tmp</c> (see
     ///     <see cref="IsTemporaryName"/>) exclusively in the folder (owner-only when it will
-    ///     receive the destination's permissions); write and flush the content through its handle; apply the kept
-    ///     permissions; replace the destination name with the temporary name in one step; and, where opened names are not
+    ///     receive the destination's permissions); write the content through its handle and, when durable, flush it
+    ///     (<see cref="IFileSystemPrimitives.FlushFile"/>); apply the kept
+    ///     permissions; replace the destination name with the temporary name in one step; when durable, flush the folder
+    ///     (<see cref="IFileSystemPrimitives.FlushFolder"/>, a no-op on Windows and the name-based fallback); and, where
+    ///     opened names are not
     ///     pinned and identities come from handles, confirm from the destination name's metadata, without following a
     ///     link, that it now holds the written file. On any
     ///     failure before the replacement the temporary name is removed. A link or hard link at the destination is
@@ -119,7 +130,8 @@ internal sealed class OutputWriter
     ///     Thrown for operating-system errors that are not decisions, for example a full disk or, on Windows, a destination
     ///     that another process holds open without sharing deletion (a sharing violation, error 32); the destination is
     ///     then unchanged. A destination held by a process that shares deletion, and any held destination on Linux and
-    ///     macOS, is replaced, and its holders keep the replaced file.
+    ///     macOS, is replaced, and its holders keep the replaced file. A failure of the folder flush after the replacement
+    ///     propagates too: the destination was then replaced, but its durability could not be confirmed.
     /// </exception>
     public PathDecision WriteFile(string path, ReadOnlySpan<byte> content, bool refuseReduced)
     {
@@ -151,8 +163,13 @@ internal sealed class OutputWriter
             FileIdentity identity = default;
             try
             {
-                // Write and flush before publishing, so the destination never names a partial file
-                temporary.WriteAndFlush(content);
+                // Write, and for a durable write flush, before publishing, so the destination never names a partial file
+                temporary.Write(content);
+                if (Durable)
+                {
+                    Primitives.FlushFile(temporary);
+                }
+
                 if (permissions is { } mode)
                 {
                     Primitives.SetPermissions(temporary, mode);
@@ -171,6 +188,12 @@ internal sealed class OutputWriter
                 temporary.Dispose();
                 RemoveTemporary(folder, temporaryName);
                 throw;
+            }
+
+            // A durable write flushes the folder too, so the replacement survives a power loss (a no-op on Windows)
+            if (Durable)
+            {
+                Primitives.FlushFolder(folder);
             }
 
             // POSIX renames by name: confirm that the destination is the file written, not an entry swapped in for the
@@ -260,7 +283,9 @@ internal sealed class OutputWriter
     ///     A link or hard link at the
     ///     destination is replaced as a name; its target, and the other names of a hard-linked file, are never written.
     ///     Nothing is published later: the content is in the destination from the first flushed byte, so it survives a
-    ///     crash or a missed dispose. A crash between creating the temporary file and replacing the name can leave an
+    ///     program crash or a missed dispose. Nothing is flushed to storage at open in either durability: surviving a power
+    ///     loss or an operating-system crash is the caller's flush of the returned stream (for example
+    ///     <c>FileStream.Flush(true)</c>). A crash between creating the temporary file and replacing the name can leave an
     ///     empty temporary file of the stable pattern, as an atomic write can, which <see cref="DeleteStaleTemporaries"/>
     ///     removes.
     /// </remarks>
@@ -349,8 +374,9 @@ internal sealed class OutputWriter
     ///     Publishes a written temporary file as the destination and closes it.
     /// </summary>
     /// <remarks>
-    ///     The last steps of an atomic write: flush the content to storage, apply the kept permissions, replace the
-    ///     destination name with the temporary name in one step, and, where opened names are not pinned and identities
+    ///     The last steps of an atomic write: when durable, flush the content to storage; apply the kept permissions; replace
+    ///     the destination name with the temporary name in one step; when durable, flush the folder (a no-op on Windows and
+    ///     the name-based fallback); and, where opened names are not pinned and identities
     ///     come from handles, confirm from the destination name's metadata, without following a link, that it holds the
     ///     written file. On any failure before the replacement the temporary name is removed and the failure rethrown.
     ///     The temporary handle is closed in every case; the folder handle stays with the caller.
@@ -370,7 +396,11 @@ internal sealed class OutputWriter
         FileIdentity identity = default;
         try
         {
-            RandomAccess.FlushToDisk(temporary.Native!);
+            if (Durable)
+            {
+                Primitives.FlushFile(temporary);
+            }
+
             if (permissions is { } mode)
             {
                 Primitives.SetPermissions(temporary, mode);
@@ -392,6 +422,13 @@ internal sealed class OutputWriter
         }
 
         temporary.Dispose();
+
+        // A durable write flushes the folder too, so the replacement survives a power loss (a no-op on Windows)
+        if (Durable)
+        {
+            Primitives.FlushFolder(folder);
+        }
+
         return confirm && !NameIs(folder, destinationName, identity)
             ? PathDecision.Refuse(PathFault.Changed, path)
             : PathDecision.Allow(path);

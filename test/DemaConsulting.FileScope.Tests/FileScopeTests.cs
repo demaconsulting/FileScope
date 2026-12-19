@@ -1715,6 +1715,41 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the durability option through the public API: by default an atomic write flushes the content and the
+    ///     destination folder (observed on the primitives), a relaxed scope flushes nothing, and in both a hard link at the
+    ///     destination is replaced, never written through, and no temporary file remains.
+    /// </summary>
+    [Fact]
+    public void FileScope_Durability_DefaultAndRelaxed_OutputReplacedAtomically()
+    {
+        foreach (var durability in Enum.GetValues<Durability>())
+        {
+            // Arrange: root/hl.txt is a second name of outside/secret.txt
+            using var tree = new TestTree();
+            tree.Folder("out");
+            tree.HardLink("out/hl.txt", tree.O("secret.txt"));
+            var before = tree.OutsideSnapshot();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var flushes = 0;
+            primitives.Before = (operation, _) =>
+                flushes += operation is PrimitiveOperation.FlushFile or PrimitiveOperation.FlushFolder ? 1 : 0;
+            using var scope = tree.OpenScope(LinkMode.Follow, primitives, durability: durability);
+
+            // Act
+            scope.WriteAllText("out/hl.txt", "NEW");
+            scope.Write("out/report.txt", stream => stream.Write("REPORT"u8));
+
+            // Assert
+            Assert.Equal(durability, scope.Durability);
+            Assert.Equal(durability == Durability.Durable ? 4 : 0, flushes);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/hl.txt")));
+            Assert.Equal("REPORT", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.Equal(["hl.txt", "report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>
     ///     Validates contained listing: a folder is listed with a link to the outside reported as a link and not
     ///     followed, and listing through that link is refused, so no outside name is revealed.
     /// </summary>

@@ -10,7 +10,8 @@ namespace DemaConsulting.FileScope;
 ///     <para>
 ///         This is the streaming form of <see cref="Scope.WriteFile"/>: a large output is written in pieces instead of
 ///         being held whole in memory. The temporary file is created exclusively in the destination's folder, which the
-///         scope has verified. <see cref="Commit"/> flushes the content to storage and then replaces the destination name
+///         scope has verified. <see cref="Commit"/> flushes the content to storage (unless the scope's
+///         <see cref="ScopeOptions.Durability"/> is <see cref="Durability.Relaxed"/>) and then replaces the destination name
 ///         with the temporary name in one step, so a reader never sees a partial file, a symbolic link, junction, or hard
 ///         link at the destination is replaced as a name and its target is never written, and on Linux and macOS the
 ///         permissions of a replaced file are kept (except the setuid, setgid, and sticky bits, which are cleared). If
@@ -149,11 +150,17 @@ public sealed class AtomicWriteStream : Stream
     }
 
     /// <summary>
-    ///     Flushes the content to storage and replaces the destination with it in one step.
+    ///     Replaces the destination with the content in one step, flushed to storage first unless the scope's durability is
+    ///     relaxed.
     /// </summary>
     /// <remarks>
-    ///     Calling it again after it succeeded does nothing. When it throws, the temporary file is removed, the
-    ///     destination is as it was, and the stream is closed. A commit that is refused after the replacement ran
+    ///     With <see cref="Durability.Durable"/> (the default) the content is flushed to storage before the replacement
+    ///     and, on Linux and macOS, the folder after it, so the destination survives a power loss; with
+    ///     <see cref="Durability.Relaxed"/> nothing is flushed and only the one-step replacement is promised. Calling it
+    ///     again after it succeeded does nothing. When it throws before the replacement, the temporary file is removed, the
+    ///     destination is as it was, and the stream is closed; a failure of the folder flush after the replacement means
+    ///     the destination was replaced but its durability could not be confirmed. A commit that is refused after the
+    ///     replacement ran
     ///     (<see cref="PathFault.Changed"/>: another writer of the folder replaced the destination) is a terminal
     ///     failure: <see cref="IsCommitted"/> stays false, every later <see cref="Commit"/> throws the same refusal, writes
     ///     are refused, and disposing the stream does not throw.
@@ -291,7 +298,10 @@ public sealed class AtomicWriteStream : Stream
     }
 
     /// <inheritdoc/>
-    /// <remarks>Writes the buffered content to the temporary file; <see cref="Commit"/> makes it durable.</remarks>
+    /// <remarks>
+    ///     Writes the buffered content to the temporary file; <see cref="Commit"/> makes it durable with the scope's
+    ///     default <see cref="Durability.Durable"/>.
+    /// </remarks>
     public override void Flush()
     {
         if (_state == State.Open)

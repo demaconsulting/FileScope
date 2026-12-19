@@ -610,6 +610,32 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem takes an atomic write's durability from the scope's options (durable by default),
+    ///     refuses an undefined value with InvalidOption, and writes an output whole in both durabilities.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_Durability_OptionValidatedAndReported()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var options = new ScopeOptions { BaseDirectory = tree.Base, LinkMode = LinkMode.Within, Roots = ["root"] };
+
+        // Act
+        using var durable = Scope.Create(options);
+        using var relaxed = Scope.Create(options with { Durability = Durability.Relaxed });
+        var undefined = Assert.Throws<PathException>(() => Scope.Create(options with { Durability = (Durability)2 }));
+        durable.WriteAllText("root/d.txt", "D");
+        relaxed.WriteAllText("root/r.txt", "R");
+
+        // Assert
+        Assert.Equal(Durability.Durable, durable.Durability);
+        Assert.Equal(Durability.Relaxed, relaxed.Durability);
+        Assert.Equal(PathFault.InvalidOption, undefined.Fault);
+        Assert.Equal("D", File.ReadAllText(tree.R("d.txt")));
+        Assert.Equal("R", File.ReadAllText(tree.R("r.txt")));
+    }
+
+    /// <summary>
     ///     Validates that the subsystem recognizes the temporary-name pattern on a single name without a scope: the exact
     ///     pattern only, never another case, length, or digit, and never a path.
     /// </summary>

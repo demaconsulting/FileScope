@@ -21,6 +21,28 @@ public class ScopeOptionsTests
         Assert.False(options.ReadOnly);
         Assert.False(options.AllowHardLinks);
         Assert.False(options.AcceptReducedGuarantees);
+        Assert.Equal(Durability.Durable, options.Durability);
+    }
+
+    /// <summary>
+    ///     Validates the durability values of the public contract: durable (the default, zero) and relaxed, and that a
+    ///     copy with relaxed durability differs from the original.
+    /// </summary>
+    [Fact]
+    public void ScopeOptions_DurabilityValues_PublicValues()
+    {
+        // Arrange
+        var original = new ScopeOptions { BaseDirectory = "/base" };
+
+        // Act
+        var relaxed = original with { Durability = Durability.Relaxed };
+
+        // Assert
+        Assert.Equal([Durability.Durable, Durability.Relaxed], Enum.GetValues<Durability>());
+        Assert.Equal(0, (int)Durability.Durable);
+        Assert.Equal(Durability.Durable, default(Durability));
+        Assert.NotEqual(original, relaxed);
+        Assert.Equal(Durability.Durable, original.Durability);
     }
 
     /// <summary>

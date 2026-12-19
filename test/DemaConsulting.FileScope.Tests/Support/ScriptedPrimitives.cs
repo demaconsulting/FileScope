@@ -36,6 +36,16 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public int Synchronizations { get; private set; }
 
     /// <summary>
+    ///     Gets the number of file flushes requested.
+    /// </summary>
+    public int FileFlushes { get; private set; }
+
+    /// <summary>
+    ///     Gets the number of folder flushes requested.
+    /// </summary>
+    public int FolderFlushes { get; private set; }
+
+    /// <summary>
     ///     Gets the scripted facts by path; a path without facts that is opened as a root is a local folder.
     /// </summary>
     public Dictionary<string, EntryFacts> Facts { get; } = new(StringComparer.Ordinal);
@@ -113,6 +123,14 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     public void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName) =>
         throw new IOException("The scripted primitives replace nothing.");
+
+    /// <inheritdoc/>
+    /// <remarks>The pure fake counts the flush; it has no storage.</remarks>
+    public void FlushFile(FsHandle file) => FileFlushes++;
+
+    /// <inheritdoc/>
+    /// <remarks>The pure fake counts the flush; it has no storage.</remarks>
+    public void FlushFolder(FsHandle folder) => FolderFlushes++;
 
     /// <inheritdoc/>
     public ChangeStatus DeleteChild(FsHandle folder, string name) => ChangeStatus.NotFound;

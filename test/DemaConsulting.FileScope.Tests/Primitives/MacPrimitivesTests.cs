@@ -411,4 +411,32 @@ public class MacPrimitivesTests
         Assert.NotEqual(slashMount, devMount);
         Assert.Equal(primitives.GetInfo(dev).Identity.Volume, devMount);
     }
+
+    /// <summary>
+    ///     Validates that the macOS folder flush (fcntl F_FULLFSYNC, falling back to fsync) succeeds on a folder of the
+    ///     temporary volume and on a folder that holds a just-renamed file.
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_FlushFolder_FullFsync_Succeeds()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        var primitives = new MacPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var folder = primitives.OpenChild(root, "a", OpenIntent.ReadFolder).Handle!;
+
+        // Act
+        var error = Record.Exception(() =>
+        {
+            primitives.FlushFolder(root);
+            primitives.FlushFolder(folder);
+        });
+
+        // Assert
+        Assert.Null(error);
+        Assert.True(File.Exists(tree.R("a/f.txt")));
+    }
 }

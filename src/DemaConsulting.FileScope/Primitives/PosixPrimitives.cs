@@ -26,6 +26,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>Operation not permitted (EPERM), which macOS returns for unlink of a folder.</summary>
     protected const int EPerm = 1;
 
+    /// <summary>An interrupted system call (EINTR), retried.</summary>
+    protected const int EIntr = 4;
+
     /// <summary>No such file or folder (ENOENT).</summary>
     protected const int ENoEnt = 2;
 
@@ -470,6 +473,47 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         throw errno is EAcces or EPerm
             ? new UnauthorizedAccessException($"Replacing '{destinationName}' is denied (errno {errno}).")
             : Error(errno, "renameat", destinationName);
+    }
+
+    /// <inheritdoc/>
+    public void FlushFile(FsHandle file) => FileSystemPrimitives.FlushToDisk(file);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>fsync</c> on the folder descriptor (opened <c>O_RDONLY | O_DIRECTORY</c>, never <c>O_PATH</c>, so it can be
+    ///     synchronized), retried while it is interrupted (<c>EINTR</c>). <c>EINVAL</c> means the file system cannot
+    ///     synchronize a folder (some FUSE and 9p file systems); there is nothing more to do, so it is ignored. macOS
+    ///     overrides this to use <c>F_FULLFSYNC</c> first.
+    /// </remarks>
+    public virtual void FlushFolder(FsHandle folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        SyncDescriptor(folder);
+    }
+
+    /// <summary>
+    ///     Synchronizes an open descriptor with <c>fsync</c>, retrying an interrupted call and ignoring a file system that
+    ///     cannot synchronize it.
+    /// </summary>
+    /// <param name="handle">The open descriptor.</param>
+    /// <exception cref="IOException">Thrown for an error other than <c>EINTR</c> and <c>EINVAL</c>.</exception>
+    protected static void SyncDescriptor(FsHandle handle)
+    {
+        while (handle.Use(fd => Native.FSync((int)fd)) != 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            if (errno == EIntr)
+            {
+                continue;
+            }
+
+            if (errno == EInval)
+            {
+                return;
+            }
+
+            throw Error(errno, "fsync", ".");
+        }
     }
 
     /// <inheritdoc/>
@@ -1195,6 +1239,13 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         [LibraryImport("libc", EntryPoint = "close", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int Close(int fd);
+
+        /// <summary>Synchronizes a descriptor's data and metadata with storage (fsync).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FSync(int fd);
 
         /// <summary>Duplicates a descriptor (dup).</summary>
         /// <param name="fd">The descriptor.</param>

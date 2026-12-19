@@ -1,9 +1,15 @@
 #nullable enable
+DemaConsulting.FileScope.Durability
+DemaConsulting.FileScope.Durability.Durable = 0 -> DemaConsulting.FileScope.Durability
+DemaConsulting.FileScope.Durability.Relaxed = 1 -> DemaConsulting.FileScope.Durability
 DemaConsulting.FileScope.PathFault.NotEmpty = 27 -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.Scope.DeleteEmptyFolder(string! path) -> void
 DemaConsulting.FileScope.Scope.DeleteIf(string! path, System.Func<System.IO.Stream!, bool>! predicate) -> bool
 DemaConsulting.FileScope.Scope.DeleteStaleTemporaries(string! folder, System.TimeSpan minimumAge) -> int
+DemaConsulting.FileScope.Scope.Durability.get -> DemaConsulting.FileScope.Durability
 DemaConsulting.FileScope.Scope.TryDeleteEmptyFolder(string! path, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryDeleteIf(string! path, System.Func<System.IO.Stream!, bool>! predicate, out bool deleted, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryDeleteStaleTemporaries(string! folder, System.TimeSpan minimumAge, out int deleted, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.ScopeOptions.Durability.get -> DemaConsulting.FileScope.Durability
+DemaConsulting.FileScope.ScopeOptions.Durability.init -> void
 static DemaConsulting.FileScope.Scope.IsTemporaryName(string! name) -> bool

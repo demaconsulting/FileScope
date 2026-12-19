@@ -56,6 +56,59 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates that, when durable, every folder created on the way is followed by a flush of the folder it was
+    ///     created in, so a durable write never loses a created folder's name; existing folders are not flushed.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_CreateMissingDurable_FlushesParentOfEachCreatedFolder()
+    {
+        // Arrange: root/a exists; a/x and a/x/y are created
+        using var tree = new TestTree();
+        tree.Folder("a");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            if (operation is PrimitiveOperation.CreateFolder or PrimitiveOperation.FlushFolder)
+            {
+                steps.Add($"{operation}:{argument}");
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        using var result = scope.Parents.Reach("a/x/y/f.txt", createMissing: true, refuseReduced: false);
+
+        // Assert
+        Assert.True(result.Decision.IsAllowed);
+        Assert.Equal(
+            ["CreateFolder:x", "FlushFolder:" + tree.R("a"), "CreateFolder:y", "FlushFolder:" + tree.R("a/x")],
+            steps);
+    }
+
+    /// <summary>
+    ///     Validates that, when relaxed, folders created on the way are not flushed.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_CreateMissingRelaxed_NoFolderFlush()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var flushes = 0;
+        primitives.Before = (operation, _) => flushes += operation == PrimitiveOperation.FlushFolder ? 1 : 0;
+        using var scope = tree.Open(LinkMode.Block, primitives, durability: Durability.Relaxed);
+
+        // Act
+        using var result = scope.Parents.Reach("x/y/f.txt", createMissing: true, refuseReduced: false);
+
+        // Assert
+        Assert.True(result.Decision.IsAllowed);
+        Assert.True(Directory.Exists(tree.R("x/y")));
+        Assert.Equal(0, flushes);
+    }
+
+    /// <summary>
     ///     Validates that the folder of a target is returned open, as the folder itself, with the final name, in every
     ///     link mode.
     /// </summary>

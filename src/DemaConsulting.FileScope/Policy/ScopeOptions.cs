@@ -15,6 +15,37 @@ public enum ScopeAccess
 }
 
 /// <summary>
+///     How much an atomic write promises once it has replaced its destination: survival of a power loss or an
+///     operating-system crash, or only atomicity.
+/// </summary>
+/// <remarks>
+///     Every atomic write (<see cref="Scope.WriteFile"/>, <see cref="Scope.WriteAllText"/>, <see cref="Scope.Write"/>,
+///     and <see cref="AtomicWriteStream.Commit"/>) replaces its destination in one step whatever the durability, so a
+///     concurrent reader never sees a partial file and a killed program never leaves one. The durability decides what a
+///     power loss or an operating-system crash right after the write can leave. Values may be added; existing values
+///     are never renumbered or removed.
+/// </remarks>
+public enum Durability
+{
+    /// <summary>
+    ///     The default: the content is flushed to storage before the destination is replaced and, on Linux and macOS, the
+    ///     destination's folder is flushed after the replacement, as is the parent of every folder the write created
+    ///     (macOS with <c>F_FULLFSYNC</c>, as for the content), so
+    ///     after a power loss or an operating-system crash the destination holds the new, complete file. Windows has no
+    ///     supported way for a standard user to flush a folder: the content is flushed and NTFS journals the rename, so
+    ///     recovery yields the old or the new complete file, but the replacement itself may be rolled back.
+    /// </summary>
+    Durable,
+
+    /// <summary>
+    ///     Atomic but not durable: nothing is flushed, which is faster for many small outputs. Concurrent readers still
+    ///     never see a partial file and a killed program never leaves one, but after a power loss or an operating-system
+    ///     crash the destination may be empty, partial, or the old file.
+    /// </summary>
+    Relaxed,
+}
+
+/// <summary>
 ///     The caller's description of a scope: its base folder, link mode, allowed roots, write access, and opt-ins.
 /// </summary>
 /// <remarks>
@@ -84,6 +115,20 @@ public sealed record ScopeOptions
     ///     <see cref="PathDecision.ReducedGuarantees"/> (threat model residual risks R11 and R15).
     /// </remarks>
     public bool AcceptReducedGuarantees { get; init; }
+
+    /// <summary>
+    ///     Gets what an atomic write promises after a power loss or an operating-system crash;
+    ///     <see cref="FileScope.Durability.Durable"/> by default.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="FileScope.Durability.Relaxed"/> skips every flush of an atomic write (the content's and, on Linux and
+    ///     macOS, the folder's) while keeping the one-step replacement, for a tool that writes many small outputs it can
+    ///     regenerate. An undefined value is refused with <see cref="PathFault.InvalidOption"/> when the scope is created.
+    ///     The replacement at open (<see cref="Scope.CreateOrReplace"/>) and the exclusive creation
+    ///     (<see cref="Scope.CreateNew"/>) flush nothing in either mode: their streams belong to the caller, who flushes
+    ///     them to storage (for example <c>FileStream.Flush(true)</c>) when that matters.
+    /// </remarks>
+    public Durability Durability { get; init; } = Durability.Durable;
 
     /// <summary>
     ///     The read-only copy of the roots the options own, compared by value.

@@ -1655,6 +1655,115 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a durable atomic write (the default) flushes the temporary file before the replacement and the
+    ///     destination folder after it, in every link mode.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_Durable_FlushesFileThenReplacesThenFlushesFolder()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: an existing folder, so only the write's own steps are recorded
+            using var tree = new TestTree();
+            tree.Folder("out");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = RecordWriteSteps(primitives);
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var decision = scope.Writer.WriteFile("out/report.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal(["FlushFile", "ReplaceName", "FlushFolder:" + tree.R("out")], steps);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a relaxed atomic write flushes neither the file nor the folder and still replaces the
+    ///     destination whole, in every link mode.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("out/report.txt", "OLD-LONGER-CONTENT");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = RecordWriteSteps(primitives);
+            using var scope = tree.Open(mode, primitives, durability: Durability.Relaxed);
+
+            // Act
+            var decision = scope.Writer.WriteFile("out/report.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal(["ReplaceName"], steps);
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal(["report.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a replacement at open and an exclusive creation flush nothing, in either durability: their
+    ///     streams belong to the caller.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_OpenReplaceAndCreateNew_AnyDurability_NoFlush()
+    {
+        foreach (var durability in Enum.GetValues<Durability>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("out/x.log", "OLD");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = RecordWriteSteps(primitives);
+            using var scope = tree.Open(LinkMode.Block, primitives, durability: durability);
+
+            // Act
+            var (replaced, replacedDecision) = scope.Writer.OpenReplace("out/x.log", refuseReduced: false);
+            replaced!.Dispose();
+            var (created, createdDecision) = scope.Writer.CreateNew("out/n.txt", refuseReduced: false);
+            created!.Dispose();
+
+            // Assert
+            Assert.True(replacedDecision.IsAllowed, durability.ToString());
+            Assert.True(createdDecision.IsAllowed, durability.ToString());
+            Assert.Equal(["ReplaceName"], steps);
+        }
+    }
+
+    /// <summary>
+    ///     Records the flushes and replacements of a write, in order: "FlushFile", "ReplaceName", and "FlushFolder:" with
+    ///     the real path of the flushed folder.
+    /// </summary>
+    /// <param name="primitives">The primitives to observe.</param>
+    /// <returns>The list the steps are appended to.</returns>
+    private static List<string> RecordWriteSteps(FaultInjectingPrimitives primitives)
+    {
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            switch (operation)
+            {
+                case PrimitiveOperation.FlushFile:
+                case PrimitiveOperation.ReplaceName:
+                    steps.Add(operation.ToString());
+                    break;
+                case PrimitiveOperation.FlushFolder:
+                    steps.Add("FlushFolder:" + argument);
+                    break;
+                default:
+                    break;
+            }
+        };
+        return steps;
+    }
+
+    /// <summary>
     ///     Writes a root-relative file and dates its last write a given time ago (a negative age dates it in the future).
     /// </summary>
     /// <param name="tree">The tree.</param>

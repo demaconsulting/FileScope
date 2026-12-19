@@ -295,7 +295,7 @@ public class PrimitivesSubsystemTests
             var created = primitives.CreateFile(root, "new.txt", CreatePermissions.Default);
             using (var handle = created.Handle)
             {
-                handle?.WriteAndFlush("NEW"u8);
+                handle?.Write("NEW"u8);
             }
 
             var existing = primitives.CreateFile(root, "f.txt", CreatePermissions.Default);
@@ -364,7 +364,7 @@ public class PrimitivesSubsystemTests
             {
                 var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default);
                 using var handle = temporary.Handle!;
-                handle.WriteAndFlush("NEW"u8);
+                handle.Write("NEW"u8);
                 primitives.ReplaceName(root, handle, "tmp", destination);
             }
 
@@ -378,6 +378,37 @@ public class PrimitivesSubsystemTests
 
             Assert.False(File.Exists(tree.R("tmp")), name);
             Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that every implementation flushes a written file and a folder through their held handles around a
+    ///     replacement, as a durable write does, and that the replacement then holds the content; a handle without a
+    ///     native file handle cannot be flushed.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_Flush_EveryImplementation_FileAndFolderFlushed()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("out.txt", "OLD");
+            using var root = primitives.OpenRoot(tree.Root);
+            using (var handle = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!)
+            {
+                handle.Write("NEW"u8);
+
+                // Act: the steps of a durable write
+                primitives.FlushFile(handle);
+                primitives.ReplaceName(root, handle, "tmp", "out.txt");
+                primitives.FlushFolder(root);
+            }
+
+            // Assert
+            Assert.Equal("NEW", File.ReadAllText(tree.R("out.txt")));
+            Assert.False(File.Exists(tree.R("tmp")), name);
+            Assert.Throws<InvalidOperationException>(() => primitives.FlushFile(new FsHandle(tree.Root, null)));
         }
     }
 

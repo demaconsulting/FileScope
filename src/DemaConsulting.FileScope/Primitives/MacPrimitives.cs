@@ -22,6 +22,9 @@ namespace DemaConsulting.FileScope;
 /// </remarks>
 internal sealed partial class MacPrimitives : PosixPrimitives
 {
+    /// <summary>The fcntl command that asks the drive to write its cache to permanent storage (F_FULLFSYNC, sys/fcntl.h).</summary>
+    private const int FFullFsync = 51;
+
     /// <summary>Refuse a link in any component of the path (O_NOFOLLOW_ANY).</summary>
     private const int ONoFollowAny = 0x20000000;
 
@@ -124,6 +127,24 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
     /// <inheritdoc/>
     public override bool HardLinkPathsAmbiguous => true;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     A plain <c>fsync</c> on macOS hands the data to the drive but does not make the drive write its cache, so the
+    ///     folder is flushed with <c>fcntl(F_FULLFSYNC)</c> first, the same flush .NET applies to files
+    ///     (<c>RandomAccess.FlushToDisk</c>), and with <c>fsync</c> when the file system refuses it (for example a network
+    ///     or FAT volume), retried on <c>EINTR</c> with <c>EINVAL</c> ignored as on Linux. <c>fcntl</c> is called in its
+    ///     two-argument form: <c>F_FULLFSYNC</c> takes no third argument, so the variadic calling convention of Arm64 does
+    ///     not matter.
+    /// </remarks>
+    public override void FlushFolder(FsHandle folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        if (folder.Use(fd => MacNative.FControl((int)fd, FFullFsync)) == -1)
+        {
+            SyncDescriptor(folder);
+        }
+    }
 
     /// <inheritdoc/>
     protected override int ONoFollow => 0x100;
@@ -493,6 +514,14 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int FStat(int fd, [Out] byte[] buffer);
+
+        /// <summary>Runs an fcntl command that takes no argument (fcntl, two-argument form, used for F_FULLFSYNC).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="command">The command.</param>
+        /// <returns>The command's result, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FControl(int fd, int command);
 
         /// <summary>Reads the status of a descriptor (fstat$INODE64, x64).</summary>
         /// <param name="fd">The descriptor.</param>

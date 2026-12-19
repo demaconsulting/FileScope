@@ -774,7 +774,7 @@ public class WindowsPrimitivesTests
         var primitives = new WindowsPrimitives();
         using var root = primitives.OpenRoot(tree.Root);
         using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
-        temporary.WriteAndFlush("NEW"u8);
+        temporary.Write("NEW"u8);
 
         // Act
         IOException? replaceError;
@@ -812,7 +812,7 @@ public class WindowsPrimitivesTests
         var primitives = new WindowsPrimitives();
         using var root = primitives.OpenRoot(tree.Root);
         using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
-        temporary.WriteAndFlush("NEW"u8);
+        temporary.Write("NEW"u8);
         var holder = LinkFactory.OpenSharingDelete(tree.R("held.txt"));
 
         // Act: replace, then close the written file as the output writer does
@@ -885,5 +885,37 @@ public class WindowsPrimitivesTests
         Assert.All(mounts, mount => Assert.NotNull(mount));
         Assert.Single(mounts.Distinct());
         Assert.Equal(primitives.GetInfo(file).Identity.Volume, mounts[0]);
+    }
+
+    /// <summary>
+    ///     Validates that a written file is flushed through its held handle (FlushFileBuffers) and that the folder flush,
+    ///     which Windows offers no standard-user way to perform, succeeds without changing the folder.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_FlushFileAndFolder_HeldHandles_SucceedFolderUnchanged()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("keep.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        List<string> before;
+        List<string> after;
+        using (var file = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!)
+        {
+            file.Write("NEW"u8);
+            before = Directory.GetFileSystemEntries(tree.Root).Order(StringComparer.Ordinal).ToList();
+
+            // Act
+            primitives.FlushFile(file);
+            primitives.FlushFolder(root);
+            after = Directory.GetFileSystemEntries(tree.Root).Order(StringComparer.Ordinal).ToList();
+        }
+
+        // Assert
+        Assert.Equal(before, after);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("tmp")));
     }
 }

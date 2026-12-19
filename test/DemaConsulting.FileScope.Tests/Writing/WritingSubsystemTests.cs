@@ -430,6 +430,48 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem's atomic writes (whole and streamed, into a missing folder) give the same result
+    ///     in both durabilities, flushing the content and the folders when durable and nothing when relaxed.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_Durability_DurableAndRelaxed_SameAtomicResult()
+    {
+        foreach (var durability in Enum.GetValues<Durability>())
+        {
+            // Arrange: count the flushes
+            using var tree = new TestTree();
+            tree.Write("out/report.txt", "OLD-AND-LONGER");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var (files, folders) = (0, 0);
+            primitives.Before = (operation, _) =>
+            {
+                files += operation == PrimitiveOperation.FlushFile ? 1 : 0;
+                folders += operation == PrimitiveOperation.FlushFolder ? 1 : 0;
+            };
+            using var scope = tree.Open(LinkMode.Within, primitives, durability: durability);
+
+            // Act
+            var whole = scope.Writer.WriteFile("out/report.txt", "WHOLE"u8, refuseReduced: false);
+            var (stream, opened) = scope.Writer.OpenWriteAtomic("new/streamed.txt", refuseReduced: false);
+            using (stream)
+            {
+                stream!.Write("STREAMED"u8);
+                stream.Commit();
+            }
+
+            // Assert: the same files either way; durable flushes both contents, the two destination folders, and the
+            // root, where 'new' was created
+            var label = durability.ToString();
+            Assert.True(whole.IsAllowed, label);
+            Assert.True(opened.IsAllowed, label);
+            Assert.Equal("WHOLE", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal("STREAMED", File.ReadAllText(tree.R("new/streamed.txt")));
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+            Assert.Equal(durability == Durability.Durable ? (2, 3) : (0, 0), (files, folders));
+        }
+    }
+
+    /// <summary>
     ///     Validates that, when asked, the subsystem refuses with NetworkRefused every change whose folder is reached with
     ///     reduced guarantees and leaves that folder unchanged, while the same changes proceed marked reduced when not
     ///     asked.

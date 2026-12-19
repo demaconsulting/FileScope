@@ -9,6 +9,34 @@ namespace DemaConsulting.FileScope.Tests.Primitives;
 public class PosixPrimitivesTests
 {
     /// <summary>
+    ///     Validates that a written file and the folder that holds it are flushed through their held descriptors without an
+    ///     error (fsync of the folder descriptor; F_FULLFSYNC first on macOS), around a replacement, and that the flushes
+    ///     change nothing.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_FlushFileAndFolder_HeldHandles_Succeed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var folder = primitives.ReopenDirectory(root);
+        using var file = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
+        file.Write("NEW"u8);
+
+        // Act
+        primitives.FlushFile(file);
+        primitives.ReplaceName(root, file, "tmp", "out.txt");
+        primitives.FlushFolder(folder);
+        primitives.FlushFolder(root);
+
+        // Assert
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out.txt")));
+        Assert.Equal(["out.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
+    }
+    /// <summary>
     ///     Validates that a final symbolic link is reported as a link for every intent, including the folder intent
     ///     where Linux reports ENOTDIR before ELOOP.
     /// </summary>
@@ -228,7 +256,7 @@ public class PosixPrimitivesTests
         var primitives = FileSystemPrimitives.ForCurrentPlatform();
         using var root = primitives.OpenRoot(tree.Root);
         using var temporary = primitives.CreateFile(root, "tmp", CreatePermissions.Default).Handle!;
-        temporary.WriteAndFlush("NEW"u8);
+        temporary.Write("NEW"u8);
         using var holder = new FileStream(tree.R("held.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
         // Act: replace, then close the written file as the output writer does

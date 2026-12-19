@@ -70,12 +70,13 @@ public sealed class Scope : IDisposable
     /// <param name="roots">The open root set, owned by the scope.</param>
     /// <param name="evaluator">The decision unit over the root set.</param>
     /// <param name="walker">The walk over the root set.</param>
-    private Scope(RootSet roots, AccessEvaluator evaluator, PathWalker walker)
+    /// <param name="durability">What an atomic write promises after a power loss.</param>
+    private Scope(RootSet roots, AccessEvaluator evaluator, PathWalker walker, Durability durability)
     {
         _roots = roots;
         _evaluator = evaluator;
         _walker = walker;
-        var parents = new ParentWalker(walker);
+        var parents = new ParentWalker(walker, durability);
         _writer = new OutputWriter(parents);
         _deleter = new TreeDeleter(parents);
         Roots = roots.Roots.Select(root => root.RealPath).ToList().AsReadOnly();
@@ -90,6 +91,12 @@ public sealed class Scope : IDisposable
     ///     Gets how the scope treats symbolic links and junctions.
     /// </summary>
     public LinkMode LinkMode => _roots.Mode;
+
+    /// <summary>
+    ///     Gets what the scope's atomic writes promise after a power loss or an operating-system crash, as given by
+    ///     <see cref="ScopeOptions.Durability"/>.
+    /// </summary>
+    public Durability Durability => _writer.Parents.Durability;
 
     /// <summary>
     ///     Gets a value indicating whether the scope enforces roots (the within and block modes).
@@ -182,7 +189,7 @@ public sealed class Scope : IDisposable
     /// <exception cref="PathException">
     ///     Thrown with <see cref="PathFault.Unsupported"/> for a base that is not fully qualified, or for a contained scope
     ///     on a platform without race-safe operations unless reduced guarantees are accepted; with
-    ///     <see cref="PathFault.InvalidOption"/> for an undefined link mode, roots in the follow mode, or no roots in a
+    ///     <see cref="PathFault.InvalidOption"/> for an undefined link mode or durability, roots in the follow mode, or no roots in a
     ///     contained mode; and with <see cref="PathFault.NotFound"/> for a root that does not exist or is not a folder.
     /// </exception>
     /// <exception cref="PathAccessException">
@@ -217,6 +224,11 @@ public sealed class Scope : IDisposable
             throw new PathException(PathFault.InvalidOption, options.LinkMode.ToString(), "use follow, within, or block");
         }
 
+        if (!Enum.IsDefined(options.Durability))
+        {
+            throw new PathException(PathFault.InvalidOption, options.Durability.ToString(), "use durable or relaxed");
+        }
+
         // Fail closed: a contained scope needs every race-safe operation unless the caller explicitly accepts less
         var contained = options.LinkMode != LinkMode.Follow;
         if (contained && (primitives.Capabilities & PrimitiveCapabilities.RaceSafe) != PrimitiveCapabilities.RaceSafe)
@@ -247,7 +259,7 @@ public sealed class Scope : IDisposable
         }
 
         var evaluator = new AccessEvaluator(roots, options.AllowHardLinks, options.ReadOnly);
-        return new Scope(roots, evaluator, new PathWalker(roots, evaluator, useKernelFastPath));
+        return new Scope(roots, evaluator, new PathWalker(roots, evaluator, useKernelFastPath), options.Durability);
     }
 
     /// <summary>
@@ -868,9 +880,12 @@ public sealed class Scope : IDisposable
     /// </summary>
     /// <remarks>
     ///     The content is written to a temporary file in the destination folder (named by the stable pattern of
-    ///     <see cref="IsTemporaryName"/>), flushed, and renamed over the
+    ///     <see cref="IsTemporaryName"/>), flushed to storage, and renamed over the
     ///     destination name in one step, so a link or hard link at the destination is replaced and never written through,
-    ///     and a killed run never leaves a partial file. On Linux and macOS the permissions of a replaced file are kept,
+    ///     and a killed run never leaves a partial file. On Linux and macOS the folder is flushed after the rename too, so
+    ///     the new content survives a power loss; with <see cref="ScopeOptions.Durability"/> set to
+    ///     <see cref="Durability.Relaxed"/> nothing is flushed (faster, still atomic, but after a power loss the
+    ///     destination may be empty, partial, or the old file). On Linux and macOS the permissions of a replaced file are kept,
     ///     except the setuid, setgid, and sticky bits, which are cleared.
     /// </remarks>
     /// <param name="path">The destination as written.</param>
@@ -1117,7 +1132,10 @@ public sealed class Scope : IDisposable
     ///         fails before the replacement (a refusal, a folder that cannot be created, a temporary file that cannot be
     ///         created). The replacement is confirmed afterwards, and a <see cref="PathFault.Changed"/> refusal then
     ///         means the previous file has already been replaced, so it is not kept in that case. What is written is
-    ///         in the destination from the first flushed byte, so it survives a crash or a missed dispose. Nothing is
+    ///         in the destination from the first flushed byte, so it survives a program crash or a missed dispose; to
+    ///         survive a power loss or an operating-system crash, flush the stream to storage
+    ///         (<see cref="FileStream.Flush(bool)"/> with true), as nothing is flushed at open in either
+    ///         <see cref="ScopeOptions.Durability"/>. Nothing is
     ///         committed later. A symbolic link, junction, or hard link
     ///         at the destination is replaced as a name and never written through: its target, and the other names of a
     ///         hard-linked file, keep their content. An existing regular file keeps its permissions on Linux and macOS

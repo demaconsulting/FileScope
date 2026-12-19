@@ -410,7 +410,7 @@ public class ManagedPrimitivesTests
         var created = primitives.CreateFile(root, "tmp", CreatePermissions.OwnerOnly);
         using (var handle = created.Handle!)
         {
-            handle.WriteAndFlush("NEW"u8);
+            handle.Write("NEW"u8);
             primitives.ReplaceName(root, handle, "tmp", "dest.txt");
         }
 
@@ -449,5 +449,30 @@ public class ManagedPrimitivesTests
         // Assert
         Assert.Null(mount);
         Assert.Equal(PrimitiveCapabilities.None, primitives.Capabilities & PrimitiveCapabilities.HandleMount);
+    }
+
+    /// <summary>
+    ///     Validates that the name-based fallback flushes a created file through its open handle and accepts a folder
+    ///     flush, which it cannot perform (a managed folder handle holds only its path), without changing the folder.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_FlushFileAndFolder_Succeed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        using (var file = primitives.CreateFile(root, "f.txt", CreatePermissions.Default).Handle!)
+        {
+            file.Write("NEW"u8);
+
+            // Act
+            primitives.FlushFile(file);
+            primitives.FlushFolder(root);
+        }
+
+        // Assert
+        Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
+        Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
     }
 }

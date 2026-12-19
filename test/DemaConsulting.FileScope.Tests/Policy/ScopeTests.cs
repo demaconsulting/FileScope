@@ -57,6 +57,54 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that an undefined durability is refused with InvalidOption and a hint naming the valid values, in
+    ///     the follow and a contained mode.
+    /// </summary>
+    [Fact]
+    public void Scope_Create_UndefinedDurability_RefusedInvalidOption()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var options = new ScopeOptions { BaseDirectory = tree.Root, Durability = (Durability)7 };
+
+        // Act
+        var trusted = Assert.Throws<PathException>(() => Scope.Create(options));
+        var contained = Assert.Throws<PathException>(
+            () => Scope.Create(options with { LinkMode = LinkMode.Block, Roots = [tree.Root] }));
+
+        // Assert
+        Assert.Equal(PathFault.InvalidOption, trusted.Fault);
+        Assert.Equal("7", trusted.Input);
+        Assert.Equal("use durable or relaxed", trusted.Hint);
+        Assert.Equal(PathFault.InvalidOption, contained.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a scope reports the durability of its options (durable by default, also for the trusted and
+    ///     contained factories) and that both durabilities write an output whole.
+    /// </summary>
+    [Fact]
+    public void Scope_Durability_FromOptions_Reported()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var trusted = Scope.Trusted(tree.Root);
+        using var contained = Scope.Contained(tree.Base, [tree.Root]);
+        using var relaxed = tree.OpenScope(LinkMode.Within, durability: Durability.Relaxed);
+
+        // Act
+        relaxed.WriteAllText("r.txt", "RELAXED");
+        trusted.WriteAllText("d.txt", "DURABLE");
+
+        // Assert
+        Assert.Equal(Durability.Durable, trusted.Durability);
+        Assert.Equal(Durability.Durable, contained.Durability);
+        Assert.Equal(Durability.Relaxed, relaxed.Durability);
+        Assert.Equal("RELAXED", File.ReadAllText(tree.R("r.txt")));
+        Assert.Equal("DURABLE", File.ReadAllText(tree.R("d.txt")));
+    }
+
+    /// <summary>
     ///     Validates that a contained scope fails closed on primitives that lack any race-safe operation, including only the
     ///     write operations, unless reduced guarantees are accepted, when it uses the name-based managed primitives and
     ///     reports no race safety; the follow mode needs no race safety.

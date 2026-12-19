@@ -20,17 +20,28 @@ internal sealed class ParentWalker
     ///     Initializes a new instance of the <see cref="ParentWalker"/> class.
     /// </summary>
     /// <param name="walker">The walker of the scope, which also carries its roots, evaluator, and primitives.</param>
+    /// <param name="durability">
+    ///     What the scope's writes promise after a power loss: <see cref="Durability.Durable"/> (the default) flushes the
+    ///     parent of every folder created on the way, <see cref="Durability.Relaxed"/> flushes nothing.
+    /// </param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="walker"/> is null.</exception>
-    public ParentWalker(PathWalker walker)
+    public ParentWalker(PathWalker walker, Durability durability = Durability.Durable)
     {
         ArgumentNullException.ThrowIfNull(walker);
         Walker = walker;
+        Durability = durability;
     }
 
     /// <summary>
     ///     Gets the walker of the scope.
     /// </summary>
     public PathWalker Walker { get; }
+
+    /// <summary>
+    ///     Gets what the scope's writes promise after a power loss or an operating-system crash, which the writer reads
+    ///     too.
+    /// </summary>
+    public Durability Durability { get; }
 
     /// <summary>
     ///     Gets the scope's roots, link mode, and primitives.
@@ -53,7 +64,9 @@ internal sealed class ParentWalker
     ///     reserved device name under Windows rules (<see cref="PathFault.ReservedName"/>, because Windows would open the
     ///     device); then the folder is opened with the folder intent and, when it is missing and
     ///     <paramref name="createMissing"/> is set, every missing folder is created relative to the verified handle of its
-    ///     parent and reached again. When <paramref name="refuseReduced"/> is set, a reach that ran with reduced guarantees
+    ///     parent and reached again; with <see cref="Durability.Durable"/> that parent is flushed after each creation
+    ///     (<see cref="IFileSystemPrimitives.FlushFolder"/>), so a durable write never loses a created folder's name in a
+    ///     power loss. When <paramref name="refuseReduced"/> is set, a reach that ran with reduced guarantees
     ///     is refused with <see cref="PathDecision.RefuseUnreported"/> as soon as the reduced folder is reached, before
     ///     any folder is created inside it, so a caller whose result cannot report the reduction changes nothing.
     /// </remarks>
@@ -270,6 +283,15 @@ internal sealed class ParentWalker
                             throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system.");
                         case ChangeStatus.NotFound:
                             return ParentResult.Refused(PathDecision.Refuse(PathFault.Changed, input));
+                        case ChangeStatus.Done:
+                            // A durable write must not lose the new folder's name in a power loss: flush its parent
+                            if (Durability == Durability.Durable)
+                            {
+                                Primitives.FlushFolder(current!);
+                            }
+
+                            next = OpenFolder(resolved, root, prefix, input);
+                            break;
                         default:
                             next = OpenFolder(resolved, root, prefix, input);
                             break;

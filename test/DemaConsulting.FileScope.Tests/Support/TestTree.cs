@@ -221,19 +221,21 @@ internal sealed class TestTree : IDisposable
     /// <param name="acceptReducedGuarantees">
     ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
     /// </param>
+    /// <param name="durability">What the writers over the core promise after a power loss.</param>
     /// <returns>The opened scope core.</returns>
     public TestScope Open(
         LinkMode mode,
         IFileSystemPrimitives? primitives = null,
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
-        bool acceptReducedGuarantees = false)
+        bool acceptReducedGuarantees = false,
+        Durability durability = Durability.Durable)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var roots = mode == LinkMode.Follow ? Array.Empty<string>() : new[] { Root };
         var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees || primitives is ManagedPrimitives);
         var evaluator = new AccessEvaluator(rootSet, allowHardLinks);
-        return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath));
+        return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath)) { Durability = durability };
     }
 
     /// <summary>
@@ -247,6 +249,7 @@ internal sealed class TestTree : IDisposable
     ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
     /// </param>
     /// <param name="readOnly">True for a read-only scope.</param>
+    /// <param name="durability">What the scope's atomic writes promise after a power loss.</param>
     /// <returns>The scope; dispose it before the tree.</returns>
     public Scope OpenScope(
         LinkMode mode,
@@ -254,7 +257,8 @@ internal sealed class TestTree : IDisposable
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
         bool acceptReducedGuarantees = false,
-        bool readOnly = false)
+        bool readOnly = false,
+        Durability durability = Durability.Durable)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var options = new ScopeOptions
@@ -265,6 +269,7 @@ internal sealed class TestTree : IDisposable
             AllowHardLinks = allowHardLinks,
             AcceptReducedGuarantees = acceptReducedGuarantees || primitives is ManagedPrimitives,
             ReadOnly = readOnly,
+            Durability = durability,
         };
         return Scope.Create(options, primitives, useKernelFastPath);
     }
@@ -302,9 +307,14 @@ internal sealed class TestTree : IDisposable
 internal sealed record TestScope(RootSet Roots, PathWalker Walker) : IDisposable
 {
     /// <summary>
+    ///     Gets what the writers over the core promise after a power loss; durable by default.
+    /// </summary>
+    public Durability Durability { get; init; } = Durability.Durable;
+
+    /// <summary>
     ///     Gets a parent walker over the walker.
     /// </summary>
-    public ParentWalker Parents => new(Walker);
+    public ParentWalker Parents => new(Walker, Durability);
 
     /// <summary>
     ///     Gets an output writer over the walker.
