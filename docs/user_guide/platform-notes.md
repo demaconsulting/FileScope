@@ -71,6 +71,13 @@ Systems*). Covered: the classification and the refusal are tested with injected 
 image on macOS where the runner can create one. Documented only: a real NFS, SMB, or FUSE mount, which CI does not
 provide.
 
+**FAT short names.** On Linux and macOS a FAT12, FAT16, or FAT32 volume finds an entry by its 8.3 short alias, such as
+`LONGFI~1.TXT`, as well as by its long name; exFAT has no short names. FileScope refuses the short-name shape with
+`ShortName` only on Windows, so on Linux and macOS the alias reaches the entry. Contained scopes refuse the FAT family
+as an unknown file system (above), so this applies only in `Scope.Trusted()` or with `AcceptReducedGuarantees`, which
+is already reported as reduced. No current rule refuses an entry by matching its name against a pattern, so the alias
+has no effect today; the planned deny patterns must account for it (issue #38, threat model R21). Documented only.
+
 **FUSE and other userspace file systems.** A file system run by a program reports whatever that program says about hard
 links and names, so FileScope cannot give the contained-mode guarantees on it. It is refused by default, and with
 `AcceptReducedGuarantees` it is used with the report. In the `follow` mode no guarantee is promised, and the real path

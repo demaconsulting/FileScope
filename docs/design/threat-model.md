@@ -487,7 +487,12 @@ there is no command line to inject into.
   A host that must withhold part of a root must not rely on FileScope for it. It should
   grant roots that exclude the sensitive folders (several narrower roots instead of one wide root), keep secrets
   outside every root, and, when it filters names itself, compare on the opened entry's real path (for example the
-  `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote.
+  `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote. On Linux and macOS a FAT12, FAT16, or FAT32
+  volume also finds an entry by its 8.3 short alias (`LONGFI~1.TXT`), and FileScope has no short-name check there
+  (the `ShortName` refusal is Windows only; exFAT has no short names). The contained modes refuse the FAT family
+  (R16), so the alias reaches an entry only in a trusted scope or with reduced guarantees accepted (R15); because no
+  current rule refuses an entry by matching its name against a pattern it has no effect today, but the planned deny
+  patterns must match the long on-disk name so that the alias cannot avoid them (issue #38).
 - **R22 - No content-change protection in 0.1.0 (T13).** The approved design rewrites a file in place with
   `Scope.ReplaceInPlace` and refuses the write with `Changed` when the content differs from what the tool read.
   `ReplaceInPlace` is **planned and does not exist**, and no other operation compares content: `WriteFile`, `Write`,
