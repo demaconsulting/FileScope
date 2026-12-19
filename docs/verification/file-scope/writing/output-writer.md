@@ -84,6 +84,9 @@ no temporary file remains after success or failure, and every refusal carries th
     with the name treated as pinned) is refused in the block mode with `ShortName` and the hint
     `write the full long name`, never `Changed`; the predicate does not run, both files are kept, and no handle leaks.
     Under the Windows rules the written path is refused lexically; elsewhere the spelling check decides.
+  - `OutputWriter_DeleteIf_NestedRoot_RefusedNotRegularFile` - a nested, empty root `sub/inner` named through a folder
+    link to its parent in the within mode is refused with `NotRegularFile` before the predicate runs and kept; on
+    Windows the root set holds it without delete sharing, so this proves the folder is never opened with delete access.
 - `FileScope-Writing-OutputWriter-Confirm`:
   - `OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned` - the temporary name re-created as
     another file just before the replacement is refused with `Changed` on Linux and macOS; on Windows the swap fails

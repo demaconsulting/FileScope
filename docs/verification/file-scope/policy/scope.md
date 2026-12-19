@@ -241,6 +241,9 @@ that open the stream through the scope (see its verification design):
   (`FileNotFoundException`), a hard-linked file in the within mode (`HardLinkRefused`), a read-only scope (`Denied`),
   and a null predicate (`ArgumentNullException`) are refused without running the predicate; with `AllowHardLinks` the
   hard-linked name is deleted and the outside file kept.
+- `Scope_DeleteIf_FolderHeldByAnotherScope_RefusedNotRegularFile` - a folder that another scope holds as its root
+  (without delete sharing on Windows) is refused by `TryDeleteIf` with `NotRegularFile` in every link mode, not a
+  sharing violation; the predicate never runs and the folder is kept.
 - `Scope_DeleteIf_SymbolicLinkToFile_RefusedLinkAndTargetKept` - in every mode a symbolic link to an outside file is
   refused with `LinkRefused` and neither it nor its target is removed (`Capability.RequireLink`).
 - `Scope_DeleteIf_WrittenDuringInspection_NeverDeletesChangedContent` - the predicate appends to the file it inspects:

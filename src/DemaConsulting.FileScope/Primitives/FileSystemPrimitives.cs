@@ -701,7 +701,8 @@ internal enum OpenIntent
     /// <summary>
     ///     Inspect a regular file and then delete it through the same handle (see
     ///     <see cref="IFileSystemPrimitives.DeleteOpened"/>): Windows opens it with read and delete access, sharing reading
-    ///     only, so no other process can write, rename, or delete it while it is held; Linux and macOS open it read-only.
+    ///     only, so no other process can write, rename, or delete it while it is held, and never opens a folder with delete
+    ///     access; Linux and macOS open it read-only.
     /// </summary>
     DeleteFile,
 }

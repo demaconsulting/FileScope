@@ -673,6 +673,51 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that opening a name for a conditional deletion never asks for delete access on a folder: a folder
+    ///     another handle holds without sharing deletion is opened for its attributes and reported as a folder (not a
+    ///     sharing violation), a junction is still reported as a link, a file is opened, and nothing is changed.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_OpenChild_DeleteIntent_HeldFolderAndJunction_ClassifiedWithoutDeleteAccess()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: root/held is held by another handle sharing reading and writing only, root/j is a junction outside
+        using var tree = new TestTree();
+        tree.Folder("held");
+        tree.Junction("j", tree.Outside);
+        tree.Write("f.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var holder = primitives.OpenRoot(tree.R("held"));
+
+        // Act
+        var held = primitives.OpenChild(root, "held", OpenIntent.DeleteFile);
+        var junction = primitives.OpenChild(root, "j", OpenIntent.DeleteFile);
+        var file = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile);
+        EntryKind heldKind;
+        EntryKind fileKind;
+        using (held.Handle)
+        using (file.Handle)
+        {
+            heldKind = primitives.GetInfo(held.Handle!).Kind;
+            fileKind = primitives.GetInfo(file.Handle!).Kind;
+        }
+
+        // Assert
+        Assert.Equal(ChildStatus.Opened, held.Status);
+        Assert.Equal(EntryKind.Folder, heldKind);
+        Assert.Equal(ChildStatus.Link, junction.Status);
+        Assert.Null(junction.Handle);
+        Assert.Equal(ChildStatus.Opened, file.Status);
+        Assert.Equal(EntryKind.File, fileKind);
+        Assert.True(Directory.Exists(tree.R("held")));
+        Assert.True(Directory.Exists(tree.R("j")));
+        Assert.True(Directory.Exists(tree.Outside));
+        Assert.True(File.Exists(tree.R("f.txt")));
+    }
+
+    /// <summary>
     ///     Validates that a file opened for a conditional deletion is removed through its own handle, with the extended and
     ///     with the legacy disposition class, and that a read-only file is refused as access denied and kept.
     /// </summary>

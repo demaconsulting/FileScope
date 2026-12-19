@@ -277,7 +277,8 @@ sections:
                   a caller's predicate, given a read-only stream over the opened file, accepts it, in a throwing form
                   that returns whether the file was deleted and a decision-returning form that reports an inspected file
                   as allowed with the outcome, refusing without running the predicate a link at the name (LinkRefused in
-                  every mode), a folder or special file, a missing file, a hard-linked file in the contained modes
+                  every mode), a folder (also one another scope or process holds open) or special file, a missing file,
+                  a hard-linked file in the contained modes
                   unless hard links are allowed, a short (8.3) name alias in the contained modes with the ShortName
                   fault, and every deletion in a read-only scope; it shall never delete a file
                   changed or replaced during the inspection, and a predicate's exception shall propagate with the file
@@ -288,6 +289,7 @@ sections:
                 tests:
                   - Scope_DeleteIf_AcceptedAndDeclined_DeletedOnlyWhenAccepted
                   - Scope_DeleteIf_LinkFolderHardLinkAndMissing_RefusedPredicateNotRun
+                  - Scope_DeleteIf_FolderHeldByAnotherScope_RefusedNotRegularFile
                   - Scope_DeleteIf_SymbolicLinkToFile_RefusedLinkAndTargetKept
                   - Scope_DeleteIf_WrittenDuringInspection_NeverDeletesChangedContent
                   - Scope_DeleteIf_ReplacedDuringInspection_ReplacementKept

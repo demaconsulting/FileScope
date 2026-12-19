@@ -326,7 +326,11 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     A file opened with <see cref="OpenIntent.DeleteFile"/> is opened with <c>GENERIC_READ | DELETE</c> and shares
     ///     reading only (<c>FILE_SHARE_READ</c>): while the handle is open no other process can write, rename, or delete
     ///     the file, and a file another process already holds for writing, or without sharing deletion, fails the open
-    ///     with a sharing violation (an <see cref="IOException"/> with error 32).
+    ///     with a sharing violation (an <see cref="IOException"/> with error 32). A folder is never opened with delete
+    ///     access: the name is opened with <c>FILE_NON_DIRECTORY_FILE</c>, and a name that refuses it (a folder, also one
+    ///     another handle holds without sharing deletion, or a junction) is classified through an attributes-only open,
+    ///     so a link is reported as a link, a folder is returned for the caller to refuse for its kind, and a name that
+    ///     no longer holds a folder is reported as not found.
     /// </remarks>
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
@@ -336,7 +340,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         // Open the single name relative to the held folder, opening a reparse point itself; an entry whose facts are
         // all that is read is opened for its attributes only, which no sharing mode refuses, so a file that another
         // handle holds open with delete access (the stream of CreateOrReplace) can still be inspected; a file to be
-        // inspected and deleted is opened with delete access and shares reading only
+        // inspected and deleted is opened with delete access, shares reading only, and refuses a folder before any
+        // sharing check (FILE_NON_DIRECTORY_FILE), so a folder is never opened with delete access
         var access = intent switch
         {
             OpenIntent.Facts => FileReadAttributes | Synchronize,
@@ -344,7 +349,18 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             _ => GenericRead | Synchronize,
         };
         var share = intent == OpenIntent.DeleteFile ? InspectShare : HoldShare;
-        var status = OpenRelative(folder, name, access, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw, share: share);
+        var options = FileOpenReparsePoint | FileSynchronousIoNonAlert;
+        if (intent == OpenIntent.DeleteFile)
+        {
+            options |= FileNonDirectoryFile;
+        }
+
+        var status = OpenRelative(folder, name, access, options, out var raw, share: share);
+        if (intent == OpenIntent.DeleteFile && status == StatusFileIsADirectory)
+        {
+            return ClassifyNonFile(folder, name);
+        }
+
         if (IsGone(status))
         {
             return new ChildResult(null, ChildStatus.NotFound);
@@ -375,6 +391,43 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             }
 
             return new ChildResult(handle, ChildStatus.Opened);
+        });
+    }
+
+    /// <summary>
+    ///     Classifies a name that refused a <see cref="OpenIntent.DeleteFile"/> open for not being a file.
+    /// </summary>
+    /// <param name="folder">The held folder holding the name.</param>
+    /// <param name="name">The single name that refused the non-directory open.</param>
+    /// <returns>
+    ///     <see cref="ChildStatus.Link"/> for a link (a junction refuses the non-directory open too), an attributes-only
+    ///     handle as <see cref="ChildStatus.Opened"/> for a folder, which the caller refuses for its kind, and
+    ///     <see cref="ChildStatus.NotFound"/> when the name no longer holds a folder.
+    /// </returns>
+    /// <remarks>
+    ///     The attributes-only handle is returned only for a folder: a file swapped in between the two opens must never
+    ///     reach <see cref="DeleteOpened"/> through a handle opened without delete access and without its sharing.
+    /// </remarks>
+    private ChildResult ClassifyNonFile(FsHandle folder, string name)
+    {
+        // Open the name for its attributes only, which no sharing mode refuses, classifying a link as a link
+        var facts = OpenChild(folder, name, OpenIntent.Facts);
+        if (facts.Status != ChildStatus.Opened)
+        {
+            return facts;
+        }
+
+        // Return the handle only while the name still holds a folder; anything else replaced the refusing folder
+        return facts.Handle!.CloseOnFailure(handle =>
+        {
+            var (attributes, _) = QueryTag(handle);
+            if ((attributes & FileAttributeDirectory) != 0)
+            {
+                return new ChildResult(handle, ChildStatus.Opened);
+            }
+
+            handle.Dispose();
+            return new ChildResult(null, ChildStatus.NotFound);
         });
     }
 

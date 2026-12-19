@@ -190,15 +190,20 @@ sections:
                 title: >-
                   On Windows the WindowsPrimitives unit shall open a file for a conditional deletion with read and
                   delete access sharing reading only, so no other process can write, rename, or delete it while it is
-                  held and a file another process holds for writing fails with a sharing violation, and shall delete it
-                  by marking that same handle for deletion, with the extended or the legacy disposition class, refusing
-                  a read-only file as access denied.
+                  held and a file another process holds for writing fails with a sharing violation, opening the name
+                  with FILE_NON_DIRECTORY_FILE so a folder is never opened with delete access and classifying a folder
+                  or link that refuses it through an attributes-only open, so a folder another handle holds without
+                  delete sharing is reported as a folder rather than a sharing violation and a junction as a link, and
+                  shall delete it by marking that same handle for deletion, with the extended or the legacy disposition
+                  class, refusing a read-only file as access denied.
                 justification: |
                   Holding the file without sharing writing or deletion from the open to the deletion leaves no window
-                  in which the inspected file could change or another file take its name.
+                  in which the inspected file could change or another file take its name. A folder is refused for its
+                  kind by the caller, so it must be classified even when another handle holds it open.
                 tests:
                   - "windows@WindowsPrimitives_OpenChild_DeleteIntent_OthersCannotWriteRenameOrDelete"
                   - "windows@WindowsPrimitives_OpenChild_DeleteIntent_FileHeldForWriting_SharingViolation"
+                  - "windows@WindowsPrimitives_OpenChild_DeleteIntent_HeldFolderAndJunction_ClassifiedWithoutDeleteAccess"
                   - "windows@WindowsPrimitives_DeleteOpened_HeldFile_RemovedThroughHandle"
 
               - id: FileScope-Primitives-WindowsPrimitives-FactsOpen

@@ -730,6 +730,47 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that the conditional deletion refuses a folder that another scope holds open (without sharing
+    ///     deletion on Windows) with the NotRegularFile fault in every link mode, rather than failing with a sharing
+    ///     violation, without running the predicate and keeping the folder.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteIf_FolderHeldByAnotherScope_RefusedNotRegularFile()
+    {
+        // Arrange: a second scope holds root/held as its root
+        using var tree = new TestTree();
+        tree.Folder("held");
+        using var holder = Scope.Create(new ScopeOptions
+        {
+            BaseDirectory = tree.R("held"),
+            LinkMode = LinkMode.Within,
+            Roots = [tree.R("held")],
+        });
+        var runs = 0;
+        bool Count(Stream stream)
+        {
+            runs++;
+            return true;
+        }
+
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var refused = !scope.TryDeleteIf("held", Count, out var deleted, out var decision);
+
+            // Assert
+            Assert.True(refused);
+            Assert.False(deleted);
+            Assert.Equal(PathFault.NotRegularFile, decision.Fault);
+        }
+
+        Assert.Equal(0, runs);
+        Assert.True(Directory.Exists(tree.R("held")));
+    }
+
+    /// <summary>
     ///     Validates that a symbolic link to a file at the name is refused by the conditional deletion in every mode, and
     ///     that neither the link nor its target is removed (skipped locally where symbolic links are unavailable).
     /// </summary>

@@ -125,6 +125,9 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_OpenChild_DeleteIntent_FileHeldForWriting_SharingViolation` (Windows) - a file another handle
     holds for writing (sharing everything) cannot be opened with the `DeleteFile` intent: an `IOException` with error
     32, the file kept.
+  - `WindowsPrimitives_OpenChild_DeleteIntent_HeldFolderAndJunction_ClassifiedWithoutDeleteAccess` (Windows) - with the
+    `DeleteFile` intent, a folder another handle holds without delete sharing is opened for its attributes and reported
+    as a folder (no sharing violation), a junction is reported as `Link`, a file is opened, and nothing is changed.
   - `WindowsPrimitives_DeleteOpened_HeldFile_RemovedThroughHandle` (Windows) - a held file is removed through its own
     handle with the extended and with the legacy disposition class, and a read-only file is `AccessDenied` and kept.
 - `FileScope-Primitives-WindowsPrimitives-FactsOpen`:

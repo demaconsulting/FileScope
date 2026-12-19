@@ -918,6 +918,42 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a conditional deletion naming a folder that is itself a held root, through another spelling (a
+    ///     link to its parent, followed in the within mode), is refused as not a regular file before the predicate runs,
+    ///     and the folder is kept; on Windows the root set holds that folder without sharing deletion, so this also proves
+    ///     the folder is never opened with delete access.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteIf_NestedRoot_RefusedNotRegularFile()
+    {
+        // Arrange: root/sub/inner is a second, empty root; root/l links to root/sub
+        using var tree = new TestTree();
+        tree.Folder("sub/inner");
+        tree.FolderLink("l", tree.R("sub"));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var roots = RootSet.Open(primitives, tree.Root, [tree.Root, tree.R("sub/inner")], LinkMode.Within, primitives is ManagedPrimitives);
+        var walker = new PathWalker(roots, new AccessEvaluator(roots, allowHardLinks: false), useKernelFastPath: true);
+        var writer = new OutputWriter(new ParentWalker(walker));
+        var ran = false;
+
+        // Act
+        var (deleted, decision) = writer.DeleteIf(
+            "l/inner",
+            _ =>
+            {
+                ran = true;
+                return true;
+            },
+            refuseReduced: false);
+
+        // Assert
+        Assert.False(deleted);
+        Assert.Equal(PathFault.NotRegularFile, decision.Fault);
+        Assert.False(ran);
+        Assert.True(Directory.Exists(tree.R("sub/inner")));
+    }
+
+    /// <summary>
     ///     Validates that opening a replacement shows an empty file at the destination at once (the previous content is
     ///     gone, a new name and its missing folders are created) and leaves no temporary file behind.
     /// </summary>

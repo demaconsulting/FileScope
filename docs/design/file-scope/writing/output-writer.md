@@ -140,7 +140,9 @@ is removed as the link and a hard link removes only that name.
    `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path,
    requestedFromListing: false)`, which decides on the opened handle exactly as a walk to it would (kind, locality,
    mount, settled-name confirmation, real path under a root, hard links, and in the block mode the spelling). A link is
-   refused with `LinkRefused` and the hint above; every other refusal (`NotFound`, `NotRegularFile`, `HardLinkRefused`,
+   refused with `LinkRefused` and the hint above; a folder, also one another handle holds without delete sharing (such
+   as a nested root reached through another spelling), is refused with `NotRegularFile`; every other refusal
+   (`NotFound`, `HardLinkRefused`,
    `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`, `Changed`) is returned as is. The caller wrote the
    final name, so the spelling is classified as for a path walk: a final name written as a short-name alias is refused
    with `ShortName` and its normal hint, never `Changed`, and any other mismatch is `Changed`. Under the Windows path

@@ -145,7 +145,8 @@ sections:
                   the opened file as a read, give the predicate a read-only, seekable stream over it positioned at the
                   start and closed when the predicate returns, and delete the name only when the predicate accepts, the
                   file's facts are unchanged after the predicate, and the name still holds that file, refusing with the
-                  Changed fault otherwise, with the LinkRefused fault for a link at the name, and in the contained modes
+                  Changed fault otherwise, with the LinkRefused fault for a link at the name, with the NotRegularFile
+                  fault for a folder, also one another handle holds open, and in the contained modes
                   with the ShortName fault, before the predicate runs, for a final name written as a short-name alias.
                 justification: |
                   The inspection and the deletion must concern one file: a file changed during the predicate, or
@@ -158,6 +159,7 @@ sections:
                   - OutputWriter_DeleteIf_NameReplacedBeforeDelete_ChangedOrPinnedNeverDeletesReplacement
                   - OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained
                   - OutputWriter_DeleteIf_AliasShapedFinalName_RefusedShortNameFileKept
+                  - OutputWriter_DeleteIf_NestedRoot_RefusedNotRegularFile
 
               - id: FileScope-Writing-OutputWriter-OpenWriteAtomic
                 title: >-
