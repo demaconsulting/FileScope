@@ -261,9 +261,11 @@ R16). This was a finding of the security review of pull request 8.
 
 Paths are classified lexically before any I/O. Device-namespace, drive-relative, and root-relative paths are refused in
 every mode. Extended-length paths are normalized as ordinary paths, including `..` collapse, so they cannot hide an
-escape. Alternate data streams are refused in every mode; short names are refused in the contained modes, where the real
-path of the opened entry (which the operating system reports in its long form) is also compared with the requested
-spelling. These checks decide name safety and containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it
+escape. Alternate data streams are refused in every mode. Short names are refused lexically in the contained modes on
+Windows, and in the `block` mode the real path of the opened entry is also compared with the requested spelling on
+every platform. That comparison relies on the operating system reporting the long name, as Windows does; the Linux
+FAT driver can report the alias spelling instead, so FAT aliases are not reliably caught there (R21). These checks
+decide name safety and containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it
 cannot keep a caller out of a subtree (such as `.git` or a secret store) that lies inside a root, even though a name
 that passes the checks above is still judged on the opened entry. Planned deny patterns are to be
 matched against the on-disk names of the opened entries, so that case and normalization variants cannot avoid them
@@ -496,7 +498,18 @@ there is no command line to inject into.
   A host that must withhold part of a root must not rely on FileScope for it. It should
   grant roots that exclude the sensitive folders (several narrower roots instead of one wide root), keep secrets
   outside every root, and, when it filters names itself, compare on the opened entry's real path (for example the
-  `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote.
+  `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote. On Linux and macOS a FAT12, FAT16, or FAT32
+  volume also finds an entry by its 8.3 short alias (`LONGFI~1.TXT`); exFAT has no short names. Two checks refuse
+  aliases with `ShortName`: on Windows only, the contained modes refuse a written segment of the short-name shape
+  lexically, before any I/O; on every platform, the `block` mode compares the real path of each opened entry with the
+  requested spelling and refuses an alias-shaped mismatch. The second check works only when the real path spells the
+  long name: the Linux FAT driver names an entry by the spelling it was last looked up by, so the real path (and the
+  `FinalPath` a host filters on) can be the alias itself; this has not been verified for the macOS FAT driver. Without
+  reduced guarantees the contained modes refuse the FAT family (R16), so on Linux and macOS an alias reaches an entry
+  only in the `follow` mode (including `Scope.Trusted()`), in the `within` mode with reduced guarantees accepted (R15),
+  and in the `block` mode with reduced guarantees accepted when the real path spells the alias. No current rule
+  refuses an entry by matching its name against a pattern, so this has no effect today, but the planned deny patterns
+  must match the long on-disk name so that the alias cannot avoid them (issue #38).
 - **R22 - No content-change protection in 0.1.0 (T13).** The approved design rewrites a file in place with
   `Scope.ReplaceInPlace` and refuses the write with `Changed` when the content differs from what the tool read.
   `ReplaceInPlace` is **planned and does not exist**, and no other operation compares content: `WriteFile`, `Write`,

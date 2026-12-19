@@ -5,9 +5,10 @@ namespace DemaConsulting.FileScope.Tests.Writing;
 ///     without following links.
 /// </summary>
 /// <remarks>
-///     The tests share one collection because they change the <c>DEMA_KEEP_TEMP</c> environment variable.
+///     The tests share one collection, which never runs in parallel with other collections, because they change the
+///     process-wide <c>DEMA_KEEP_TEMP</c> environment variable.
 /// </remarks>
-[Collection("KeepTempEnvironment")]
+[Collection(KeepTempEnvironment.Name)]
 public class ScratchDirectoryTests
 {
     /// <summary>
