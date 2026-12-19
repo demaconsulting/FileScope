@@ -11,7 +11,8 @@ that killed writes leave behind, a durability option for atomic writes, and the 
 `LinkRefused`, and it closes issues 30 to 34. Existing behavior is unchanged except that a durable write now also
 flushes its folder on Linux and macOS and a `LinkRefused` message names the link when it can; every addition is
 additive to the 0.1.0 API. At the release the 0.2.0 declarations moved from `PublicAPI.Unshipped.txt` to
-`PublicAPI.Shipped.txt` for every target framework, so they are frozen with the 0.1.0 API under the same policy. The
+`PublicAPI.Shipped.txt` for every target framework, so they join the shipped baseline in 0.2.0: the frozen public API
+is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0 additions), under the same policy. The
 build and release changes give each package's SBOMs their own identity and attach them to the release as standalone
 files.
 

@@ -26,8 +26,9 @@ their tests one consistent, safe way to work with the file system.
 > with its cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
 > (`ScopeOptions.Durability`, issue 33, with the folder flush of a durable write on Linux and macOS), the naming of a
 > refused link in the caller's text (`PathDecision.LinkPath`, issue 34), and a fix that keeps the `Scope.OpenRead`
-> stream seekable on .NET 11 on Linux and macOS; its additions moved to `PublicAPI.Shipped.txt` and are frozen with
-> the 0.1.0 API. Every API in this document that is not listed above is planned (see *Implementation Plan*), and a
+> stream seekable on .NET 11 on Linux and macOS; its additions join the shipped baseline
+> (`PublicAPI.Shipped.txt`) in 0.2.0, so the frozen public API is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0
+> additions). Every API in this document that is not listed above is planned (see *Implementation Plan*), and a
 > planned API, including deny patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
 > in the threat model.
 

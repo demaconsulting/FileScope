@@ -12,8 +12,9 @@ temporary workspace.
 matches globs, applies the access policy, and reads and writes the file system through a handle-based operating-system
 layer](architecture.svg)
 
-> **Status: stable, 0.2.0 (2026-12-19).** The public API is frozen in the shipped baseline (since the first stable
-> release, 0.1.0, 2026-12-15; 0.2.0 adds to it without changing it), and a package that depends on FileScope can ship
+> **Status: stable, 0.2.0 (2026-12-19).** The public API is frozen in the shipped baseline, which the first stable
+> release, 0.1.0 (2026-12-15), started; the 0.2.0 additions join it in 0.2.0, so the frozen public API is now the 0.2.0
+> API (the 0.1.0 surface plus the 0.2.0 additions), and a package that depends on FileScope can ship
 > stable versions (see *Release Status and the Path to a Stable Version*). This guide describes the behavior and API
 > decided on 2026-12-04.
 > The path API (`FsPath`, `PathIdentity`, `FileId`, `PortableName`, and the error types `PathFault`, `PathException`,

@@ -146,7 +146,8 @@ changed in a minor or patch version, so a tool may rely on it to filter its list
 `Scope.Durability`) is new in 0.2.0, as are `Scope.DeleteEmptyFolder`, `DeleteIf`, `IsTemporaryName`, and
 `DeleteStaleTemporaries` with their `Try` forms, `PathFault.NotEmpty`, and `PathDecision.LinkPath` and
 `PathAccessException.LinkPath`. The 0.2.0 release moved them from `PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt`,
-so they are frozen with the rest of the API, which now has 30 public types.
+so they join the shipped baseline in 0.2.0: the frozen public API is now the 0.2.0 API (the 0.1.0 surface above plus
+these additions), with 30 public types.
 
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
 `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
