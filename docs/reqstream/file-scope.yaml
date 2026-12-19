@@ -780,7 +780,7 @@ sections:
           The library shall remove, from the direct entries of one folder reached through the scope, only the regular
           files whose name matches the temporary-name pattern exactly and whose last write is at least a caller-given
           age ago, never a link, a folder, or an entry in a subfolder, never following a link, refusing a negative age,
-          and reporting how many it removed.
+          skipping an entry the operating system refuses to open, read, or remove, and reporting how many it removed.
         tags: [system, security]
         justification: |
           Tools need a cleanup for the leftovers of killed writes (issue 32) that cannot be turned into a deletion of
@@ -788,8 +788,9 @@ sections:
           read-only), each candidate is decided on its opened handle, and each name is removed relative to the folder
           handle only while it still holds the decided file. A forged age or a file renamed to the pattern needs write
           permission on the folder, which already allows deleting it, so the cleanup amplifies nothing (threat model
-          R24). A zero age can remove the in-flight temporary file of a concurrent writer, so the age is the caller's
-          choice and documented.
+          R24). A zero age can reach the in-flight temporary file of a concurrent writer (kept on Windows, where the
+          writer holds it open; removed on Linux and macOS, failing that writer's commit), so the age is the caller's
+          choice and documented. One entry's refusal must not end the cleanup of the others.
         children:
           - FileScope-Writing-StaleTemporaries
           - FileScope-Policy-StaleTemporaries

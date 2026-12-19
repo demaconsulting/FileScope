@@ -131,7 +131,10 @@ temporary-name pattern exactly and that the listing reports as regular files; ea
 and the `Facts` intent (never following a link; decided as a metadata query, so hard links are skipped in the contained
 modes unless allowed) and kept when its last write time is at least `minimumAge` ago. Then each kept name is removed
 with `DeleteChild` relative to the folder handle, only while `StatChild` still shows the regular file of the decided
-identity. A link or a folder is never a candidate, and nothing below a subfolder is considered (threat model R24).
+identity. A link or a folder is never a candidate, and nothing below a subfolder is considered (threat model R24). A
+refusal that concerns one entry (access denied on its open, metadata read, or removal, a temporary file that a Windows
+writer still holds open without delete sharing, or an entry that vanished) skips that entry and the cleanup continues;
+only the files actually removed are counted.
 
 #### Durability
 

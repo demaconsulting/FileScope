@@ -113,9 +113,11 @@ folder handle needs write access to it, which the held folder handles do not req
 rights); NTFS and ReFS journal the rename, and the residual is threat model R25. `DeleteChild` opens the name with
 `DELETE | FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, refuses a folder that is not a name surrogate
 (`IsFolder`), and marks that handle for deletion with `FileDispositionInformationEx` (`DELETE | POSIX_SEMANTICS`,
-falling back to `FileDispositionInformation`); `STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`. `DeleteTreeEntry`
-runs the same code with the tree flag: a folder that is not a name surrogate is marked for deletion too (the system
-refuses it with `STATUS_DIRECTORY_NOT_EMPTY` while it has entries, which is `IsFolder`), and the disposition adds
+falling back to `FileDispositionInformation`); `STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`, and a name another
+handle holds open without delete sharing fails the open with `STATUS_SHARING_VIOLATION`, an `IOException` with error 32
+(which `Delete` reports and the stale-temporary cleanup skips). `DeleteTreeEntry` runs the same code with the tree flag:
+a folder that is not a name surrogate is marked for deletion too (the system refuses it with
+`STATUS_DIRECTORY_NOT_EMPTY` while it has entries, which is `IsFolder`), and the disposition adds
 `FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE`, so a read-only file inside a tree is removed. Where the extended class is
 unavailable (or `UseLegacyDisposition` forces the legacy path in tests), `FileDispositionInformation` has no
 ignore-read-only flag, so the tree flag clears the read-only attribute through the handle (`FileBasicInformation`, which

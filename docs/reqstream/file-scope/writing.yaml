@@ -155,7 +155,8 @@ sections:
               and remove, relative to the folder handle, each regular file of the temporary-name pattern whose last
               write is at least the minimum age ago, decided on its handle opened without following a link and only
               while its name still holds that file, never removing or following a link and never touching a folder,
-              another name, or a young temporary file of a write in progress.
+              another name, or a young temporary file of a write in progress, and skipping an entry the operating
+              system refuses to open, read, or remove so the cleanup continues with the others.
             justification: |
               Decomposes FileScope-System-StaleTemporaries (issue 32; threat model R24).
             children:

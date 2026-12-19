@@ -589,11 +589,15 @@ the link mode, and a read-only scope apply as for `Delete`), considers its direc
 removes an entry only when its name matches the pattern exactly, it is a regular file (never a symbolic link, junction,
 or folder, which are never followed), and its last write time is at least the given age ago. In the contained modes a
 temporary name with more than one hard link is skipped unless `AllowHardLinks` is set. It returns the number of files
-removed; a negative age throws `ArgumentOutOfRangeException`.
+removed; a negative age throws `ArgumentOutOfRangeException`. An entry the operating system does not let the process
+open, read, or delete (for example another user's file in a sticky folder) is skipped, as is one that disappears
+meanwhile, and the cleanup continues with the others; only the files actually removed are counted. A folder that cannot
+be reached or listed still fails the call.
 
-Choose an age longer than any write of your tool can take. A zero or small age also removes the temporary file of a
-write that is still running in another process or thread; that write then fails with an `IOException` and its
-destination keeps its previous content. Anyone who can set a file's age or rename a file to the pattern can already
+Choose an age longer than any write of your tool can take. A zero or small age also reaches the temporary file of a
+write that is still running in another process or thread. On Windows that write holds its file open, so it is skipped
+and the write commits normally. On Linux and macOS it is removed, and that write then fails with an `IOException` while
+its destination keeps its previous content. Anyone who can set a file's age or rename a file to the pattern can already
 delete it, so the cleanup gives nobody a way to delete a file they could not delete anyway (threat model R24).
 
 ## Deleting a Folder Tree

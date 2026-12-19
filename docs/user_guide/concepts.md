@@ -268,7 +268,8 @@ renames it over the destination in one step. The temporary file is named `.fs-`,
 digits, then `.tmp`; this pattern is a stable contract from 0.2.0. A run killed between creating the temporary file and
 the rename leaves it behind, harmlessly: it never replaces or changes the destination. `Scope.IsTemporaryName`
 recognizes such a name, and `Scope.DeleteStaleTemporaries` removes those older than an age the caller chooses from one
-folder, never touching a link, a folder, or any other name (see *Cleaning Up After a Crash* in the usage chapter).
+folder, never touching a link, a folder, or any other name, and skipping an entry it may not open or delete (see
+*Cleaning Up After a Crash* in the usage chapter).
 
 ## Path Forms
 

@@ -44,6 +44,11 @@ loss or an operating-system crash the destination holds the old or the new compl
 rename itself may have been rolled back (threat model R25). With `Durability.Relaxed` the content is not flushed either.
 Covered: the file flush and the folder no-op are tested; a real power loss is not.
 
+**Cleaning up temporary files.** A write in progress holds its temporary file open without delete sharing, so
+`DeleteStaleTemporaries` skips it, even with a zero age, and that write commits normally; an entry another handle holds
+the same way, or one the process may not delete, is skipped too. Covered: a cleanup during a running atomic write is
+tested on Windows.
+
 ## Cost of Existence and Metadata Checks
 
 `Exists`, `FileExists`, `FolderExists`, their `Try` forms (`TryExists`, `TryFileExists`, `TryFolderExists`),
@@ -66,6 +71,13 @@ uses for files, falling back to `fsync` where the file system refuses it. A file
 `ScopeOptions.Durability = Durability.Relaxed` nothing is flushed. Covered: the order of the flushes is tested on every
 platform through the primitives, and the folder flush itself on Ubuntu (and on macOS in CI); a real power loss is not
 tested.
+
+**Cleaning up temporary files.** Linux and macOS have no share modes, so `DeleteStaleTemporaries` removes the temporary
+file of a write still in progress when it is older than the given age, and that write's commit then fails with an
+`IOException` while its destination keeps its previous content; choose an age longer than any write takes. A temporary
+file the process may not read, or may not delete (another user's file in a sticky folder), is skipped and the cleanup
+continues. Covered: the running write and an unreadable temporary file are tested on Ubuntu (and on macOS in CI), and a
+denied deletion through injected faults on every platform.
 
 **Permissions on atomic replace.** An output that replaces an existing file keeps the permission bits of the file it
 replaces, except the setuid, setgid, and sticky bits, which are cleared, so new content never runs with the old file's

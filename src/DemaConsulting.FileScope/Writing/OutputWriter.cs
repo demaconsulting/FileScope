@@ -53,6 +53,12 @@ internal sealed class OutputWriter
     private const UnixFileMode SpecialBits = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
 
     /// <summary>
+    ///     The Windows error code of a sharing violation (ERROR_SHARING_VIOLATION), carried in the low word of the
+    ///     <see cref="Exception.HResult"/> of the <see cref="IOException"/> for a name another handle holds open.
+    /// </summary>
+    private const int ErrorSharingViolation = 32;
+
+    /// <summary>
     ///     Initializes a new instance of the <see cref="OutputWriter"/> class.
     /// </summary>
     /// <param name="parents">The unit that reaches the verified folder of a target.</param>
@@ -754,10 +760,20 @@ internal sealed class OutputWriter
     ///         of the recorded identity.
     ///     </para>
     ///     <para>
-    ///         A zero age removes every temporary file not dated in the future, including the in-flight temporary file of
-    ///         a concurrent writer, whose commit then fails (its destination is kept). A name replaced between the last
-    ///         check and the removal can still be removed (threat model R24): only someone who may already delete in the
-    ///         folder can do that. Entries removed before an operating-system error stay removed.
+    ///         A refusal that concerns one entry skips that entry and the cleanup continues: a file the operating system
+    ///         refuses to open or read the metadata of, or to remove (access denied, for example a file another user
+    ///         owns in a sticky folder or a file the process may not read on Linux and macOS), a file another handle
+    ///         holds open without delete sharing on Windows, and an entry that vanished meanwhile. The count includes
+    ///         only the files actually removed. A refusal of the folder itself (reaching or listing it) still refuses
+    ///         or throws.
+    ///     </para>
+    ///     <para>
+    ///         A small or zero age reaches the in-flight temporary file of a concurrent writer. On Windows that writer
+    ///         holds it open without delete sharing, so it is kept and the writer's commit succeeds. On Linux and macOS
+    ///         it is removed, and the writer's commit then fails with an <see cref="IOException"/> (its destination is
+    ///         kept). A name replaced between the last check and the removal can still be removed (threat model R24):
+    ///         only someone who may already delete in the folder can do that. Entries removed before an
+    ///         operating-system error stay removed.
     ///     </para>
     /// </remarks>
     /// <param name="path">The folder as the caller wrote it. Must not be null.</param>
@@ -775,7 +791,7 @@ internal sealed class OutputWriter
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="minimumAge"/> is negative.</exception>
-    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching the folder or a removal.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching or listing the folder.</exception>
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     public (int Deleted, PathDecision Decision) DeleteStaleTemporaries(string path, TimeSpan minimumAge, bool refuseReduced)
     {
@@ -796,31 +812,53 @@ internal sealed class OutputWriter
             return (0, PathDecision.RefuseUnreported(path));
         }
 
-        // Remove each one relative to the folder handle, only while its name still holds the decided file
-        var deleted = 0;
-        foreach (var candidate in stale)
-        {
-            if (StatChildOrDenied(folder, candidate.Name, path) is not { Kind: EntryKind.File } current ||
-                current.Identity != candidate.Identity)
-            {
-                continue;
-            }
-
-            switch (Primitives.DeleteChild(folder, candidate.Name))
-            {
-                case ChangeStatus.Done:
-                    deleted++;
-                    break;
-                case ChangeStatus.AccessDenied:
-                    throw Denied(path);
-                default:
-                    // Removed or replaced by a folder concurrently: nothing to remove
-                    break;
-            }
-        }
+        // Remove each one relative to the folder handle, only while its name still holds the decided file; an entry the
+        // operating system refuses to read or remove (denied, or held by a writer on Windows) is skipped
+        // Each candidate is removed exactly once, in order; the count is of the files actually removed
+        var deleted = stale.Count(candidate => RemoveStaleTemporary(folder, candidate));
 
         return (deleted, PathDecision.Allow(path).WithReducedGuarantees(reduced));
     }
+
+    /// <summary>
+    ///     Removes one decided stale temporary file relative to its folder, only while its name, read without following
+    ///     it, still holds the regular file of the decided identity.
+    /// </summary>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="candidate">The decided temporary file.</param>
+    /// <returns>
+    ///     True when the file was removed; false when the name was removed or replaced concurrently, or when the operating
+    ///     system refused reading or removing that entry (access denied, or on Windows a writer still holding it open).
+    /// </returns>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions or entry refusals.</exception>
+    private bool RemoveStaleTemporary(FsHandle folder, StaleTemporary candidate)
+    {
+        try
+        {
+            if (Primitives.StatChild(folder, candidate.Name) is not { Kind: EntryKind.File } current ||
+                current.Identity != candidate.Identity)
+            {
+                return false;
+            }
+
+            // Removed, replaced by a folder, or denied (a sticky folder, a protected file): nothing removed
+            return Primitives.DeleteChild(folder, candidate.Name) == ChangeStatus.Done;
+        }
+        catch (Exception ex) when (IsEntryRefusal(ex))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     Decides whether an exception from reading or removing one entry of a cleanup concerns only that entry: the
+    ///     operating system denied access to it, or on Windows another handle holds it open without delete sharing.
+    /// </summary>
+    /// <param name="ex">The exception.</param>
+    /// <returns>True when the entry is skipped and the cleanup continues.</returns>
+    private static bool IsEntryRefusal(Exception ex) =>
+        ex is UnauthorizedAccessException ||
+        (ex is IOException && OperatingSystem.IsWindows() && (ex.HResult & 0xFFFF) == ErrorSharingViolation);
 
     /// <summary>
     ///     Finds the temporary files of a reached folder that a stale-temporary cleanup may remove, deciding on each
@@ -830,8 +868,7 @@ internal sealed class OutputWriter
     /// <param name="path">The folder as the caller wrote it.</param>
     /// <param name="minimumAge">The age a temporary file must have reached.</param>
     /// <returns>The candidates: name, identity, and whether reaching the file ran with reduced guarantees.</returns>
-    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening a candidate.</exception>
-    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions or entry refusals.</exception>
     private List<StaleTemporary> FindStaleTemporaries(ParentResult reached, string path, TimeSpan minimumAge)
     {
         var folder = reached.Folder!;
@@ -845,10 +882,21 @@ internal sealed class OutputWriter
                 continue;
             }
 
-            // Open the name without following it and decide as a metadata query does; a refusal skips the entry
+            // Open the name without following it and decide as a metadata query does; a refusal skips the entry, as
+            // does an entry the operating system refuses to open (denied, or on Windows held without sharing)
             var display = FsPath.Join(path, [entry.Name], Parents.Walker.Roots.Rules);
-            var (status, opened) = Parents.Walker.OpenChild(
-                folder, reached.Root, [.. reached.Requested, entry.Name], entry.Name, OpenIntent.Facts, display, requestedFromListing: true);
+            ChildStatus status;
+            WalkResult opened;
+            try
+            {
+                (status, opened) = Parents.Walker.OpenChild(
+                    folder, reached.Root, [.. reached.Requested, entry.Name], entry.Name, OpenIntent.Facts, display, requestedFromListing: true);
+            }
+            catch (Exception ex) when (IsEntryRefusal(ex))
+            {
+                continue;
+            }
+
             if (status != ChildStatus.Opened || !opened.Decision.IsAllowed)
             {
                 continue;

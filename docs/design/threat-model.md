@@ -570,9 +570,13 @@ there is no command line to inject into.
   (`touch`) or a file renamed to the pattern needs write permission on the folder, which already lets that user delete
   the entry, and a name replaced between the last check and the removal can likewise only be placed by such a user.
   **Residuals**: that window (the same class as R23) can remove a benign writer's new file renamed onto a temporary
-  name, which no writer of the library does; and a zero or small minimum age removes the in-flight temporary file of a
-  concurrent writer, whose commit then fails with an `IOException` while its destination is kept (availability for that
-  writer, never data outside the scope). The age is the caller's choice and is documented.
+  name, which no writer of the library does; and a zero or small minimum age reaches the in-flight temporary file of a
+  concurrent writer. On Windows that writer holds it open without delete sharing, so it is skipped and its commit
+  succeeds; on Linux and macOS it is removed, and that writer's commit then fails with an `IOException` while its
+  destination is kept (availability for that writer, never data outside the scope). The age is the caller's choice and
+  is documented. A refusal that concerns one entry (access denied on its open, metadata read, or removal, such as
+  another user's file in a sticky folder; a Windows sharing violation; an entry that vanished) skips that entry, so one
+  entry cannot end the cleanup of the others; entries the process may not read or delete simply stay.
 - **R25 - Durability after a power loss or an operating-system crash.** A durable atomic write (the default,
   `ScopeOptions.Durability`) flushes the temporary file before the rename and, on Linux and macOS, the folder after it
   (`fsync` of the held folder descriptor; `fcntl(F_FULLFSYNC)` with an `fsync` fallback on macOS, as .NET flushes files)

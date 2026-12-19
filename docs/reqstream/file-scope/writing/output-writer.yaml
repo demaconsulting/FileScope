@@ -236,16 +236,27 @@ sections:
                   a metadata query is (a hard-linked file skipped in the contained modes unless hard links are allowed),
                   and whose last write is at least the minimum age ago, each relative to the folder handle and only
                   while the name's metadata still shows the regular file of the decided identity; it shall return the
-                  number removed and never remove or follow a link or a folder or enter a subfolder.
+                  number removed and never remove or follow a link or a folder or enter a subfolder. It shall skip, and
+                  continue with the other entries, an entry the operating system refuses to open, read the metadata of,
+                  or remove (access denied, or on Windows held open without delete sharing) and an entry that vanished,
+                  counting only the files actually removed.
                 justification: |
                   A leftover is removed without ever widening what the scope may delete: a link or folder is never a
-                  candidate, and a name replaced after the decision keeps its new file (threat model R24).
+                  candidate, and a name replaced after the decision keeps its new file (threat model R24). A refusal
+                  that concerns one entry, such as the in-flight temporary file a Windows writer still holds or another
+                  user's file in a sticky folder, must not end the cleanup of the others.
                 tests:
                   - OutputWriter_DeleteStaleTemporaries_OldYoungAndOtherNames_OnlyOldTemporariesRemoved
                   - OutputWriter_DeleteStaleTemporaries_LinkAndFolderWithTemporaryName_Kept
                   - OutputWriter_DeleteStaleTemporaries_NestedTemporary_KeptNotRecursive
                   - OutputWriter_DeleteStaleTemporaries_HardLinkedTemporary_KeptUnlessHardLinksAllowed
                   - OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept
+                  - OutputWriter_DeleteStaleTemporaries_EntryRefusedOrVanished_SkippedOthersRemoved
+                  - "windows@OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_KeptOthersRemovedCommitSucceeds"
+                  - "ubuntu@OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept"
+                  - "macos@OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept"
+                  - "ubuntu@OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved"
+                  - "macos@OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved"
 
               - id: FileScope-Writing-OutputWriter-OpenReplace
                 title: >-

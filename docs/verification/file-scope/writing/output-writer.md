@@ -191,6 +191,18 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept` - a new file renamed over the old
     temporary name just before the removal step reads it (deterministic race injection) is kept with its content
     (returning 0), and no handle leaks.
+  - `OutputWriter_DeleteStaleTemporaries_EntryRefusedOrVanished_SkippedOthersRemoved` - of five old temporary files,
+    one whose open is denied, one whose metadata read is denied, one whose removal is denied (as in a sticky folder),
+    and one deleted just before its removal are skipped, the fifth is removed (returning 1), the decision is allowed,
+    and no handle leaks (deterministic fault injection, every platform).
+  - `OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_KeptOthersRemovedCommitSucceeds` (Windows) - with a
+    zero age during an atomic write, the writer's temporary file (held without delete sharing) is kept while an old
+    leftover is removed (returning 1), and the writer's commit then succeeds with no temporary file left.
+  - `OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept` (Linux and macOS) -
+    with a zero age during an atomic write, the writer's temporary file is removed (returning 1), the writer's commit
+    then throws an `IOException`, and the destination keeps its previous content.
+  - `OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved` (Linux and macOS) - an old temporary
+    file of mode 0000 is skipped and the other one removed (returning 1); skipped when the process can read it anyway.
 - `FileScope-Writing-OutputWriter-LinkAtName`:
   - `OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath` - an empty-folder deletion and a conditional
     deletion that find a link at the name refuse it in every link mode naming the path itself as the link, with the hint

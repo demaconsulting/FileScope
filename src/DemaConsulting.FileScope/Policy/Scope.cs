@@ -1479,8 +1479,9 @@ public sealed class Scope : IDisposable
     /// </remarks>
     /// <param name="folder">The folder as written; only its direct entries are considered.</param>
     /// <param name="minimumAge">
-    ///     How long ago a temporary file must have been written last to be removed; zero or more. Zero removes every
-    ///     temporary file not dated in the future, including one a concurrent write is still filling.
+    ///     How long ago a temporary file must have been written last to be removed; zero or more. Zero considers every
+    ///     temporary file not dated in the future, including one a concurrent write is still filling (see
+    ///     <see cref="TryDeleteStaleTemporaries"/> for what happens to it on each platform).
     /// </param>
     /// <returns>The number of temporary files removed.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="folder"/> is null.</exception>
@@ -1494,7 +1495,7 @@ public sealed class Scope : IDisposable
     ///     reports it).
     /// </exception>
     /// <exception cref="FileNotFoundException">Thrown when the folder does not exist or is not a folder.</exception>
-    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching the folder or a removal.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching or listing the folder.</exception>
     /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
     public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge) =>
@@ -1519,11 +1520,20 @@ public sealed class Scope : IDisposable
     ///         while its name still holds the regular file that was decided on; any other entry is left as it is.
     ///     </para>
     ///     <para>
-    ///         Choose an age longer than any write may take: a zero or small age removes the in-flight temporary file of a
-    ///         concurrent writer, whose commit then fails with an <see cref="IOException"/> while its destination is kept.
-    ///         The age is the file's own last write time, which anyone who may write the file can set; such a person may
-    ///         already delete it, so a forged age gains nothing (threat model R24). Entries removed before an
-    ///         operating-system error stay removed.
+    ///         Choose an age longer than any write may take: a zero or small age reaches the in-flight temporary file of a
+    ///         concurrent writer. On Windows the writer holds it open without delete sharing, so it is kept and the
+    ///         writer's commit succeeds. On Linux and macOS it is removed, and the writer's commit then fails with an
+    ///         <see cref="IOException"/> while its destination is kept. The age is the file's own last write time, which
+    ///         anyone who may write the file can set; such a person may already delete it, so a forged age gains nothing
+    ///         (threat model R24). Entries removed before an operating-system error stay removed.
+    ///     </para>
+    ///     <para>
+    ///         A refusal that concerns a single entry skips that entry and the cleanup continues: a file the operating
+    ///         system does not let the process open, read the metadata of, or remove (for example a file another user
+    ///         owns in a sticky folder, or a file the process may not read on Linux and macOS), a file another handle
+    ///         holds open without delete sharing on Windows, and an entry that vanished meanwhile. The count includes
+    ///         only the files actually removed. A refusal of the folder itself, reaching or listing it, still refuses or
+    ///         throws.
     ///     </para>
     ///     <para>
     ///         A cleanup that ran with reduced guarantees (the name-based fallback, or a folder or file not on a known
@@ -1538,7 +1548,7 @@ public sealed class Scope : IDisposable
     /// <returns>True when the folder was cleaned up (even when nothing was old enough); false when refused.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="folder"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="minimumAge"/> is negative, before any I/O.</exception>
-    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching the folder or a removal.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching or listing the folder.</exception>
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
     public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision) =>

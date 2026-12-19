@@ -36,7 +36,10 @@ every addition is additive to the 0.1.0 API.
   mode, read-only); only its direct entries are considered, and an entry is removed only when its name matches the
   pattern exactly, it is a regular file (never a link or a folder, which are never followed), and its last write is at
   least the given age ago, relative to the verified folder and only while the name still holds the file that was
-  checked. A negative age throws `ArgumentOutOfRangeException`.
+  checked. An entry the operating system does not let the process open, read, or delete (for example another user's
+  file in a sticky folder, or on Windows a temporary file a running write still holds) is skipped, as is one that
+  disappears meanwhile, and the cleanup continues; only the files actually removed are counted. A negative age throws
+  `ArgumentOutOfRangeException`.
 - `ScopeOptions.Durability`, `Scope.Durability`, and the `Durability` enumeration (issue 33): `Durable` (the default)
   flushes an atomic write's content before the replacement, as before, and now also flushes the destination folder after
   it on Linux and macOS (`fsync`; `F_FULLFSYNC` on macOS) and the parent of every folder the write created, so the
@@ -68,9 +71,11 @@ every addition is additive to the 0.1.0 API.
   root of the scope and removes it in two calls, so an empty nested root moved onto the name between them is removed.
   Moving it there already requires the permission to remove it, so there is no privilege amplification; the scope then
   holds a root whose folder is gone. Windows has no such window.
-- **Stale-temporary cleanup (threat model R24).** A zero or small minimum age also removes the temporary file of a write
-  still running in another process or thread; that write then fails with an `IOException` and its destination keeps its
-  previous content. Choose an age longer than any write can take. The age is the file's last write time, which anyone
+- **Stale-temporary cleanup (threat model R24).** A zero or small minimum age also reaches the temporary file of a write
+  still running in another process or thread. On Windows that write holds the file open, so it is skipped and the write
+  commits normally. On Linux and macOS it is removed, and that write then fails with an `IOException` while its
+  destination keeps its previous content. Choose an age longer than any write can take. The age is the file's last write
+  time, which anyone
   who may write the file can change, and a name checked just before its removal can be replaced in between; both need
   write permission on the folder, which already allows deleting the file, so the cleanup deletes nothing such a user
   could not already delete.

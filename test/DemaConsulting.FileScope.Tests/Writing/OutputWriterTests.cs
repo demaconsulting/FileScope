@@ -1687,6 +1687,155 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a refusal concerning one entry skips that entry and the cleanup continues: a temporary file whose
+    ///     open is denied, one whose metadata read is denied, one whose removal is denied (as in a sticky folder), and one
+    ///     that vanished before its removal are not counted, while the others are removed (deterministic fault injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_EntryRefusedOrVanished_SkippedOthersRemoved()
+    {
+        // Arrange: five old temporaries; 1 cannot be opened, 2 cannot be read again, 3 cannot be removed, 4 vanishes
+        using var tree = new TestTree();
+        for (var i = 1; i <= 5; i++)
+        {
+            WriteAged(tree, $"out/.fs-00000000000{i}.tmp", TimeSpan.FromHours(2));
+        }
+
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapOpenChild = (name, result) =>
+            {
+                if (name != ".fs-000000000001.tmp")
+                {
+                    return result;
+                }
+
+                result.Handle?.Dispose();
+                return new ChildResult(null, ChildStatus.AccessDenied);
+            },
+            DenyDeleteChild = name => name == ".fs-000000000003.tmp",
+            Before = (operation, name) =>
+            {
+                if (operation == PrimitiveOperation.StatChild && name == ".fs-000000000002.tmp")
+                {
+                    throw new UnauthorizedAccessException("injected denial");
+                }
+
+                if (operation == PrimitiveOperation.DeleteChild && name == ".fs-000000000004.tmp")
+                {
+                    File.Delete(tree.R("out/.fs-000000000004.tmp"));
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal(
+            [".fs-000000000001.tmp", ".fs-000000000002.tmp", ".fs-000000000003.tmp"],
+            Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates on Windows that the in-flight temporary file of a concurrent atomic write, which its writer holds
+    ///     open without delete sharing, is skipped by a cleanup with a zero age while an old leftover is removed, and that
+    ///     the writer's commit then succeeds.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_KeptOthersRemovedCommitSucceeds()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only: Linux and macOS remove a held file");
+
+        // Arrange: an old leftover, and an atomic write in progress
+        using var tree = new TestTree();
+        WriteAged(tree, "out/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+        using var scope = tree.Open(LinkMode.Block);
+        var (atomic, opened) = scope.Writer.OpenWriteAtomic("out/a.txt", refuseReduced: false);
+        using var stream = atomic!;
+        stream.Write("NEW"u8);
+        stream.Flush();
+        var held = Directory.GetFiles(tree.R("out")).Select(Path.GetFileName).Single(name => name != ".fs-000000000001.tmp");
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.Zero, refuseReduced: false);
+        var keptWhileHeld = File.Exists(tree.R("out/" + held));
+        stream.Commit();
+
+        // Assert
+        Assert.True(opened.IsAllowed);
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.True(keptWhileHeld);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/a.txt")));
+        Assert.Equal(["a.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates on Linux and macOS, which have no share modes, that the in-flight temporary file of a concurrent
+    ///     atomic write is removed by a cleanup with a zero age, and that the writer's commit then fails with an
+    ///     IOException while its destination is kept.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_TemporaryHeldByWriter_RemovedCommitFailsDestinationKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only: Windows keeps a held file");
+
+        // Arrange: an existing destination, and an atomic write of it in progress
+        using var tree = new TestTree();
+        tree.Write("out/a.txt", "OLD");
+        using var scope = tree.Open(LinkMode.Block);
+        var (atomic, opened) = scope.Writer.OpenWriteAtomic("out/a.txt", refuseReduced: false);
+        using var stream = atomic!;
+        stream.Write("NEW"u8);
+        stream.Flush();
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.Zero, refuseReduced: false);
+        Assert.ThrowsAny<IOException>(stream.Commit);
+
+        // Assert
+        Assert.True(opened.IsAllowed);
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("out/a.txt")));
+        Assert.Equal(["a.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
+    ///     Validates on Linux and macOS that an old temporary file the process may not read (mode 0000) is skipped by a
+    ///     cleanup, which still removes the other old temporary files (skipped when the process may read it anyway, for
+    ///     example when running as root).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_DeleteStaleTemporaries_UnreadableTemporary_SkippedOthersRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: .fs-..1.tmp may not be read, .fs-..2.tmp may
+        using var tree = new TestTree();
+        WriteAged(tree, "out/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+        WriteAged(tree, "out/.fs-000000000002.tmp", TimeSpan.FromHours(2));
+        var locked = tree.R("out/.fs-000000000001.tmp");
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        Assert.SkipWhen(CanOpen(locked), "the process may read a file of mode 0000 (privileged)");
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal([".fs-000000000001.tmp"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+    }
+
+    /// <summary>
     ///     Validates that a durable atomic write (the default) flushes the temporary file before the replacement and the
     ///     destination folder after it, in every link mode.
     /// </summary>
@@ -1805,6 +1954,24 @@ public class OutputWriterTests
     {
         tree.Write(relative);
         File.SetLastWriteTimeUtc(tree.R(relative), DateTime.UtcNow - age);
+    }
+
+    /// <summary>
+    ///     Decides whether the process may open a file for reading despite its permissions (for example as root).
+    /// </summary>
+    /// <param name="path">The file.</param>
+    /// <returns>True when the file could be opened.</returns>
+    private static bool CanOpen(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

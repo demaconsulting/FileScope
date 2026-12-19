@@ -200,22 +200,30 @@ folder reached with reduced guarantees creates, replaces, and removes nothing.
    [..segments, name], name, OpenIntent.Facts, display, requestedFromListing: true)`, decided exactly as a metadata
    query: a link at the name (swapped in after the listing), a file with more than one hard link in the contained modes
    unless `AllowHardLinks`, an entry on another mount, or one not on a known local file system without the opt-in are
-   skipped. The opened facts must still be a `File`, and `DateTime.UtcNow - LastWriteTimeUtc >= minimumAge`, so a time
+   skipped, and so is a name whose open the operating system refuses (`IsEntryRefusal`: an
+   `UnauthorizedAccessException`, such as a file the process may not read on Linux and macOS, or on Windows an
+   `IOException` for a sharing violation). The opened facts must still be a `File`, and
+   `DateTime.UtcNow - LastWriteTimeUtc >= minimumAge`, so a time
    in the future is never old enough. The name, identity, and reduced flag are recorded and the handle is closed.
 4. With `refuseReduced` set, any reduced candidate refuses the whole cleanup with `NetworkRefused` before anything is
    removed.
-5. **Remove**: for each candidate, `StatChild(folder, name)` (without following a link) must still report a `File` of
-   the recorded identity, otherwise the name is skipped; then `DeleteChild(folder, name)`, the parent-handle primitive
-   that never follows a link and never takes a full path. `Done` counts; `NotFound` and `IsFolder` are skipped;
-   `AccessDenied` throws `UnauthorizedAccessException`; other operating-system errors propagate, and entries already
-   removed stay removed.
+5. **Remove** (`RemoveStaleTemporary`): for each candidate, `StatChild(folder, name)` (without following a link) must
+   still report a `File` of the recorded identity, otherwise the name is skipped; then `DeleteChild(folder, name)`, the
+   parent-handle primitive that never follows a link and never takes a full path. Only `Done` counts; `NotFound`,
+   `IsFolder`, and `AccessDenied` (for example `unlinkat` refused in a sticky folder) skip the entry, as does an entry
+   refusal thrown by either call (a denied `StatChild`, or on Windows the sharing violation of a temporary file its
+   writer still holds open without delete sharing). Other operating-system errors propagate, and entries already
+   removed stay removed. A refusal of the folder itself (step 2, or `ListNames`) still refuses or throws.
 6. Return the count with the allowed decision for the folder as written, marked reduced when the folder or a candidate
    was.
 
-`DeleteChild` was chosen over `DeleteOpened`: a `Facts` open never meets a sharing violation on Windows or a permission
-denial on Linux and macOS, so a cleanup does not fail on a temporary file another writer still holds, and the window
-between the identity check and the removal lets only someone who may already delete in the folder change what is
-removed (threat model R24).
+`DeleteChild` was chosen over `DeleteOpened`: the cleanup decides on the name's identity just before removing it and
+needs no inspection handle held across the removal, so the window between the identity check and the removal lets only
+someone who may already delete in the folder change what is removed (threat model R24). A refusal that concerns one
+entry skips it rather than ending the cleanup. On Windows the in-flight temporary file of a concurrent writer is held
+open without delete sharing, so it is skipped and that writer's commit succeeds; Linux and macOS have no share modes,
+so a temporary file older than the age is removed even while a writer holds it, and that writer's commit then fails
+with an `IOException` (its destination is kept).
 
 #### Temporary-Name Contract
 

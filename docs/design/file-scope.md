@@ -492,7 +492,9 @@ allowed) without creating anything, lists its direct entries through the held ha
 whose name is exactly the stable temporary-name pattern. Each is opened relative to the folder without following a link
 and decided as a metadata query (hard links skipped in the contained modes unless allowed); a file whose last write is
 at least the minimum age ago is removed with a no-follow removal relative to the folder handle, only while the name's
-metadata still shows that file. Links, folders, and subfolders are never touched (threat model R24).
+metadata still shows that file. Links, folders, and subfolders are never touched (threat model R24). An entry the
+operating system refuses to open, read, or remove (including, on Windows, a temporary file a running write holds) is
+skipped and the cleanup continues.
 
 **Replace at open** (`Scope.CreateOrReplace`) runs the decision, reach, and temporary-file steps of the output write,
 then replaces the destination name with the still-empty temporary file at once and returns the temporary file's handle

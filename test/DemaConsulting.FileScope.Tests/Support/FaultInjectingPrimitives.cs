@@ -148,6 +148,13 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public bool DenyDeleteTreeEntry { get; set; }
 
     /// <summary>
+    ///     Gets or sets a function that decides, from the name, whether a single-entry removal is denied by the operating
+    ///     system (reported as <see cref="ChangeStatus.AccessDenied"/> without removing anything), as <c>unlinkat</c> is
+    ///     for a file another user owns in a sticky folder.
+    /// </summary>
+    public Func<string, bool>? DenyDeleteChild { get; set; }
+
+    /// <summary>
     ///     Gets or sets a function that replaces the mount identifier the wrapped primitives report for a handle, given
     ///     the handle's real path and the reported identifier, so a test can place any folder or file on another mount
     ///     (a bind mount) on every operating system without privilege.
@@ -390,7 +397,7 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteChild(FsHandle folder, string name)
     {
         Before?.Invoke(PrimitiveOperation.DeleteChild, name);
-        var status = _inner.DeleteChild(folder, name);
+        var status = DenyDeleteChild?.Invoke(name) == true ? ChangeStatus.AccessDenied : _inner.DeleteChild(folder, name);
         After?.Invoke(PrimitiveOperation.DeleteChild, name);
         return status;
     }
