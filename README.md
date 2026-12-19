@@ -43,7 +43,8 @@ junctions, and reads and writes that are decided on the files actually opened.
   accept it
 - 🧽 **Crash Cleanup**: temporary files are named by a stable pattern (`Scope.IsTemporaryName`), and
   `DeleteStaleTemporaries` removes old leftovers of killed writes without ever following a link
-- 💾 **Durable or Relaxed Writes**: atomic writes survive a power loss by default (content and folder flushed);
+- 💾 **Durable or Relaxed Writes**: by default atomic writes flush their content, and on Linux and macOS also the
+  folder, so they survive a power loss (Windows journals the rename but cannot flush the folder; see *Platform Notes*);
   `ScopeOptions.Durability = Durability.Relaxed` skips the flushes and keeps the atomic replace
 - 🔗 **Named Link Refusals**: a `LinkRefused` refusal names the refused link as you wrote it (`LinkPath`), never its
   target

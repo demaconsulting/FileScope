@@ -42,12 +42,12 @@ every addition is additive to the 0.1.0 API.
   `ArgumentOutOfRangeException`.
 - `ScopeOptions.Durability`, `Scope.Durability`, and the `Durability` enumeration (issue 33): `Durable` (the default)
   flushes an atomic write's content before the replacement, as before, and now also flushes the destination folder after
-  it on Linux and macOS (`fsync`; `F_FULLFSYNC` on macOS) and the parent of every folder the write created, so the
-  replacement itself survives a power loss or an operating-system crash. `CreateOrReplace` and `CreateNew`, when
-  durable, now flush the folder after replacing or creating the file (and the parent of every folder they create), so
-  the name survives too; their content remains the caller's to flush (`FileStream.Flush(true)`). `Relaxed` flushes
-  nothing and keeps the one-step replacement. An undefined value is refused with `InvalidOption` when the scope is
-  created.
+  it on Linux and macOS (`fsync`; `F_FULLFSYNC` on macOS) and the parent of every folder the write created, so there the
+  replacement itself survives a power loss or an operating-system crash (Windows flushes no folder; see the known
+  limitations). `CreateOrReplace` and `CreateNew`, when durable, now flush the folder on Linux and macOS after replacing
+  or creating the file (and the parent of every folder they create), so the name survives too; their content remains the
+  caller's to flush (`FileStream.Flush(true)`). `Relaxed` flushes nothing and keeps the one-step replacement. An
+  undefined value is refused with `InvalidOption` when the scope is created.
 - `PathDecision.LinkPath` and `PathAccessException.LinkPath` (issue 34): a `LinkRefused` refusal caused by a link that
   is a component of the path the caller wrote names that link in the caller's own text (the written prefix through it,
   for example `docs/shared` for `docs/shared/a.md`), never by its target. The message changes accordingly: `Path
