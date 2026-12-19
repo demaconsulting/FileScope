@@ -3,7 +3,7 @@ package FileScope_PosixPrimitives {
     private import SoftwareItemMetadata::*;
 
     part def PosixPrimitives {
-        doc /* Abstract base of the Linux and macOS implementations: the openat family with O_NOFOLLOW, readlinkat, fstat, fstatat (entries of unknown type classified from metadata, never opened), and fdopendir/readdir, with the platform differences supplied by the derived units. Write side: openat with O_CREAT, O_EXCL, and O_NOFOLLOW (mode never above the request), mkdirat, renameat, unlinkat (with AT_REMOVEDIR for an empty folder), and fchmod relative to a folder descriptor, and a conditional deletion that compares the name's fstatat metadata with the inspected file immediately before unlinkat; fsync of a folder descriptor for a durable write (EINTR retried, EINVAL ignored). */
+        doc /* Abstract base of the Linux and macOS implementations: the openat family with O_NOFOLLOW, readlinkat, fstat, fstatat (entries of unknown type classified from metadata, never opened), and fdopendir/readdir, with the platform differences supplied by the derived units. Write side: openat with O_CREAT, O_EXCL, and O_NOFOLLOW (mode never above the request), mkdirat, renameat, unlinkat (with AT_REMOVEDIR for an empty folder), and fchmod relative to a folder descriptor, and a conditional deletion that compares the name's fstatat metadata with the inspected file immediately before unlinkat; fsync of a folder descriptor for a durable write (EINTR retried; EINVAL, ENOTSUP/EOPNOTSUPP, and ENOSYS ignored). */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Primitives/PosixPrimitives.cs");

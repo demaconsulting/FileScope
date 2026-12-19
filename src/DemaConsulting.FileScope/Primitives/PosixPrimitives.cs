@@ -71,6 +71,21 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>Invalid argument (EINVAL), returned by readlinkat for a name that is not a link.</summary>
     protected const int EInval = 22;
 
+    /// <summary>Operation not supported on Linux (ENOTSUP, the same value as EOPNOTSUPP).</summary>
+    private const int LinuxENotSup = 95;
+
+    /// <summary>Function not implemented on Linux (ENOSYS).</summary>
+    private const int LinuxENoSys = 38;
+
+    /// <summary>Operation not supported on macOS (ENOTSUP).</summary>
+    private const int MacENotSup = 45;
+
+    /// <summary>Operation not supported on socket on macOS (EOPNOTSUPP), which some file systems return.</summary>
+    private const int MacEOpNotSupp = 102;
+
+    /// <summary>Function not implemented on macOS (ENOSYS).</summary>
+    private const int MacENoSys = 78;
+
     /// <summary>The longest link target read, in bytes.</summary>
     private const int MaxLinkBytes = 4096;
 
@@ -481,8 +496,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     /// <remarks>
     ///     <c>fsync</c> on the folder descriptor (opened <c>O_RDONLY | O_DIRECTORY</c>, never <c>O_PATH</c>, so it can be
-    ///     synchronized), retried while it is interrupted (<c>EINTR</c>). <c>EINVAL</c> means the file system cannot
-    ///     synchronize a folder (some FUSE and 9p file systems); there is nothing more to do, so it is ignored. macOS
+    ///     synchronized), retried while it is interrupted (<c>EINTR</c>). <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>,
+    ///     and <c>ENOSYS</c> mean the file system cannot synchronize a folder (some FUSE, 9p, and network file systems);
+    ///     there is nothing more to do, so they are ignored and a completed write is not turned into an error. macOS
     ///     overrides this to use <c>F_FULLFSYNC</c> first.
     /// </remarks>
     public virtual void FlushFolder(FsHandle folder)
@@ -496,7 +512,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     ///     cannot synchronize it.
     /// </summary>
     /// <param name="handle">The open descriptor.</param>
-    /// <exception cref="IOException">Thrown for an error other than <c>EINTR</c> and <c>EINVAL</c>.</exception>
+    /// <exception cref="IOException">
+    ///     Thrown for an error other than <c>EINTR</c>, <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>, and <c>ENOSYS</c>.
+    /// </exception>
     protected static void SyncDescriptor(FsHandle handle)
     {
         while (handle.Use(fd => Native.FSync((int)fd)) != 0)
@@ -507,7 +525,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                 continue;
             }
 
-            if (errno == EInval)
+            if (CannotSynchronize(errno))
             {
                 return;
             }
@@ -515,6 +533,17 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             throw Error(errno, "fsync", ".");
         }
     }
+
+    /// <summary>
+    ///     Decides whether an <c>fsync</c> error number means the file system cannot synchronize the descriptor at all
+    ///     (<c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>, or <c>ENOSYS</c>, whose values differ between Linux and
+    ///     macOS), rather than that a flush failed.
+    /// </summary>
+    /// <param name="errno">The error number.</param>
+    /// <returns>True when there is nothing to synchronize on this file system.</returns>
+    internal static bool CannotSynchronize(int errno) =>
+        errno == EInval ||
+        (OperatingSystem.IsMacOS() ? errno is MacENotSup or MacEOpNotSupp or MacENoSys : errno is LinuxENotSup or LinuxENoSys);
 
     /// <inheritdoc/>
     /// <remarks>

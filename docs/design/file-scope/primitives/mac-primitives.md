@@ -47,7 +47,8 @@ x64.
 - **`FlushFolder(folder)`** (0.2.0, issue 33): `fcntl(fd, F_FULLFSYNC)` (command 51) in its two-argument form, the
   flush that makes the drive write its cache and that .NET uses for files (`RandomAccess.FlushToDisk`); when it fails
   (a file system that refuses it, such as a network or FAT volume) the base class's `fsync` follows, retried on `EINTR`
-  with `EINVAL` ignored. `F_FULLFSYNC` takes no third argument, so the variadic calling convention of Arm64 (see the
+  with `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, and `ENOSYS` ignored (macOS values 22, 45, 102, and 78). `F_FULLFSYNC` takes no
+  third argument, so the variadic calling convention of Arm64 (see the
   `openat` mode below) does not matter.
 - **`O_NOFOLLOW_ANY` probe (constructor)**: opening `/etc` (a symbolic link on macOS) with `O_NOFOLLOW_ANY` must fail
   with `ELOOP`, which detects a kernel that silently ignores the flag, and opening `hosts` relative to `/private/etc`

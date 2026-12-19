@@ -208,8 +208,9 @@ immediately before `unlinkat`, and any difference is `Changed` (the window betwe
 on `FsHandle` so the Writing subsystem's tests observe them. Every implementation flushes a file with the shared
 `FileSystemPrimitives.FlushToDisk` (`RandomAccess.FlushToDisk`: `FlushFileBuffers`, `fsync`, or `F_FULLFSYNC` with an
 `fsync` fallback on macOS). `PosixPrimitives` flushes a folder with `fsync` on its descriptor (folders are opened
-`O_RDONLY | O_DIRECTORY`, never `O_PATH`), retrying `EINTR` and ignoring `EINVAL` (a file system that cannot flush a
-folder); `MacPrimitives` overrides it with `fcntl(F_FULLFSYNC)` in its two-argument form and the same `fsync` fallback.
+`O_RDONLY | O_DIRECTORY`, never `O_PATH`), retrying `EINTR` and ignoring `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, and `ENOSYS`
+(a file system that cannot flush a folder); `MacPrimitives` overrides it with `fcntl(F_FULLFSYNC)` in its two-argument
+form and the same `fsync` fallback.
 Windows offers a standard user no supported folder flush and the name-based fallback cannot open a folder as a file, so
 both do nothing (threat model R25).
 

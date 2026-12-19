@@ -100,8 +100,10 @@ mode 0666 (`Default`) or 0600 (`OwnerOnly`) through the overridable `OpenCreate`
 calls `mkdirat(dir, name, 0777)`. `ReplaceName` calls `renameat(dir, source, dir, destination)`, which also replaces a
 destination another process holds open; the holder keeps reading the replaced file. `FlushFile` is the shared
 `FileSystemPrimitives.FlushToDisk`; the virtual `FlushFolder` calls `fsync` on the folder descriptor (0.2.0, issue 33),
-retried while it fails with `EINTR` (4), with `EINVAL` (22, a file system that cannot flush a folder, such as some FUSE
-and 9p file systems) ignored and any other error number thrown as `IOException`; the folder descriptors are opened
+retried while it fails with `EINTR` (4), with the error numbers of a file system that cannot flush a folder at all
+(`CannotSynchronize`: `EINVAL` 22, and `ENOTSUP`/`EOPNOTSUPP` and `ENOSYS`, 95 and 38 on Linux, 45, 102, and 78 on
+macOS; some FUSE, 9p, and network file systems) ignored, so a completed write is not turned into an error, and any
+other error number thrown as `IOException`; the folder descriptors are opened
 `O_RDONLY | O_DIRECTORY`, never `O_PATH`, so they can be flushed. `DeleteChild` calls
 `unlinkat(dir, name, 0)`; `EISDIR` (Linux) or `EPERM` (macOS) is classified by opening the name without following it,
 `IsFolder` for a folder and `AccessDenied` otherwise. `DeleteTreeEntry` calls `DeleteChild` and, when it reports

@@ -133,7 +133,8 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     ///     A plain <c>fsync</c> on macOS hands the data to the drive but does not make the drive write its cache, so the
     ///     folder is flushed with <c>fcntl(F_FULLFSYNC)</c> first, the same flush .NET applies to files
     ///     (<c>RandomAccess.FlushToDisk</c>), and with <c>fsync</c> when the file system refuses it (for example a network
-    ///     or FAT volume), retried on <c>EINTR</c> with <c>EINVAL</c> ignored as on Linux. <c>fcntl</c> is called in its
+    ///     or FAT volume), retried on <c>EINTR</c> with <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>, and <c>ENOSYS</c>
+    ///     ignored as on Linux. <c>fcntl</c> is called in its
     ///     two-argument form: <c>F_FULLFSYNC</c> takes no third argument, so the variadic calling convention of Arm64 does
     ///     not matter.
     /// </remarks>

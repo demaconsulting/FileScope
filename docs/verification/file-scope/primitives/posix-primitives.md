@@ -136,6 +136,9 @@ and a failed directory read is an error instead of a short listing.
   - `PosixPrimitives_FlushFileAndFolder_HeldHandles_Succeed` (Ubuntu and macOS) - a created file is written, flushed,
     and renamed over a new name, and the held root and a reopened descriptor of it are flushed, with no error; the
     folder then holds only the renamed file with its content.
+  - `PosixPrimitives_CannotSynchronize_UnsupportedErrors_IgnoredOthersReported` (Ubuntu and macOS) - `EINVAL` and the
+    running system's `ENOTSUP`, `EOPNOTSUPP`, and `ENOSYS` values are ignored by the folder flush, while `EINTR`,
+    `EIO`, `ENOSPC`, and `EACCES` are not.
 - Supplementary, not linked to a requirement (Ubuntu and macOS):
   - `PosixPrimitives_OpenRootAndChild_FileReadAtOffset_ReadsFromOffset` - a file opened by path with `OpenRoot`, by name
     with each file intent of `OpenChild`, and through `TryKernelResolve` (where it opens) reads at the offset it is

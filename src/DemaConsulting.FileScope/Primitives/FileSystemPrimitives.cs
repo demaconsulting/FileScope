@@ -288,8 +288,9 @@ internal interface IFileSystemPrimitives
     /// <remarks>
     ///     A rename or a creation changes the folder, not the file, so on Linux and macOS a durable write flushes the
     ///     folder after the rename (and the parent of every folder it created), or a power loss can lose the new name. Linux
-    ///     calls <c>fsync</c> on the folder descriptor (retried on <c>EINTR</c>; <c>EINVAL</c>, a file system that cannot
-    ///     flush folders, is ignored); macOS calls <c>fcntl(F_FULLFSYNC)</c> and falls back to <c>fsync</c>, as .NET does
+    ///     calls <c>fsync</c> on the folder descriptor (retried on <c>EINTR</c>; <c>EINVAL</c>, <c>ENOTSUP</c>/<c>EOPNOTSUPP</c>,
+    ///     and <c>ENOSYS</c>, a file system that cannot flush folders, are ignored); macOS calls <c>fcntl(F_FULLFSYNC)</c>
+    ///     and falls back to <c>fsync</c>, as .NET does
     ///     for files. Windows has no supported way for a standard user to flush a folder (<c>FlushFileBuffers</c> on a
     ///     folder needs write access to it, and on the volume administrator rights); NTFS and ReFS journal the rename, so
     ///     its implementation does nothing, and so does the name-based fallback, which cannot open a folder as a file.
