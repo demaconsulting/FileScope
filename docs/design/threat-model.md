@@ -76,9 +76,9 @@ opened from, so a contained walk never crosses onto another mount unless that mo
 
 ## Mitigations
 
-The table shows, for each capability, what FileScope 0.1.0 does in each mode. "Refused" means the operation fails with a
+The table shows, for each capability, what FileScope 0.2.0 does in each mode. "Refused" means the operation fails with a
 fault and nothing outside the roots is touched. Only controls that exist in the released API appear as mitigations.
-Two controls of the approved design are **planned and not provided in 0.1.0**: deny patterns
+Two controls of the approved design are **planned and not provided in 0.1.0 or 0.2.0**: deny patterns
 (`ScopeOptions.DenyPatterns`) and the in-place rewrite with change detection (`Scope.ReplaceInPlace`); neither member
 exists in the API. The rows for T8 and T13 therefore say "not mitigated" where the design relies on them, and R21 and
 R22 state what remains.
@@ -274,7 +274,7 @@ escape. Alternate data streams are refused in every mode. Short names are refuse
 Windows, and in the `block` mode the real path of the opened entry is also compared with the requested spelling on
 every platform. That comparison relies on the operating system reporting the long name, as Windows does; the Linux
 FAT driver can report the alias spelling instead, so FAT aliases are not reliably caught there (R21). These checks
-decide name safety and containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it
+decide name safety and containment, not exclusion: FileScope 0.2.0 has no deny patterns, so it
 cannot keep a caller out of a subtree (such as `.git` or a secret store) that lies inside a root, even though a name
 that passes the checks above is still judged on the opened entry. Planned deny patterns are to be
 matched against the on-disk names of the opened entries, so that case and normalization variants cannot avoid them
@@ -341,7 +341,7 @@ there is no command line to inject into.
   denial of its metadata fails the write. The setuid, setgid, and sticky bits are not kept: they are cleared on the new
   file, as the kernel clears the set-ID bits when a non-root process writes a file, so new content never runs with the
   replaced file's owner or group privileges. Ownership, access-control lists, and extended attributes are not kept.
-  Outputs are generated files. The planned `ReplaceInPlace` (not provided in 0.1.0) is specified to keep the
+  Outputs are generated files. The planned `ReplaceInPlace` (not provided in 0.1.0 or 0.2.0) is specified to keep the
   permissions of a file that is fixed in place; until it exists, no FileScope operation rewrites a file in place.
 - **R6 - Large trees.** A walk over a very large tree can take a long time or return many results. Hosts should bound
   result counts and can bound the walk with `GlobOptions.MaxDepth` (each folder not entered is reported); patterns
@@ -503,29 +503,28 @@ there is no command line to inject into.
   removes it once it is old enough (R24). On Windows the open stream holds delete access, so while it
   is open the destination cannot be replaced or deleted and another process can read it only with `FileShare.Delete`
   (the availability trade of R9).
-- **R21 - No deny patterns in 0.1.0 (T5, T8).** The approved design excludes subtrees of a root, such as `.git` or a
-  secret store, with deny patterns matched against the on-disk names of opened entries.
-  `ScopeOptions.DenyPatterns` is **planned and does not exist**, so no subtree of a root can be excluded: FileScope
-  keeps a caller inside the roots but never keeps it out of part of them. This is a gap in subtree exclusion only.
-  The name-safety rules still apply in every scope (invalid and reserved names, alternate data streams, device and
-  drive-relative forms, and short names in the contained modes), so name games (case, short names, trailing dots,
-  Unicode forms) cannot make a path leave the roots; they can only defeat a name rule that the host implements itself.
-  A host that must withhold part of a root must not rely on FileScope for it. It should
-  grant roots that exclude the sensitive folders (several narrower roots instead of one wide root), keep secrets
-  outside every root, and, when it filters names itself, compare on the opened entry's real path (for example the
-  `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote. On Linux and macOS a FAT12, FAT16, or FAT32
-  volume also finds an entry by its 8.3 short alias (`LONGFI~1.TXT`); exFAT has no short names. Two checks refuse
-  aliases with `ShortName`: on Windows only, the contained modes refuse a written segment of the short-name shape
-  lexically, before any I/O; on every platform, the `block` mode compares the real path of each opened entry with the
-  requested spelling and refuses an alias-shaped mismatch. The second check works only when the real path spells the
-  long name: the Linux FAT driver names an entry by the spelling it was last looked up by, so the real path (and the
-  `FinalPath` a host filters on) can be the alias itself; this has not been verified for the macOS FAT driver. Without
-  reduced guarantees the contained modes refuse the FAT family (R16), so on Linux and macOS an alias reaches an entry
-  only in the `follow` mode (including `Scope.Trusted()`), in the `within` mode with reduced guarantees accepted (R15),
-  and in the `block` mode with reduced guarantees accepted when the real path spells the alias. No current rule
+- **R21 - No deny patterns in 0.1.0 or 0.2.0 (T5, T8).** The approved design excludes subtrees of a root, such as `.git`
+  or a secret store, with deny patterns matched against the on-disk names of opened entries. `ScopeOptions.DenyPatterns`
+  is **planned and does not exist**, so no subtree of a root can be excluded: FileScope keeps a caller inside the roots
+  but never keeps it out of part of them. This is a gap in subtree exclusion only. The name-safety rules still apply in
+  every scope (invalid and reserved names, alternate data streams, device and drive-relative forms, and short names in
+  the contained modes), so name games (case, short names, trailing dots, Unicode forms) cannot make a path leave the
+  roots; they can only defeat a name rule that the host implements itself. A host that must withhold part of a root must
+  not rely on FileScope for it. It should grant roots that exclude the sensitive folders (several narrower roots instead
+  of one wide root), keep secrets outside every root, and, when it filters names itself, compare on the opened entry's
+  real path (for example the `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote. On Linux and macOS
+  a FAT12, FAT16, or FAT32 volume also finds an entry by its 8.3 short alias (`LONGFI~1.TXT`); exFAT has no short names.
+  Two checks refuse aliases with `ShortName`: on Windows only, the contained modes refuse a written segment of the
+  short-name shape lexically, before any I/O; on every platform, the `block` mode compares the real path of each opened
+  entry with the requested spelling and refuses an alias-shaped mismatch. The second check works only when the real path
+  spells the long name: the Linux FAT driver names an entry by the spelling it was last looked up by, so the real path
+  (and the `FinalPath` a host filters on) can be the alias itself; this has not been verified for the macOS FAT driver.
+  Without reduced guarantees the contained modes refuse the FAT family (R16), so on Linux and macOS an alias reaches an
+  entry only in the `follow` mode (including `Scope.Trusted()`), in the `within` mode with reduced guarantees accepted
+  (R15), and in the `block` mode with reduced guarantees accepted when the real path spells the alias. No current rule
   refuses an entry by matching its name against a pattern, so this has no effect today, but the planned deny patterns
   must match the long on-disk name so that the alias cannot avoid them (issue #38).
-- **R22 - No content-change protection in 0.1.0 (T13).** The approved design rewrites a file in place with
+- **R22 - No content-change protection in 0.1.0 or 0.2.0 (T13).** The approved design rewrites a file in place with
   `Scope.ReplaceInPlace` and refuses the write with `Changed` when the content differs from what the tool read.
   `ReplaceInPlace` is **planned and does not exist**, and no other operation compares content: `WriteFile`, `Write`,
   `OpenWriteAtomic`, and `CreateOrReplace` replace the destination name atomically (a link or hard link at the

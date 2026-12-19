@@ -70,7 +70,7 @@ public sealed record ScopeOptions
     public LinkMode LinkMode { get; init; } = LinkMode.Follow;
     public IReadOnlyList<string> Roots { get; init; } = [];       // copied when set; compared by value
     public bool ReadOnly { get; init; }
-    // planned, not available in 0.1.0 (threat model R21): public IReadOnlyList<string> DenyPatterns { get; init; } = [];
+    // planned, not available in 0.2.0 (threat model R21): public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }
     public bool AcceptReducedGuarantees { get; init; }
     public Durability Durability { get; init; } = Durability.Durable;   // 0.2.0: Relaxed skips every flush
@@ -126,7 +126,7 @@ public sealed class Scope : IDisposable
     public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge);   // old temporary files of one folder
     public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision);
     public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
-    // planned, not available in 0.1.0 (threat model R22)
+    // planned, not available in 0.2.0 (threat model R22)
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
     // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).
 }
@@ -157,7 +157,7 @@ public sealed record ScopedEntryInfo(
 
 public enum EntryKind { File, Folder, Link, Other }
 
-// PLANNED, not available in 0.1.0: the whole class
+// PLANNED, not available in 0.2.0: the whole class
 public sealed class FileAccessCommandLine
 {
     public const string ModeOption = "--file-access";

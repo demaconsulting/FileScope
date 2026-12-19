@@ -412,7 +412,7 @@ hard links), so a tool can check that another output, such as `--results`, does 
 after it was read. The sketch below is the planned design only; do not write code against it:
 
 ```csharp
-// PLANNED - does not compile against FileScope 0.1.0
+// PLANNED - does not compile against FileScope 0.2.0
 var original = scope.ReadAllBytes("docs/guide.md");
 var fixedText = Formatter.Fix(original);
 scope.ReplaceInPlace("docs/guide.md", expectedOriginal: original, content: fixedText);
@@ -461,7 +461,7 @@ the others) that returns the decision
 instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolderExists` answer the existence questions the same
 way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
 throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
-Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.1.0
+Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.2.0
 cannot keep a caller out of part of a root. A host that must withhold a subtree grants narrower roots that leave it out,
 keeps secrets outside every root, and does not rely on FileScope to refuse a name inside a root (threat model, residual
 risk R21).
@@ -677,5 +677,5 @@ A tool that adopts FileScope routes every file and path access through it. The p
   collect any remaining gap in one small class that suppresses the rule.
 - **Tests**: use `ScratchDirectory` as the workspace and `TryCreateLink` for link fixtures (see *Testing Code That Uses
   FileScope*), and map each requirement to a test that always runs.
-- **Release status**: FileScope `0.1.0` is stable, so a package that depends on it can ship stable versions (see
-  *Release Status*).
+- **Release status**: FileScope is stable (`0.1.0` and later; the current release is `0.2.0`), so a package that depends
+  on it can ship stable versions (see *Release Status*).

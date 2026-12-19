@@ -4,12 +4,16 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-19)
 
-Adds two safe deletions to `Scope`, a cleanup of the temporary files that killed writes leave behind, a durability
-option for atomic writes, and the name of the refused link in `LinkRefused`. Existing behavior is unchanged except that
-a durable write now also flushes its folder on Linux and macOS and a `LinkRefused` message names the link when it can;
-every addition is additive to the 0.1.0 API.
+The first minor release after the stable 0.1.0. It adds two safe deletions to `Scope`, a cleanup of the temporary files
+that killed writes leave behind, a durability option for atomic writes, and the name of the refused link in
+`LinkRefused`, and it closes issues 30 to 34. Existing behavior is unchanged except that a durable write now also
+flushes its folder on Linux and macOS and a `LinkRefused` message names the link when it can; every addition is
+additive to the 0.1.0 API. At the release the 0.2.0 declarations moved from `PublicAPI.Unshipped.txt` to
+`PublicAPI.Shipped.txt` for every target framework, so they are frozen with the 0.1.0 API under the same policy. The
+build and release changes give each package's SBOMs their own identity and attach them to the release as standalone
+files.
 
 ### 0.2.0 additions
 
@@ -17,7 +21,9 @@ every addition is additive to the 0.1.0 API.
   a symbolic link, junction, or other name-surrogate reparse point) with no entries at the moment it is removed, decided
   by the operating system on the folder itself, relative to the verified parent folder. A link at the name is refused
   with `LinkRefused` in every link mode and is never followed or removed; a folder with entries is refused with the new
-  fault `NotEmpty`; a file or a missing name is `NotFound`. The other refusals are those of `Delete`.
+  fault `NotEmpty`; a file or a missing name is `NotFound`. On Windows a name is opened as a folder first, so a file is
+  never opened for deletion: a file that another process holds without delete sharing is `NotFound`, as on Linux and
+  macOS, not a sharing violation. The other refusals are those of `Delete`.
 - `Scope.DeleteIf` and `TryDeleteIf` (issue 31): give a predicate a read-only, seekable stream over a regular file
   opened relative to its verified parent and delete that same file only when the predicate accepts it. A file changed
   or replaced during the inspection is refused with `Changed` and kept. `DeleteIf` returns whether the file was deleted;
@@ -63,6 +69,18 @@ every addition is additive to the 0.1.0 API.
   a named pipe) and .NET 11 reads such a handle at its own file position. The flag is now cleared after the open, so
   seeking works on every framework; the `DeleteIf` inspection stream relies on the same fix.
 
+### 0.2.0 build and release changes
+
+- Each package's embedded CycloneDX and SPDX SBOMs have their own identity: the CycloneDX `serialNumber` and the SPDX
+  `documentNamespace` are random for every pack, under `https://github.com/demaconsulting/FileScope/sbom`. The identity
+  derived from the name and version alone was shared by the packages of the three CI operating systems and by every
+  rebuild of a version, although their contents differ (pull request 40).
+- A GitHub release also attaches the SBOMs of the published package as standalone files,
+  `DemaConsulting.FileScope.<version>.cdx.json` and `DemaConsulting.FileScope.<version>.spdx.json` (pull request 40).
+- The build notes have an SBOM section (pull request 28) that reports the published package (the Linux build): the
+  components it ships and the build-time tools recorded in it, grouped by license (pull request 40).
+- A prerelease version is marked as a prerelease on its GitHub release (pull request 29).
+
 ### 0.2.0 known limitations and residual risks
 
 - **Conditional deletion on Linux and macOS (threat model R23).** POSIX cannot delete through a handle, so an instant
@@ -74,6 +92,10 @@ every addition is additive to the 0.1.0 API.
   root of the scope and removes it in two calls, so an empty nested root moved onto the name between them is removed.
   Moving it there already requires the permission to remove it, so there is no privilege amplification; the scope then
   holds a root whose folder is gone. Windows has no such window.
+- **Conditional deletion with reduced guarantees (threat model R11).** The managed fallback checks the name and then
+  deletes it by path. A file or its folder removed before that deletion is reported as not deleted, but a file that
+  another process removes in the instant between the check and the deletion is reported as deleted, although this call
+  removed nothing; the name no longer holds the file either way.
 - **Stale-temporary cleanup (threat model R24).** A zero or small minimum age also reaches the temporary file of a write
   still running in another process or thread. On Windows that write holds the file open, so it is skipped and the write
   commits normally. On Linux and macOS it is removed, and that write then fails with an `IOException` while its
