@@ -55,7 +55,8 @@ the only architectures it is selected on.
   RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`; within resolves with `RESOLVE_BENEATH | RESOLVE_NO_XDEV |
   RESOLVE_NO_MAGICLINKS`, so the kernel follows only links that stay beneath the root and never crosses a mount point
   (a crossing fails with `EXDEV` and defers, so the walk classifies every folder of a file system mounted inside a
-  root). A descriptor is returned as `Opened`. `EAGAIN` (a concurrent
+  root). A descriptor is returned as `Opened`, adopted through the shared `AdoptOpened` (which clears `O_NONBLOCK` for a
+  non-folder intent). `EAGAIN` (a concurrent
   rename may have raced the resolution) is retried up to four times and then deferred. `ELOOP` in block is `Refused`.
   Every other error, including `EXDEV` for an absolute link in within (`RESOLVE_BENEATH` rejects every absolute link,
   even one into the root), `ENOENT`, `ENOTDIR`, and `ELOOP` in within, defers to the component walk, which can only

@@ -25,6 +25,13 @@ Adds two safe deletions to `Scope`. Existing behavior is unchanged; every additi
 - `PathFault.NotEmpty` (value 27): a folder that still has entries where an empty folder is required. It is an access
   refusal (`PathAccessException`) with the hint "delete its entries first or use DeleteTree".
 
+### 0.2.0 fixes
+
+- On .NET 11 on Linux and macOS, the stream of `Scope.OpenRead` and `TryOpenRead` read from where the previous read
+  ended after a seek, instead of from the new position, because the file was opened non-blocking (to avoid blocking on
+  a named pipe) and .NET 11 reads such a handle at its own file position. The flag is now cleared after the open, so
+  seeking works on every framework; the `DeleteIf` inspection stream relies on the same fix.
+
 ### 0.2.0 known limitations and residual risks
 
 - **Conditional deletion on Linux and macOS (threat model R23).** POSIX cannot delete through a handle, so an instant

@@ -753,19 +753,23 @@ public class ScopeTests
             return true;
         }
 
-        foreach (var mode in Enum.GetValues<LinkMode>())
+        // Act: try the deletion from a scope in every link mode
+        var results = Enum.GetValues<LinkMode>()
+            .Select(mode =>
+            {
+                using var scope = tree.OpenScope(mode);
+                var refused = !scope.TryDeleteIf("held", Count, out var deleted, out var decision);
+                return (Refused: refused, Deleted: deleted, decision.Fault);
+            })
+            .ToList();
+
+        // Assert
+        Assert.All(results, result =>
         {
-            using var scope = tree.OpenScope(mode);
-
-            // Act
-            var refused = !scope.TryDeleteIf("held", Count, out var deleted, out var decision);
-
-            // Assert
-            Assert.True(refused);
-            Assert.False(deleted);
-            Assert.Equal(PathFault.NotRegularFile, decision.Fault);
-        }
-
+            Assert.True(result.Refused);
+            Assert.False(result.Deleted);
+            Assert.Equal(PathFault.NotRegularFile, result.Fault);
+        });
         Assert.Equal(0, runs);
         Assert.True(Directory.Exists(tree.R("held")));
     }

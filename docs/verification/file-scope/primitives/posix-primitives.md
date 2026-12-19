@@ -132,3 +132,8 @@ and a failed directory read is an error instead of a short listing.
   - `PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening` (Ubuntu and macOS) - a file with mode
     0000 is reported as `File` with mode 0000 and the identity of its opened handle, without being opened; a symbolic
     link is `Link` and is not followed; a missing name is `null`.
+- Supplementary, not linked to a requirement (Ubuntu and macOS):
+  - `PosixPrimitives_OpenRootAndChild_FileReadAtOffset_ReadsFromOffset` - a file opened by path with `OpenRoot`, by name
+    with each file intent of `OpenChild`, and through `TryKernelResolve` (where it opens) reads at the offset it is
+    given, twice, and a read stream over it seeks to the end: `O_NONBLOCK` from the open is cleared, so .NET 11 does not
+    read the handle at its own file position (regression of the conditional deletion's inspection stream on .NET 11).

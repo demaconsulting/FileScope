@@ -25,23 +25,34 @@ The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT`
 - optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`, and
   `UnlinkName`, which defaults to `unlinkat(dir, name, 0)` (the removal step of `DeleteOpened`); they are seams for
   test-only subclasses, and the platform classes do not override them
+- optionally `SetStatusFlags`, which defaults to the fixed-arity `fcntl(fd, F_SETFL, flags)`; MacPrimitives overrides it
+  on Arm64, where the variadic argument is passed on the stack
 
 The C library entry points are declared once in a nested `Native` class with source-generated `LibraryImport` and
-`DllImportSearchPath.SafeDirectories`: `open`, `openat`, `close`, `dup`, `readlinkat`, `readlink`, `fdopendir`,
-`readdir`, and the matching directory-stream close.
+`DllImportSearchPath.SafeDirectories`: `open`, `openat`, `close`, `dup`, `fcntl`, `readlinkat`, `readlink`,
+`fdopendir`, `readdir`, and the matching directory-stream close.
 
 #### Key Methods
 
 - **`OpenRoot(path)`**: `open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)`. A trusted root follows links;
-  `O_NONBLOCK` keeps a named pipe from blocking the open.
+  `O_NONBLOCK` keeps a named pipe from blocking the open. Following links, the path may name a file, so the
+  descriptor is adopted as a non-folder (see `AdoptOpened`).
+- **`AdoptOpened(fd, name, folder)`**: wraps a descriptor opened with `O_NONBLOCK` in a handle and, unless it was
+  opened as a folder, clears `O_NONBLOCK` again with `fcntl(F_GETFL)` and `SetStatusFlags` (`F_GETFL` 3 and
+  `F_SETFL` 4 on both platforms), closing the descriptor and throwing `IOException` when that fails. The flag is needed
+  only by the open. Left set, .NET 11 and later treat the handle as asynchronous (`SafeFileHandle.IsAsync` reads the
+  flag on Unix), and `RandomAccess` then reads it at the descriptor's own file position, ignoring the offset, so a read
+  stream or a conditional deletion's inspection stream over the handle could not seek. Reading a regular file never
+  blocks, and the library never reads a pipe or device, so clearing it changes nothing else. `OpenRoot`, the
+  non-folder intents of `OpenChild`, and the platforms' `TryKernelResolve` adopt their descriptors through it.
 - **`ReopenDirectory(folder)`**: `openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)`, a new descriptor of the
   same folder without resolving any path.
 - **`OpenChild(folder, name, intent)`**: `openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)`, with
-  `O_DIRECTORY` added for the `ReadFolder` intent. `ELOOP` means the name is a link. Linux reports `ENOTDIR` before
-  `ELOOP` for a final symbolic link opened with `O_DIRECTORY`, so `ENOTDIR` with the folder intent is classified again
-  by an open without `O_DIRECTORY`: `ELOOP` is a link, a folder opened after a race is accepted, anything else is not
-  a folder. A successful folder-intent open is checked with `fstat`, and a non-folder is closed and reported as
-  `NotDirectory`.
+  `O_DIRECTORY` added for the `ReadFolder` intent, adopted through `AdoptOpened`. `ELOOP` means the name is a link.
+  Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`, so `ENOTDIR` with the
+  folder intent is classified again by an open without `O_DIRECTORY`: `ELOOP` is a link, a folder opened after a race is
+  accepted, anything else is not a folder. A successful folder-intent open is checked with `fstat`, and a non-folder is
+  closed and reported as `NotDirectory`.
 - **`ReadLink(folder, name)`**: `readlinkat` into a 4,096-byte buffer, decoded as UTF-8.
 - **`GetInfo(handle)`**: the derived `Stat` gives the kind (from the `st_mode` type bits), the link count, and the
   identity (`st_dev`, `st_ino`); `ClassifyFileSystem` gives the locality. A link count of zero sets `NameRemoved`: every

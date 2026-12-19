@@ -55,6 +55,55 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a file handle from every open path reads at the offset it is given, and that a read stream over
+    ///     it seeks: the descriptor is opened without blocking on a named pipe, which must not leave .NET treating it as an
+    ///     asynchronous handle that reads at its own file position instead (as .NET 11 does for <c>O_NONBLOCK</c>).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_OpenRootAndChild_FileReadAtOffset_ReadsFromOffset()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: open the same file by path, by name for each file intent, and through the kernel fast path
+        using var tree = new TestTree();
+        tree.Write("f.txt", "0123456789");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        var handles = new List<FsHandle> { primitives.OpenRoot(tree.R("f.txt")) };
+        handles.AddRange(new[] { OpenIntent.ReadFile, OpenIntent.WriteFile, OpenIntent.Facts, OpenIntent.DeleteFile }
+            .Select(intent => primitives.OpenChild(root, "f.txt", intent).Handle!));
+        if (primitives.TryKernelResolve(root, "f.txt", LinkMode.Block, OpenIntent.ReadFile) is { Status: KernelStatus.Opened } kernel)
+        {
+            handles.Add(kernel.Handle!);
+        }
+
+        try
+        {
+            // Act: read the tail twice at its offset, then seek a read stream over the last handle
+            var reads = handles.Select(handle => ReadAt(handle, 7) + ReadAt(handle, 7)).ToList();
+            using var stream = handles[^1].OpenReadStream();
+            stream.Seek(-3, SeekOrigin.End);
+            var tail = new byte[3];
+            stream.ReadExactly(tail);
+
+            // Assert
+            Assert.All(reads, read => Assert.Equal("789789", read));
+            Assert.Equal("789", System.Text.Encoding.ASCII.GetString(tail));
+        }
+        finally
+        {
+            handles.ForEach(handle => handle.Dispose());
+        }
+
+        static string ReadAt(FsHandle handle, long offset)
+        {
+            var buffer = new byte[3];
+            var read = RandomAccess.Read(handle.Native!, buffer, offset);
+            return System.Text.Encoding.ASCII.GetString(buffer, 0, read);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a link's target text is read relative to the folder, and a non-link reads as null.
     /// </summary>
     [Fact]

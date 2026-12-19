@@ -44,6 +44,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>Is a folder (EISDIR), which Linux returns for unlink of a folder.</summary>
     protected const int EIsDir = 21;
 
+    /// <summary>The fcntl command that reads the file status flags (F_GETFL, the same value on Linux and macOS).</summary>
+    protected const int FGetFl = 3;
+
+    /// <summary>The fcntl command that sets the file status flags (F_SETFL, the same value on Linux and macOS).</summary>
+    protected const int FSetFl = 4;
+
     /// <summary>The permission bits of st_mode (07777).</summary>
     private const int PermissionMask = 0xFFF;
 
@@ -150,7 +156,8 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             };
         }
 
-        return new FsHandle(fd);
+        // Following links, the path may name a file that is read through this handle
+        return AdoptOpened(fd, fullyQualifiedPath, folder: false);
     }
 
     /// <inheritdoc/>
@@ -170,7 +177,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <remarks>
     ///     Every intent other than <see cref="OpenIntent.ReadFolder"/> opens read-only with <c>O_NOFOLLOW</c>, including
     ///     <see cref="OpenIntent.DeleteFile"/>: POSIX has no share modes, so the file a conditional deletion inspects is
-    ///     held only to read it and to compare its metadata (see <see cref="DeleteOpened"/>).
+    ///     held only to read it and to compare its metadata (see <see cref="DeleteOpened"/>). <c>O_NONBLOCK</c> keeps a
+    ///     named pipe from blocking the open and is cleared again on any non-folder handle (see
+    ///     <see cref="AdoptOpened"/>).
     /// </remarks>
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
@@ -201,7 +210,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         }
 
         // Classify what was actually opened, closing the handle if classifying it fails
-        return new FsHandle(fd).CloseOnFailure(handle =>
+        return AdoptOpened(fd, name, wantFolder).CloseOnFailure(handle =>
         {
             if (wantFolder && GetInfo(handle).Kind != EntryKind.Folder)
             {
@@ -905,6 +914,51 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         root.Use(dir => Native.OpenAt((int)dir, relative, flags));
 
     /// <summary>
+    ///     Wraps a descriptor opened with <c>O_NONBLOCK</c> in a handle and, unless it was opened as a folder, clears
+    ///     <c>O_NONBLOCK</c> again, closing the descriptor when that fails.
+    /// </summary>
+    /// <remarks>
+    ///     <c>O_NONBLOCK</c> is needed only by the open itself, which it keeps from blocking on a named pipe. Left set, it
+    ///     makes .NET treat the handle as asynchronous (.NET 11 reads the flag for <c>SafeFileHandle.IsAsync</c> on Unix),
+    ///     and <c>RandomAccess</c> then reads such a handle at the descriptor's own file position, ignoring the offset
+    ///     it is given, so a stream over the handle could not seek. Clearing the flag changes nothing else: reading a
+    ///     regular file never blocks, and the library never reads a pipe or device. A folder handle is never read
+    ///     through .NET, so it is left as opened.
+    /// </remarks>
+    /// <param name="fd">The descriptor, which the new handle owns.</param>
+    /// <param name="name">The name or path it was opened by, for the error message.</param>
+    /// <param name="folder">True when it was opened as a folder (<c>O_DIRECTORY</c>).</param>
+    /// <returns>The handle.</returns>
+    /// <exception cref="IOException">Thrown when the flags cannot be read or set.</exception>
+    protected FsHandle AdoptOpened(nint fd, string name, bool folder) =>
+        new FsHandle(fd).CloseOnFailure(handle =>
+        {
+            if (!folder)
+            {
+                var flags = handle.Use(raw => Native.FControl((int)raw, FGetFl));
+                if (flags < 0 || ((flags & ONonBlock) != 0 && handle.Use(raw => SetStatusFlags((int)raw, flags & ~ONonBlock)) < 0))
+                {
+                    throw Error(Marshal.GetLastPInvokeError(), "fcntl", name);
+                }
+            }
+
+            return handle;
+        });
+
+    /// <summary>
+    ///     Sets the file status flags of a descriptor with <c>fcntl(F_SETFL)</c>.
+    /// </summary>
+    /// <remarks>
+    ///     The flags are <c>fcntl</c>'s variadic argument; on platforms that pass variadic arguments like fixed ones
+    ///     (Linux, and macOS on x64) the fixed-arity import passes them correctly. macOS on Arm64 passes variadic
+    ///     arguments on the stack and overrides this method.
+    /// </remarks>
+    /// <param name="fd">The descriptor.</param>
+    /// <param name="flags">The new file status flags.</param>
+    /// <returns>Zero, or -1 with the error number in the last P/Invoke error.</returns>
+    protected virtual int SetStatusFlags(int fd, int flags) => Native.FControlSet(fd, FSetFl, flags);
+
+    /// <summary>
     ///     Builds the exception for an unexpected error number.
     /// </summary>
     /// <param name="errno">The error number.</param>
@@ -1145,6 +1199,23 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         [LibraryImport("libc", EntryPoint = "dup", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int Dup(int fd);
+
+        /// <summary>Runs an fcntl command that takes no argument (fcntl, two-argument form, used for F_GETFL).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="command">The command.</param>
+        /// <returns>The command's result, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FControl(int fd, int command);
+
+        /// <summary>Runs an fcntl command that takes an int argument (fcntl, fixed-arity form, used for F_SETFL).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="command">The command.</param>
+        /// <param name="argument">The command's argument.</param>
+        /// <returns>The command's result, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FControlSet(int fd, int command, int argument);
 
         /// <summary>Reads a link target relative to a folder descriptor (readlinkat).</summary>
         /// <param name="directory">The folder descriptor.</param>

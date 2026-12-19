@@ -172,7 +172,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
             // macOS has no RESOLVE_NO_XDEV: an entry on another device than the root was reached by crossing a mount
             // point, so defer to the walk, which classifies every folder it passes (the root's device is pinned by its
             // held descriptor; returning to the root's device would need a second mount of it, which needs privilege)
-            return new FsHandle(fd).CloseOnFailure(handle =>
+            return AdoptOpened(fd, relative, intent == OpenIntent.ReadFolder).CloseOnFailure(handle =>
             {
                 if (handle.Use(Stat).Device != root.Use(Stat).Device)
                 {
@@ -246,6 +246,15 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         _x64
             ? base.OpenCreate(folder, name, flags, mode)
             : folder.Use(dir => MacNative.OpenAtVariadicArm64((int)dir, name, flags, 0, 0, 0, 0, 0, mode));
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     On Apple Arm64 the variadic argument of <c>fcntl(int, int, ...)</c> is passed on the stack, so the Arm64
+    ///     import fills the eight argument registers (the two named arguments and six unused ones) so that the flags are
+    ///     passed in the first stack slot, where <c>va_arg</c> reads them.
+    /// </remarks>
+    protected override int SetStatusFlags(int fd, int flags) =>
+        _x64 ? base.SetStatusFlags(fd, flags) : MacNative.FControlVariadicArm64(fd, FSetFl, 0, 0, 0, 0, 0, 0, flags);
 
     /// <inheritdoc/>
     protected override FileSystemLocality ClassifyFileSystem(nint fd)
@@ -446,6 +455,36 @@ internal sealed partial class MacPrimitives : PosixPrimitives
             nint unused6,
             nint unused7,
             nint mode);
+
+        /// <summary>
+        ///     Runs an fcntl command that takes an int argument on Apple Arm64 (fcntl, whose argument is variadic).
+        /// </summary>
+        /// <remarks>
+        ///     The six unused arguments fill the remaining argument registers (x2 to x7), so the argument, passed as a full
+        ///     64-bit value, lands in the first stack slot where Apple Arm64 places the first variadic argument.
+        /// </remarks>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="command">The command.</param>
+        /// <param name="unused2">Unused register filler (x2).</param>
+        /// <param name="unused3">Unused register filler (x3).</param>
+        /// <param name="unused4">Unused register filler (x4).</param>
+        /// <param name="unused5">Unused register filler (x5).</param>
+        /// <param name="unused6">Unused register filler (x6).</param>
+        /// <param name="unused7">Unused register filler (x7).</param>
+        /// <param name="argument">The command's argument, the first variadic argument.</param>
+        /// <returns>The command's result, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FControlVariadicArm64(
+            int fd,
+            int command,
+            nint unused2,
+            nint unused3,
+            nint unused4,
+            nint unused5,
+            nint unused6,
+            nint unused7,
+            nint argument);
 
         /// <summary>Reads the status of a descriptor (fstat, Arm64).</summary>
         /// <param name="fd">The descriptor.</param>
