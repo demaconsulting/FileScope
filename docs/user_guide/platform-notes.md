@@ -28,6 +28,15 @@ write; otherwise the open fails with a sharing violation (error 32) until the st
 readers are not blocked. Metadata queries (`TryGetRealPath`, `IsSameFile`, `GetInfo`, `FileId`) open for attributes
 only, which no sharing mode refuses, so they work while the stream is open. Documented only.
 
+**Sharing during a conditional deletion.** `Scope.DeleteIf` holds the file from the open to the deletion with read and
+delete access, sharing reading only: while the predicate runs, nobody can write, rename, or delete the file, so there is
+no gap between the inspection and the deletion, and another process can read it only when its share mode includes
+`FileShare.Delete`. A file that another process already holds open for writing, or without sharing deletion, fails the
+call with a sharing violation (`IOException`, error 32) and is kept. On Linux and macOS there is no such sharing: a
+change during the inspection, or another file at the name just before the deletion, is refused with `Changed`, and the
+instant between that last check and the deletion is threat model R23. Covered: the Windows sharing, the refused change,
+and the refused replacement are tested on each platform.
+
 ## Cost of Existence and Metadata Checks
 
 `Exists`, `FileExists`, `FolderExists`, their `Try` forms (`TryExists`, `TryFileExists`, `TryFolderExists`),

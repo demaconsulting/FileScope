@@ -3,8 +3,9 @@ using System.Security.Cryptography;
 namespace DemaConsulting.FileScope;
 
 /// <summary>
-///     Writes outputs atomically, creates files exclusively, and deletes single entries, every change relative to the
-///     verified folder handle of the target.
+///     Writes outputs atomically, creates files exclusively, and deletes single entries (a file or link, an empty
+///     folder, or a file the caller's inspection accepts), every change relative to the verified folder handle of the
+///     target.
 /// </summary>
 /// <remarks>
 ///     Writing a file in place writes through a symbolic link or a hard link at its name into whatever file that link
@@ -21,6 +22,12 @@ internal sealed class OutputWriter
 {
     /// <summary>How many temporary names are tried when a randomly chosen one already exists.</summary>
     private const int MaxTemporaryAttempts = 8;
+
+    /// <summary>
+    ///     The fix reported when a deletion that never removes a link finds one at the name: no link mode changes that,
+    ///     so the default fix of <see cref="PathFault.LinkRefused"/> would mislead.
+    /// </summary>
+    private const string LinkAtNameHint = "use Delete to remove the link itself";
 
     /// <summary>
     ///     The setuid, setgid, and sticky bits, which a replaced file's permissions never carry to the new file.
@@ -425,8 +432,8 @@ internal sealed class OutputWriter
     /// </summary>
     /// <remarks>
     ///     The name is removed without following it: a symbolic link or junction is removed as the link and its target is
-    ///     kept, and a hard link removes only that name. A folder that is not a link is refused, because recursive deletion
-    ///     belongs to the planned tree deleter.
+    ///     kept, and a hard link removes only that name. A folder that is not a link is refused: an empty folder is
+    ///     removed by <see cref="DeleteEmptyFolder"/> and a tree by the tree deleter.
     /// </remarks>
     /// <param name="path">The entry as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
@@ -456,6 +463,207 @@ internal sealed class OutputWriter
             _ => PathDecision.Refuse(PathFault.NotFound, path),
         };
     }
+
+    /// <summary>
+    ///     Deletes one empty folder relative to its verified folder, never a link and never a folder with entries.
+    /// </summary>
+    /// <remarks>
+    ///     The safe non-recursive counterpart of <see cref="Delete"/> for a folder. In order: reach the parent through
+    ///     <see cref="ParentWalker.Reach"/> (never by full path); refuse a name that is itself a held root when the name is
+    ///     read (<see cref="PathFault.NotRegularFile"/>, as a root is refused; a nested root reached through another
+    ///     spelling is caught here by identity; on Linux and macOS this check and the removal are two calls, threat model
+    ///     R23); and remove the name with
+    ///     <see cref="IFileSystemPrimitives.DeleteEmptyFolder"/>, which decides on the entry itself, in the same step as
+    ///     the removal, that it is a folder, not a symbolic link or junction, and empty. A link at the name is refused with
+    ///     <see cref="PathFault.LinkRefused"/> in every mode and is neither removed nor followed; a folder with entries is
+    ///     refused with <see cref="PathFault.NotEmpty"/>; a file or another entry that is not a folder is
+    ///     <see cref="PathFault.NotFound"/>, the convention for a folder intent on a non-folder. Nothing is removed by a
+    ///     refusal.
+    /// </remarks>
+    /// <param name="path">The folder as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
+    ///     reduced guarantees); or the refusal: <see cref="PathFault.NotEmpty"/>, <see cref="PathFault.LinkRefused"/>,
+    ///     <see cref="PathFault.NotFound"/>, <see cref="PathFault.NotRegularFile"/> for a root, the refusals of
+    ///     <see cref="ParentWalker.Reach"/>, and <see cref="PathFault.NetworkRefused"/> when
+    ///     <paramref name="refuseReduced"/> is set and reaching the folder ran with reduced guarantees.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the deletion.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions, such as a sharing violation.</exception>
+    public PathDecision DeleteEmptyFolder(string path, bool refuseReduced)
+    {
+        using var parent = Parents.Reach(path, createMissing: false, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return parent.Decision;
+        }
+
+        // A held root is refused when the name is read, however it was spelled (nested roots are found by identity); on
+        // Linux and macOS this check and the removal are two calls (threat model R23)
+        var folder = parent.Folder!;
+        if (IsHeldRoot(folder, parent.Name, path))
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, path);
+        }
+
+        // The decision and the removal are one operation on the entry itself
+        return Primitives.DeleteEmptyFolder(folder, parent.Name) switch
+        {
+            ChangeStatus.Done => PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees),
+            ChangeStatus.NotEmpty => PathDecision.Refuse(PathFault.NotEmpty, path),
+            ChangeStatus.Link => PathDecision.Refuse(PathFault.LinkRefused, path, LinkAtNameHint),
+            ChangeStatus.AccessDenied => throw Denied(path),
+            _ => PathDecision.Refuse(PathFault.NotFound, path),
+        };
+    }
+
+    /// <summary>
+    ///     Decides whether a name in a verified folder is a folder that is one of the scope's held roots, read from the
+    ///     name's metadata without opening it and without following a link.
+    /// </summary>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>True when the name is a folder whose identity is a held root.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown, naming the path as written, when reading the metadata is denied.</exception>
+    private bool IsHeldRoot(FsHandle folder, string name, string input)
+    {
+        ChildMetadata? metadata;
+        try
+        {
+            metadata = Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw Denied(input, ex);
+        }
+
+        return metadata is { Kind: EntryKind.Folder } && Parents.Walker.Roots.IsRoot(metadata.Identity);
+    }
+
+    /// <summary>
+    ///     Deletes one regular file only when the caller's inspection of the opened file accepts it, and only that file.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         An inspect-then-delete callback bound to the inspected file. In order: reach the parent through
+    ///         <see cref="ParentWalker.Reach"/> (never by full path); open the final name relative to the parent handle
+    ///         without following a link, with <see cref="OpenIntent.DeleteFile"/>, and decide on the opened handle with
+    ///         <see cref="PathWalker.OpenChild"/> as a read decides (a regular file, not a link, on a local file system and
+    ///         under a root in the contained modes, with more than one hard link refused unless allowed, and in the block
+    ///         mode the spelling classified as for a path walk, because the caller wrote the name); refuse a reduced
+    ///         operation when asked, before the predicate runs; read the file's facts; run the predicate on a read-only,
+    ///         seekable stream over the opened handle (see <see cref="InspectionStream"/>), positioned at the start and
+    ///         closed when the predicate returns; read the facts again and require the kind, identity, link count,
+    ///         length, and write times to be unchanged and the name not removed; then remove the name with
+    ///         <see cref="IFileSystemPrimitives.DeleteOpened"/>, only while it still holds that file.
+    ///     </para>
+    ///     <para>
+    ///         On Windows the file is held with read and delete access sharing reading only, so nobody can write, rename,
+    ///         or delete it while the predicate runs, and the deletion is set on that same handle: there is no window. On
+    ///         Linux and macOS a change during the predicate is refused with <see cref="PathFault.Changed"/>, and so is a
+    ///         name that no longer holds the inspected file immediately before <c>unlinkat</c>; the window between that
+    ///         last check and the removal is threat model R23. A predicate that throws propagates its exception and nothing
+    ///         is deleted.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The file as the caller wrote it. Must not be null.</param>
+    /// <param name="predicate">The inspection: true to delete the file, false to keep it. Must not be null.</param>
+    /// <param name="refuseReduced">
+    ///     True to refuse, before the predicate runs, a deletion whose folder or file was reached with reduced guarantees.
+    /// </param>
+    /// <returns>
+    ///     Whether the file was deleted, with the allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when
+    ///     the operation ran with reduced guarantees) when it was inspected, deleted or declined; or not deleted with the
+    ///     refusal: <see cref="PathFault.LinkRefused"/> for a link at the name, <see cref="PathFault.NotRegularFile"/>,
+    ///     <see cref="PathFault.NotFound"/>, <see cref="PathFault.HardLinkRefused"/>, <see cref="PathFault.Changed"/> for
+    ///     a file changed or replaced during the inspection, <see cref="PathFault.ShortName"/> for a final name written as
+    ///     a short-name alias, the refusals of <see cref="ParentWalker.Reach"/> and of the
+    ///     opened entry's decision, and <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set
+    ///     and the operation ran with reduced guarantees.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="predicate"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening or deleting the file.</exception>
+    /// <exception cref="IOException">
+    ///     Thrown for operating-system errors that are not decisions, such as a sharing violation on Windows for a file
+    ///     another process holds for writing or without sharing deletion.
+    /// </exception>
+    public (bool Deleted, PathDecision Decision) DeleteIf(string path, Func<Stream, bool> predicate, bool refuseReduced)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        using var parent = Parents.Reach(path, createMissing: false, refuseReduced);
+        if (!parent.Decision.IsAllowed)
+        {
+            return (false, parent.Decision);
+        }
+
+        // Open the name relative to the verified folder without following it and decide on the opened handle as a read;
+        // the caller wrote the name, so a spelling mismatch is classified as for a path walk (a short-name alias is ShortName)
+        var folder = parent.Folder!;
+        var (status, opened) = Parents.Walker.OpenChild(
+            folder, parent.Root, parent.Requested, parent.Name, OpenIntent.DeleteFile, path, requestedFromListing: false);
+        if (status == ChildStatus.Link)
+        {
+            return (false, PathDecision.Refuse(PathFault.LinkRefused, path, LinkAtNameHint));
+        }
+
+        if (!opened.Decision.IsAllowed)
+        {
+            return (false, opened.Decision);
+        }
+
+        using var entry = opened.Handle!;
+
+        // A caller that cannot report a reduction refuses it before the predicate sees anything
+        var reduced = parent.Decision.ReducedGuarantees || opened.Decision.ReducedGuarantees;
+        if (refuseReduced && reduced)
+        {
+            return (false, PathDecision.RefuseUnreported(path));
+        }
+
+        // Inspect the opened file; the stream is closed when the predicate returns or throws
+        var before = opened.Facts ?? Primitives.GetInfo(entry);
+        bool accepted;
+        using (var stream = new InspectionStream(entry))
+        {
+            accepted = predicate(stream);
+        }
+
+        if (!accepted)
+        {
+            return (false, PathDecision.Allow(path).WithReducedGuarantees(reduced));
+        }
+
+        // The file must be the one inspected, unchanged, and its name must still hold it
+        var after = Primitives.GetInfo(entry);
+        if (!Unchanged(before, after))
+        {
+            return (false, PathDecision.Refuse(PathFault.Changed, path));
+        }
+
+        return Primitives.DeleteOpened(folder, parent.Name, entry, after) switch
+        {
+            ChangeStatus.Done => (true, PathDecision.Allow(path).WithReducedGuarantees(reduced)),
+            ChangeStatus.AccessDenied => throw Denied(path),
+            _ => (false, PathDecision.Refuse(PathFault.Changed, path)),
+        };
+    }
+
+    /// <summary>
+    ///     Decides whether two readings of an inspected file's handle describe the same, unchanged file.
+    /// </summary>
+    /// <param name="before">The facts read before the inspection.</param>
+    /// <param name="after">The facts read after the inspection.</param>
+    /// <returns>
+    ///     True when the kind, identity, link count, length, last write time, change and modification stamps agree and the
+    ///     name was not removed.
+    /// </returns>
+    private static bool Unchanged(EntryFacts before, EntryFacts after) =>
+        before.Kind == after.Kind && before.Identity == after.Identity && before.LinkCount == after.LinkCount &&
+        before.Length == after.Length && before.LastWriteTimeUtc == after.LastWriteTimeUtc &&
+        before.ChangeStamp == after.ChangeStamp && before.ModifyStamp == after.ModifyStamp && !after.NameRemoved;
 
     /// <summary>
     ///     Builds the exception for an operating-system denial of a change.
@@ -609,5 +817,149 @@ internal sealed class OutputWriter
         }
 
         return current is not null && current.Kind != EntryKind.Link && current.Identity == identity;
+    }
+
+    /// <summary>
+    ///     A read-only, seekable view of a file a conditional deletion inspects, over the handle the deletion holds.
+    /// </summary>
+    /// <remarks>
+    ///     Reads go to the opened handle at the stream's own position (<see cref="RandomAccess"/>), so the predicate
+    ///     always reads the file that will be deleted, never whatever its name names now, and the position starts at zero
+    ///     whatever the handle's own file position is. The stream does not own the handle: disposing it only marks it
+    ///     closed, after which every member throws <see cref="ObjectDisposedException"/>, so a stream kept beyond the
+    ///     predicate cannot read the file. Writing and changing the length throw <see cref="NotSupportedException"/>.
+    ///     Not thread-safe, like other streams.
+    /// </remarks>
+    private sealed class InspectionStream : Stream
+    {
+        /// <summary>The opened file's native handle, owned by the deletion.</summary>
+        private readonly Microsoft.Win32.SafeHandles.SafeFileHandle _handle;
+
+        /// <summary>The position of the next read.</summary>
+        private long _position;
+
+        /// <summary>True once the stream was disposed.</summary>
+        private bool _closed;
+
+        /// <summary>
+        ///     Initializes a new instance of the <see cref="InspectionStream"/> class over an opened file.
+        /// </summary>
+        /// <param name="entry">The opened file; it stays owned by the caller.</param>
+        /// <exception cref="InvalidOperationException">Thrown when the handle holds no native handle.</exception>
+        public InspectionStream(FsHandle entry) =>
+            _handle = entry.Native ?? throw new InvalidOperationException("The handle has no native file handle to read from.");
+
+        /// <inheritdoc/>
+        public override bool CanRead => !_closed;
+
+        /// <inheritdoc/>
+        public override bool CanSeek => !_closed;
+
+        /// <inheritdoc/>
+        public override bool CanWrite => false;
+
+        /// <inheritdoc/>
+        public override long Length
+        {
+            get
+            {
+                ThrowIfClosed();
+                return RandomAccess.GetLength(_handle);
+            }
+        }
+
+        /// <inheritdoc/>
+        public override long Position
+        {
+            get
+            {
+                ThrowIfClosed();
+                return _position;
+            }
+
+            set
+            {
+                ThrowIfClosed();
+                ArgumentOutOfRangeException.ThrowIfNegative(value);
+                _position = value;
+            }
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>Does nothing: nothing is ever written.</remarks>
+        public override void Flush() => ThrowIfClosed();
+
+        /// <inheritdoc/>
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            ValidateBufferArguments(buffer, offset, count);
+            return Read(buffer.AsSpan(offset, count));
+        }
+
+        /// <inheritdoc/>
+        public override int Read(Span<byte> buffer)
+        {
+            ThrowIfClosed();
+            var read = RandomAccess.Read(_handle, buffer, _position);
+            _position += read;
+            return read;
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>Reads synchronously: the handle was opened for synchronous I/O.</remarks>
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        /// <inheritdoc/>
+        /// <remarks>Reads synchronously: the handle was opened for synchronous I/O.</remarks>
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(Read(buffer.Span));
+        }
+
+        /// <inheritdoc/>
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            ThrowIfClosed();
+            var target = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => _position + offset,
+                SeekOrigin.End => RandomAccess.GetLength(_handle) + offset,
+                _ => throw new ArgumentException("The seek origin is not valid.", nameof(origin)),
+            };
+            if (target < 0)
+            {
+                throw new IOException("An attempt was made to move the position before the beginning of the stream.");
+            }
+
+            _position = target;
+            return target;
+        }
+
+        /// <inheritdoc/>
+        /// <exception cref="NotSupportedException">Always: the inspected file is never changed.</exception>
+        public override void SetLength(long value) =>
+            throw new NotSupportedException("The stream of an inspected file is read-only.");
+
+        /// <inheritdoc/>
+        /// <exception cref="NotSupportedException">Always: the inspected file is never changed.</exception>
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException("The stream of an inspected file is read-only.");
+
+        /// <inheritdoc/>
+        /// <remarks>Marks the stream closed; the handle stays open for the deletion that owns it.</remarks>
+        protected override void Dispose(bool disposing)
+        {
+            _closed = true;
+            base.Dispose(disposing);
+        }
+
+        /// <summary>
+        ///     Throws when the stream was disposed.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">Thrown when the stream was disposed.</exception>
+        private void ThrowIfClosed() => ObjectDisposedException.ThrowIf(_closed, this);
     }
 }

@@ -4,6 +4,46 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
+## 0.2.0 (unreleased)
+
+Adds two safe deletions to `Scope`. Existing behavior is unchanged; every addition is additive to the 0.1.0 API.
+
+### 0.2.0 additions
+
+- `Scope.DeleteEmptyFolder` and `TryDeleteEmptyFolder` (issue 30): delete a folder only when it is a real folder (not
+  a symbolic link, junction, or other name-surrogate reparse point) with no entries at the moment it is removed, decided
+  by the operating system on the folder itself, relative to the verified parent folder. A link at the name is refused
+  with `LinkRefused` in every link mode and is never followed or removed; a folder with entries is refused with the new
+  fault `NotEmpty`; a file or a missing name is `NotFound`. The other refusals are those of `Delete`.
+- `Scope.DeleteIf` and `TryDeleteIf` (issue 31): give a predicate a read-only, seekable stream over a regular file
+  opened relative to its verified parent and delete that same file only when the predicate accepts it. A file changed
+  or replaced during the inspection is refused with `Changed` and kept. `DeleteIf` returns whether the file was deleted;
+  `TryDeleteIf` returns true when the file was inspected, with `deleted` telling deleted from declined. On Windows the
+  file is held from the open to the deletion so nobody else can write, rename, or delete it (a file another process
+  holds for writing fails with a sharing violation); on Linux and macOS the name is checked again immediately before
+  the deletion.
+- `PathFault.NotEmpty` (value 27): a folder that still has entries where an empty folder is required. It is an access
+  refusal (`PathAccessException`) with the hint "delete its entries first or use DeleteTree".
+
+### 0.2.0 fixes
+
+- On .NET 11 on Linux and macOS, the stream of `Scope.OpenRead` and `TryOpenRead` read from where the previous read
+  ended after a seek, instead of from the new position, because the file was opened non-blocking (to avoid blocking on
+  a named pipe) and .NET 11 reads such a handle at its own file position. The flag is now cleared after the open, so
+  seeking works on every framework; the `DeleteIf` inspection stream relies on the same fix.
+
+### 0.2.0 known limitations and residual risks
+
+- **Conditional deletion on Linux and macOS (threat model R23).** POSIX cannot delete through a handle, so an instant
+  remains between the last check of the name and its removal. A program that may already delete files in that folder
+  could put another file at the name in that instant; for a benign writer (for example an editor saving by atomic
+  replace) its new file can be deleted. It is a correctness residual, not a security one. A process that already holds
+  the file open can keep writing to it after it is deleted. Windows has no such window.
+- **Empty-folder deletion on Linux and macOS (threat model R23).** `DeleteEmptyFolder` checks that the folder is not a
+  root of the scope and removes it in two calls, so an empty nested root moved onto the name between them is removed.
+  Moving it there already requires the permission to remove it, so there is no privilege amplification; the scope then
+  holds a root whose folder is gone. Windows has no such window.
+
 ## 0.1.0 (2026-12-15)
 
 The first stable release. It freezes the public API that the beta releases settled. It changes no library behavior

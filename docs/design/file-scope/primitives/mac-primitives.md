@@ -55,7 +55,8 @@ x64.
   opened descriptor whose `st_dev` differs from the root descriptor's was reached by crossing a mount point: it is
   closed and the call defers, so the walk classifies every folder it passes. Returning to the root's device after
   leaving it would need a second mount of the root's volume inside another file system, which needs privilege. Any
-  other opened descriptor is `Opened`, `ELOOP` is `Refused`, and every other error defers.
+  other opened descriptor is `Opened`, adopted through the shared `AdoptOpened` (which clears `O_NONBLOCK` for a
+  non-folder intent), `ELOOP` is `Refused`, and every other error defers.
 - **`Stat(fd)`**: `fstat` (or `fstat$INODE64` on x64) into a 256-byte buffer, parsed by `ParseStat`.
 - **`StatAt(folder, name)`**: `fstatat` (or `fstatat$INODE64` on x64) of the name relative to the folder descriptor
   with `AT_SYMLINK_NOFOLLOW` (0x20, `sys/fcntl.h`), parsed by `ParseStat`, without opening the entry. macOS has no flag
@@ -90,9 +91,10 @@ x64.
 **Write side** - the shared POSIX calls with the macOS flag values `O_CREAT` 0x200 and `O_EXCL` 0x800. On Apple Arm64
 the variadic arguments of `openat` are passed on the stack, so `OpenCreate` uses an import whose five unused arguments
 fill the remaining argument registers and whose mode, passed as a 64-bit value, lands in the first stack slot, where
-`va_arg` reads it; x64 uses the fixed-arity import. The shared creation still clears any bit beyond the requested mode.
-`ParseStat` reads `st_mtimespec` at offset 48 and `st_size` at offset 96. The capabilities include `RelativeCreate`,
-`RelativeReplace`, and `RelativeDelete`.
+`va_arg` reads it; x64 uses the fixed-arity import. `SetStatusFlags` (`fcntl(F_SETFL)`, which clears `O_NONBLOCK` after
+an open) is overridden the same way on Arm64, with six unused arguments after the descriptor and the command. The shared
+creation still clears any bit beyond the requested mode. `ParseStat` reads `st_mtimespec` at offset 48 and `st_size` at
+offset 96. The capabilities include `RelativeCreate`, `RelativeReplace`, and `RelativeDelete`.
 
 #### Error Handling
 

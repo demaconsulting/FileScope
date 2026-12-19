@@ -44,6 +44,15 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>Is a folder (EISDIR), which Linux returns for unlink of a folder.</summary>
     protected const int EIsDir = 21;
 
+    /// <summary>The fcntl command that reads the file status flags (F_GETFL, the same value on Linux and macOS).</summary>
+    protected const int FGetFl = 3;
+
+    /// <summary>The fcntl command that sets the file status flags (F_SETFL, the same value on Linux and macOS).</summary>
+    protected const int FSetFl = 4;
+
+    /// <summary>The name of the removal call (unlinkat) in error messages.</summary>
+    private const string UnlinkAtCall = "unlinkat";
+
     /// <summary>The permission bits of st_mode (07777).</summary>
     private const int PermissionMask = 0xFFF;
 
@@ -150,7 +159,8 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             };
         }
 
-        return new FsHandle(fd);
+        // Following links, the path may name a file that is read through this handle
+        return AdoptOpened(fd, fullyQualifiedPath, folder: false);
     }
 
     /// <inheritdoc/>
@@ -167,6 +177,13 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     Every intent other than <see cref="OpenIntent.ReadFolder"/> opens read-only with <c>O_NOFOLLOW</c>, including
+    ///     <see cref="OpenIntent.DeleteFile"/>: POSIX has no share modes, so the file a conditional deletion inspects is
+    ///     held only to read it and to compare its metadata (see <see cref="DeleteOpened"/>). <c>O_NONBLOCK</c> keeps a
+    ///     named pipe from blocking the open and is cleared again on any non-folder handle (see
+    ///     <see cref="AdoptOpened"/>).
+    /// </remarks>
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -196,7 +213,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         }
 
         // Classify what was actually opened, closing the handle if classifying it fails
-        return new FsHandle(fd).CloseOnFailure(handle =>
+        return AdoptOpened(fd, name, wantFolder).CloseOnFailure(handle =>
         {
             if (wantFolder && GetInfo(handle).Kind != EntryKind.Folder)
             {
@@ -247,6 +264,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             ChangeStamp = stat.ChangeStamp,
             Length = stat.Size,
             LastWriteTimeUtc = DateTime.UnixEpoch.AddTicks(stat.ModifyStamp / 100),
+            ModifyStamp = stat.ModifyStamp,
         };
     }
 
@@ -487,7 +505,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                 }
 
             default:
-                throw Error(errno, "unlinkat", name);
+                throw Error(errno, UnlinkAtCall, name);
         }
     }
 
@@ -505,12 +523,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             return status;
         }
 
-        if (folder.Use(dir => Native.UnlinkAt((int)dir, name, AtRemoveDir)) == 0)
+        var errno = RemoveFolder(folder, name);
+        if (errno == 0)
         {
             return ChangeStatus.Done;
         }
 
-        var errno = Marshal.GetLastPInvokeError();
         if (errno == ENotEmpty || errno == EExist)
         {
             return ChangeStatus.IsFolder;
@@ -520,9 +538,175 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         {
             ENoEnt or ENotDir => ChangeStatus.NotFound,
             EAcces or EPerm => ChangeStatus.AccessDenied,
-            _ => throw Error(errno, "unlinkat", name),
+            _ => throw Error(errno, UnlinkAtCall, name),
         };
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     One call, <c>unlinkat</c> with <c>AT_REMOVEDIR</c> relative to the folder descriptor, which never follows a
+    ///     link in the name and fails for a folder with entries (<c>ENOTEMPTY</c>, or <c>EEXIST</c> on some file
+    ///     systems), so the decision is the kernel's, on the entry itself. A name that is not a folder fails with
+    ///     <c>ENOTDIR</c> and is classified afterwards from its metadata, read with <c>fstatat</c> and
+    ///     <c>AT_SYMLINK_NOFOLLOW</c>, only to report a link apart from a file; nothing is removed either way. A mount
+    ///     point fails with <c>EBUSY</c>, thrown as an <see cref="IOException"/>.
+    /// </remarks>
+    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var errno = RemoveFolder(folder, name);
+        if (errno == 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        if (errno == ENotEmpty || errno == EExist)
+        {
+            return ChangeStatus.NotEmpty;
+        }
+
+        switch (errno)
+        {
+            case ENoEnt:
+                return ChangeStatus.NotFound;
+            case EAcces or EPerm:
+                return ChangeStatus.AccessDenied;
+            case ENotDir:
+                {
+                    // Not a folder: tell a link from a file or another entry, without following it
+                    var stat = StatAt(folder, name);
+                    if (stat is null)
+                    {
+                        return ChangeStatus.NotFound;
+                    }
+
+                    return KindOf(stat.Value.Mode) == EntryKind.Link ? ChangeStatus.Link : ChangeStatus.NotFolder;
+                }
+
+            default:
+                throw Error(errno, UnlinkAtCall, name);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     POSIX has no deletion by descriptor, so the name is checked immediately before it is removed: its metadata,
+    ///     read with <c>fstatat</c> and <c>AT_SYMLINK_NOFOLLOW</c> relative to the folder descriptor, must be a regular
+    ///     file with the device and inode of <paramref name="expected"/> and the same size, change time, modification time
+    ///     (both in nanoseconds), and link count; any difference is <see cref="ChangeStatus.Changed"/> and nothing is
+    ///     removed. Then <c>unlinkat</c> without <c>AT_REMOVEDIR</c> removes the name without following it. A window
+    ///     remains between the two calls in which a writer of the folder could put another file at the name; it is a
+    ///     correctness residual, not a security one (threat model R23). <paramref name="entry"/> is not used: the caller
+    ///     already compared its facts before and after the inspection. A failure of <c>unlinkat</c> that can mean a folder
+    ///     swapped in at the name is classified: <c>EISDIR</c> (Linux) is <see cref="ChangeStatus.Changed"/>, and
+    ///     <c>EPERM</c> (macOS for a folder, or a real denial such as a sticky folder or an immutable flag) reads the name
+    ///     again, as <see cref="DeleteChild"/> does: a name that no longer holds the inspected file is
+    ///     <see cref="ChangeStatus.Changed"/>, a missing name <see cref="ChangeStatus.NotFound"/>, and the inspected file
+    ///     still at the name <see cref="ChangeStatus.AccessDenied"/>.
+    /// </remarks>
+    public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(expected);
+
+        // The name must still hold the inspected file, unchanged, immediately before it is removed
+        var check = CompareName(folder, name, expected, whenHeld: ChangeStatus.Done);
+        if (check != ChangeStatus.Done)
+        {
+            return check;
+        }
+
+        // Remove the name without following it; a folder swapped in is never removed (unlinkat without AT_REMOVEDIR)
+        var errno = UnlinkName(folder, name);
+        return errno switch
+        {
+            0 => ChangeStatus.Done,
+            ENoEnt or ENotDir => ChangeStatus.NotFound,
+            EIsDir => ChangeStatus.Changed,
+            EPerm => CompareName(folder, name, expected, whenHeld: ChangeStatus.AccessDenied),
+            EAcces => ChangeStatus.AccessDenied,
+            _ => throw Error(errno, UnlinkAtCall, name),
+        };
+    }
+
+    /// <summary>
+    ///     Reads the metadata of a name without following it and compares it with the inspected file: the check before the
+    ///     removal of <see cref="DeleteOpened"/>, and the classification of an <c>EPERM</c> failure of that removal (macOS
+    ///     reports a folder swapped in at the name with <c>EPERM</c>, which is a change, not a denial).
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <param name="expected">The facts of the inspected file.</param>
+    /// <param name="whenHeld">The status to report when the name still holds the inspected file, unchanged.</param>
+    /// <returns>
+    ///     <paramref name="whenHeld"/> when the name holds the inspected file; <see cref="ChangeStatus.NotFound"/> when the
+    ///     name is gone; <see cref="ChangeStatus.AccessDenied"/> when looking it up is denied; otherwise
+    ///     <see cref="ChangeStatus.Changed"/>.
+    /// </returns>
+    private ChangeStatus CompareName(FsHandle folder, string name, EntryFacts expected, ChangeStatus whenHeld)
+    {
+        StatResult? current;
+        try
+        {
+            current = StatAt(folder, name);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        if (current is not { } stat)
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        return HoldsInspected(stat, expected) ? whenHeld : ChangeStatus.Changed;
+    }
+
+    /// <summary>
+    ///     Tells whether the metadata of a name shows the inspected file, unchanged.
+    /// </summary>
+    /// <param name="stat">The metadata of the name, read without following a link.</param>
+    /// <param name="expected">The facts of the inspected file.</param>
+    /// <returns>
+    ///     True for a regular file with the same device and inode, size, change and modification times, and link count.
+    /// </returns>
+    private static bool HoldsInspected(StatResult stat, EntryFacts expected) =>
+        KindOf(stat.Mode) == EntryKind.File &&
+        new FileIdentity(stat.Device, stat.Inode) == expected.Identity &&
+        stat.Size == expected.Length &&
+        stat.ChangeStamp == expected.ChangeStamp &&
+        stat.ModifyStamp == expected.ModifyStamp &&
+        stat.Links == expected.LinkCount;
+
+    /// <summary>
+    ///     Removes a name that is not a folder relative to a folder descriptor with <c>unlinkat</c> without
+    ///     <c>AT_REMOVEDIR</c>, which never follows a link and never removes a folder: the removal step of
+    ///     <see cref="DeleteOpened"/>.
+    /// </summary>
+    /// <remarks>
+    ///     Virtual only so a test-only subclass can script the error number of the removal, as
+    ///     <see cref="ReadDirectoryEntry"/> is; the derived platform classes do not override it.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>Zero when the name was removed; otherwise the error number.</returns>
+    protected virtual int UnlinkName(FsHandle folder, string name) =>
+        folder.Use(dir => Native.UnlinkAt((int)dir, name, 0)) == 0 ? 0 : Marshal.GetLastPInvokeError();
+
+    /// <summary>
+    ///     Removes a folder name relative to a folder descriptor with <c>unlinkat</c> and <c>AT_REMOVEDIR</c>, which never
+    ///     follows a link and fails for a folder that has entries.
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>Zero when the folder was removed; otherwise the error number.</returns>
+    private static int RemoveFolder(FsHandle folder, string name) =>
+        folder.Use(dir => Native.UnlinkAt((int)dir, name, AtRemoveDir)) == 0 ? 0 : Marshal.GetLastPInvokeError();
 
     /// <summary>Gets the unlinkat flag that removes a folder (AT_REMOVEDIR: 0x200 on Linux, 0x80 on macOS).</summary>
     private static int AtRemoveDir => OperatingSystem.IsMacOS() ? 0x80 : 0x200;
@@ -731,6 +915,51 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <returns>The descriptor, or a negative value with the error number in the last P/Invoke error.</returns>
     protected static int OpenBeneath(FsHandle root, string relative, int flags) =>
         root.Use(dir => Native.OpenAt((int)dir, relative, flags));
+
+    /// <summary>
+    ///     Wraps a descriptor opened with <c>O_NONBLOCK</c> in a handle and, unless it was opened as a folder, clears
+    ///     <c>O_NONBLOCK</c> again, closing the descriptor when that fails.
+    /// </summary>
+    /// <remarks>
+    ///     <c>O_NONBLOCK</c> is needed only by the open itself, which it keeps from blocking on a named pipe. Left set, it
+    ///     makes .NET treat the handle as asynchronous (.NET 11 reads the flag for <c>SafeFileHandle.IsAsync</c> on Unix),
+    ///     and <c>RandomAccess</c> then reads such a handle at the descriptor's own file position, ignoring the offset
+    ///     it is given, so a stream over the handle could not seek. Clearing the flag changes nothing else: reading a
+    ///     regular file never blocks, and the library never reads a pipe or device. A folder handle is never read
+    ///     through .NET, so it is left as opened.
+    /// </remarks>
+    /// <param name="fd">The descriptor, which the new handle owns.</param>
+    /// <param name="name">The name or path it was opened by, for the error message.</param>
+    /// <param name="folder">True when it was opened as a folder (<c>O_DIRECTORY</c>).</param>
+    /// <returns>The handle.</returns>
+    /// <exception cref="IOException">Thrown when the flags cannot be read or set.</exception>
+    protected FsHandle AdoptOpened(nint fd, string name, bool folder) =>
+        new FsHandle(fd).CloseOnFailure(handle =>
+        {
+            if (!folder)
+            {
+                var flags = handle.Use(raw => Native.FControl((int)raw, FGetFl));
+                if (flags < 0 || ((flags & ONonBlock) != 0 && handle.Use(raw => SetStatusFlags((int)raw, flags & ~ONonBlock)) < 0))
+                {
+                    throw Error(Marshal.GetLastPInvokeError(), "fcntl", name);
+                }
+            }
+
+            return handle;
+        });
+
+    /// <summary>
+    ///     Sets the file status flags of a descriptor with <c>fcntl(F_SETFL)</c>.
+    /// </summary>
+    /// <remarks>
+    ///     The flags are <c>fcntl</c>'s variadic argument; on platforms that pass variadic arguments like fixed ones
+    ///     (Linux, and macOS on x64) the fixed-arity import passes them correctly. macOS on Arm64 passes variadic
+    ///     arguments on the stack and overrides this method.
+    /// </remarks>
+    /// <param name="fd">The descriptor.</param>
+    /// <param name="flags">The new file status flags.</param>
+    /// <returns>Zero, or -1 with the error number in the last P/Invoke error.</returns>
+    protected virtual int SetStatusFlags(int fd, int flags) => Native.FControlSet(fd, FSetFl, flags);
 
     /// <summary>
     ///     Builds the exception for an unexpected error number.
@@ -973,6 +1202,23 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         [LibraryImport("libc", EntryPoint = "dup", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial int Dup(int fd);
+
+        /// <summary>Runs an fcntl command that takes no argument (fcntl, two-argument form, used for F_GETFL).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="command">The command.</param>
+        /// <returns>The command's result, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FControl(int fd, int command);
+
+        /// <summary>Runs an fcntl command that takes an int argument (fcntl, fixed-arity form, used for F_SETFL).</summary>
+        /// <param name="fd">The descriptor.</param>
+        /// <param name="command">The command.</param>
+        /// <param name="argument">The command's argument.</param>
+        /// <returns>The command's result, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int FControlSet(int fd, int command, int argument);
 
         /// <summary>Reads a link target relative to a folder descriptor (readlinkat).</summary>
         /// <param name="directory">The folder descriptor.</param>

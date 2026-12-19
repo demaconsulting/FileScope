@@ -55,6 +55,48 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a file handle from every open path reads at the offset it is given, and that a read stream over
+    ///     it seeks: the descriptor is opened without blocking on a named pipe, which must not leave .NET treating it as an
+    ///     asynchronous handle that reads at its own file position instead (as .NET 11 does for <c>O_NONBLOCK</c>).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_OpenRootAndChild_FileReadAtOffset_ReadsFromOffset()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: open the same file by path, by name for each file intent, and through the kernel fast path
+        using var tree = new TestTree();
+        tree.Write("f.txt", "0123456789");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var byPath = primitives.OpenRoot(tree.R("f.txt"));
+        using var forRead = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        using var forWrite = primitives.OpenChild(root, "f.txt", OpenIntent.WriteFile).Handle!;
+        using var forFacts = primitives.OpenChild(root, "f.txt", OpenIntent.Facts).Handle!;
+        using var forDelete = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile).Handle!;
+        using var byKernel = primitives.TryKernelResolve(root, "f.txt", LinkMode.Block, OpenIntent.ReadFile).Handle;
+        var handles = new[] { byPath, forRead, forWrite, forFacts, forDelete, byKernel }.OfType<FsHandle>().ToList();
+
+        // Act: read the tail twice at its offset, then seek a read stream over the last handle
+        var reads = handles.Select(handle => ReadAt(handle, 7) + ReadAt(handle, 7)).ToList();
+        using var stream = handles[^1].OpenReadStream();
+        stream.Seek(-3, SeekOrigin.End);
+        var tail = new byte[3];
+        stream.ReadExactly(tail);
+
+        // Assert
+        Assert.All(reads, read => Assert.Equal("789789", read));
+        Assert.Equal("789", System.Text.Encoding.ASCII.GetString(tail));
+
+        static string ReadAt(FsHandle handle, long offset)
+        {
+            var buffer = new byte[3];
+            var read = RandomAccess.Read(handle.Native!, buffer, offset);
+            return System.Text.Encoding.ASCII.GetString(buffer, 0, read);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a link's target text is read relative to the folder, and a non-link reads as null.
     /// </summary>
     [Fact]
@@ -542,6 +584,171 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the empty-folder deletion removes only an empty folder: a symbolic link to an empty folder is
+    ///     reported as a link and kept (its target too), a file as not a folder, a folder with an entry as not empty, and
+    ///     a missing name as not found.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteEmptyFolder_SymbolicLinkFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: root/l is a symbolic link to an empty outside folder
+        using var tree = new TestTree();
+        Directory.CreateDirectory(tree.O("empty"));
+        File.CreateSymbolicLink(tree.R("l"), tree.O("empty"));
+        tree.Write("f.txt");
+        tree.Write("full/inner.txt");
+        tree.Folder("empty");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var link = primitives.DeleteEmptyFolder(root, "l");
+        var file = primitives.DeleteEmptyFolder(root, "f.txt");
+        var full = primitives.DeleteEmptyFolder(root, "full");
+        var empty = primitives.DeleteEmptyFolder(root, "empty");
+        var missing = primitives.DeleteEmptyFolder(root, "missing");
+
+        // Assert
+        Assert.Equal(ChangeStatus.Link, link);
+        Assert.Equal(ChangeStatus.NotFolder, file);
+        Assert.Equal(ChangeStatus.NotEmpty, full);
+        Assert.Equal(ChangeStatus.Done, empty);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.NotNull(new FileInfo(tree.R("l")).LinkTarget);
+        Assert.True(Directory.Exists(tree.O("empty")));
+        Assert.True(File.Exists(tree.R("f.txt")));
+        Assert.True(File.Exists(tree.R("full/inner.txt")));
+        Assert.False(Directory.Exists(tree.R("empty")));
+    }
+
+    /// <summary>
+    ///     Validates that a conditional deletion removes the name when it still holds the inspected file unchanged.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteOpened_UnchangedName_Removed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var entry = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile).Handle!;
+        var facts = primitives.GetInfo(entry);
+
+        // Act
+        var status = primitives.DeleteOpened(root, "f.txt", entry, facts);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, status);
+        Assert.False(File.Exists(tree.R("f.txt")));
+        Assert.NotEqual(0, facts.ModifyStamp);
+    }
+
+    /// <summary>
+    ///     Validates that a conditional deletion removes nothing when the name now holds another file (replaced after the
+    ///     inspection), when the inspected file grew, or when a symbolic link was swapped in, reporting each as changed,
+    ///     and that a missing name is not found.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteOpened_NameReplacedOrFileChanged_ChangedNothingRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: four inspected files
+        using var tree = new TestTree();
+        tree.Write("replaced.txt", "OLD");
+        tree.Write("grown.txt", "OLD");
+        tree.Write("linked.txt", "OLD");
+        tree.Write("gone.txt", "OLD");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        (FsHandle Entry, EntryFacts Facts) Inspect(string name)
+        {
+            var entry = primitives.OpenChild(root, name, OpenIntent.DeleteFile).Handle!;
+            return (entry, primitives.GetInfo(entry));
+        }
+
+        var replaced = Inspect("replaced.txt");
+        var grown = Inspect("grown.txt");
+        var linked = Inspect("linked.txt");
+        var gone = Inspect("gone.txt");
+
+        // Act: change each name or file after its inspection, then try to delete it
+        File.WriteAllText(tree.R("new.tmp"), "NEW");
+        File.Move(tree.R("new.tmp"), tree.R("replaced.txt"), overwrite: true);
+        File.AppendAllText(tree.R("grown.txt"), " MORE");
+        File.Delete(tree.R("linked.txt"));
+        File.CreateSymbolicLink(tree.R("linked.txt"), tree.O("secret.txt"));
+        File.Delete(tree.R("gone.txt"));
+        var replacedStatus = primitives.DeleteOpened(root, "replaced.txt", replaced.Entry, replaced.Facts);
+        var grownStatus = primitives.DeleteOpened(root, "grown.txt", grown.Entry, grown.Facts);
+        var linkedStatus = primitives.DeleteOpened(root, "linked.txt", linked.Entry, linked.Facts);
+        var goneStatus = primitives.DeleteOpened(root, "gone.txt", gone.Entry, gone.Facts);
+        foreach (var handle in new[] { replaced.Entry, grown.Entry, linked.Entry, gone.Entry })
+        {
+            handle.Dispose();
+        }
+
+        // Assert
+        Assert.Equal(ChangeStatus.Changed, replacedStatus);
+        Assert.Equal(ChangeStatus.Changed, grownStatus);
+        Assert.Equal(ChangeStatus.Changed, linkedStatus);
+        Assert.Equal(ChangeStatus.NotFound, goneStatus);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("replaced.txt")));
+        Assert.Equal("OLD MORE", File.ReadAllText(tree.R("grown.txt")));
+        Assert.NotNull(new FileInfo(tree.R("linked.txt")).LinkTarget);
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a refused removal of an inspected file is classified by reading the name again: EPERM (which
+    ///     macOS returns for a folder) is changed when the name now holds a folder or another file, not found when the
+    ///     name is gone, and access denied only when the name still holds the inspected file; EISDIR is changed. The
+    ///     removal and the metadata are scripted through the unlink and fstatat seams, so both platforms' errors are
+    ///     exercised on Linux and macOS alike.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteOpened_UnlinkRefused_ChangedUnlessNameStillHoldsFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: the inspected file's metadata, and the metadata of a folder and another file at its name
+        const int OperationNotPermitted = 1;
+        const int IsAFolder = 21;
+        using var tree = new TestTree();
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var file = new PosixPrimitives.StatResult(Mode: 0x81A4, Device: 7, Inode: 42, Links: 1, ChangeStamp: 100, Size: 5, ModifyStamp: 90);
+        var folder = file with { Mode = 0x41ED };
+        var other = file with { Inode = 43 };
+        var expected = new EntryFacts(EntryKind.File, 1, new FileIdentity(7, 42), FileSystemLocality.Local)
+        {
+            ChangeStamp = 100,
+            Length = 5,
+            ModifyStamp = 90,
+        };
+        ChangeStatus Delete(int errno, PosixPrimitives.StatResult? after) =>
+            new ScriptedUnlinkPrimitives(errno, file, after).DeleteOpened(root, "f.txt", root, expected);
+
+        // Act
+        var folderSwapped = Delete(OperationNotPermitted, folder);
+        var fileSwapped = Delete(OperationNotPermitted, other);
+        var stillHeld = Delete(OperationNotPermitted, file);
+        var gone = Delete(OperationNotPermitted, null);
+        var isFolder = Delete(IsAFolder, null);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Changed, folderSwapped);
+        Assert.Equal(ChangeStatus.Changed, fileSwapped);
+        Assert.Equal(ChangeStatus.AccessDenied, stillHeld);
+        Assert.Equal(ChangeStatus.NotFound, gone);
+        Assert.Equal(ChangeStatus.Changed, isFolder);
+    }
+
+    /// <summary>
     ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
     ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
     /// </summary>
@@ -622,6 +829,91 @@ public class PosixPrimitivesTests
         /// <inheritdoc/>
         protected override StatResult? StatAt(FsHandle folder, string name) =>
             throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;
+
+        /// <inheritdoc/>
+        protected override string? GetRealPathOfDescriptor(int fd) => null;
+    }
+
+    /// <summary>
+    ///     POSIX primitives whose removal step of <c>DeleteOpened</c> fails with a scripted error number and whose
+    ///     <c>fstatat</c> returns scripted metadata (first the check before the removal, then any later reading), injected
+    ///     through the unlink and fstatat seams so that the classification of <c>DeleteOpened</c> itself is exercised.
+    /// </summary>
+    /// <remarks>
+    ///     Nothing on disk is touched: the folder handle is only passed through. The open flags and the directory entry
+    ///     layout are not reached by <c>DeleteOpened</c> and are zero; the other operations it does not reach are not
+    ///     supported.
+    /// </remarks>
+    private sealed class ScriptedUnlinkPrimitives : PosixPrimitives
+    {
+        /// <summary>The error number the removal fails with.</summary>
+        private readonly int _errno;
+
+        /// <summary>The metadata the name reports, in order; the last one repeats.</summary>
+        private readonly Queue<StatResult?> _stats;
+
+        /// <summary>
+        ///     Initializes a new instance of the <see cref="ScriptedUnlinkPrimitives"/> class.
+        /// </summary>
+        /// <param name="errno">The error number the removal fails with.</param>
+        /// <param name="before">The metadata of the name read before the removal.</param>
+        /// <param name="after">The metadata of the name read after the removal failed, or null for a missing name.</param>
+        public ScriptedUnlinkPrimitives(int errno, StatResult before, StatResult? after)
+        {
+            _errno = errno;
+            _stats = new Queue<StatResult?>([before, after]);
+        }
+
+        /// <inheritdoc/>
+        public override PrimitiveCapabilities Capabilities => PrimitiveCapabilities.HandleEnumeration;
+
+        /// <inheritdoc/>
+        public override bool HardLinkPathsAmbiguous => false;
+
+        /// <inheritdoc/>
+        protected override int ONoFollow => 0;
+
+        /// <inheritdoc/>
+        protected override int ODirectory => 0;
+
+        /// <inheritdoc/>
+        protected override int OCloExec => 0;
+
+        /// <inheritdoc/>
+        protected override int ONonBlock => 0;
+
+        /// <inheritdoc/>
+        protected override int OCreat => 0;
+
+        /// <inheritdoc/>
+        protected override int OExcl => 0;
+
+        /// <inheritdoc/>
+        protected override int ELoop => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentTypeOffset => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentNameOffset => 0;
+
+        /// <inheritdoc/>
+        public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) =>
+            KernelResult.Defer;
+
+        /// <inheritdoc/>
+        protected override int UnlinkName(FsHandle folder, string name) => _errno;
+
+        /// <inheritdoc/>
+        protected override StatResult Stat(nint fd) =>
+            throw new NotSupportedException("not reached by DeleteOpened");
+
+        /// <inheritdoc/>
+        protected override StatResult? StatAt(FsHandle folder, string name) =>
+            _stats.Count > 1 ? _stats.Dequeue() : _stats.Peek();
 
         /// <inheritdoc/>
         protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;

@@ -2,7 +2,8 @@
 # Subsystem Requirements for Writing
 #
 # The Writing subsystem owns every operation that changes the file system. This release implements
-# atomic outputs (whole and streamed), exclusive creation, single and tree deletion, and scratch folders
+# atomic outputs (whole and streamed), exclusive creation, single, empty-folder, conditional, and tree deletion, and
+# scratch folders
 # (with link fixtures for tests) relative to a verified folder handle; in-place rewriting is added with the pull request
 # that implements it.
 
@@ -77,6 +78,33 @@ sections:
               - FileScope-Writing-OutputWriter-Delete
             tests:
               - WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept
+
+          - id: FileScope-Writing-DeleteEmptyFolder
+            title: >-
+              The Writing subsystem shall delete an empty folder by name relative to its verified folder only when the
+              entry at the name is a folder, not a link, and has no entries at the moment of removal, refusing a link
+              with the LinkRefused fault (never removed or followed), a folder with entries with the NotEmpty fault, and
+              a root, when the name is read, with the NotRegularFile fault (threat model R23).
+            justification: |
+              Decomposes FileScope-System-DeleteEmptyFolder (issue 30).
+            children:
+              - FileScope-Writing-OutputWriter-DeleteEmptyFolder
+            tests:
+              - WritingSubsystem_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved
+
+          - id: FileScope-Writing-DeleteIf
+            title: >-
+              The Writing subsystem shall open a regular file by name relative to its verified folder without following
+              a link, give a caller's predicate a read-only stream over the opened file, and delete that same file only
+              when the predicate accepts it and the file is unchanged and still at its name, refusing with the Changed
+              fault otherwise and keeping the file when the predicate declines it or throws.
+            justification: |
+              Decomposes FileScope-System-DeleteIf (issue 31).
+            children:
+              - FileScope-Writing-OutputWriter-DeleteIf
+              - FileScope-Writing-ParentWalker-Reach
+            tests:
+              - WritingSubsystem_DeleteIf_InspectedFile_DeletedOnlyWhenAcceptedAndUnchanged
 
           - id: FileScope-Writing-StreamingWrite
             title: >-
@@ -190,8 +218,8 @@ sections:
           - id: FileScope-Writing-RefuseReduced
             title: >-
               When asked, the Writing subsystem shall refuse with the NetworkRefused fault a write, creation, or
-              deletion whose folder was reached with reduced guarantees, before creating, replacing, or removing any
-              name.
+              deletion (of a file, an empty folder, or an inspected file) whose folder was reached with reduced
+              guarantees, before creating, replacing, or removing any name and before a deletion's predicate runs.
             justification: |
               Decomposes FileScope-System-UnreportedReductions: the throwing forms of the scope cannot report a reduced
               guarantee, so they ask for the refusal, which must come before any change.

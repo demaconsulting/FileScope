@@ -130,6 +130,72 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates every branch of the managed empty-folder removal: a missing name, a file (not a folder), a folder
+    ///     link (a link, kept with its target), a folder with entries (not empty, kept), and an empty folder (removed).
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("file.txt");
+        tree.Folder("empty");
+        tree.Write("full/inner.txt");
+        Directory.CreateDirectory(tree.O("empty"));
+        tree.FolderLink("link", tree.O("empty"));
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var missing = primitives.DeleteEmptyFolder(root, "nothing");
+        var file = primitives.DeleteEmptyFolder(root, "file.txt");
+        var link = primitives.DeleteEmptyFolder(root, "link");
+        var full = primitives.DeleteEmptyFolder(root, "full");
+        var empty = primitives.DeleteEmptyFolder(root, "empty");
+
+        // Assert
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.Equal(ChangeStatus.NotFolder, file);
+        Assert.Equal(ChangeStatus.Link, link);
+        Assert.Equal(ChangeStatus.NotEmpty, full);
+        Assert.Equal(ChangeStatus.Done, empty);
+        Assert.True(File.Exists(tree.R("file.txt")));
+        Assert.True(Directory.Exists(tree.R("link")));
+        Assert.True(Directory.Exists(tree.O("empty")));
+        Assert.True(File.Exists(tree.R("full/inner.txt")));
+        Assert.False(Directory.Exists(tree.R("empty")));
+    }
+
+    /// <summary>
+    ///     Validates the managed conditional deletion: a file opened for deletion is deleted by name while its handle is
+    ///     held, a name that now holds another file is reported as changed and kept, and a missing name is not found.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteOpened_UnchangedAndReplaced_RemovedOrChanged()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("g.txt");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        using var entry = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile).Handle!;
+        var facts = primitives.GetInfo(entry);
+
+        // Act: the facts of f.txt do not describe g.txt
+        var other = primitives.DeleteOpened(root, "g.txt", entry, facts);
+        var deleted = primitives.DeleteOpened(root, "f.txt", entry, facts);
+        var missing = primitives.DeleteOpened(root, "f.txt", entry, facts);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Changed, other);
+        Assert.Equal(ChangeStatus.Done, deleted);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.True(File.Exists(tree.R("g.txt")));
+        Assert.False(File.Exists(tree.R("f.txt")));
+    }
+
+    /// <summary>
     ///     Validates that a folder link is reported as a link, and an ordinary child is opened.
     /// </summary>
     [Fact]

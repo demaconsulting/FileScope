@@ -25,6 +25,7 @@ sections:
                   - PathErrors_PathAccessException_IsUnauthorizedAccessExceptionWithFacts
                   - PathErrors_ToException_MapsFaultCategory
                   - PathErrors_MountCrossing_AccessExceptionWithHint
+                  - PathErrors_NotEmpty_AccessExceptionWithHint
 
               - id: FileScope-Paths-PathErrors-Message
                 title: >-

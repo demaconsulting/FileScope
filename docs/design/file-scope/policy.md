@@ -41,8 +41,8 @@ omitted.
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, `PathWalker.CheckPath(path)`,
   `PathWalker.OpenFollowing(resolved, intent, input)`, `PathWalker.Resolve(root, relative, intent, input)`, and
-  `PathWalker.OpenChild(folder, root, requested, name, intent, input)`, which Writing and Traversal use to reach
-  entries.
+  `PathWalker.OpenChild(folder, root, requested, name, intent, input, requestedFromListing)`, which Writing and
+  Traversal use to reach entries.
 - **Consumes** Paths (parsing, normalization, identity, faults), the primitives, and Writing (`ParentWalker`,
   `OutputWriter`, `AtomicWriteStream`, `TreeDeleter`), Glob (`PatternList`, `GlobOptions`), and Traversal
   (`GlobEnumerator` for `Scope.Glob`); deny patterns and the planned `InPlaceRewriter` once they land.
@@ -109,8 +109,9 @@ Each operation resolves the path against `BaseDirectory` and runs the written-pa
 - `List` opens the folder the same way and enumerates the opened handle, returning a `ScopedListing` of `ScopedEntry`
   values; links are reported as `Link` and not resolved.
 - `Exists` and `GetInfo` open the entry for its facts the same way and report them as a `ScopedEntryInfo`.
-- `WriteFile`, `WriteAllText`, `CreateNew`, and `Delete` refuse a read-only scope with `Denied` and otherwise delegate
-  to the Writing subsystem's `OutputWriter`, which reaches the parent folder through `ParentWalker`.
+- `WriteFile`, `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf` refuse a read-only scope with
+  `Denied` and otherwise delegate to the Writing subsystem's `OutputWriter`, which reaches the parent folder through
+  `ParentWalker`.
 - `Check` makes the lexical decision of an operation without I/O.
 
 Each operation has a `Try` form that returns a `PathDecision` (with `ReducedGuarantees`) instead of throwing.
@@ -157,8 +158,10 @@ The implementation of the Policy subsystem differs from the approved design prop
 - **Trailing dots and spaces**: a written trailing dot or space is refused only in the contained modes, with
   `InvalidName`, by `CheckWritten`; the follow mode accepts it, as the operating system does.
 - **Intents**: the walk takes the `OpenIntent` values `ReadFile` (read a regular file), `ReadFolder` (list a folder or
-  reach it to create in it), and `WriteFile` (rewrite an existing regular file in place), plus `Facts`. `WriteFile`
-  opens the entry read-only to obtain its facts; writes go through the Writing subsystem's own handles.
+  reach it to create in it), and `WriteFile` (rewrite an existing regular file in place), plus `Facts` and `DeleteFile`
+  (inspect a regular file and delete it through the same handle; decided as a read: a regular file only, hard links
+  refused in the contained modes unless allowed). `WriteFile` opens the entry read-only to obtain its facts; writes go
+  through the Writing subsystem's own handles.
 - **Fail-closed in `Scope.Create`**: `RootSet.Open` captures and classifies the roots, and `Scope.Create` makes the
   `Unsupported` and `NetworkRefused` decisions, as the approved design places them. A contained scope requires every
   race-safe operation (reads, creation, replacement, deletion), not only race-safe reads.
@@ -167,8 +170,10 @@ The implementation of the Policy subsystem differs from the approved design prop
   not tell which operations relied on them (threat model R15).
 - **Results**: `List` returns a `ScopedListing` (a read-only list that also carries the paths and the reduced flag)
   instead of a bare list; `Exists`, `GetInfo`, and `ScopedEntryInfo` are added for metadata queries decided on handles.
-- **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteTree` removes a tree through
-  the Writing subsystem's `TreeDeleter`.
+- **Single-entry delete**: `Delete` removes one file or link and refuses a folder; `DeleteEmptyFolder` removes a folder
+  only when it is empty and not a link (a link at the name is `LinkRefused` in every mode, a folder with entries
+  `NotEmpty`); `DeleteIf` removes a regular file only when the caller's inspection of the opened file accepts it and it
+  is unchanged (0.2.0, issues 30 and 31); `DeleteTree` removes a tree through the Writing subsystem's `TreeDeleter`.
 - **Adopter additions**: `Trusted()` (base: the working directory read once), `FileExists`, `FolderExists`,
   `GetRealPath` (for an entry that may not exist yet), `IsSameFile` (by `FileId`), `ScopedEntryInfo.FileId`,
   `OpenWriteAtomic`, and `Write(path, action)` were added after the first beta on adopter feedback (issue 11).
@@ -178,7 +183,7 @@ The implementation of the Policy subsystem differs from the approved design prop
   arrive in later steps.
 - **Throwing forms**: no operation runs with reduced guarantees without a report. The forms whose result cannot carry
   the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`, `GetRealPath`, `IsSameFile`,
-  `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `Delete`, and `DeleteTree`)
+  `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, and `DeleteTree`)
   refuse such an operation with `NetworkRefused`, before any change, in a scope that reports race safety, and point
   to the `Try` forms, which perform and mark it; in a scope that reports no race safety the scope's report covers them.
   `Exists` returns false only for `NotFound` and throws for every other refusal, so a refusal is never mistaken for

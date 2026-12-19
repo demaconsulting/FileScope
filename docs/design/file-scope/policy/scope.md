@@ -43,6 +43,10 @@ public void Write(string path, Action<Stream> write);              // replaced w
 public bool TryWrite(string path, Action<Stream> write, out PathDecision decision);
 public void DeleteTree(string path);                               // links removed as links
 public bool TryDeleteTree(string path, out PathDecision decision);
+public void DeleteEmptyFolder(string path);                        // empty, not a link; else refused
+public bool TryDeleteEmptyFolder(string path, out PathDecision decision);
+public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deleted (true) or declined (false)
+public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
 public Stream CreateOrReplace(string path);                        // replaced at open; write-only, seekable
 public bool TryCreateOrReplace(string path, out Stream? stream, out PathDecision decision);
 public bool TryExists(string path, out bool exists, out PathDecision decision);
@@ -128,11 +132,26 @@ was. `IsSameFile` throws the refusal's exception and refuses a reduced answer li
 of `FinalPath` values it recognizes two hard links of one file; with the name-based fallback the identity is derived
 from the path, so hard links are not recognized there.
 
-**Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryOpenAtomic`, and `TryRemoveTree`
-refuse a read-only scope with `Denied` (after the lexical decision, `CheckChange`) before any I/O and delegate to
-`OutputWriter` or `TreeDeleter` with a `refuseReduced` flag. `TryWriteFile`, `TryWriteAllText` (UTF-8 without a
-byte-order mark),
-`TryCreateNew`, `TryCreateOrReplace`, `TryDelete`, `TryOpenWriteAtomic`, and `TryDeleteTree` pass `false`.
+**Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryRemoveEmptyFolder`,
+`TryRemoveIf`, `TryOpenAtomic`, and `TryRemoveTree` refuse a read-only scope with `Denied` (after the lexical decision,
+`CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced` flag.
+`TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`, `TryDelete`,
+`TryDeleteEmptyFolder`, `TryDeleteIf`, `TryOpenWriteAtomic`, and `TryDeleteTree` pass `false`.
+
+**Empty-folder deletion** (requirement `FileScope-Policy-Scope-DeleteEmptyFolder`, issue 30) - `TryDeleteEmptyFolder`
+runs `TryRemoveEmptyFolder`: `CheckChange`, then `OutputWriter.DeleteEmptyFolder(path, refuseReduced)` (see
+*OutputWriter*). The folder is removed only when it is a folder, not a link, and has no entries at the moment of
+removal; a link at the name is `LinkRefused` in every mode (never removed or followed), a folder with entries
+`NotEmpty`, a file or a missing name `NotFound`, a root `NotRegularFile`. `DeleteEmptyFolder` throws the refusal's
+exception and passes `refuseReduced` set to `RefusesUnreported`.
+
+**Conditional deletion** (requirement `FileScope-Policy-Scope-DeleteIf`, issue 31) - `TryDeleteIf` runs `TryRemoveIf`:
+a null predicate throws `ArgumentNullException` before any I/O, then `CheckChange`, then
+`OutputWriter.DeleteIf(path, predicate, refuseReduced)`. The answer-plus-decision shape is that of `TryExists` and
+`TryIsSameFile`: the method returns true when the file was inspected (no refusal), with `deleted` telling a deleted file
+(true) from a declined one (false), and false with the refusal otherwise. `DeleteIf` returns the `deleted` answer and
+throws the refusal's exception; it passes `refuseReduced` set to `RefusesUnreported`, so the refusal of a reduced
+operation comes before the predicate runs. A predicate's exception propagates from both forms and nothing is deleted.
 
 **Replace at open** (requirement `FileScope-Policy-Scope-ReplaceAtOpen`) - `TryCreateOrReplace` runs `TryReplace`:
 `CheckChange` (read-only scope, link mode, roots), then `OutputWriter.OpenReplace(path, refuseReduced)` (see
@@ -157,15 +176,16 @@ that opens the destination for writing in place; `CreateOrReplace` replaces it a
 link, or a folder with everything below it is removed without following links, a missing path is `NotFound`, a read-only
 scope refuses it with `Denied`, and in the contained modes the path must be below a root (a root itself is refused).
 `DeleteTree` throws the refusal's exception and passes `refuseReduced` set to `RefusesUnreported`; `Delete` still
-removes one file or link and refuses a folder.
+removes one file or link and refuses a folder, and `DeleteEmptyFolder` removes an empty folder.
 
 **Throwing forms** - `OpenRead`, `List`, and `GetInfo` call their `TryX` form and throw `decision.ToException()` on a
 refusal, so the decision and the exception carry the same fault, message, and hint. The forms whose result cannot carry
 the reduced flag add one refusal (see *Reduced Guarantees*): `ReadAllBytes` and `ReadAllText` open through the private
 `OpenForPlainResult` and read with the static `ReadBytes` and `ReadText` helpers that their `Try` forms share; `Exists`
-runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `CreateOrReplace`, `Delete`, `Write`, and `DeleteTree`
-call the private cores with `refuseReduced` set to `RefusesUnreported` (the scope's `HasRaceSafety`). `FileExists`,
-`FolderExists`, `GetRealPath`, and `IsSameFile` refuse a reduced result in the same way as `Exists`.
+runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `CreateOrReplace`, `Delete`, `DeleteEmptyFolder`,
+`DeleteIf`, `Write`, and `DeleteTree` call the private cores with `refuseReduced` set to `RefusesUnreported` (the
+scope's `HasRaceSafety`). `FileExists`, `FolderExists`, `GetRealPath`, and `IsSameFile` refuse a reduced result in the
+same way as `Exists`.
 
 **Glob** - `Glob(patterns, options)` checks its arguments and the disposal, then delegates to
 `GlobEnumerator.Run(patterns, options ?? GlobOptions.Default, walker)` with the scope's `PathWalker`, so every base,
@@ -183,13 +203,14 @@ An operation that runs with reduced guarantees is always reported:
   (`ScopedFile`), `List` (`ScopedListing`), and `GetInfo` (`ScopedEntryInfo`) carry `ReducedGuarantees`, set by the
   walks the operation used (see *PathWalker*, step 7, and *ParentWalker*).
 - A form whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`,
-  `GetRealPath`, `IsSameFile`, `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateOrReplace`, `Delete`, and
-  `DeleteTree`, which return `byte[]`, `string`, `bool`, a bare `Stream`, or nothing) refuses such an operation in a
-  scope that reports race safety with `PathDecision.RefuseUnreported`: `NetworkRefused`, a `PathAccessException`, with a
-  hint that names the `Try` form. In such a scope only a folder or entry that is not local can reduce an operation,
-  which is exactly what `NetworkRefused` names, and it is what the operation gets without the opt-in. `OpenWriteAtomic`
-  returns a stream that carries its own `ReducedGuarantees` and is not refused. The `TryExists`, `TryFileExists`, and
-  `TryFolderExists` forms report a reduced answer in their decision and are not refused.
+  `GetRealPath`, `IsSameFile`, `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateOrReplace`, `Delete`,
+  `DeleteEmptyFolder`, `DeleteIf`, and `DeleteTree`, which return `byte[]`, `string`, `bool`, a bare `Stream`, or
+  nothing) refuses such an operation in a scope that reports race safety with `PathDecision.RefuseUnreported`:
+  `NetworkRefused`, a `PathAccessException`, with a hint that names the `Try` form. In such a scope only a folder or
+  entry that is not local can reduce an operation, which is exactly what `NetworkRefused` names, and it is what the
+  operation gets without the opt-in. `OpenWriteAtomic` returns a stream that carries its own `ReducedGuarantees` and is
+  not refused. The `TryExists`, `TryFileExists`, and `TryFolderExists` forms report a reduced answer in their decision
+  and are not refused.
 - Writes, creations, and deletions are refused by `ParentWalker` as soon as the reduced folder is reached, before any
   folder, temporary file, or name is created, replaced, or removed. A read is refused after the walk opened the file
   and before any content is read (`OpenForPlainResult` closes it). `Exists` is refused after `TryGetInfo` returned the

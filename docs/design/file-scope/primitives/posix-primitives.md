@@ -22,24 +22,37 @@ The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT`
   to a folder from `fstatat` with `AT_SYMLINK_NOFOLLOW`, without opening it; `null` for a missing name,
   `UnauthorizedAccessException` for `EACCES`, through the shared `StatAtFailure`), `ClassifyFileSystem` (the
   file-system locality from `fstatfs`), and `GetRealPathOfDescriptor`
-- optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`
+- optionally `OpenDirectoryStream` and `ReadDirectoryEntry`, which default to `fdopendir` and `readdir`, and
+  `UnlinkName`, which defaults to `unlinkat(dir, name, 0)` (the removal step of `DeleteOpened`); they are seams for
+  test-only subclasses, and the platform classes do not override them
+- optionally `SetStatusFlags`, which defaults to the fixed-arity `fcntl(fd, F_SETFL, flags)`; MacPrimitives overrides it
+  on Arm64, where the variadic argument is passed on the stack
 
 The C library entry points are declared once in a nested `Native` class with source-generated `LibraryImport` and
-`DllImportSearchPath.SafeDirectories`: `open`, `openat`, `close`, `dup`, `readlinkat`, `readlink`, `fdopendir`,
-`readdir`, and the matching directory-stream close.
+`DllImportSearchPath.SafeDirectories`: `open`, `openat`, `close`, `dup`, `fcntl`, `readlinkat`, `readlink`,
+`fdopendir`, `readdir`, and the matching directory-stream close.
 
 #### Key Methods
 
 - **`OpenRoot(path)`**: `open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)`. A trusted root follows links;
-  `O_NONBLOCK` keeps a named pipe from blocking the open.
+  `O_NONBLOCK` keeps a named pipe from blocking the open. Following links, the path may name a file, so the
+  descriptor is adopted as a non-folder (see `AdoptOpened`).
+- **`AdoptOpened(fd, name, folder)`**: wraps a descriptor opened with `O_NONBLOCK` in a handle and, unless it was
+  opened as a folder, clears `O_NONBLOCK` again with `fcntl(F_GETFL)` and `SetStatusFlags` (`F_GETFL` 3 and
+  `F_SETFL` 4 on both platforms), closing the descriptor and throwing `IOException` when that fails. The flag is needed
+  only by the open. Left set, .NET 11 and later treat the handle as asynchronous (`SafeFileHandle.IsAsync` reads the
+  flag on Unix), and `RandomAccess` then reads it at the descriptor's own file position, ignoring the offset, so a read
+  stream or a conditional deletion's inspection stream over the handle could not seek. Reading a regular file never
+  blocks, and the library never reads a pipe or device, so clearing it changes nothing else. `OpenRoot`, the
+  non-folder intents of `OpenChild`, and the platforms' `TryKernelResolve` adopt their descriptors through it.
 - **`ReopenDirectory(folder)`**: `openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)`, a new descriptor of the
   same folder without resolving any path.
 - **`OpenChild(folder, name, intent)`**: `openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)`, with
-  `O_DIRECTORY` added for the `ReadFolder` intent. `ELOOP` means the name is a link. Linux reports `ENOTDIR` before
-  `ELOOP` for a final symbolic link opened with `O_DIRECTORY`, so `ENOTDIR` with the folder intent is classified again
-  by an open without `O_DIRECTORY`: `ELOOP` is a link, a folder opened after a race is accepted, anything else is not
-  a folder. A successful folder-intent open is checked with `fstat`, and a non-folder is closed and reported as
-  `NotDirectory`.
+  `O_DIRECTORY` added for the `ReadFolder` intent, adopted through `AdoptOpened`. `ELOOP` means the name is a link.
+  Linux reports `ENOTDIR` before `ELOOP` for a final symbolic link opened with `O_DIRECTORY`, so `ENOTDIR` with the
+  folder intent is classified again by an open without `O_DIRECTORY`: `ELOOP` is a link, a folder opened after a race is
+  accepted, anything else is not a folder. A successful folder-intent open is checked with `fstat`, and a non-folder is
+  closed and reported as `NotDirectory`.
 - **`ReadLink(folder, name)`**: `readlinkat` into a 4,096-byte buffer, decoded as UTF-8.
 - **`GetInfo(handle)`**: the derived `Stat` gives the kind (from the `st_mode` type bits), the link count, and the
   identity (`st_dev`, `st_ino`); `ClassifyFileSystem` gives the locality. A link count of zero sets `NameRemoved`: every
@@ -90,7 +103,21 @@ destination another process holds open; the holder keeps reading the replaced fi
 `IsFolder` for a folder and `AccessDenied` otherwise. `DeleteTreeEntry` calls `DeleteChild` and, when it reports
 `IsFolder`, removes that folder with `unlinkat(dir, name, AT_REMOVEDIR)` (0x200 on Linux, 0x80 on macOS), which never
 follows a link and fails for a folder that still has entries: `ENOTEMPTY` (39 on Linux, 66 on macOS) or `EEXIST` is
-`IsFolder`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied`. `StatChild(folder, name)` reads the
+`IsFolder`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied` (the `AT_REMOVEDIR` step is the private
+`RemoveFolder`, shared with `DeleteEmptyFolder`). `DeleteEmptyFolder` calls `unlinkat(dir, name, AT_REMOVEDIR)` once:
+success is `Done`, `ENOTEMPTY` or `EEXIST` `NotEmpty`, `ENOENT` `NotFound`, `EACCES` or `EPERM` `AccessDenied`, and
+`ENOTDIR` is classified from the name's metadata (`StatAt`, never following it) as `Link` for a symbolic link,
+`NotFolder` for anything else, or `NotFound`; any other error (for example `EBUSY` for a mount point) is thrown.
+`OpenChild` with `OpenIntent.DeleteFile` opens as for `ReadFile` (`O_RDONLY | O_NOFOLLOW`). `DeleteOpened` reads the
+name with `StatAt` and requires a regular file whose `(st_dev, st_ino)`, `st_size`, `st_ctime`, and `st_mtime` (in
+nanoseconds) and `st_nlink` equal the inspected facts (`Changed` otherwise, `NotFound` for a missing name), then calls
+`unlinkat(dir, name, 0)` through `UnlinkName`: `ENOENT` or `ENOTDIR` is `NotFound`, `EACCES` `AccessDenied`, `EISDIR`
+(Linux, a folder swapped in) `Changed`, and `EPERM` (macOS for a folder, or a real denial such as a sticky folder or
+an immutable flag) is classified by reading the name again with `StatAt`, as `DeleteChild` does: `Changed` when it no
+longer holds the inspected file, `NotFound` when it is gone, and `AccessDenied` when it still does. POSIX has no
+deletion by descriptor, and the window between the two calls is threat model R23. `GetInfo` reports `st_mtime` in
+nanoseconds as `EntryFacts.ModifyStamp`.
+`StatChild(folder, name)` reads the
 name with the derived `StatAt` (`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening it: the kind from the `st_mode` type
 bits, the identity `(st_dev, st_ino)` as `GetInfo` reports it, and the permissions `st_mode & 07777`; it needs only
 search permission on the folder, so a file with mode 0200 or 0000 is reported too. `GetPermissions` reads

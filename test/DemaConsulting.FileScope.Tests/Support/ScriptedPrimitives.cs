@@ -121,6 +121,12 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => ChangeStatus.NotFound;
 
     /// <inheritdoc/>
+    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name) => ChangeStatus.NotFound;
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected) => ChangeStatus.NotFound;
+
+    /// <inheritdoc/>
     public UnixFileMode? GetPermissions(FsHandle handle) => null;
 
     /// <inheritdoc/>

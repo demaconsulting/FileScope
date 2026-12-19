@@ -15,7 +15,7 @@ walk findings) is not part of this unit: it is part of the glob result of the Tr
 
 | Type | Kind | Description |
 | --- | --- | --- |
-| `PathFault` | public enum | `None` and one stable code per refusal, from `Rooted` to `MountCrossing` (appended) |
+| `PathFault` | public enum | `None` and one stable code per refusal, from `Rooted` to `NotEmpty` (appended) |
 | `PathException` | public class : `ArgumentException` | An invalid input: `Fault`, `Input`, `Hint` |
 | `PathAccessException` | public class : `UnauthorizedAccessException` | An access refusal: `Fault`, `Input`, `Hint` |
 | `PathDecision` | public readonly record struct | `IsAllowed`, `Fault`, `Input`, `Message`, `Hint`, reduced marker |
@@ -95,9 +95,12 @@ True for the faults that describe the written input: `Rooted`, `Escapes`, `Drive
 `DeviceNamespace`, `InvalidName`, `ReservedName`, `TooLong`, `AlternateStream`, `ShortName`, `Ambiguous`,
 `UndefinedVariable`, `InvalidOption`, `Unsupported`, `NoMatch`, `Exists`, and `InvalidPattern` (a malformed glob
 pattern, whose message names a pattern rather than a path). The others (`LinkRefused`, `HardLinkRefused`,
-`OutsideRoots`, `NetworkRefused`, `Denied`, `NotRegularFile`, `NotFound`, `Changed`, and `MountCrossing`) are access
-refusals. `MountCrossing` ("Path 'x' is on another mounted file system than the folder that contains it") has the
-hint "add the mounted folder to the allowed roots".
+`OutsideRoots`, `NetworkRefused`, `Denied`, `NotRegularFile`, `NotFound`, `Changed`, `MountCrossing`, and `NotEmpty`)
+are access refusals. `MountCrossing` ("Path 'x' is on another mounted file system than the folder that contains it") has
+the hint "add the mounted folder to the allowed roots". `NotEmpty` (value 27, appended in 0.2.0: "Path 'x' is a folder
+that is not empty") has the hint "delete its entries first or use DeleteTree"; it is reported by the safe deletion of an
+empty folder. No earlier fault fits: `Exists` is an input fault whose text invites removing the entry, and `Changed`
+invites a retry, which would loop on a folder that stays non-empty.
 
 #### Error Handling
 

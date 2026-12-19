@@ -72,7 +72,8 @@ sections:
                 title: >-
                   In a scope that reports race safety, the Scope unit shall refuse with the NetworkRefused fault, before
                   any change, a reduced operation requested through ReadAllBytes, ReadAllText, Exists, WriteFile,
-                  WriteAllText, CreateNew, or Delete, and in a scope that reports no race safety it shall perform it.
+                  WriteAllText, CreateNew, Delete, DeleteEmptyFolder, or DeleteIf (before its predicate runs), and in a
+                  scope that reports no race safety it shall perform it.
                 justification: |
                   These forms return plain data or nothing and cannot carry the reduced mark, so in a scope whose own
                   report says race-safe a reduced operation would go unreported; the Try forms and the result objects
@@ -254,6 +255,47 @@ sections:
                   - Scope_DeleteTree_FolderTree_RemovedRefusedWhereNotAllowed
                   - Scope_DeleteTree_OutsideRootsAndRoot_RefusedNothingRemoved
 
+              - id: FileScope-Policy-Scope-DeleteEmptyFolder
+                title: >-
+                  The Scope unit shall delete an empty folder through the Writing subsystem in every link mode, in a
+                  throwing and a decision-returning form, refusing a folder with entries with the NotEmpty fault, a
+                  link at the name with the LinkRefused fault in every mode (neither removed nor followed), a missing
+                  name or a name that is not a folder with the NotFound fault, a short (8.3) name alias in the contained
+                  modes with the ShortName fault, a root, a path outside the roots, and every deletion in a read-only
+                  scope, without removing anything when it refuses.
+                justification: |
+                  Tools remove a folder they emptied without risking entries another process added or a link swapped in
+                  (issue 30); the forms and refusals match those of Delete and DeleteTree.
+                tests:
+                  - Scope_DeleteEmptyFolder_EmptyNonEmptyLinkFileMissing_PerMode
+                  - Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved
+                  - "windows@Scope_DeleteEmptyFolder_RealShortName_RefusedShortNameFolderKept"
+
+              - id: FileScope-Policy-Scope-DeleteIf
+                title: >-
+                  The Scope unit shall delete a regular file through the Writing subsystem in every link mode only when
+                  a caller's predicate, given a read-only stream over the opened file, accepts it, in a throwing form
+                  that returns whether the file was deleted and a decision-returning form that reports an inspected file
+                  as allowed with the outcome, refusing without running the predicate a link at the name (LinkRefused in
+                  every mode), a folder (also one another scope or process holds open) or special file, a missing file,
+                  a hard-linked file in the contained modes
+                  unless hard links are allowed, a short (8.3) name alias in the contained modes with the ShortName
+                  fault, and every deletion in a read-only scope; it shall never delete a file
+                  changed or replaced during the inspection, and a predicate's exception shall propagate with the file
+                  kept.
+                justification: |
+                  Tools delete a file only when it is still what they generated (issue 31), so the inspection and the
+                  deletion must concern the same file.
+                tests:
+                  - Scope_DeleteIf_AcceptedAndDeclined_DeletedOnlyWhenAccepted
+                  - Scope_DeleteIf_LinkFolderHardLinkAndMissing_RefusedPredicateNotRun
+                  - Scope_DeleteIf_FolderHeldByAnotherScope_RefusedNotRegularFile
+                  - Scope_DeleteIf_SymbolicLinkToFile_RefusedLinkAndTargetKept
+                  - Scope_DeleteIf_WrittenDuringInspection_NeverDeletesChangedContent
+                  - Scope_DeleteIf_ReplacedDuringInspection_ReplacementKept
+                  - Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept
+                  - "windows@Scope_DeleteIf_RealShortName_RefusedShortNamePredicateNotRun"
+
               - id: FileScope-Policy-Scope-Errors
                 title: >-
                   The Scope unit shall report a missing entry as a FileNotFoundException whose FileName is the path as
@@ -308,7 +350,8 @@ sections:
                 title: >-
                   In the contained modes the Scope unit shall never create, change, or delete anything outside the roots
                   while folders on the way are swapped for links to the outside or links are planted at the final name,
-                  at any step of a write, an exclusive creation, or a deletion.
+                  at any step of a write, an exclusive creation, or a deletion (of a file, an empty folder, or an
+                  inspected file).
                 justification: |
                   Deterministic race injection at each step and real races against an attacker thread prove the
                   guarantee of contained changes.
@@ -317,6 +360,8 @@ sections:
                   - ScopeRace_CreateOrReplace_FolderSwappedForLinkToOutside_NothingOutsideChanged
                   - ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed
                   - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_WriteFile_FolderSwapAttack_NeverWritesOutside
                   - ScopeRace_CreateNewAndDelete_FolderSwapAttack_NeverChangesOutside
 

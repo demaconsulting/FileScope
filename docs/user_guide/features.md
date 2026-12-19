@@ -68,6 +68,14 @@ reference in the package's `api/` folder documents the members.
   `ScratchDirectory.IsLinkRequired` is true for each link kind the operating system can create, so a test fails instead
   of skipping when the machine lacks it; `ScratchDirectory.RequireLink` is the one-call gate that fails in that case
   and otherwise throws `LinkUnavailableException`, which a one-line adapter maps to the test framework's skip
+- **FS-FEAT-033**: Empty-folder deletion (0.2.0): `Scope.DeleteEmptyFolder` and `TryDeleteEmptyFolder` remove a folder
+  relative to its verified parent only when it is a folder, not a symbolic link or junction, and has no entries at the
+  moment of removal, decided by the operating system on the folder itself; a folder with entries is refused with
+  `NotEmpty`, and a link at the name with `LinkRefused` in every mode, never removed or followed
+- **FS-FEAT-034**: Conditional deletion bound to the inspected file (0.2.0): `Scope.DeleteIf` and `TryDeleteIf` give a
+  predicate a read-only stream over the file opened relative to its verified parent and delete that same file only when
+  the predicate accepts it; a file changed or replaced during the inspection is refused with `Changed` and kept (no
+  window on Windows; on Linux and macOS the remaining instant before the deletion is threat model R23)
 
 ## Planned, Not Yet Features
 

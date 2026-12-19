@@ -93,6 +93,7 @@ words:
   - getattrlist
   - getattrlistbulk
   - getdents
+  - GETFL
   - getpid
   - GETPATH
   - Harddisk
@@ -134,6 +135,7 @@ words:
   - renameat
   - renamex
   - seccomp
+  - SETFL
   - smbfs
   - sshfs
   - statfs

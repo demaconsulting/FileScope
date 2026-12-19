@@ -65,8 +65,9 @@ internal sealed class ParentWalker
     /// </param>
     /// <returns>
     ///     The open folder (owned by the caller) and the final name with the allowed decision, marked
-    ///     <see cref="PathDecision.ReducedGuarantees"/> when any walk ran with reduced guarantees; or the refusal, with no
-    ///     handle left open.
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when any walk ran with reduced guarantees, together with the root
+    ///     the folder was reached under and the target's segments below it (so the caller can open the final name with
+    ///     <see cref="PathWalker.OpenChild"/> without walking again); or the refusal, with no handle left open.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a walk or a creation.</exception>
@@ -114,7 +115,7 @@ internal sealed class ParentWalker
                 return ParentResult.Refused(PathDecision.RefuseUnreported(path));
             }
 
-            return new ParentResult(direct.Handle, name, direct.Decision);
+            return new ParentResult(direct.Handle, name, direct.Decision) { Root = root, Requested = segments };
         }
 
         return direct.Decision.Fault == PathFault.NotFound && createMissing
@@ -236,7 +237,11 @@ internal sealed class ParentWalker
             // Ownership of the last folder passes to the caller
             var parent = current;
             current = null;
-            return new ParentResult(parent, name, PathDecision.Allow(input).WithReducedGuarantees(reduced));
+            return new ParentResult(parent, name, PathDecision.Allow(input).WithReducedGuarantees(reduced))
+            {
+                Root = root,
+                Requested = [.. parents, name],
+            };
         }
         finally
         {
@@ -262,6 +267,23 @@ internal sealed record ParentResult(FsHandle? Folder, string Name, PathDecision 
     /// <param name="decision">The refusal.</param>
     /// <returns>A result without a folder.</returns>
     public static ParentResult Refused(PathDecision decision) => new(null, string.Empty, decision);
+
+    /// <summary>
+    ///     Gets the held root the folder was reached under in the contained modes, or <see langword="null"/> in the follow
+    ///     mode and when refused.
+    /// </summary>
+    public HeldRoot? Root { get; init; }
+
+    /// <summary>
+    ///     Gets the target's segments, ending with <see cref="Name"/>, below <see cref="Root"/> in the contained modes or
+    ///     below the volume root in the follow mode; empty when refused.
+    /// </summary>
+    /// <remarks>
+    ///     A caller that opens the final name relative to <see cref="Folder"/> passes them to
+    ///     <see cref="PathWalker.OpenChild"/>, which decides on the opened entry as a walk to it would (in the block mode
+    ///     its real path must spell them).
+    /// </remarks>
+    public IReadOnlyList<string> Requested { get; init; } = [];
 
     /// <summary>
     ///     Closes the folder handle, if any.

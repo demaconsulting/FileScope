@@ -38,6 +38,9 @@ junctions, and reads and writes that are decided on the files actually opened.
   optional
 - 🧹 **Scratch Workspaces and Tree Deletion**: `ScratchDirectory` (a unique temporary workspace for tools and tests)
   and `DeleteTree` never follow a link
+- 🗂️ **Empty-Folder Deletion**: `DeleteEmptyFolder` removes a folder only if it is empty and not a link
+- 🔏 **Delete If Unchanged**: `DeleteIf` lets you inspect the opened file and deletes that same file only if you
+  accept it
 - 🧰 **Scratch Fixture Helpers**: `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create test fixtures
   and return the full path
 - 🏷️ **Native Scratch Names**: `ScratchDirectory.NativePathOf` applies the platform's own naming rules where

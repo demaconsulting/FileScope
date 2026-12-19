@@ -101,6 +101,8 @@ sections:
                 tests:
                   - OutputWriter_WriteFile_NameBasedFallback_WrittenAndReducedWhenContained
                   - OutputWriter_CreateNewAndDelete_NameBasedFallback_AllowedAndReducedWhenContained
+                  - OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained
+                  - OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained
 
               - id: FileScope-Writing-OutputWriter-CreateNew
                 title: >-
@@ -122,6 +124,45 @@ sections:
                 tests:
                   - OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept
 
+              - id: FileScope-Writing-OutputWriter-DeleteEmptyFolder
+                title: >-
+                  The OutputWriter unit shall remove a name in its verified folder only when the entry is a folder that
+                  is not a link and has no entries, decided on the entry in the same step as the removal, and refuse a
+                  link with the LinkRefused fault (keeping it), a folder with entries with the NotEmpty fault, a name
+                  that is missing or not a folder with the NotFound fault, and a folder that is a held root when the
+                  name is read with the NotRegularFile fault.
+                justification: |
+                  A check followed by a separate removal lets a concurrent change slip in; a link at the name must never
+                  be removed or followed in any mode. A root spelled directly or reached through another spelling is
+                  refused when the name is read; on Linux and macOS an empty nested root renamed onto the name between
+                  that read and the removal is the correctness residual R23 of the threat model.
+                tests:
+                  - OutputWriter_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved
+                  - OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained
+                  - OutputWriter_DeleteEmptyFolder_NestedRoot_RefusedNotRegularFile
+
+              - id: FileScope-Writing-OutputWriter-DeleteIf
+                title: >-
+                  The OutputWriter unit shall open a name in its verified folder without following a link and decide on
+                  the opened file as a read, give the predicate a read-only, seekable stream over it positioned at the
+                  start and closed when the predicate returns, and delete the name only when the predicate accepts, the
+                  file's facts are unchanged after the predicate, and the name still holds that file, refusing with the
+                  Changed fault otherwise, with the LinkRefused fault for a link at the name, with the NotRegularFile
+                  fault for a folder, also one another handle holds open, and in the contained modes
+                  with the ShortName fault, before the predicate runs, for a final name written as a short-name alias.
+                justification: |
+                  The inspection and the deletion must concern one file: a file changed during the predicate, or
+                  replaced at its name before the deletion, is never deleted in its stead. A stream kept beyond the
+                  predicate must not read the file. The caller wrote the final name, so an alias is reported as the
+                  path walk reports it, with its hint, not as a change.
+                tests:
+                  - OutputWriter_DeleteIf_AcceptedDeclinedAndThrowing_DeletedOnlyWhenAccepted
+                  - OutputWriter_DeleteIf_InspectionStream_ReadOnlyFromStartAndClosedAfter
+                  - OutputWriter_DeleteIf_NameReplacedBeforeDelete_ChangedOrPinnedNeverDeletesReplacement
+                  - OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained
+                  - OutputWriter_DeleteIf_AliasShapedFinalName_RefusedShortNameFileKept
+                  - OutputWriter_DeleteIf_NestedRoot_RefusedNotRegularFile
+
               - id: FileScope-Writing-OutputWriter-OpenWriteAtomic
                 title: >-
                   The OutputWriter unit shall open a streaming atomic write by creating the temporary file
@@ -141,9 +182,10 @@ sections:
 
               - id: FileScope-Writing-OutputWriter-RefuseReduced
                 title: >-
-                  When asked, the OutputWriter unit shall refuse a write, creation, replacement at open, or deletion
-                  whose folder was reached
-                  with reduced guarantees without creating a temporary file, replacing, creating, or removing any name.
+                  When asked, the OutputWriter unit shall refuse a write, creation, replacement at open, deletion,
+                  empty-folder deletion, or conditional deletion whose folder was reached with reduced guarantees
+                  without creating a temporary file, replacing, creating, or removing any name, and without running a
+                  deletion's predicate.
                 justification: |
                   A caller whose result cannot report a reduced guarantee must not change anything through a folder
                   that is not on a known local file system (FileScope-System-UnreportedReductions).

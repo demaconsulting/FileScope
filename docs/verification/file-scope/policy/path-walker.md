@@ -347,6 +347,9 @@ a guarantee:
 - `PathWalker_OpenChild_ListedShortShapedNameRenamed_RefusedChanged` - a listed folder named `ABC~1` whose real path is
   reported under another name after it was opened is still refused with `Changed` in the block mode, because a listed
   name is never an alias; no handle is leaked.
+- `PathWalker_OpenChild_WrittenAliasShapedName_RefusedShortName` - a folder name the caller wrote as `ALIAS~1`
+  (`requestedFromListing` false) whose real path is reported as `LongFolderName` is refused with `ShortName` in the
+  block mode, as the path walk classifies it, on every operating system; no handle is leaked.
 
 **FileScope-Policy-PathWalker-RenamedAfterOpen** - a path walk reports `ShortName` when the first differing
 requested segment is short-name-shaped and written by the caller, and `Changed` otherwise (a rename):

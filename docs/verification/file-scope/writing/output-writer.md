@@ -56,6 +56,37 @@ no temporary file remains after success or failure, and every refusal carries th
     one with mode 02755, is replaced with the new content and mode 0755. A case is skipped, with the reason stated,
     where the platform does not let a non-root user set the bit on its own file, detected by reading the mode back.
     Before the fix both files kept their set-ID bit on WSL 2.
+- `FileScope-Writing-OutputWriter-DeleteEmptyFolder`:
+  - `OutputWriter_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved` - in every mode an empty folder is removed;
+    a folder with an entry is `NotEmpty`; a link to an empty outside folder is `LinkRefused` with the hint
+    `use Delete to remove the link itself`, and the link and its target are kept; a file and a missing name are
+    `NotFound`.
+  - `OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained` - on the injected name-based
+    fallback an empty folder is removed (reduced in the contained modes) and a folder with an entry is `NotEmpty`.
+  - `OutputWriter_DeleteEmptyFolder_NestedRoot_RefusedNotRegularFile` - with a second, empty root below the first,
+    reached through a link to its parent in the within mode, the deletion is refused with `NotRegularFile` and the root
+    is kept.
+- `FileScope-Writing-OutputWriter-DeleteIf`:
+  - `OutputWriter_DeleteIf_AcceptedDeclinedAndThrowing_DeletedOnlyWhenAccepted` - in every mode a file the predicate
+    accepts after reading it is deleted, a declined file is kept with an allowed decision, and a predicate that throws
+    propagates its exception and keeps the file.
+  - `OutputWriter_DeleteIf_InspectionStream_ReadOnlyFromStartAndClosedAfter` - the stream is readable and seekable, not
+    writable, at position 0 with the file's length; seeking from the end and back reads the expected bytes; writing
+    throws `NotSupportedException`; after the predicate the kept stream is closed and throws `ObjectDisposedException`.
+  - `OutputWriter_DeleteIf_NameReplacedBeforeDelete_ChangedOrPinnedNeverDeletesReplacement` - a new file renamed over
+    the name just before the deletion (deterministic race injection): on Linux and macOS the deletion is `Changed` and
+    the replacement kept; on Windows the inspected file pins its name, the replacement fails, and the inspected file is
+    deleted; no handle leaks.
+  - `OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained` - on the injected name-based fallback an
+    accepted file is deleted and a declined one kept, both allowed and reduced in the contained modes.
+  - `OutputWriter_DeleteIf_AliasShapedFinalName_RefusedShortNameFileKept` - on every operating system, a final name
+    written as `ALIAS~1.TXT` whose opened file is reported at the real path of `LongFileName.txt` (an injected alias,
+    with the name treated as pinned) is refused in the block mode with `ShortName` and the hint
+    `write the full long name`, never `Changed`; the predicate does not run, both files are kept, and no handle leaks.
+    Under the Windows rules the written path is refused lexically; elsewhere the spelling check decides.
+  - `OutputWriter_DeleteIf_NestedRoot_RefusedNotRegularFile` - a nested, empty root `sub/inner` named through a folder
+    link to its parent in the within mode is refused with `NotRegularFile` before the predicate runs and kept; on
+    Windows the root set holds it without delete sharing, so this proves the folder is never opened with delete access.
 - `FileScope-Writing-OutputWriter-Confirm`:
   - `OutputWriter_WriteFile_TemporarySwappedBeforeReplace_RefusedChangedOrPinned` - the temporary name re-created as
     another file just before the replacement is refused with `Changed` on Linux and macOS; on Windows the swap fails
@@ -71,6 +102,9 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_CreateNewAndDelete_NameBasedFallback_AllowedAndReducedWhenContained` - with
     `ManagedPrimitives.Instance`, in every mode, an exclusive creation in a missing folder is written through its stream
     and then deleted; both are allowed and reduced in the within and block modes only.
+  - `OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained` and
+    `OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained` - see the empty-folder and conditional
+    deletion above.
 - `FileScope-Writing-OutputWriter-CreateNew`:
   - `OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists` - in every mode a new file in a missing folder is
     created and written through the stream; an existing file and a folder link are refused with `Exists`; nothing
@@ -119,5 +153,6 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-RefuseReduced`:
   - `OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved` - with `root/mnt` reported on an unknown file system
     and reduced guarantees accepted, asking for the refusal refuses a write over an existing file, an exclusive creation
-    (no stream), a deletion, and a write into a missing folder with `NetworkRefused`; the content and names below
-    `root/mnt` are unchanged (no `.fs-*.tmp` file, no new folder), and no handle leaks.
+    (no stream), a deletion, a write into a missing folder, an empty-folder deletion, and a conditional deletion (whose
+    predicate never runs) with `NetworkRefused`; the content and names below `root/mnt` are unchanged (no `.fs-*.tmp`
+    file, no new folder), and no handle leaks.

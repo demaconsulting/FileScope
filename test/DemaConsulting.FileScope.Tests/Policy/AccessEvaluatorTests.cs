@@ -259,6 +259,40 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a file inspected for a conditional deletion is decided as a read: a file with more than one hard
+    ///     link is refused in the contained modes unless allowed (and its single link is relied on), and anything that is
+    ///     not a regular file is refused as not a regular file.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_DeleteIntent_HardLinkedAndNonFileRefused()
+    {
+        // Arrange
+        using var follow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var allowing = new AccessEvaluator(block.Roots, allowHardLinks: true);
+        var linked = File1 with { LinkCount = 2 };
+        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
+        var pipe = new EntryFacts(EntryKind.Other, 1, new FileIdentity(1, 3), FileSystemLocality.Local);
+
+        // Act
+        var hardLinked = block.CheckOpened(linked, "/root/f", null, null, OpenIntent.DeleteFile, "f");
+        var allowed = allowing.CheckOpened(linked, "/root/f", null, null, OpenIntent.DeleteFile, "f");
+        var followed = follow.CheckOpened(linked, "/root/f", null, null, OpenIntent.DeleteFile, "f");
+        var folderDecision = block.CheckOpened(folder, "/root/d", null, null, OpenIntent.DeleteFile, "d");
+        var pipeDecision = follow.CheckOpened(pipe, null, null, null, OpenIntent.DeleteFile, "p");
+        var single = block.CheckOpened(File1, "/root/f", null, null, OpenIntent.DeleteFile, "f");
+
+        // Assert
+        Assert.Equal(PathFault.HardLinkRefused, hardLinked.Fault);
+        Assert.True(allowed.IsAllowed);
+        Assert.True(followed.IsAllowed);
+        Assert.Equal(PathFault.NotRegularFile, folderDecision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, pipeDecision.Fault);
+        Assert.True(single.IsAllowed);
+        Assert.True(block.Evaluator.ReliesOnSingleLink(File1, OpenIntent.DeleteFile));
+    }
+
+    /// <summary>
     ///     Validates that an ambiguous real path of a hard-linked file (macOS) makes the check walk-only.
     /// </summary>
     [Fact]

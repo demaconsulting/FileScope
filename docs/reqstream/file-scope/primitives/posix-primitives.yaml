@@ -147,6 +147,40 @@ sections:
                   - "ubuntu@TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept"
                   - "macos@TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept"
 
+              - id: FileScope-Primitives-PosixPrimitives-DeleteEmptyFolder
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall remove an empty folder beneath the open folder with
+                  unlinkat and AT_REMOVEDIR, never following a link, reporting a folder with entries as not empty and,
+                  for a name that is not a folder, a symbolic link as a link and anything else as not a folder, without
+                  removing anything.
+                justification: |
+                  AT_REMOVEDIR decides in the kernel, on the entry it removes, that it is a folder with no entries, so
+                  no check-then-remove window exists.
+                tests:
+                  - "ubuntu@PosixPrimitives_DeleteEmptyFolder_SymbolicLinkFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved"
+                  - "macos@PosixPrimitives_DeleteEmptyFolder_SymbolicLinkFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved"
+
+              - id: FileScope-Primitives-PosixPrimitives-DeleteOpened
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall remove the name of an inspected file only when its
+                  metadata, read with fstatat and AT_SYMLINK_NOFOLLOW immediately before unlinkat, shows a regular file
+                  with the inspected device, inode, size, change and modification times in nanoseconds, and link count,
+                  reporting any difference as changed and a missing name as missing without removing anything, and,
+                  when unlinkat fails with EISDIR, or with EPERM for a name that no longer holds the inspected file (as
+                  macOS reports a folder), report it as changed.
+                justification: |
+                  POSIX has no deletion by descriptor; comparing the name with the inspected file immediately before the
+                  removal refuses a file replaced or changed after the inspection, leaving only the window between the
+                  two calls (threat model R23). A folder swapped in within that window is a change, not a denial, on
+                  both platforms.
+                tests:
+                  - "ubuntu@PosixPrimitives_DeleteOpened_UnchangedName_Removed"
+                  - "macos@PosixPrimitives_DeleteOpened_UnchangedName_Removed"
+                  - "ubuntu@PosixPrimitives_DeleteOpened_NameReplacedOrFileChanged_ChangedNothingRemoved"
+                  - "macos@PosixPrimitives_DeleteOpened_NameReplacedOrFileChanged_ChangedNothingRemoved"
+                  - "ubuntu@PosixPrimitives_DeleteOpened_UnlinkRefused_ChangedUnlessNameStillHoldsFile"
+                  - "macos@PosixPrimitives_DeleteOpened_UnlinkRefused_ChangedUnlessNameStillHoldsFile"
+
               - id: FileScope-Primitives-PosixPrimitives-Permissions
                 title: >-
                   On Linux and macOS the PosixPrimitives unit shall read the permission bits of an open handle with

@@ -119,5 +119,13 @@ operation opens an entry outside the folder it was given.
     Windows, a folder that still has entries) has no subsystem test of its own in this project; the tree deleter's unit
     tests (`TreeDeleter_DeleteTree_...`) drive it over these platform primitives and are the evidence (see
     *TreeDeleter*, *PosixPrimitives*, and *WindowsPrimitives*).
+- `FileScope-Primitives-DeleteEmptyFolder` (each test runs on the platform and the managed implementations):
+  - `PrimitivesSubsystem_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved` - an empty folder is removed; a file
+    is `NotFolder`, a folder link `Link` (its target kept), a folder with an entry `NotEmpty`, and a missing name
+    `NotFound`, none of them removed.
+- `FileScope-Primitives-DeleteOpened` (each test runs on the platform and the managed implementations):
+  - `PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt` - a file opened with the
+    `DeleteFile` intent is removed while its name still holds it; where opened names are not pinned, a name that holds
+    another file than the inspected one is `Changed` and kept.
 - `FileScope-Primitives-FileFacts` also covers the public file identity: see *FileId* for its unit tests, which read the
   identity of hard links and links through these primitives.

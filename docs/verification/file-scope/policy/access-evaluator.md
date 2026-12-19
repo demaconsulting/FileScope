@@ -91,12 +91,17 @@ as local:
 - `AccessEvaluator_CheckOpened_HardLinkFacts_RefusedUnlessAllowed` - the same file opened for `Facts` (metadata and
   existence) is refused with `HardLinkRefused` in within and block mode, and allowed with `AllowHardLinks` and in the
   follow mode; a folder with several links is allowed. Before the fix (review of pull request 6) `Facts` was allowed.
+- `AccessEvaluator_CheckOpened_DeleteIntent_HardLinkedAndNonFileRefused` - a file with two links opened for
+  `DeleteFile` is refused with `HardLinkRefused` in block mode and allowed with `AllowHardLinks` and in the follow mode,
+  and a single-link file relies on its link count of one.
 
 **FileScope-Policy-AccessEvaluator-RegularFile** - the kind must match the intent:
 
 - `AccessEvaluator_CheckOpened_KindMismatch_Refused` - a folder opened for `ReadFile` and a pipe opened for `WriteFile`
   are refused with `NotRegularFile`, a file opened for `ReadFolder` is refused with `NotFound`, and a pipe opened for
   `Facts` is allowed.
+- `AccessEvaluator_CheckOpened_DeleteIntent_HardLinkedAndNonFileRefused` - a folder and a pipe opened for `DeleteFile`
+  are refused with `NotRegularFile`.
 
 **FileScope-Policy-AccessEvaluator-WalkOnly** - the real-path check is skipped when it cannot be trusted:
 

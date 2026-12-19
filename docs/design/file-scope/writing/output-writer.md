@@ -3,8 +3,8 @@
 #### Purpose
 
 `OutputWriter` (internal, `src/DemaConsulting.FileScope/Writing/OutputWriter.cs`) writes outputs atomically (whole or
-streamed), replaces an output at open time, creates files exclusively, and deletes single entries, every change
-relative to the folder handle that
+streamed), replaces an output at open time, creates files exclusively, and deletes single entries (a file or link, an
+empty folder, or a file the caller's inspection accepts), every change relative to the folder handle that
 `ParentWalker` verified.
 Writing a file in place writes through a symbolic link or a hard link at its name, and a killed run leaves a truncated
 output; replacing the name with a complete new file avoids both.
@@ -15,6 +15,8 @@ output; replacing the name with a complete new file avoids both.
 | --- | --- | --- |
 | `Parents` | `ParentWalker` | The unit that reaches the verified folder of a target. |
 | `MaxTemporaryAttempts` | `const int` | 8, how many random temporary names are tried. |
+| `LinkAtNameHint` | `const string` | The hint of a link refused by a deletion that never removes one. |
+| `InspectionStream` | nested `Stream` | The read-only view of the opened file that a `DeleteIf` predicate reads. |
 
 The unit holds no other state and is thread-safe while the scope's root set is open.
 
@@ -115,9 +117,61 @@ effort); the destination is never touched.
 `DeleteChild` of the final name: `Done` is allowed, `IsFolder` is `NotRegularFile`, and `NotFound` is `NotFound`. A link
 is removed as the link and a hard link removes only that name.
 
-A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`, `CreateFile`, `ReplaceName`, or
-`DeleteChild` runs, so with `refuseReduced` set a change through a folder reached with reduced guarantees creates,
-replaces, and removes nothing.
+**`DeleteEmptyFolder(string path, bool refuseReduced)`** (requirement
+`FileScope-Writing-OutputWriter-DeleteEmptyFolder`, issue 30):
+
+1. `Reach` without creating folders (and `refuseReduced`); a refusal is returned.
+2. Read the name's metadata with `StatChild` (without opening it and without following a link): a folder whose identity
+   is a held root (`RootSet.IsRoot`) is refused with `NotRegularFile`, as `Reach` refuses a root spelled directly. A
+   nested root can be reached through another spelling (a link to its parent followed in the within mode); on Linux and
+   macOS nothing would pin it, and on Windows its held handle would make the deletion fail with a sharing violation.
+   On Linux and macOS this check and the removal of step 3 are two calls, so an empty nested root renamed onto the name
+   between them is removed: the correctness residual R23 of the threat model (no privilege amplification). On Windows
+   the root set holds every root without sharing deletion, so no nested root can be renamed onto the name.
+   A denial of the metadata throws `UnauthorizedAccessException` naming the path as written.
+3. `DeleteEmptyFolder` of the final name, one primitive call that decides on the entry itself: `Done` is allowed (marked
+   reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` with the hint
+   `use Delete to remove the link itself` (no link mode makes this operation follow or remove a link), `NotFolder` and
+   `NotFound` are `NotFound` (the convention for a folder intent on a non-folder, as `List` reports a file), and
+   `AccessDenied` throws `UnauthorizedAccessException`.
+
+**`DeleteIf(string path, Func<Stream, bool> predicate, bool refuseReduced)`** (requirement
+`FileScope-Writing-OutputWriter-DeleteIf`, issue 31) returns `(bool Deleted, PathDecision Decision)`:
+
+1. `Reach` without creating folders (and `refuseReduced`); a refusal is returned.
+2. Open the final name relative to the parent handle with
+   `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path,
+   requestedFromListing: false)`, which decides on the opened handle exactly as a walk to it would (kind, locality,
+   mount, settled-name confirmation, real path under a root, hard links, and in the block mode the spelling). A link is
+   refused with `LinkRefused` and the hint above; a folder, also one another handle holds without delete sharing (such
+   as a nested root reached through another spelling), is refused with `NotRegularFile`; every other refusal
+   (`NotFound`, `HardLinkRefused`,
+   `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`, `Changed`) is returned as is. The caller wrote the
+   final name, so the spelling is classified as for a path walk: a final name written as a short-name alias is refused
+   with `ShortName` and its normal hint, never `Changed`, and any other mismatch is `Changed`. Under the Windows path
+   rules `Reach` already refuses the alias lexically, before any I/O; the spelling check decides where the lexical rules
+   do not flag it, such as a short-name file system accepted with reduced guarantees on Linux or macOS.
+3. When `refuseReduced` is set and the parent or the opened entry ran with reduced guarantees, refuse with
+   `NetworkRefused` before the predicate runs.
+4. Take the facts of the decision as the inspected facts, and run the predicate on an `InspectionStream` over the
+   opened handle, disposed when the predicate returns or throws; an exception propagates and the handle is closed, so
+   nothing is deleted. A declined file returns `(false, allowed)` (marked reduced when the operation was).
+5. Read the facts again and require the kind, identity, link count, length, last write time, change stamp, and
+   modification stamp to be equal and the name not removed; otherwise `Changed`.
+6. `DeleteOpened(folder, name, entry, after)`: `Done` returns `(true, allowed)`, `AccessDenied` throws
+   `UnauthorizedAccessException`, and `Changed` or `NotFound` (the name no longer holds the inspected file) is
+   `Changed`. The entry handle is closed when the method returns, which on Windows removes the name.
+
+`InspectionStream` is a private nested `Stream` that does not own the handle: reads go to the native handle at the
+stream's own position with `RandomAccess.Read`, so the position starts at zero whatever the handle's file position is,
+and the length is `RandomAccess.GetLength`; it is seekable, `CanWrite` is false and writing or setting the length throws
+`NotSupportedException`, and disposing it only marks it closed, after which every member throws
+`ObjectDisposedException`. It was chosen over a `FileStream` on the borrowed handle because a `FileStream` would close
+the handle the deletion still needs when the caller disposes it.
+
+A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`, `CreateFile`, `ReplaceName`,
+`DeleteChild`, `DeleteEmptyFolder`, or the predicate of `DeleteIf` runs, so with `refuseReduced` set a change through a
+folder reached with reduced guarantees creates, replaces, and removes nothing.
 
 #### Replace Semantics per Operating System
 
@@ -150,6 +204,22 @@ that is replaced. After the replacement the stream's own handle differs per oper
   `FileShare.Delete`; otherwise it gets a sharing violation (error 32) until the stream is disposed. A query of the
   file's facts (real path, identity) opens for attributes only and is not refused (issue 17).
 
+#### Conditional Deletion per Operating System
+
+- **Windows** - the `DeleteFile` intent opens the file with `GENERIC_READ | DELETE`, `FILE_OPEN_REPARSE_POINT`, and
+  share mode read only, so from the open to the deletion no other process can write, rename, or delete it, and
+  `DeleteOpened` sets the deletion disposition on that same handle: there is no window. A file another process already
+  holds for writing, or without sharing deletion, fails the open with a sharing violation (`IOException`, error 32), and
+  while the handle is held another process can read the file only when its share mode includes `FileShare.Delete`.
+- **Linux and macOS** - the file is opened with `openat(parent, name, O_RDONLY | O_NOFOLLOW)`; a change during the
+  predicate is seen by the second `fstat` (size, modification and change times in nanoseconds, link count, removed
+  name), and `DeleteOpened` requires `fstatat(parent, name, AT_SYMLINK_NOFOLLOW)` to show the same device, inode, size,
+  times, and link count immediately before `unlinkat(parent, name, 0)`. The window between the two calls is threat model
+  R23, a correctness residual; a process that already has the file open can keep writing to the unlinked file. Ancestor
+  swaps are not a residual: the parent is the held, verified folder handle.
+- **Name-based fallback** - the file is opened sharing deletion and deleted by joined path after a path-derived identity
+  check; the operation is reported with reduced guarantees in the contained modes.
+
 #### Error Handling
 
 Decisions are returned. `AccessDenied` from the primitives, and an `UnauthorizedAccessException` from `StatChild` when
@@ -165,13 +235,16 @@ or alters the destination (threat model R20).
 
 #### Dependencies
 
-- **Writing** - `ParentWalker` and `ParentResult`; `AtomicWriteStream`, which `OpenWriteAtomic` creates.
+- **Writing** - `ParentWalker` and `ParentResult` (with its `Root` and `Requested`); `AtomicWriteStream`, which
+  `OpenWriteAtomic` creates.
+- **Policy** - `PathWalker.OpenChild`, which `DeleteIf` uses to open and decide on the final name, and `RootSet.IsRoot`,
+  which `DeleteEmptyFolder` uses to refuse a held root.
 - **Paths** - `PathDecision`, `PathFault`.
 - **Primitives** - `StatChild`, `GetInfo`, `SetPermissions`, `CreateFile`, `ReplaceName`,
-  `DeleteChild`, `OpenedNamesPinned`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`WriteAndFlush`,
-  `OpenWriteStream`, `Native`).
+  `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`, `OpenedNamesPinned`, `Capabilities`
+  (`HandleIdentity`), and `FsHandle` (`WriteAndFlush`, `OpenWriteStream`, `Native`).
 
 #### Callers
 
 The `Scope` facade, for `WriteFile`, `WriteAllText`, `OpenWriteAtomic`, `Write`, `CreateNew`, `CreateOrReplace`,
-`Delete`, and their `Try` forms; `AtomicWriteStream`, for `Publish` and `Discard`.
+`Delete`, `DeleteEmptyFolder`, `DeleteIf`, and their `Try` forms; `AtomicWriteStream`, for `Publish` and `Discard`.

@@ -112,6 +112,24 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_DeleteTreeEntry_LegacyDisposition_JunctionRemovedNonEmptyFolderRefused` (Windows) - with the
     legacy class forced, a junction is removed as the link with its target intact, and a folder with an entry is
     `IsFolder` and keeps its content.
+- `FileScope-Primitives-WindowsPrimitives-DeleteEmptyFolder`:
+  - `WindowsPrimitives_DeleteEmptyFolder_JunctionFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved` (Windows) - a junction to
+    an empty outside folder is `Link` and kept with its target, a file is `NotFolder`, a folder with an entry is
+    `NotEmpty`, an empty folder is removed, and a missing name is `NotFound`.
+  - `WindowsPrimitives_DeleteEmptyFolder_LegacyDisposition_EmptyRemovedNonEmptyRefused` (Windows) - with the legacy
+    disposition class forced, an empty folder is removed and a folder with an entry is `NotEmpty`.
+- `FileScope-Primitives-WindowsPrimitives-DeleteOpened`:
+  - `WindowsPrimitives_OpenChild_DeleteIntent_OthersCannotWriteRenameOrDelete` (Windows) - while a file is held
+    with the `DeleteFile` intent, an append, a rename, and a deletion by another opener each fail with an `IOException`,
+    a reader that shares deletion reads it, and the file is unchanged.
+  - `WindowsPrimitives_OpenChild_DeleteIntent_FileHeldForWriting_SharingViolation` (Windows) - a file another handle
+    holds for writing (sharing everything) cannot be opened with the `DeleteFile` intent: an `IOException` with error
+    32, the file kept.
+  - `WindowsPrimitives_OpenChild_DeleteIntent_HeldFolderAndJunction_ClassifiedWithoutDeleteAccess` (Windows) - with the
+    `DeleteFile` intent, a folder another handle holds without delete sharing is opened for its attributes and reported
+    as a folder (no sharing violation), a junction is reported as `Link`, a file is opened, and nothing is changed.
+  - `WindowsPrimitives_DeleteOpened_HeldFile_RemovedThroughHandle` (Windows) - a held file is removed through its own
+    handle with the extended and with the legacy disposition class, and a read-only file is `AccessDenied` and kept.
 - `FileScope-Primitives-WindowsPrimitives-FactsOpen`:
   - `WindowsPrimitives_OpenForFacts_FileHeldWithoutSharing_OpensForFactsOnly` - a file held open for writing and
     deleting with no sharing is opened by `OpenForFacts` and by `OpenChild` with `OpenIntent.Facts`, both reporting the

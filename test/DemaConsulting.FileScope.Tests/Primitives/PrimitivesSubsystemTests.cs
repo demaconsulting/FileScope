@@ -417,6 +417,77 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the empty-folder removal relative to an open folder removes an empty folder only: a link to a
+    ///     folder is reported as a link and kept with its target, a file as not a folder, a folder with entries as not
+    ///     empty, and a missing name as not found.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.Write("d/inner.txt");
+            tree.Folder("empty");
+            tree.FolderLink("link", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var root = primitives.OpenRoot(tree.Root);
+
+            // Act
+            var file = primitives.DeleteEmptyFolder(root, "f.txt");
+            var link = primitives.DeleteEmptyFolder(root, "link");
+            var full = primitives.DeleteEmptyFolder(root, "d");
+            var empty = primitives.DeleteEmptyFolder(root, "empty");
+            var missing = primitives.DeleteEmptyFolder(root, "missing");
+
+            // Assert
+            Assert.Equal(ChangeStatus.NotFolder, file);
+            Assert.Equal(ChangeStatus.Link, link);
+            Assert.Equal(ChangeStatus.NotEmpty, full);
+            Assert.Equal(ChangeStatus.Done, empty);
+            Assert.Equal(ChangeStatus.NotFound, missing);
+            Assert.True(File.Exists(tree.R("f.txt")), name);
+            Assert.True(Directory.Exists(tree.R("link")), name);
+            Assert.True(File.Exists(tree.R("d/inner.txt")), name);
+            Assert.False(Directory.Exists(tree.R("empty")), name);
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file opened for a conditional deletion is removed through the open folder while its name
+    ///     still holds it, and that a name holding another file than the inspected one is reported as changed and kept.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange: f.txt is inspected; g.txt is another file
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.Write("g.txt");
+            using var root = primitives.OpenRoot(tree.Root);
+            using var entry = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile).Handle!;
+            var facts = primitives.GetInfo(entry);
+
+            // Act: where the name is not pinned by the handle it is compared before the removal (Windows removes the
+            // held file itself, whose name nobody else could change, when the handle closes)
+            var other = primitives.OpenedNamesPinned ? ChangeStatus.Changed : primitives.DeleteOpened(root, "g.txt", entry, facts);
+            var deleted = primitives.DeleteOpened(root, "f.txt", entry, facts);
+            entry.Dispose();
+
+            // Assert
+            Assert.Equal(ChangeStatus.Changed, other);
+            Assert.Equal(ChangeStatus.Done, deleted);
+            Assert.False(File.Exists(tree.R("f.txt")), name);
+            Assert.True(File.Exists(tree.R("g.txt")), name);
+        }
+    }
+
+    /// <summary>
     ///     Validates that the facts of an opened file report its length and last write time.
     /// </summary>
     [Fact]

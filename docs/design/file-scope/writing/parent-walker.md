@@ -15,8 +15,12 @@ returns.
 | `Walker` | `PathWalker` | The walker of the scope, which carries its `RootSet`, `AccessEvaluator`, and primitives. |
 
 `Reach` returns a `ParentResult(FsHandle? Folder, string Name, PathDecision Decision)`: the open folder (owned by the
-caller, disposed with the result) and the final name when allowed, or the refusal with no handle. The unit holds no
-other state and is thread-safe while the walker's root set is open.
+caller, disposed with the result) and the final name when allowed, or the refusal with no handle. An allowed result also
+carries `Root` (the `HeldRoot` the folder was reached under, `null` in the follow mode) and `Requested` (the target's
+segments below that root, or below the volume root in the follow mode, ending with the final name), so a caller that
+opens the final name relative to the folder (`OutputWriter.DeleteIf`) passes them to `PathWalker.OpenChild` and the
+opened entry is decided as a walk to it would be, without walking again; a refusal carries `null` and no segments. The
+unit holds no other state and is thread-safe while the walker's root set is open.
 
 #### Key Methods
 
@@ -60,4 +64,5 @@ not return is closed, also on exceptions.
 
 #### Callers
 
-`OutputWriter`, for every write, exclusive creation, and deletion.
+`OutputWriter`, for every write, exclusive creation, and deletion (including the empty-folder and conditional
+deletions).

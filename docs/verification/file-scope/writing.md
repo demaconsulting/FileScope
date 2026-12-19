@@ -51,6 +51,14 @@ refusal carries the expected `PathFault`.
 - `FileScope-Writing-DeleteEntry`:
   - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept` - a folder link and a file are deleted; the
     folder is empty afterwards and the outside folder is unchanged.
+- `FileScope-Writing-DeleteEmptyFolder`:
+  - `WritingSubsystem_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - through the verified folder an
+    empty folder is removed, a folder with a file is refused with `NotEmpty`, and a link to an empty outside folder is
+    refused with `LinkRefused`, the link and its target kept.
+- `FileScope-Writing-DeleteIf`:
+  - `WritingSubsystem_DeleteIf_InspectedFile_DeletedOnlyWhenAcceptedAndUnchanged` - the predicate reads each opened
+    file; the generated file it accepts is deleted, the edited file it declines is kept, and a link at the name is
+    refused with `LinkRefused` without running the predicate, the outside unchanged.
 - `FileScope-Writing-StreamingWrite` and `FileScope-Writing-TreeDeletion`:
   - `WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe` - in the within mode a streamed new
     output is published by its commit, a stream over an existing file that is disposed without a commit leaves the old

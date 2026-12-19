@@ -11,7 +11,9 @@ the response of the kernel to the `openat` family. The exception is the director
 tested on its own with scripted read functions that return entries and set the last P/Invoke error, because a failing
 `readdir` (for example `EIO`) cannot be produced on demand on a real file system; and `ListNames` itself is tested with
 a failing `readdir` injected through the protected `ReadDirectoryEntry` seam of a test-only subclass, which lists a real
-folder descriptor with the platform's open flags.
+folder descriptor with the platform's open flags; and the error classification of `DeleteOpened` is tested with a
+test-only subclass that scripts the removal's error number and the name's metadata through the protected `UnlinkName`
+and `StatAt` seams, because a folder swapped in between the check and the removal cannot be produced on demand.
 
 #### Test Environment
 
@@ -107,6 +109,20 @@ and a failed directory read is an error instead of a short listing.
     removed as the link and its target is kept. The tests are those of `TreeDeleter`, which call the primitive through
     the platform implementation; the unit has no test that calls `DeleteTreeEntry` directly, so a folder that still has
     entries is covered only through the deleter.
+- `FileScope-Primitives-PosixPrimitives-DeleteEmptyFolder`:
+  - `PosixPrimitives_DeleteEmptyFolder_SymbolicLinkFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved` (Ubuntu and macOS) - a
+    symbolic link to an empty outside folder is `Link` and kept with its target, a file is `NotFolder`, a folder with an
+    entry is `NotEmpty`, an empty folder is removed, and a missing name is `NotFound`.
+- `FileScope-Primitives-PosixPrimitives-DeleteOpened`:
+  - `PosixPrimitives_DeleteOpened_UnchangedName_Removed` (Ubuntu and macOS) - an inspected file whose name still holds
+    it unchanged is removed, and its facts report a modification stamp.
+  - `PosixPrimitives_DeleteOpened_NameReplacedOrFileChanged_ChangedNothingRemoved` (Ubuntu and macOS) - after the
+    inspection a name replaced by a renamed new file, a file appended to, and a name swapped for a symbolic link to an
+    outside file are each `Changed` with nothing removed (the replacement, the appended content, the link, and its
+    target kept), and a removed name is `NotFound`.
+  - `PosixPrimitives_DeleteOpened_UnlinkRefused_ChangedUnlessNameStillHoldsFile` (Ubuntu and macOS) - with the removal
+    and the metadata scripted, `EPERM` is `Changed` when the name now holds a folder or another file, `NotFound` when it
+    is gone, and `AccessDenied` when it still holds the inspected file, and `EISDIR` is `Changed`.
 - `FileScope-Primitives-PosixPrimitives-Permissions`:
   - `PosixPrimitives_CreateFile_Permissions_OwnerOnlyAndDefaultAndRoundTrip` (Ubuntu and macOS) - permissions set with
     `fchmod` are read back with `fstat`.
@@ -116,3 +132,8 @@ and a failed directory read is an error instead of a short listing.
   - `PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening` (Ubuntu and macOS) - a file with mode
     0000 is reported as `File` with mode 0000 and the identity of its opened handle, without being opened; a symbolic
     link is `Link` and is not followed; a missing name is `null`.
+- Supplementary, not linked to a requirement (Ubuntu and macOS):
+  - `PosixPrimitives_OpenRootAndChild_FileReadAtOffset_ReadsFromOffset` - a file opened by path with `OpenRoot`, by name
+    with each file intent of `OpenChild`, and through `TryKernelResolve` (where it opens) reads at the offset it is
+    given, twice, and a read stream over it seeks to the end: `O_NONBLOCK` from the open is cleared, so .NET 11 does not
+    read the handle at its own file position (regression of the conditional deletion's inspection stream on .NET 11).

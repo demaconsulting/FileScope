@@ -220,7 +220,7 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
             var result = root.Use(dir => LinuxNative.Openat2(Openat2Syscall, (int)dir, relative, ref how, OpenHowSize));
             if (result >= 0)
             {
-                return new KernelResult(new FsHandle((nint)result), KernelStatus.Opened);
+                return new KernelResult(AdoptOpened((nint)result, relative, intent == OpenIntent.ReadFolder), KernelStatus.Opened);
             }
 
             // EAGAIN: a concurrent rename may have raced the resolution; try again

@@ -59,6 +59,13 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
     through the tree deleter over the managed fallback.
   - `ManagedPrimitives_DeleteTreeEntry_SymbolicLinkToFile_LinkRemovedTargetKept` (Linux and macOS in CI; skipped
     locally without the privilege) - a symbolic link to a file is removed and its target is kept.
+- `FileScope-Primitives-ManagedPrimitives-DeleteEmptyFolder`:
+  - `ManagedPrimitives_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved` - a missing name is `NotFound`, a file
+    `NotFolder`, a folder link `Link` (the link and its target kept), a folder with an entry `NotEmpty`, and an empty
+    folder is removed.
+- `FileScope-Primitives-ManagedPrimitives-DeleteOpened`:
+  - `ManagedPrimitives_DeleteOpened_UnchangedAndReplaced_RemovedOrChanged` - with the inspected file's handle held, a
+    name holding another file is `Changed` and kept, the inspected name is deleted, and a second deletion is `NotFound`.
 - `FileScope-Primitives-ManagedPrimitives-NameMetadata`:
   - `ManagedPrimitives_StatChild_FileLinkMissing_Kinds` - a file is `File` with the identity the managed facts report
     and permission bits outside Windows only, a folder is `Folder`, a symbolic link (where one can be created) is

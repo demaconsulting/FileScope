@@ -1,11 +1,12 @@
 package FileScope_OutputWriter {
     private import FileScope_ParentWalker::ParentWalker;
+    private import FileScope_PathWalker::PathWalker;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_PathErrors::PathErrors;
     private import SoftwareItemMetadata::*;
 
     part def OutputWriter {
-        doc /* Writes outputs by temporary file and one-step replace (whole, streamed through an AtomicWriteStream that it opens, publishes, and discards, or as a write-only replace-at-open stream that renames the new file over the destination when it is opened), creates new files exclusively, and deletes single entries, all relative to the verified folder handle. */
+        doc /* Writes outputs by temporary file and one-step replace (whole, streamed through an AtomicWriteStream that it opens, publishes, and discards, or as a write-only replace-at-open stream that renames the new file over the destination when it is opened), creates new files exclusively, and deletes single entries (a file or link; an empty folder that is not a link, decided on the entry by the operating system; or a regular file only when the caller's predicate, reading it through a read-only stream over the opened handle, accepts it and it is unchanged and still at its name), all relative to the verified folder handle. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Writing/OutputWriter.cs");
@@ -18,6 +19,7 @@ package FileScope_OutputWriter {
 
     // Collaborators used to reach folders safely and change them.
     dependency OutputWriter to ParentWalker;
+    dependency OutputWriter to PathWalker;
     dependency OutputWriter to FileSystemPrimitives;
     dependency OutputWriter to PathErrors;
 }
