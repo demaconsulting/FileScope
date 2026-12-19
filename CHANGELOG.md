@@ -32,6 +32,10 @@ Adds two safe deletions to `Scope`. Existing behavior is unchanged; every additi
   could put another file at the name in that instant; for a benign writer (for example an editor saving by atomic
   replace) its new file can be deleted. It is a correctness residual, not a security one. A process that already holds
   the file open can keep writing to it after it is deleted. Windows has no such window.
+- **Empty-folder deletion on Linux and macOS (threat model R23).** `DeleteEmptyFolder` checks that the folder is not a
+  root of the scope and removes it in two calls, so an empty nested root moved onto the name between them is removed.
+  Moving it there already requires the permission to remove it, so there is no privilege amplification; the scope then
+  holds a root whose folder is gone. Windows has no such window.
 
 ## 0.1.0 (2026-12-15)
 

@@ -129,11 +129,13 @@ sections:
                   The OutputWriter unit shall remove a name in its verified folder only when the entry is a folder that
                   is not a link and has no entries, decided on the entry in the same step as the removal, and refuse a
                   link with the LinkRefused fault (keeping it), a folder with entries with the NotEmpty fault, a name
-                  that is missing or not a folder with the NotFound fault, and a folder that is a held root with the
-                  NotRegularFile fault.
+                  that is missing or not a folder with the NotFound fault, and a folder that is a held root when the
+                  name is read with the NotRegularFile fault.
                 justification: |
                   A check followed by a separate removal lets a concurrent change slip in; a link at the name must never
-                  be removed or followed in any mode, and a root is never deleted however it is spelled.
+                  be removed or followed in any mode. A root spelled directly or reached through another spelling is
+                  refused when the name is read; on Linux and macOS an empty nested root renamed onto the name between
+                  that read and the removal is the correctness residual R23 of the threat model.
                 tests:
                   - OutputWriter_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved
                   - OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained

@@ -469,9 +469,10 @@ internal sealed class OutputWriter
     /// </summary>
     /// <remarks>
     ///     The safe non-recursive counterpart of <see cref="Delete"/> for a folder. In order: reach the parent through
-    ///     <see cref="ParentWalker.Reach"/> (never by full path); refuse a name that is itself a held root
-    ///     (<see cref="PathFault.NotRegularFile"/>, as a root is never deleted; a nested root reached through another
-    ///     spelling is caught here by identity); and remove the name with
+    ///     <see cref="ParentWalker.Reach"/> (never by full path); refuse a name that is itself a held root when the name is
+    ///     read (<see cref="PathFault.NotRegularFile"/>, as a root is refused; a nested root reached through another
+    ///     spelling is caught here by identity; on Linux and macOS this check and the removal are two calls, threat model
+    ///     R23); and remove the name with
     ///     <see cref="IFileSystemPrimitives.DeleteEmptyFolder"/>, which decides on the entry itself, in the same step as
     ///     the removal, that it is a folder, not a symbolic link or junction, and empty. A link at the name is refused with
     ///     <see cref="PathFault.LinkRefused"/> in every mode and is neither removed nor followed; a folder with entries is
@@ -499,7 +500,8 @@ internal sealed class OutputWriter
             return parent.Decision;
         }
 
-        // A held root is never deleted, however it was spelled (nested roots are found by identity)
+        // A held root is refused when the name is read, however it was spelled (nested roots are found by identity); on
+        // Linux and macOS this check and the removal are two calls (threat model R23)
         var folder = parent.Folder!;
         if (IsHeldRoot(folder, parent.Name, path))
         {

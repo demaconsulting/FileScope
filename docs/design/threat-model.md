@@ -120,7 +120,9 @@ actually opened, never on path text alone.
   folder of the walk. A deletion removes a link itself, never its target, and refuses a folder. The deletion of an empty
   folder (`Scope.DeleteEmptyFolder`) is one operating-system call on the name relative to the held parent (`unlinkat`
   with `AT_REMOVEDIR`, or the deletion disposition of a handle opened on the entry without following it), which never
-  follows a link and fails for a folder with entries, so it adds no residual; a link at the name is refused and kept. A
+  follows a link and fails for a folder with entries, so the kind, emptiness, and link decision adds no residual; a link
+  at the name is refused and kept. The preceding check that the folder is not a held root is a separate call on Linux
+  and macOS (R23). A
   conditional deletion (`Scope.DeleteIf`) opens the file relative to the held parent without following a link, decides
   on it as a read, lets the caller inspect it through that handle, and deletes it only when it is unchanged and its name
   still holds it; on Windows the handle shares reading only and the deletion is set on it, and on Linux and macOS the
@@ -505,10 +507,10 @@ there is no command line to inject into.
   happens only under the roots. A tool that needs the protection must detect the change itself, for example by
   comparing a hash or `ScopedEntryInfo.LastWriteTimeUtc` and `Length` read just before the write (which narrows the
   window and does not close it), or by writing to a new output instead of replacing its input.
-- **R23 - Conditional deletion on Linux and macOS (a correctness residual, not a security one).** `Scope.DeleteIf`
-  opens the file relative to the held parent folder with `openat` and `O_NOFOLLOW`, lets the caller's predicate inspect
-  it through that descriptor, requires `fstat` of the descriptor to be unchanged afterwards (size, modification and
-  change times in nanoseconds, link count, name not removed), and then requires `fstatat` of the name
+- **R23 - Deletion by name after a check on Linux and macOS (a correctness residual, not a security one).**
+  `Scope.DeleteIf` opens the file relative to the held parent folder with `openat` and `O_NOFOLLOW`, lets the caller's
+  predicate inspect it through that descriptor, requires `fstat` of the descriptor to be unchanged afterwards (size,
+  modification and change times in nanoseconds, link count, name not removed), and then requires `fstatat` of the name
   (`AT_SYMLINK_NOFOLLOW`) to show the same device, inode, size, times, and link count immediately before `unlinkat`
   removes the name; any difference is `Changed` and nothing is deleted. POSIX has no deletion by descriptor, so a window
   remains between that `fstatat` and `unlinkat`. It gives **no privilege amplification**: putting another file at that
@@ -524,7 +526,14 @@ there is no command line to inject into.
   sharing only reading, so nobody can write, rename, or delete it while the predicate runs, and the deletion is set on
   that same handle; a file another process already holds for writing or without sharing deletion fails with a sharing
   violation (availability, as R9). A private-folder or rename-aside scheme was rejected as complexity without a security
-  benefit. The name-based fallback checks and deletes by name, as every operation there (R11).
+  benefit. The name-based fallback checks and deletes by name, as every operation there (R11). The same shape applies to
+  `Scope.DeleteEmptyFolder`: on Linux and macOS the check that the folder is not a held root (`fstatat` of the name) and
+  its removal (`unlinkat` with `AT_REMOVEDIR`) are separate calls, so an empty nested root renamed onto the name between
+  them is removed. It also gives **no privilege amplification**: that rename needs write permission on both parent
+  folders, which already lets the process that moved it remove the empty folder with `rmdir`. The scope then holds a
+  root whose folder is unlinked, so later operations under it fail (correctness and availability, not escape). On
+  Windows there is no window: the root set holds every root without sharing deletion, so a nested root can be neither
+  renamed onto the name nor opened for deletion.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

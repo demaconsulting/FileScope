@@ -125,6 +125,9 @@ is removed as the link and a hard link removes only that name.
    is a held root (`RootSet.IsRoot`) is refused with `NotRegularFile`, as `Reach` refuses a root spelled directly. A
    nested root can be reached through another spelling (a link to its parent followed in the within mode); on Linux and
    macOS nothing would pin it, and on Windows its held handle would make the deletion fail with a sharing violation.
+   On Linux and macOS this check and the removal of step 3 are two calls, so an empty nested root renamed onto the name
+   between them is removed: the correctness residual R23 of the threat model (no privilege amplification). On Windows
+   the root set holds every root without sharing deletion, so no nested root can be renamed onto the name.
    A denial of the metadata throws `UnauthorizedAccessException` naming the path as written.
 3. `DeleteEmptyFolder` of the final name, one primitive call that decides on the entry itself: `Done` is allowed (marked
    reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` with the hint

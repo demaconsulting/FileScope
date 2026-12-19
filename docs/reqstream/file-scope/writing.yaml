@@ -84,7 +84,7 @@ sections:
               The Writing subsystem shall delete an empty folder by name relative to its verified folder only when the
               entry at the name is a folder, not a link, and has no entries at the moment of removal, refusing a link
               with the LinkRefused fault (never removed or followed), a folder with entries with the NotEmpty fault, and
-              a root with the NotRegularFile fault.
+              a root, when the name is read, with the NotRegularFile fault (threat model R23).
             justification: |
               Decomposes FileScope-System-DeleteEmptyFolder (issue 30).
             children:

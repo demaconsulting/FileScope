@@ -104,7 +104,8 @@ removed as the link, a folder is refused with `NotRegularFile`, and a missing en
 below.
 
 `DeleteEmptyFolder(path)` (requirement `FileScope-Writing-DeleteEmptyFolder`, issue 30) reaches the parent without
-creating folders, refuses a name that is a held root (`NotRegularFile`), and removes the name with the primitive
+creating folders, refuses a name that is a held root when the name is read (`NotRegularFile`; on Linux and macOS this
+check and the removal are two calls, threat model R23), and removes the name with the primitive
 `DeleteEmptyFolder`, which decides on the entry itself in the same step: only a folder that is not a link and has no
 entries is removed. A link at the name is `LinkRefused` in every mode and is neither removed nor followed; a folder with
 entries is `NotEmpty`; a file or a missing name is `NotFound`.

@@ -513,7 +513,8 @@ swapped for a link at the last moment is kept. A folder with entries is refused 
 `PathAccessException`; delete its entries first or use `DeleteTree`). A symbolic link or junction at the name is refused
 with `LinkRefused` in every link mode and is neither removed nor followed (use `Delete` to remove the link itself). A
 file or a missing name is `NotFound`. Otherwise it is refused like `Delete`: a read-only scope, a path outside the
-roots, a root itself, and a link on the way that the link mode refuses.
+roots, a root itself, and a link on the way that the link mode refuses. On Linux and macOS an empty nested root moved
+onto the name in the instant before the removal is not detected (threat model R23).
 
 ## Deleting a File Only If It Is Unchanged
 
