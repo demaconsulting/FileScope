@@ -69,31 +69,24 @@ public class PosixPrimitivesTests
         tree.Write("f.txt", "0123456789");
         var primitives = FileSystemPrimitives.ForCurrentPlatform();
         using var root = primitives.OpenRoot(tree.Root);
-        var handles = new List<FsHandle> { primitives.OpenRoot(tree.R("f.txt")) };
-        handles.AddRange(new[] { OpenIntent.ReadFile, OpenIntent.WriteFile, OpenIntent.Facts, OpenIntent.DeleteFile }
-            .Select(intent => primitives.OpenChild(root, "f.txt", intent).Handle!));
-        if (primitives.TryKernelResolve(root, "f.txt", LinkMode.Block, OpenIntent.ReadFile) is { Status: KernelStatus.Opened } kernel)
-        {
-            handles.Add(kernel.Handle!);
-        }
+        using var byPath = primitives.OpenRoot(tree.R("f.txt"));
+        using var forRead = primitives.OpenChild(root, "f.txt", OpenIntent.ReadFile).Handle!;
+        using var forWrite = primitives.OpenChild(root, "f.txt", OpenIntent.WriteFile).Handle!;
+        using var forFacts = primitives.OpenChild(root, "f.txt", OpenIntent.Facts).Handle!;
+        using var forDelete = primitives.OpenChild(root, "f.txt", OpenIntent.DeleteFile).Handle!;
+        using var byKernel = primitives.TryKernelResolve(root, "f.txt", LinkMode.Block, OpenIntent.ReadFile).Handle;
+        var handles = new[] { byPath, forRead, forWrite, forFacts, forDelete, byKernel }.OfType<FsHandle>().ToList();
 
-        try
-        {
-            // Act: read the tail twice at its offset, then seek a read stream over the last handle
-            var reads = handles.Select(handle => ReadAt(handle, 7) + ReadAt(handle, 7)).ToList();
-            using var stream = handles[^1].OpenReadStream();
-            stream.Seek(-3, SeekOrigin.End);
-            var tail = new byte[3];
-            stream.ReadExactly(tail);
+        // Act: read the tail twice at its offset, then seek a read stream over the last handle
+        var reads = handles.Select(handle => ReadAt(handle, 7) + ReadAt(handle, 7)).ToList();
+        using var stream = handles[^1].OpenReadStream();
+        stream.Seek(-3, SeekOrigin.End);
+        var tail = new byte[3];
+        stream.ReadExactly(tail);
 
-            // Assert
-            Assert.All(reads, read => Assert.Equal("789789", read));
-            Assert.Equal("789", System.Text.Encoding.ASCII.GetString(tail));
-        }
-        finally
-        {
-            handles.ForEach(handle => handle.Dispose());
-        }
+        // Assert
+        Assert.All(reads, read => Assert.Equal("789789", read));
+        Assert.Equal("789", System.Text.Encoding.ASCII.GetString(tail));
 
         static string ReadAt(FsHandle handle, long offset)
         {

@@ -50,6 +50,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>The fcntl command that sets the file status flags (F_SETFL, the same value on Linux and macOS).</summary>
     protected const int FSetFl = 4;
 
+    /// <summary>The name of the removal call (unlinkat) in error messages.</summary>
+    private const string UnlinkAtCall = "unlinkat";
+
     /// <summary>The permission bits of st_mode (07777).</summary>
     private const int PermissionMask = 0xFFF;
 
@@ -502,7 +505,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                 }
 
             default:
-                throw Error(errno, "unlinkat", name);
+                throw Error(errno, UnlinkAtCall, name);
         }
     }
 
@@ -535,7 +538,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         {
             ENoEnt or ENotDir => ChangeStatus.NotFound,
             EAcces or EPerm => ChangeStatus.AccessDenied,
-            _ => throw Error(errno, "unlinkat", name),
+            _ => throw Error(errno, UnlinkAtCall, name),
         };
     }
 
@@ -583,7 +586,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                 }
 
             default:
-                throw Error(errno, "unlinkat", name);
+                throw Error(errno, UnlinkAtCall, name);
         }
     }
 
@@ -626,7 +629,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             EIsDir => ChangeStatus.Changed,
             EPerm => CompareName(folder, name, expected, whenHeld: ChangeStatus.AccessDenied),
             EAcces => ChangeStatus.AccessDenied,
-            _ => throw Error(errno, "unlinkat", name),
+            _ => throw Error(errno, UnlinkAtCall, name),
         };
     }
 
