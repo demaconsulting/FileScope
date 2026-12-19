@@ -124,6 +124,65 @@ internal sealed class ParentWalker
     }
 
     /// <summary>
+    ///     Reaches a folder that is itself the target of an operation (not the parent of a final name) and returns it
+    ///     open.
+    /// </summary>
+    /// <remarks>
+    ///     For an operation on the entries of one folder, such as the stale-temporary cleanup. In order: the lexical
+    ///     decision of <see cref="PathWalker.CheckPath"/>; then the folder itself is opened with the folder intent from the
+    ///     held root that contains it in the contained modes (a root itself is allowed, because only its entries are
+    ///     touched) or by path in the follow mode, so the link mode applies to every segment exactly as for any other
+    ///     operation, and nothing is created. When <paramref name="refuseReduced"/> is set, a folder reached with reduced
+    ///     guarantees is refused with <see cref="PathDecision.RefuseUnreported"/> before the caller uses it.
+    /// </remarks>
+    /// <param name="path">The folder path as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse, with <see cref="PathFault.NetworkRefused"/>, a folder reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The open folder (owned by the caller) with an empty <see cref="ParentResult.Name"/> and the allowed decision,
+    ///     marked <see cref="PathDecision.ReducedGuarantees"/> when the walk ran with reduced guarantees, together with the
+    ///     root it was reached under and its own segments below that root (so the caller can open each entry with
+    ///     <see cref="PathWalker.OpenChild"/>); or the refusal (for example <see cref="PathFault.NotFound"/> for a missing
+    ///     folder or a file), with no handle left open.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the walk.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public ParentResult ReachFolder(string path, bool refuseReduced)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        // The lexical decision is the walker's, so this refuses the same forms as every other operation
+        var (resolved, written) = Walker.CheckPath(path);
+        if (!written.IsAllowed)
+        {
+            return ParentResult.Refused(written);
+        }
+
+        // The folder's segments below the root in the contained modes, below the volume root otherwise
+        HeldRoot? root = null;
+        IReadOnlyList<string> segments = resolved!.Segments;
+        if (Roots.IsContained)
+        {
+            (root, segments) = Roots.RootFor(resolved)!.Value;
+        }
+
+        var opened = OpenFolder(resolved, root, segments, path);
+        if (!opened.Decision.IsAllowed)
+        {
+            return ParentResult.Refused(opened.Decision);
+        }
+
+        // A caller that cannot report a reduction refuses it before it uses the folder
+        if (refuseReduced && opened.Decision.ReducedGuarantees)
+        {
+            opened.Handle!.Dispose();
+            return ParentResult.Refused(PathDecision.RefuseUnreported(path));
+        }
+
+        return new ParentResult(opened.Handle, string.Empty, opened.Decision) { Root = root, Requested = segments };
+    }
+
+    /// <summary>
     ///     Decides whether a final name of a change is refused under the scope's lexical rules.
     /// </summary>
     /// <param name="name">The final name.</param>
@@ -276,7 +335,8 @@ internal sealed record ParentResult(FsHandle? Folder, string Name, PathDecision 
 
     /// <summary>
     ///     Gets the target's segments, ending with <see cref="Name"/>, below <see cref="Root"/> in the contained modes or
-    ///     below the volume root in the follow mode; empty when refused.
+    ///     below the volume root in the follow mode (from <see cref="ParentWalker.ReachFolder"/>, the reached folder's own
+    ///     segments, as its name is empty); empty when refused.
     /// </summary>
     /// <remarks>
     ///     A caller that opens the final name relative to <see cref="Folder"/> passes them to

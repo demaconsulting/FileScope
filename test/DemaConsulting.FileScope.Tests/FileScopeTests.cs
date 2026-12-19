@@ -1677,6 +1677,44 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the crash cleanup through the public API in every link mode: a streaming atomic write in progress keeps
+    ///     its content in a temporary file of the stable pattern beside the output, which a killed run leaves behind
+    ///     (recreated here after the stream is disposed, as a killed run never disposes it); once it is old enough the
+    ///     cleanup removes exactly that file, the output and other entries are kept, and a later write of the same output
+    ///     succeeds.
+    /// </summary>
+    [Fact]
+    public void FileScope_StaleTemporaries_CrashLeftoverBesideOutput_CleanedUpOutputKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: write an output, then abandon a second write of it after part of the content
+            using var tree = new TestTree();
+            tree.Write("out/notes.txt", "NOTES");
+            using var scope = tree.OpenScope(mode);
+            scope.WriteAllText("out/report.txt", "FIRST");
+            var abandoned = scope.OpenWriteAtomic("out/report.txt");
+            abandoned.Write("PART"u8);
+            var leftover = Directory.GetFiles(tree.R("out")).Select(Path.GetFileName).Single(name => Scope.IsTemporaryName(name!));
+            abandoned.Dispose();
+            tree.Write("out/" + leftover, "PART");
+            File.SetLastWriteTimeUtc(tree.R("out/" + leftover), DateTime.UtcNow.AddHours(-2));
+
+            // Act
+            var removed = scope.DeleteStaleTemporaries("out", TimeSpan.FromHours(1));
+            scope.WriteAllText("out/report.txt", "SECOND");
+
+            // Assert
+            Assert.Equal(1, removed);
+            Assert.Equal(
+                ["notes.txt", "report.txt"],
+                Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            Assert.Equal("SECOND", File.ReadAllText(tree.R("out/report.txt")));
+            Assert.Equal("NOTES", File.ReadAllText(tree.R("out/notes.txt")));
+        }
+    }
+
+    /// <summary>
     ///     Validates contained listing: a folder is listed with a link to the outside reported as a link and not
     ///     followed, and listing through that link is refused, so no outside name is revealed.
     /// </summary>

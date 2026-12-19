@@ -295,6 +295,55 @@ public class ScopeRaceTests
     }
 
     /// <summary>
+    ///     Validates that a cleaned folder swapped for a link to the outside at each step of a stale-temporary cleanup
+    ///     (before the folder is reached, before it is listed, before a name is checked, before the removal) never makes
+    ///     it remove an outside file of the same name: it is refused, or it removes the temporary file in the folder that
+    ///     was verified (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_DeleteStaleTemporaries_FolderSwappedForLinkToOutside_NeverDeletesOutside()
+    {
+        const string Temporary = ".fs-000000000001.tmp";
+        var hooks = new (PrimitiveOperation Operation, string? Argument)[]
+        {
+            (PrimitiveOperation.KernelResolve, null), (PrimitiveOperation.OpenChild, "a"), (PrimitiveOperation.ListNames, null),
+            (PrimitiveOperation.StatChild, Temporary), (PrimitiveOperation.DeleteChild, Temporary),
+        };
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                foreach (var hook in hooks)
+                {
+                    // Arrange: root/a and the outside folder both hold an old temporary file of the same name
+                    using var tree = new TestTree();
+                    tree.Write("a/" + Temporary);
+                    File.SetLastWriteTimeUtc(tree.R("a/" + Temporary), DateTime.UtcNow.AddDays(-1));
+                    File.WriteAllText(tree.O(Temporary), TestTree.Secret);
+                    File.SetLastWriteTimeUtc(tree.O(Temporary), DateTime.UtcNow.AddDays(-1));
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, hook, () => SwapForLink(tree, "a"));
+
+                    // Act
+                    var outcome = Attempt(() => scope.TryDeleteStaleTemporaries("a", TimeSpan.FromHours(1), out var deleted, out var decision)
+                        ? "deleted:" + deleted
+                        : "refused:" + decision.Fault);
+
+                    // Assert
+                    var label = $"{name}/{mode} at {hook.Operation}({hook.Argument}): {outcome}";
+                    _output.WriteLine(label);
+                    Assert.Contains(outcome, new[] { "deleted:1", "deleted:0", "refused:OutsideRoots", "refused:LinkRefused" });
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.True(File.Exists(tree.O(Temporary)), label);
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a real attacker swapping a folder with a link to the outside never makes a write land outside, in
     ///     both contained modes and with and without the kernel fast path (real race).
     /// </summary>

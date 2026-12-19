@@ -1390,6 +1390,283 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates the stable temporary-name pattern: exactly '.fs-', twelve lowercase hexadecimal digits, and '.tmp',
+    ///     on a single name, and nothing else.
+    /// </summary>
+    /// <param name="name">The name to classify.</param>
+    /// <param name="expected">Whether it is a temporary name.</param>
+    [Theory]
+    [InlineData(".fs-0123456789ab.tmp", true)]
+    [InlineData(".fs-ffffffffffff.tmp", true)]
+    [InlineData(".fs-0123456789AB.tmp", false)]
+    [InlineData(".fs-0123456789a.tmp", false)]
+    [InlineData(".fs-0123456789abc.tmp", false)]
+    [InlineData(".fs-0123456789ag.tmp", false)]
+    [InlineData(".fs-0123456789ab.TMP", false)]
+    [InlineData(".FS-0123456789ab.tmp", false)]
+    [InlineData(".fs-0123456789ab.tmp ", false)]
+    [InlineData("out/.fs-0123456789ab.tmp", false)]
+    [InlineData("fs-0123456789ab.tmp", false)]
+    [InlineData("", false)]
+    public void OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern(string name, bool expected)
+    {
+        // Act
+        var actual = OutputWriter.IsTemporaryName(name);
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
+
+    /// <summary>
+    ///     Validates that every write that creates a temporary file (an atomic write, a streaming atomic write, and a
+    ///     replacement at open time) names it by the stable pattern.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_TemporaryName_MatchesStablePattern()
+    {
+        // Arrange: record the name of every file created
+        using var tree = new TestTree();
+        var created = new List<string>();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        primitives.Before = (operation, name) =>
+        {
+            if (operation == PrimitiveOperation.CreateFile)
+            {
+                created.Add(name!);
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        scope.Writer.WriteFile("a.txt", "A"u8, refuseReduced: false);
+        var (atomic, _) = scope.Writer.OpenWriteAtomic("b.txt", refuseReduced: false);
+        using (atomic)
+        {
+            atomic!.Commit();
+        }
+
+        var (replaced, _) = scope.Writer.OpenReplace("c.txt", refuseReduced: false);
+        replaced!.Dispose();
+
+        // Assert
+        Assert.Equal(3, created.Count);
+        Assert.All(created, name => Assert.Matches("^\\.fs-[0-9a-f]{12}\\.tmp$", name));
+        Assert.All(created, name => Assert.True(OutputWriter.IsTemporaryName(name), name));
+    }
+
+    /// <summary>
+    ///     Validates in every link mode that a stale-temporary cleanup removes only the temporary files that are old
+    ///     enough, keeping a young temporary file, a file dated in the future, and files whose names only resemble the
+    ///     pattern, and reports how many it removed.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_OldYoungAndOtherNames_OnlyOldTemporariesRemoved()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            WriteAged(tree, "out/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+            WriteAged(tree, "out/.fs-000000000002.tmp", TimeSpan.FromHours(3));
+            WriteAged(tree, "out/.fs-000000000003.tmp", TimeSpan.FromSeconds(1));
+            WriteAged(tree, "out/.fs-000000000004.tmp", -TimeSpan.FromHours(2));
+            WriteAged(tree, "out/.fs-00000000000A.tmp", TimeSpan.FromHours(2));
+            WriteAged(tree, "out/.fs-0000000000001.tmp", TimeSpan.FromHours(2));
+            WriteAged(tree, "out/report.txt", TimeSpan.FromHours(2));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.FromHours(1), refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.False(decision.ReducedGuarantees);
+            Assert.Equal(2, deleted);
+            Assert.Equal(
+                [".fs-0000000000001.tmp", ".fs-000000000003.tmp", ".fs-000000000004.tmp", ".fs-00000000000A.tmp", "report.txt"],
+                Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>
+    ///     Validates in every link mode that a folder and a link (to an outside folder holding an old temporary file) whose
+    ///     names match the pattern are never removed or followed by a stale-temporary cleanup.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_LinkAndFolderWithTemporaryName_Kept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/.fs-..1.tmp is a folder, root/.fs-..2.tmp a link to outside/t, which holds an old temporary
+            using var tree = new TestTree();
+            tree.Folder(".fs-000000000001.tmp");
+            Directory.CreateDirectory(tree.O("t"));
+            File.WriteAllText(tree.O("t/.fs-000000000003.tmp"), TestTree.Secret);
+            File.SetLastWriteTimeUtc(tree.O("t/.fs-000000000003.tmp"), DateTime.UtcNow.AddHours(-2));
+            tree.FolderLink(".fs-000000000002.tmp", tree.O("t"));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var (deleted, decision) = scope.Writer.DeleteStaleTemporaries(".", TimeSpan.Zero, refuseReduced: false);
+
+            // Assert
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal(0, deleted);
+            Assert.True(Directory.Exists(tree.R(".fs-000000000001.tmp")), mode.ToString());
+            Assert.NotNull(new DirectoryInfo(tree.R(".fs-000000000002.tmp")).LinkTarget);
+            Assert.True(File.Exists(tree.O("t/.fs-000000000003.tmp")), mode.ToString());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a stale-temporary cleanup considers the direct entries of the folder only: an old temporary file
+    ///     in a subfolder is kept.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_NestedTemporary_KeptNotRecursive()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        WriteAged(tree, "a/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+        WriteAged(tree, "a/sub/.fs-000000000002.tmp", TimeSpan.FromHours(2));
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("a", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.False(File.Exists(tree.R("a/.fs-000000000001.tmp")));
+        Assert.True(File.Exists(tree.R("a/sub/.fs-000000000002.tmp")));
+    }
+
+    /// <summary>
+    ///     Validates that an old temporary name that is a hard link to an outside file is kept in the contained modes
+    ///     unless hard links are allowed, and that removing it (in the follow mode, or with hard links allowed) removes
+    ///     only that name and keeps the outside file.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_HardLinkedTemporary_KeptUnlessHardLinksAllowed()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var allowHardLinks in new[] { false, true })
+            {
+                // Arrange: root/.fs-..1.tmp is a second name of outside/secret.txt, dated two hours ago
+                using var tree = new TestTree();
+                tree.HardLink(".fs-000000000001.tmp", tree.O("secret.txt"));
+                File.SetLastWriteTimeUtc(tree.R(".fs-000000000001.tmp"), DateTime.UtcNow.AddHours(-2));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.Open(mode, allowHardLinks: allowHardLinks);
+
+                // Act
+                var (deleted, decision) = scope.Writer.DeleteStaleTemporaries(".", TimeSpan.FromHours(1), refuseReduced: false);
+
+                // Assert
+                var label = $"{mode}/allowHardLinks={allowHardLinks}";
+                var removed = mode == LinkMode.Follow || allowHardLinks;
+                Assert.True(decision.IsAllowed, label);
+                Assert.Equal(removed ? 1 : 0, deleted);
+                Assert.Equal(!removed, File.Exists(tree.R(".fs-000000000001.tmp")));
+                Assert.Equal(before, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an old temporary file replaced by another file between the decision and the removal is never
+    ///     removed in its stead: the name no longer holds the decided file, so the replacement is kept (deterministic race
+    ///     injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept()
+    {
+        // Arrange: just before the removal step reads the name, a new file is renamed over it
+        using var tree = new TestTree();
+        WriteAged(tree, ".fs-000000000001.tmp", TimeSpan.FromHours(2));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var replaced = false;
+        primitives.Before = (operation, name) =>
+        {
+            if (operation != PrimitiveOperation.StatChild || name != ".fs-000000000001.tmp" || replaced)
+            {
+                return;
+            }
+
+            replaced = true;
+            File.WriteAllText(tree.R("new.txt"), "REPLACEMENT");
+            File.Move(tree.R("new.txt"), tree.R(".fs-000000000001.tmp"), overwrite: true);
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries(".", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(replaced);
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(0, deleted);
+        Assert.Equal("REPLACEMENT", File.ReadAllText(tree.R(".fs-000000000001.tmp")));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that, when asked, a cleanup whose folder or a removable file was reached with reduced guarantees is
+    ///     refused with NetworkRefused before anything is removed, and that without the request it removes the files and
+    ///     reports the reduction.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_ReducedWithRefuseReduced_RefusedNothingRemoved()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        foreach (var reducedFolder in new[] { true, false })
+        {
+            // Arrange: either the folder runs on the name-based fallback, or only the temporary file is reported on an
+            // unknown file system (with the opt-in)
+            using var tree = new TestTree();
+            WriteAged(tree, "a/.fs-000000000001.tmp", TimeSpan.FromHours(2));
+            var file = tree.R("a/.fs-000000000001.tmp");
+            IFileSystemPrimitives primitives = reducedFolder
+                ? ManagedPrimitives.Instance
+                : new FaultInjectingPrimitives(platform)
+                {
+                    MapLocality = (real, locality) =>
+                        real is not null && PathIdentity.Comparer.Equals(real, file) ? FileSystemLocality.Unknown : locality,
+                };
+            using var scope = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+            // Act
+            var (refusedCount, refused) = scope.Writer.DeleteStaleTemporaries("a", TimeSpan.FromHours(1), refuseReduced: true);
+            var existsAfterRefusal = File.Exists(file);
+            var (deleted, allowed) = scope.Writer.DeleteStaleTemporaries("a", TimeSpan.FromHours(1), refuseReduced: false);
+
+            // Assert
+            var label = $"reducedFolder={reducedFolder}";
+            Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+            Assert.Equal(0, refusedCount);
+            Assert.True(existsAfterRefusal, label);
+            Assert.True(allowed.IsAllowed, label);
+            Assert.True(allowed.ReducedGuarantees, label);
+            Assert.Equal(1, deleted);
+            Assert.False(File.Exists(file), label);
+        }
+    }
+
+    /// <summary>
+    ///     Writes a root-relative file and dates its last write a given time ago (a negative age dates it in the future).
+    /// </summary>
+    /// <param name="tree">The tree.</param>
+    /// <param name="relative">The root-relative path.</param>
+    /// <param name="age">How long ago the file was written last.</param>
+    private static void WriteAged(TestTree tree, string relative, TimeSpan age)
+    {
+        tree.Write(relative);
+        File.SetLastWriteTimeUtc(tree.R(relative), DateTime.UtcNow - age);
+    }
+
+    /// <summary>
     ///     Lists every entry below a folder with the content of each file, to prove that nothing was changed.
     /// </summary>
     /// <param name="folder">The folder.</param>

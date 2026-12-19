@@ -35,7 +35,8 @@ namespace DemaConsulting.FileScope;
 ///         <see cref="OpenRead"/>, <see cref="List"/>, <see cref="GetInfo"/>, and <see cref="Glob"/> in their result objects. The forms
 ///         whose result cannot carry the report (<see cref="ReadAllBytes"/>, <see cref="ReadAllText"/>,
 ///         <see cref="Exists"/>, <see cref="WriteFile"/>, <see cref="WriteAllText"/>, <see cref="CreateNew"/>,
-///         <see cref="Delete"/>, <see cref="DeleteEmptyFolder"/>, and <see cref="DeleteIf"/>) refuse such an operation with <see cref="PathFault.NetworkRefused"/> instead, before
+///         <see cref="Delete"/>, <see cref="DeleteEmptyFolder"/>, <see cref="DeleteIf"/>, and
+///         <see cref="DeleteStaleTemporaries"/>) refuse such an operation with <see cref="PathFault.NetworkRefused"/> instead, before
 ///         any change, and their message names the <c>Try</c> form.
 ///     </para>
 ///     <para>
@@ -866,7 +867,8 @@ public sealed class Scope : IDisposable
     ///     Writes an output file atomically, creating missing folders, and throws when the scope refuses it.
     /// </summary>
     /// <remarks>
-    ///     The content is written to a temporary file in the destination folder, flushed, and renamed over the
+    ///     The content is written to a temporary file in the destination folder (named by the stable pattern of
+    ///     <see cref="IsTemporaryName"/>), flushed, and renamed over the
     ///     destination name in one step, so a link or hard link at the destination is replaced and never written through,
     ///     and a killed run never leaves a partial file. On Linux and macOS the permissions of a replaced file are kept,
     ///     except the setuid, setgid, and sticky bits, which are cleared.
@@ -964,7 +966,8 @@ public sealed class Scope : IDisposable
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The returned stream writes a temporary file in the destination's folder; <see cref="AtomicWriteStream.Commit"/>
+    ///         The returned stream writes a temporary file in the destination's folder (named by the stable pattern of
+    ///         <see cref="IsTemporaryName"/>); <see cref="AtomicWriteStream.Commit"/>
     ///         flushes it and replaces the destination in one step, with the guarantees of <see cref="WriteFile"/> (a link or
     ///         hard link at the destination is replaced and never written through, permissions are kept on Linux and macOS)
     ///         but without holding the whole content in memory. Disposing the stream without committing leaves the
@@ -1108,7 +1111,8 @@ public sealed class Scope : IDisposable
     /// <remarks>
     ///     <para>
     ///         For a log or another output written entry by entry that must survive a crash: the destination is replaced
-    ///         at open time by a new file, created as a temporary file next to it and renamed over the destination at
+    ///         at open time by a new file, created as a temporary file next to it (named by the stable pattern of
+    ///         <see cref="IsTemporaryName"/>) and renamed over the destination at
     ///         once, with the destination handling of <see cref="WriteFile"/>. The previous file is kept when opening
     ///         fails before the replacement (a refusal, a folder that cannot be created, a temporary file that cannot be
     ///         created). The replacement is confirmed afterwards, and a <see cref="PathFault.Changed"/> refusal then
@@ -1421,6 +1425,105 @@ public sealed class Scope : IDisposable
     public bool TryDeleteTree(string path, out PathDecision decision) => TryRemoveTree(path, refuseReduced: false, out decision);
 
     /// <summary>
+    ///     Decides whether a single name is exactly a temporary name that FileScope's atomic writes create.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Every write that replaces a destination (<see cref="WriteFile"/>, <see cref="WriteAllText"/>,
+    ///         <see cref="Write"/>, <see cref="OpenWriteAtomic"/>, <see cref="CreateOrReplace"/>, and their <c>Try</c>
+    ///         forms) first creates a temporary file in the destination's folder named <c>.fs-</c>, then exactly 12
+    ///         lowercase hexadecimal digits (<c>0-9</c>, <c>a-f</c>), then <c>.tmp</c>, for example
+    ///         <c>.fs-0123456789ab.tmp</c>. A run killed before the replacement can leave such a file behind. This pattern
+    ///         is a stable contract from 0.2.0: it is never changed in a minor or patch version, so a tool may filter its
+    ///         own listings (for example to keep the leftovers out of a glob or an archive) with this predicate and remove
+    ///         them with <see cref="DeleteStaleTemporaries"/>.
+    ///     </para>
+    ///     <para>
+    ///         The comparison is ordinal and case-sensitive on the whole name: a name with another case, length, or
+    ///         character, or a path with a separator, is false. Static, pure, and thread-safe; it needs no scope.
+    ///     </para>
+    /// </remarks>
+    /// <param name="name">A single name, not a path. Must not be null.</param>
+    /// <returns>True when the name matches the temporary-name pattern exactly.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> is null.</exception>
+    public static bool IsTemporaryName(string name) => OutputWriter.IsTemporaryName(name);
+
+    /// <summary>
+    ///     Removes the temporary files that atomic writes left behind in one folder, when they are at least a minimum age,
+    ///     and throws when the scope refuses it.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryDeleteStaleTemporaries"/>. A cleanup that would run with reduced guarantees is refused with
+    ///     <see cref="PathFault.NetworkRefused"/>, before anything is removed, in a scope that reports race safety.
+    /// </remarks>
+    /// <param name="folder">The folder as written; only its direct entries are considered.</param>
+    /// <param name="minimumAge">
+    ///     How long ago a temporary file must have been written last to be removed; zero or more. Zero removes every
+    ///     temporary file not dated in the future, including one a concurrent write is still filling.
+    /// </param>
+    /// <returns>The number of temporary files removed.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="folder"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="minimumAge"/> is negative, before any I/O.</exception>
+    /// <exception cref="PathException">Thrown for an input fault.</exception>
+    /// <exception cref="PathAccessException">
+    ///     Thrown for an access refusal: <see cref="PathFault.Denied"/> in a read-only scope,
+    ///     <see cref="PathFault.OutsideRoots"/>, <see cref="PathFault.LinkRefused"/> for a link the link mode refuses on
+    ///     the way, and <see cref="PathFault.NetworkRefused"/>, before anything is removed, for a cleanup that would run
+    ///     with reduced guarantees in a scope that reports race safety (use <see cref="TryDeleteStaleTemporaries"/>, which
+    ///     reports it).
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the folder does not exist or is not a folder.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching the folder or a removal.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge) =>
+        TryRemoveStale(folder, minimumAge, RefusesUnreported, out var deleted, out var decision) ? deleted : throw decision.ToException();
+
+    /// <summary>
+    ///     Removes the temporary files that atomic writes left behind in one folder, when they are at least a minimum age,
+    ///     returning the decision instead of throwing for a refusal.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The cleanup for the leftovers of a write killed before its commit (see <see cref="IsTemporaryName"/>). The
+    ///         folder is reached through the held, verified handles of the scope exactly as any other operation reaches a
+    ///         path, never by full path, so the roots, the link mode, and the read-only rule apply to it as to
+    ///         <see cref="Delete"/>. Only its direct entries are considered (never a subfolder), and an entry is removed
+    ///         only when its name matches the temporary-name pattern exactly, it is a regular file (never a symbolic link,
+    ///         junction, or folder, which are never followed), it is decided on its opened handle as a metadata query is
+    ///         (in the contained modes a file with more than one hard link is skipped unless
+    ///         <see cref="ScopeOptions.AllowHardLinks"/> is set, and an entry on another mount or a file system that is not
+    ///         local without the opt-in is skipped), and its last write time is at least <paramref name="minimumAge"/>
+    ///         ago (a time in the future is never old enough). Each one is removed relative to the folder handle, only
+    ///         while its name still holds the regular file that was decided on; any other entry is left as it is.
+    ///     </para>
+    ///     <para>
+    ///         Choose an age longer than any write may take: a zero or small age removes the in-flight temporary file of a
+    ///         concurrent writer, whose commit then fails with an <see cref="IOException"/> while its destination is kept.
+    ///         The age is the file's own last write time, which anyone who may write the file can set; such a person may
+    ///         already delete it, so a forged age gains nothing (threat model R24). Entries removed before an
+    ///         operating-system error stay removed.
+    ///     </para>
+    ///     <para>
+    ///         A cleanup that ran with reduced guarantees (the name-based fallback, or a folder or file not on a known
+    ///         local file system) is performed and marked here; <see cref="DeleteStaleTemporaries"/>, which cannot report
+    ///         it, refuses it before anything is removed in a scope that reports race safety.
+    ///     </para>
+    /// </remarks>
+    /// <param name="folder">The folder as written; only its direct entries are considered.</param>
+    /// <param name="minimumAge">How long ago a temporary file must have been written last to be removed; zero or more.</param>
+    /// <param name="deleted">The number of temporary files removed; zero when refused.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the cleanup was reduced.</param>
+    /// <returns>True when the folder was cleaned up (even when nothing was old enough); false when refused.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="folder"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="minimumAge"/> is negative, before any I/O.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching the folder or a removal.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision) =>
+        TryRemoveStale(folder, minimumAge, refuseReduced: false, out deleted, out decision);
+
+    /// <summary>
     ///     Selects the files a pattern list matches, walking the folder tree through the scope, and reports everything it
     ///     could not do instead of throwing.
     /// </summary>
@@ -1673,6 +1776,35 @@ public sealed class Scope : IDisposable
         if (decision.IsAllowed)
         {
             (deleted, decision) = _writer.DeleteIf(path, predicate, refuseReduced);
+        }
+
+        return decision.IsAllowed;
+    }
+
+    /// <summary>
+    ///     Removes stale temporary files from one folder, returning the decision.
+    /// </summary>
+    /// <param name="folder">The folder as written.</param>
+    /// <param name="minimumAge">The age a temporary file must have reached; zero or more.</param>
+    /// <param name="refuseReduced">True to refuse, before anything is removed, a cleanup that would run with reduced guarantees.</param>
+    /// <param name="deleted">The number of files removed.</param>
+    /// <param name="decision">The decision, marked reduced when the cleanup was reduced.</param>
+    /// <returns>True when the folder was cleaned up.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="folder"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="minimumAge"/> is negative.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryRemoveStale(string folder, TimeSpan minimumAge, bool refuseReduced, out int deleted, out PathDecision decision)
+    {
+        // A negative age is a caller error, refused before any I/O and before the scope's own decisions
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentOutOfRangeException.ThrowIfLessThan(minimumAge, TimeSpan.Zero);
+        deleted = 0;
+        decision = CheckChange(folder);
+        if (decision.IsAllowed)
+        {
+            (deleted, decision) = _writer.DeleteStaleTemporaries(folder, minimumAge, refuseReduced);
         }
 
         return decision.IsAllowed;

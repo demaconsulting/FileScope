@@ -3,9 +3,9 @@ using System.Security.Cryptography;
 namespace DemaConsulting.FileScope;
 
 /// <summary>
-///     Writes outputs atomically, creates files exclusively, and deletes single entries (a file or link, an empty
-///     folder, or a file the caller's inspection accepts), every change relative to the verified folder handle of the
-///     target.
+///     Writes outputs atomically, creates files exclusively, deletes single entries (a file or link, an empty folder, or
+///     a file the caller's inspection accepts), and removes stale temporary files of its own pattern, every change
+///     relative to the verified folder handle of the target.
 /// </summary>
 /// <remarks>
 ///     Writing a file in place writes through a symbolic link or a hard link at its name into whatever file that link
@@ -20,6 +20,22 @@ namespace DemaConsulting.FileScope;
 /// </remarks>
 internal sealed class OutputWriter
 {
+    /// <summary>
+    ///     The text every temporary name starts with: a dot (hidden on Linux and macOS) and the library's mark.
+    /// </summary>
+    /// <remarks>
+    ///     Part of the stable temporary-name contract <c>.fs-&lt;12 lowercase hex digits&gt;.tmp</c> (from 0.2.0): the
+    ///     names are generated and recognized from these constants only, so a cleanup always matches what a write
+    ///     creates.
+    /// </remarks>
+    internal const string TemporaryPrefix = ".fs-";
+
+    /// <summary>The text every temporary name ends with.</summary>
+    internal const string TemporarySuffix = ".tmp";
+
+    /// <summary>How many lowercase hexadecimal digits of randomness a temporary name carries (48 bits).</summary>
+    internal const int TemporaryDigits = 12;
+
     /// <summary>How many temporary names are tried when a randomly chosen one already exists.</summary>
     private const int MaxTemporaryAttempts = 8;
 
@@ -73,7 +89,8 @@ internal sealed class OutputWriter
     ///     destination (<see cref="PathFault.NotRegularFile"/>), keeping the permissions of a regular file there on Linux
     ///     and macOS, except the setuid, setgid, and sticky bits, which are cleared, read from the name's metadata without
     ///     opening it, so they are kept even for a file the process may
-    ///     not read; create a temporary file <c>.fs-{random}.tmp</c> exclusively in the folder (owner-only when it will
+    ///     not read; create a temporary file of the stable pattern <c>.fs-&lt;12 lowercase hex digits&gt;.tmp</c> (see
+    ///     <see cref="IsTemporaryName"/>) exclusively in the folder (owner-only when it will
     ///     receive the destination's permissions); write and flush the content through its handle; apply the kept
     ///     permissions; replace the destination name with the temporary name in one step; and, where opened names are not
     ///     pinned and identities come from handles, confirm from the destination name's metadata, without following a
@@ -176,7 +193,8 @@ internal sealed class OutputWriter
     /// <remarks>
     ///     The same steps as <see cref="WriteFile"/> up to the temporary file (reach the folder with missing folders
     ///     created, refuse a folder or special file at the destination, keep an existing file's permissions on Linux and
-    ///     macOS, create <c>.fs-{random}.tmp</c> exclusively), but the content arrives through the returned stream and
+    ///     macOS, create a temporary file of the stable pattern exclusively), but the content arrives through the returned
+    ///     stream and
     ///     <see cref="AtomicWriteStream.Commit"/> performs the remaining steps (see <see cref="Publish"/>). The stream
     ///     owns the verified folder handle and the temporary file's handle until it is committed or disposed.
     /// </remarks>
@@ -232,7 +250,8 @@ internal sealed class OutputWriter
     ///     The destination handling of <see cref="WriteFile"/> without the content and the later commit: reach the folder
     ///     with missing folders created; refuse a folder or special file at the destination
     ///     (<see cref="PathFault.NotRegularFile"/>), keeping the permissions of a regular file there on Linux and macOS
-    ///     (less the setuid, setgid, and sticky bits); create <c>.fs-{random}.tmp</c> exclusively; apply the kept
+    ///     (less the setuid, setgid, and sticky bits); create a temporary file of the stable pattern exclusively; apply the
+    ///     kept
     ///     permissions; and replace the destination name with the temporary name at once. The previous content leaves
     ///     the name only when a new, empty, writable file already exists, so any failure before the replacement removes
     ///     the temporary name, keeps the previous file, and propagates. Where opened names are not pinned and identities
@@ -242,7 +261,8 @@ internal sealed class OutputWriter
     ///     destination is replaced as a name; its target, and the other names of a hard-linked file, are never written.
     ///     Nothing is published later: the content is in the destination from the first flushed byte, so it survives a
     ///     crash or a missed dispose. A crash between creating the temporary file and replacing the name can leave an
-    ///     empty <c>.fs-*.tmp</c> file, as an atomic write can.
+    ///     empty temporary file of the stable pattern, as an atomic write can, which <see cref="DeleteStaleTemporaries"/>
+    ///     removes.
     /// </remarks>
     /// <param name="path">The destination as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a replacement whose folder was reached with reduced guarantees.</param>
@@ -528,20 +548,9 @@ internal sealed class OutputWriter
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>True when the name is a folder whose identity is a held root.</returns>
     /// <exception cref="UnauthorizedAccessException">Thrown, naming the path as written, when reading the metadata is denied.</exception>
-    private bool IsHeldRoot(FsHandle folder, string name, string input)
-    {
-        ChildMetadata? metadata;
-        try
-        {
-            metadata = Primitives.StatChild(folder, name);
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            throw Denied(input, ex);
-        }
-
-        return metadata is { Kind: EntryKind.Folder } && Parents.Walker.Roots.IsRoot(metadata.Identity);
-    }
+    private bool IsHeldRoot(FsHandle folder, string name, string input) =>
+        StatChildOrDenied(folder, name, input) is { Kind: EntryKind.Folder } metadata &&
+        Parents.Walker.Roots.IsRoot(metadata.Identity);
 
     /// <summary>
     ///     Deletes one regular file only when the caller's inspection of the opened file accepts it, and only that file.
@@ -652,6 +661,195 @@ internal sealed class OutputWriter
     }
 
     /// <summary>
+    ///     Decides whether a single name is exactly a temporary name that this library creates.
+    /// </summary>
+    /// <remarks>
+    ///     The pattern is <c>.fs-</c>, then exactly <see cref="TemporaryDigits"/> characters from <c>0-9</c> and
+    ///     <c>a-f</c>, then <c>.tmp</c>, by ordinal, case-sensitive comparison: 20 characters in all. A path, a name with
+    ///     any other case, length, or character, or a name with a separator is not a temporary name. Pure and
+    ///     thread-safe.
+    /// </remarks>
+    /// <param name="name">A single name (not a path). Must not be null.</param>
+    /// <returns>True when the name matches the pattern exactly.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> is null.</exception>
+    internal static bool IsTemporaryName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (name.Length != TemporaryPrefix.Length + TemporaryDigits + TemporarySuffix.Length ||
+            !name.StartsWith(TemporaryPrefix, StringComparison.Ordinal) ||
+            !name.EndsWith(TemporarySuffix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Only the lowercase hexadecimal digits that RandomNumberGenerator.GetHexString produces
+        foreach (var c in name.AsSpan(TemporaryPrefix.Length, TemporaryDigits))
+        {
+            if (!char.IsAsciiDigit(c) && c is not (>= 'a' and <= 'f'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Removes the temporary files of the stable pattern that are older than a minimum age from one folder, never
+    ///     anything else.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The cleanup for the leftovers of a write killed before its commit. In order: reach the folder itself through
+    ///         <see cref="ParentWalker.ReachFolder"/> (from a held root in the contained modes, never by full path;
+    ///         refused like any other operation outside the roots or through a refused link), refusing a reduced folder
+    ///         when asked before anything is listed; list its direct entries only (never recursive); keep the names that
+    ///         match <see cref="IsTemporaryName"/> exactly and that the listing reports as regular files on the folder's
+    ///         file system (a link, a folder, or any other entry is never touched or followed); open each such name
+    ///         relative to the folder without following a link and decide on the opened handle as a metadata query
+    ///         decides (<see cref="PathWalker.OpenChild"/>: a link at the name, a file with more than one hard link in the
+    ///         contained modes unless allowed, an entry on another mount or a file system that is not local without the
+    ///         opt-in are skipped); keep the files whose last write time is at least <paramref name="minimumAge"/> ago (a
+    ///         time in the future is never old enough); when asked, refuse the whole cleanup, before anything is removed,
+    ///         if a kept file was reached with reduced guarantees; and finally remove each kept file with
+    ///         <see cref="IFileSystemPrimitives.DeleteChild"/> relative to the folder handle (never by full path, never
+    ///         following a link), only while the name's metadata, read without following it, still shows the regular file
+    ///         of the recorded identity.
+    ///     </para>
+    ///     <para>
+    ///         A zero age removes every temporary file not dated in the future, including the in-flight temporary file of
+    ///         a concurrent writer, whose commit then fails (its destination is kept). A name replaced between the last
+    ///         check and the removal can still be removed (threat model R24): only someone who may already delete in the
+    ///         folder can do that. Entries removed before an operating-system error stay removed.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The folder as the caller wrote it. Must not be null.</param>
+    /// <param name="minimumAge">The age a temporary file must have reached; zero or more.</param>
+    /// <param name="refuseReduced">
+    ///     True to refuse, before anything is removed, a cleanup whose folder or a removed file was reached with reduced
+    ///     guarantees.
+    /// </param>
+    /// <returns>
+    ///     The number of files removed with the allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when
+    ///     the cleanup ran with reduced guarantees); or zero with the refusal of reaching the folder (for example
+    ///     <see cref="PathFault.NotFound"/> for a missing folder or a file, <see cref="PathFault.OutsideRoots"/>, or
+    ///     <see cref="PathFault.LinkRefused"/>), or <see cref="PathFault.NetworkRefused"/> when
+    ///     <paramref name="refuseReduced"/> is set and the cleanup would run with reduced guarantees.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="minimumAge"/> is negative.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies reaching the folder or a removal.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public (int Deleted, PathDecision Decision) DeleteStaleTemporaries(string path, TimeSpan minimumAge, bool refuseReduced)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentOutOfRangeException.ThrowIfLessThan(minimumAge, TimeSpan.Zero);
+        using var reached = Parents.ReachFolder(path, refuseReduced);
+        if (!reached.Decision.IsAllowed)
+        {
+            return (0, reached.Decision);
+        }
+
+        // Decide every candidate first, so a reduced one refuses the whole cleanup before anything is removed
+        var folder = reached.Folder!;
+        var stale = FindStaleTemporaries(reached, path, minimumAge);
+        var reduced = reached.Decision.ReducedGuarantees || stale.Any(candidate => candidate.Reduced);
+        if (refuseReduced && reduced)
+        {
+            return (0, PathDecision.RefuseUnreported(path));
+        }
+
+        // Remove each one relative to the folder handle, only while its name still holds the decided file
+        var deleted = 0;
+        foreach (var candidate in stale)
+        {
+            if (StatChildOrDenied(folder, candidate.Name, path) is not { Kind: EntryKind.File } current ||
+                current.Identity != candidate.Identity)
+            {
+                continue;
+            }
+
+            switch (Primitives.DeleteChild(folder, candidate.Name))
+            {
+                case ChangeStatus.Done:
+                    deleted++;
+                    break;
+                case ChangeStatus.AccessDenied:
+                    throw Denied(path);
+                default:
+                    // Removed or replaced by a folder concurrently: nothing to remove
+                    break;
+            }
+        }
+
+        return (deleted, PathDecision.Allow(path).WithReducedGuarantees(reduced));
+    }
+
+    /// <summary>
+    ///     Finds the temporary files of a reached folder that a stale-temporary cleanup may remove, deciding on each
+    ///     opened file.
+    /// </summary>
+    /// <param name="reached">The reached folder with its root and segments.</param>
+    /// <param name="path">The folder as the caller wrote it.</param>
+    /// <param name="minimumAge">The age a temporary file must have reached.</param>
+    /// <returns>The candidates: name, identity, and whether reaching the file ran with reduced guarantees.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening a candidate.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    private List<StaleTemporary> FindStaleTemporaries(ParentResult reached, string path, TimeSpan minimumAge)
+    {
+        var folder = reached.Folder!;
+        var now = DateTime.UtcNow;
+        var stale = new List<StaleTemporary>();
+        foreach (var entry in Primitives.ListNames(folder))
+        {
+            // Only a regular file of the exact pattern on the folder's own file system; never a link or a folder
+            if (!IsTemporaryName(entry.Name) || entry.Kind != EntryKind.File || entry.OtherFileSystem)
+            {
+                continue;
+            }
+
+            // Open the name without following it and decide as a metadata query does; a refusal skips the entry
+            var display = FsPath.Join(path, [entry.Name], Parents.Walker.Roots.Rules);
+            var (status, opened) = Parents.Walker.OpenChild(
+                folder, reached.Root, [.. reached.Requested, entry.Name], entry.Name, OpenIntent.Facts, display, requestedFromListing: true);
+            if (status != ChildStatus.Opened || !opened.Decision.IsAllowed)
+            {
+                continue;
+            }
+
+            using var handle = opened.Handle!;
+            var facts = opened.Facts ?? Primitives.GetInfo(handle);
+            if (facts.Kind == EntryKind.File && now - facts.LastWriteTimeUtc >= minimumAge)
+            {
+                stale.Add(new StaleTemporary(entry.Name, facts.Identity, opened.Decision.ReducedGuarantees));
+            }
+        }
+
+        return stale;
+    }
+
+    /// <summary>
+    ///     Reads the metadata of a name in a verified folder without following a link, reporting a denial for the path as
+    ///     the caller wrote it.
+    /// </summary>
+    /// <param name="folder">The verified folder.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The metadata, or <see langword="null"/> when the name does not exist.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown, naming the path as written, when reading the metadata is denied.</exception>
+    private ChildMetadata? StatChildOrDenied(FsHandle folder, string name, string input)
+    {
+        try
+        {
+            return Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw Denied(input, ex);
+        }
+    }
+
+    /// <summary>
     ///     Decides whether two readings of an inspected file's handle describe the same, unchanged file.
     /// </summary>
     /// <param name="before">The facts read before the inspection.</param>
@@ -744,8 +942,13 @@ internal sealed class OutputWriter
     }
 
     /// <summary>
-    ///     Creates a temporary file with a random name exclusively in the verified folder.
+    ///     Creates a temporary file with a random name of the stable pattern exclusively in the verified folder.
     /// </summary>
+    /// <remarks>
+    ///     The name is <c>.fs-&lt;12 lowercase hex digits&gt;.tmp</c> (see <see cref="IsTemporaryName"/>), a stable
+    ///     contract from 0.2.0, so a tool can recognize the leftovers of a killed write and remove them with
+    ///     <see cref="DeleteStaleTemporaries"/>.
+    /// </remarks>
     /// <param name="folder">The verified folder.</param>
     /// <param name="permissions">The permissions of the new file on Linux and macOS.</param>
     /// <param name="input">The path as the caller wrote it.</param>
@@ -753,10 +956,11 @@ internal sealed class OutputWriter
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the creation.</exception>
     private (FsHandle? Handle, string Name, PathDecision Decision) CreateTemporary(FsHandle folder, CreatePermissions permissions, string input)
     {
-        // A short fixed name keeps a destination name of 255 characters creatable; a collision draws another name
+        // A short fixed name keeps a destination name of 255 characters creatable; a collision draws another name. The
+        // name is built from the contract's constants, so IsTemporaryName always recognizes it
         for (var attempt = 0; attempt < MaxTemporaryAttempts; attempt++)
         {
-            var name = ".fs-" + RandomNumberGenerator.GetHexString(12, lowercase: true) + ".tmp";
+            var name = TemporaryPrefix + RandomNumberGenerator.GetHexString(TemporaryDigits, lowercase: true) + TemporarySuffix;
             var created = Primitives.CreateFile(folder, name, permissions);
             switch (created.Status)
             {
@@ -818,6 +1022,14 @@ internal sealed class OutputWriter
 
         return current is not null && current.Kind != EntryKind.Link && current.Identity == identity;
     }
+
+    /// <summary>
+    ///     A temporary file a stale-temporary cleanup decided to remove.
+    /// </summary>
+    /// <param name="Name">The file's name in the folder.</param>
+    /// <param name="Identity">The identity read from the opened file, which its name must still hold at the removal.</param>
+    /// <param name="Reduced">True when reaching the file ran with reduced guarantees.</param>
+    private readonly record struct StaleTemporary(string Name, FileIdentity Identity, bool Reduced);
 
     /// <summary>
     ///     A read-only, seekable view of a file a conditional deletion inspects, over the handle the deletion holds.

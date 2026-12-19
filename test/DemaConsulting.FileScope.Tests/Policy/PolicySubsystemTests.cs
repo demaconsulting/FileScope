@@ -610,6 +610,81 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem recognizes the temporary-name pattern on a single name without a scope: the exact
+    ///     pattern only, never another case, length, or digit, and never a path.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope()
+    {
+        // Arrange
+        var temporary = new[] { ".fs-0123456789ab.tmp", ".fs-000000000000.tmp" };
+        var other = new[] { ".fs-0123456789AB.tmp", ".fs-0123456789a.tmp", ".fs-0123456789ab.txt", "a/.fs-0123456789ab.tmp", "report.txt" };
+
+        // Act
+        var recognized = temporary.Select(Scope.IsTemporaryName).ToList();
+        var rejected = other.Select(Scope.IsTemporaryName).ToList();
+
+        // Assert
+        Assert.All(recognized, Assert.True);
+        Assert.All(rejected, Assert.False);
+    }
+
+    /// <summary>
+    ///     Validates that the stale-temporary cleanup of a contained scope removes old temporary files only in a folder
+    ///     under a root, refuses a folder outside the roots and a folder reached through a link to the outside, and that
+    ///     its plain form refuses an unreported reduction (a folder on an unknown file system) that its Try form performs
+    ///     and marks.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved()
+    {
+        // Arrange: old temporary files inside, outside, and in root/mnt, which is reported on an unknown file system
+        using var tree = new TestTree();
+        const string Temporary = ".fs-000000000001.tmp";
+        var old = DateTime.UtcNow.AddDays(-1);
+        tree.Write("a/" + Temporary);
+        tree.Write("mnt/" + Temporary);
+        File.WriteAllText(tree.O(Temporary), TestTree.Secret);
+        foreach (var path in new[] { tree.R("a/" + Temporary), tree.R("mnt/" + Temporary), tree.O(Temporary) })
+        {
+            File.SetLastWriteTimeUtc(path, old);
+        }
+
+        tree.FolderLink("out", tree.Outside);
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var mnt = tree.R("mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) => real is not null && real.StartsWith(mnt, StringComparison.OrdinalIgnoreCase)
+                ? FileSystemLocality.Unknown
+                : locality,
+        };
+        using var within = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+        using var block = tree.OpenScope(LinkMode.Block);
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        var inside = within.DeleteStaleTemporaries("a", TimeSpan.FromHours(1));
+        within.TryDeleteStaleTemporaries("../outside", TimeSpan.FromHours(1), out _, out var outside);
+        block.TryDeleteStaleTemporaries("out", TimeSpan.FromHours(1), out _, out var throughLink);
+        var unreported = Assert.Throws<PathAccessException>(() => within.DeleteStaleTemporaries("mnt", TimeSpan.FromHours(1)));
+        var keptAfterRefusal = File.Exists(tree.R("mnt/" + Temporary));
+        within.TryDeleteStaleTemporaries("mnt", TimeSpan.FromHours(1), out var reducedCount, out var reduced);
+
+        // Assert
+        Assert.Equal(1, inside);
+        Assert.False(File.Exists(tree.R("a/" + Temporary)));
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal(PathFault.LinkRefused, throughLink.Fault);
+        Assert.Equal(PathFault.NetworkRefused, unreported.Fault);
+        Assert.True(keptAfterRefusal);
+        Assert.Equal(1, reducedCount);
+        Assert.True(reduced.ReducedGuarantees);
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that a glob applies the scope's link mode to a link named by a pattern and to a link to the outside
     ///     met while following links: followed in the follow mode, followed under a root in the within mode, refused in the
     ///     block mode.

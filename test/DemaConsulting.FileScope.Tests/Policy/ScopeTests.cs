@@ -960,6 +960,139 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that the temporary-name predicate refuses a null name and needs no scope.
+    /// </summary>
+    [Fact]
+    public void Scope_IsTemporaryName_Null_ThrowsArgumentNull()
+    {
+        // Act / Assert
+        Assert.Throws<ArgumentNullException>(() => Scope.IsTemporaryName(null!));
+        Assert.True(Scope.IsTemporaryName(".fs-0123456789ab.tmp"));
+        Assert.False(Scope.IsTemporaryName("report.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that a negative minimum age is refused by both cleanup forms with ArgumentOutOfRangeException before
+    ///     any I/O, so even an old temporary file is kept.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteStaleTemporaries_NegativeAge_ThrowsArgumentOutOfRange()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write(".fs-000000000001.tmp");
+        File.SetLastWriteTimeUtc(tree.R(".fs-000000000001.tmp"), DateTime.UtcNow.AddDays(-1));
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act / Assert
+        Assert.Throws<ArgumentOutOfRangeException>(() => scope.DeleteStaleTemporaries(".", TimeSpan.FromSeconds(-1)));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => scope.TryDeleteStaleTemporaries(".", TimeSpan.FromSeconds(-1), out _, out _));
+        Assert.True(File.Exists(tree.R(".fs-000000000001.tmp")));
+    }
+
+    /// <summary>
+    ///     Validates in every link mode that a zero minimum age removes every temporary file not dated in the future, a
+    ///     just-written one included, and keeps one dated in the future and every other entry.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteStaleTemporaries_ZeroAge_RemovesEveryTemporaryNotDatedInFuture()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("out/.fs-000000000001.tmp");
+            tree.Write("out/.fs-000000000002.tmp");
+            File.SetLastWriteTimeUtc(tree.R("out/.fs-000000000002.tmp"), DateTime.UtcNow.AddHours(-1));
+            tree.Write("out/.fs-000000000003.tmp");
+            File.SetLastWriteTimeUtc(tree.R("out/.fs-000000000003.tmp"), DateTime.UtcNow.AddHours(1));
+            tree.Write("out/report.txt");
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var deleted = scope.DeleteStaleTemporaries("out", TimeSpan.Zero);
+
+            // Assert
+            Assert.Equal(2, deleted);
+            Assert.Equal(
+                [".fs-000000000003.tmp", "report.txt"],
+                Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the cleanup is refused, nothing removed, by a read-only scope (Denied), for a folder outside the
+    ///     roots (OutsideRoots), through a link to the outside in the within mode (OutsideRoots) and the block mode
+    ///     (LinkRefused), and for a missing folder or a file (NotFound), by the throwing and the Try forms.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteStaleTemporaries_ReadOnlyOutsideRootsAndThroughLink_RefusedNothingRemoved()
+    {
+        // Arrange: outside/.fs-..1.tmp is an old temporary file reachable through root/out, a link to the outside folder
+        using var tree = new TestTree();
+        tree.Write(".fs-000000000002.tmp");
+        File.SetLastWriteTimeUtc(tree.R(".fs-000000000002.tmp"), DateTime.UtcNow.AddDays(-1));
+        File.WriteAllText(tree.O(".fs-000000000001.tmp"), TestTree.Secret);
+        File.SetLastWriteTimeUtc(tree.O(".fs-000000000001.tmp"), DateTime.UtcNow.AddDays(-1));
+        tree.FolderLink("out", tree.Outside);
+        using var readOnly = tree.OpenScope(LinkMode.Within, readOnly: true);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        readOnly.TryDeleteStaleTemporaries(".", TimeSpan.Zero, out var deniedCount, out var denied);
+        within.TryDeleteStaleTemporaries("../outside", TimeSpan.Zero, out _, out var outside);
+        within.TryDeleteStaleTemporaries("out", TimeSpan.Zero, out _, out var throughLink);
+        block.TryDeleteStaleTemporaries("out", TimeSpan.Zero, out _, out var blocked);
+        within.TryDeleteStaleTemporaries("missing", TimeSpan.Zero, out _, out var missing);
+        var thrown = Assert.Throws<PathAccessException>(() => block.DeleteStaleTemporaries("out", TimeSpan.Zero));
+        Assert.Throws<FileNotFoundException>(() => within.DeleteStaleTemporaries(".fs-000000000002.tmp", TimeSpan.Zero));
+
+        // Assert
+        Assert.Equal(0, deniedCount);
+        Assert.Equal(PathFault.Denied, denied.Fault);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal(PathFault.OutsideRoots, throughLink.Fault);
+        Assert.Equal(PathFault.LinkRefused, blocked.Fault);
+        Assert.Equal(PathFault.NotFound, missing.Fault);
+        Assert.Equal(PathFault.LinkRefused, thrown.Fault);
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.True(File.Exists(tree.R(".fs-000000000002.tmp")));
+    }
+
+    /// <summary>
+    ///     Validates that the Try form reports the number removed with an allowed, unreduced decision for the folder as
+    ///     written, and an allowed decision with zero when nothing is old enough.
+    /// </summary>
+    [Fact]
+    public void Scope_TryDeleteStaleTemporaries_Allowed_ReportsCountAndDecision()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/.fs-000000000001.tmp");
+        File.SetLastWriteTimeUtc(tree.R("a/.fs-000000000001.tmp"), DateTime.UtcNow.AddDays(-1));
+        tree.Write("b/.fs-000000000002.tmp");
+        using var scope = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var cleaned = scope.TryDeleteStaleTemporaries("a", TimeSpan.FromHours(1), out var deleted, out var decision);
+        var young = scope.TryDeleteStaleTemporaries("b", TimeSpan.FromHours(1), out var none, out var youngDecision);
+
+        // Assert
+        Assert.True(cleaned);
+        Assert.Equal(1, deleted);
+        Assert.True(decision.IsAllowed);
+        Assert.False(decision.ReducedGuarantees);
+        Assert.Equal("a", decision.Input);
+        Assert.True(young);
+        Assert.Equal(0, none);
+        Assert.True(youngDecision.IsAllowed);
+        Assert.True(File.Exists(tree.R("b/.fs-000000000002.tmp")));
+    }
+
+    /// <summary>
     ///     Validates that a read-only scope refuses every change with Denied before any I/O, in the throwing and the
     ///     decision-returning forms, while reads are allowed.
     /// </summary>
@@ -1174,6 +1307,8 @@ public class ScopeTests
         tree.Write("mnt/del.txt", "DEL");
         tree.Folder("mnt/empty");
         tree.Write("mnt/cond.txt", "COND");
+        tree.Write("mnt/stale/.fs-000000000001.tmp", "STALE");
+        File.SetLastWriteTimeUtc(tree.R("mnt/stale/.fs-000000000001.tmp"), DateTime.UtcNow.AddDays(-1));
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
         var mnt = tree.R("mnt");
@@ -1190,6 +1325,7 @@ public class ScopeTests
             ("Delete", () => scope.Delete("mnt/del.txt")),
             ("DeleteEmptyFolder", () => scope.DeleteEmptyFolder("mnt/empty")),
             ("DeleteIf", () => scope.DeleteIf("mnt/cond.txt", _ => true)),
+            ("DeleteStaleTemporaries", () => scope.DeleteStaleTemporaries("mnt/stale", TimeSpan.Zero)),
         };
         var before = Snapshot(mnt);
 
@@ -1206,6 +1342,7 @@ public class ScopeTests
         scope.TryDelete("mnt/del.txt", out var delete);
         scope.TryDeleteEmptyFolder("mnt/empty", out var deleteFolder);
         scope.TryDeleteIf("mnt/cond.txt", _ => true, out var conditionallyDeleted, out var deleteIf);
+        scope.TryDeleteStaleTemporaries("mnt/stale", TimeSpan.Zero, out var staleDeleted, out var stale);
 
         // Assert
         Assert.True(scope.HasRaceSafety);
@@ -1213,13 +1350,15 @@ public class ScopeTests
         Assert.All(errors, e => Assert.Contains("Try form", ((PathAccessException)e.Error!).Hint, StringComparison.Ordinal));
         Assert.Equal(before, after);
         Assert.All(
-            new[] { readBytes, readText, info, write, writeText, create, delete, deleteFolder, deleteIf },
+            new[] { readBytes, readText, info, write, writeText, create, delete, deleteFolder, deleteIf, stale },
             decision => Assert.True(decision.IsAllowed && decision.ReducedGuarantees, decision.Input));
         Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/new/w.txt")));
         Assert.False(File.Exists(tree.R("mnt/del.txt")));
         Assert.False(Directory.Exists(tree.R("mnt/empty")));
         Assert.True(conditionallyDeleted);
         Assert.False(File.Exists(tree.R("mnt/cond.txt")));
+        Assert.Equal(1, staleDeleted);
+        Assert.False(File.Exists(tree.R("mnt/stale/.fs-000000000001.tmp")));
     }
 
     /// <summary>
