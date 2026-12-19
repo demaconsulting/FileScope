@@ -844,7 +844,11 @@ internal sealed class OutputWriter
         // Remove each one relative to the folder handle, only while its name still holds the decided file; an entry the
         // operating system refuses to read or remove (denied, or held by a writer on Windows) is skipped
         // Each candidate is removed exactly once, in order; the count is of the files actually removed
-        var deleted = stale.Count(candidate => RemoveStaleTemporary(folder, candidate));
+        var deleted = 0;
+        foreach (var candidate in stale)
+        {
+            deleted += RemoveStaleTemporary(folder, candidate) ? 1 : 0;
+        }
 
         return (deleted, PathDecision.Allow(path).WithReducedGuarantees(reduced));
     }
