@@ -84,7 +84,9 @@ decided as a read in a read-only scope), runs `PathWalker.CheckPath` and, for `W
 never marking a decision reduced.
 
 **Reads** - `TryOpenRead` runs `PathWalker.TryOpen(path, ReadFile)` and wraps the opened handle's stream in a
-`ScopedFile` (final path: the handle's real path, or the resolved path in the follow mode when none is reported).
+`ScopedFile` (final path: the handle's real path, or the resolved path in the follow mode when none is reported). The
+stream is read-only and seekable, positioned at the start; on Linux and macOS the primitives clear `O_NONBLOCK` from the
+opened file so that a read after a seek continues from the new position on every framework (see *PosixPrimitives*).
 `TryReadAllBytes` copies the stream to its end; `TryReadAllText` decodes it as UTF-8 unless a byte-order mark names
 another encoding, as `File.ReadAllText` does.
 

@@ -93,12 +93,15 @@ sections:
                 title: >-
                   The ManagedPrimitives unit shall open a file for a conditional deletion sharing deletion and delete it
                   by joined path only when the name holds a regular file with the inspected path-derived identity,
-                  reporting another entry as changed and a missing name as missing.
+                  reporting another entry as changed and a missing name or folder, also one removed between the check
+                  and the deletion, as missing.
                 justification: |
                   The name-based fallback offers the conditional deletion with the reduced guarantees of every
-                  name-based check (threat model R11).
+                  name-based check (threat model R11); a name or folder removed concurrently is an outcome to report,
+                  not a failure.
                 tests:
                   - ManagedPrimitives_DeleteOpened_UnchangedAndReplaced_RemovedOrChanged
+                  - ManagedPrimitives_DeleteOpened_FileOrFolderRemovedBeforeOrDuringDelete_NotFound
 
               - id: FileScope-Primitives-ManagedPrimitives-NameMetadata
                 title: >-

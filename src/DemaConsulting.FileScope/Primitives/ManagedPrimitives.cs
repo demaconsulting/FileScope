@@ -17,9 +17,10 @@ namespace DemaConsulting.FileScope;
 internal sealed class ManagedPrimitives : IFileSystemPrimitives
 {
     /// <summary>
-    ///     Initializes a new instance of the <see cref="ManagedPrimitives"/> class.
+    ///     Initializes a new instance of the <see cref="ManagedPrimitives"/> class; production code uses
+    ///     <see cref="Instance"/>, and tests create an instance to set <see cref="BeforeNameDeletion"/>.
     /// </summary>
-    private ManagedPrimitives()
+    internal ManagedPrimitives()
     {
     }
 
@@ -27,6 +28,12 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     ///     Gets the shared instance.
     /// </summary>
     public static ManagedPrimitives Instance { get; } = new();
+
+    /// <summary>
+    ///     Gets an action run with the full path in <see cref="DeleteOpened"/> after the name is checked and before it is
+    ///     deleted by path; a seam for tests of that window, never set in production.
+    /// </summary>
+    internal Action<string>? BeforeNameDeletion { get; init; }
 
     /// <inheritdoc/>
     public PrimitiveCapabilities Capabilities => PrimitiveCapabilities.None;
@@ -451,8 +458,11 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     /// <remarks>
     ///     Name based, like every operation of this fallback: the name must still be a regular file, not a link, whose
     ///     identity (derived from its real path) is the identity of <paramref name="expected"/>, or the status is
-    ///     <see cref="ChangeStatus.Changed"/>; the file is then deleted by path with <see cref="File.Delete"/>. The check
-    ///     and the deletion are separate steps, so a concurrent replacement is not detected (reduced guarantees).
+    ///     <see cref="ChangeStatus.Changed"/>; the file is then deleted by path with <see cref="File.Delete"/>. A name or
+    ///     folder that is gone, during the check or the deletion, is <see cref="ChangeStatus.NotFound"/>. The check and the
+    ///     deletion are separate steps, so a concurrent replacement is not detected, and <see cref="File.Delete"/> reports
+    ///     no missing file, so a file another process removes in the instant between them is reported as deleted
+    ///     (reduced guarantees, threat model R11).
     /// </remarks>
     public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
     {
@@ -461,20 +471,23 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(expected);
 
-        var current = StatChild(folder, name);
-        if (current is null)
-        {
-            return ChangeStatus.NotFound;
-        }
-
-        if (current.Kind != EntryKind.File || current.Identity != expected.Identity)
-        {
-            return ChangeStatus.Changed;
-        }
-
+        var path = Path.Join(PathOf(folder), name);
         try
         {
-            File.Delete(Path.Join(PathOf(folder), name));
+            // The name must still be the inspected regular file immediately before it is deleted by path
+            var current = StatChild(folder, name);
+            if (current is null)
+            {
+                return ChangeStatus.NotFound;
+            }
+
+            if (current.Kind != EntryKind.File || current.Identity != expected.Identity)
+            {
+                return ChangeStatus.Changed;
+            }
+
+            BeforeNameDeletion?.Invoke(path);
+            File.Delete(path);
             return ChangeStatus.Done;
         }
         catch (UnauthorizedAccessException)
@@ -483,6 +496,11 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         }
         catch (FileNotFoundException)
         {
+            return ChangeStatus.NotFound;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // The folder holding the name was removed or renamed away since it was opened (by path, in this fallback)
             return ChangeStatus.NotFound;
         }
     }

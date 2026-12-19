@@ -753,12 +753,15 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     /// <remarks>
     ///     The removal step of <see cref="DeleteTreeEntry"/> for one folder: the name is opened relative to the held
-    ///     folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c>, the opened entry is classified from its
-    ///     attributes and reparse tag (a symbolic link or junction is <see cref="ChangeStatus.Link"/>, anything that is not
-    ///     a folder is <see cref="ChangeStatus.NotFolder"/>, neither removed), and that same handle is marked for deletion
-    ///     with <c>FileDispositionInformationEx</c> (<c>DELETE | POSIX_SEMANTICS</c>, falling back to
+    ///     folder with <c>DELETE</c>, <c>FILE_OPEN_REPARSE_POINT</c>, and <c>FILE_DIRECTORY_FILE</c>, the opened entry is
+    ///     classified from its attributes and reparse tag (a symbolic link or junction is <see cref="ChangeStatus.Link"/>,
+    ///     anything that is not a folder is <see cref="ChangeStatus.NotFolder"/>, neither removed), and that same handle is
+    ///     marked for deletion with <c>FileDispositionInformationEx</c> (<c>DELETE | POSIX_SEMANTICS</c>, falling back to
     ///     <c>FileDispositionInformation</c>), which the system refuses with <c>STATUS_DIRECTORY_NOT_EMPTY</c> while the
-    ///     folder has entries. The read-only attribute is not ignored.
+    ///     folder has entries. A name that refuses the directory open (<c>STATUS_NOT_A_DIRECTORY</c>: a file, also one
+    ///     another process holds without sharing deletion, or a symbolic link to a file) is never opened with delete
+    ///     access: it is classified through an attributes-only open, as a link or as not a folder. The read-only attribute
+    ///     is not ignored.
     /// </remarks>
     public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.EmptyFolder);
 
@@ -820,13 +823,22 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(name);
 
+        // An empty-folder deletion also passes FILE_DIRECTORY_FILE, which NTFS checks before the share access, so a file
+        // (also one another handle holds without delete sharing) or a symbolic link to a file is never opened with
+        // delete access and is classified through an attributes-only open instead of failing with a sharing violation
         var tree = mode == DeleteMode.Tree;
+        var emptyFolder = mode == DeleteMode.EmptyFolder;
         var status = OpenRelative(
             folder,
             name,
             DeleteAccess | FileReadAttributes | Synchronize | (tree ? FileWriteAttributes : 0),
-            FileOpenReparsePoint | FileSynchronousIoNonAlert,
+            FileOpenReparsePoint | FileSynchronousIoNonAlert | (emptyFolder ? FileDirectoryFile : 0),
             out var raw);
+        if (emptyFolder && status == StatusNotADirectory)
+        {
+            return ClassifyNonFolder(folder, name);
+        }
+
         if (IsGone(status))
         {
             return ChangeStatus.NotFound;
@@ -886,6 +898,34 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
         ThrowIfFailed(disposition, name, "Deleting");
         return ChangeStatus.Done;
+    }
+
+    /// <summary>
+    ///     Classifies a name that refused an empty-folder deletion's open for not being a folder.
+    /// </summary>
+    /// <param name="folder">The held folder holding the name.</param>
+    /// <param name="name">The single name that refused the directory open.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Link"/> for a link (a symbolic link to a file refuses the directory open too),
+    ///     <see cref="ChangeStatus.NotFolder"/> for any other entry, <see cref="ChangeStatus.AccessDenied"/> when even
+    ///     its attributes cannot be read, and <see cref="ChangeStatus.NotFound"/> when the name is gone.
+    /// </returns>
+    /// <remarks>
+    ///     The name is opened for its attributes only, which no sharing mode refuses, and the handle is closed at once:
+    ///     nothing is removed, so a file that another process holds without sharing deletion is reported for its kind
+    ///     rather than as a sharing violation.
+    /// </remarks>
+    private ChangeStatus ClassifyNonFolder(FsHandle folder, string name)
+    {
+        var facts = OpenChild(folder, name, OpenIntent.Facts);
+        facts.Handle?.Dispose();
+        return facts.Status switch
+        {
+            ChildStatus.Link => ChangeStatus.Link,
+            ChildStatus.Opened => ChangeStatus.NotFolder,
+            ChildStatus.AccessDenied => ChangeStatus.AccessDenied,
+            _ => ChangeStatus.NotFound,
+        };
     }
 
     /// <summary>

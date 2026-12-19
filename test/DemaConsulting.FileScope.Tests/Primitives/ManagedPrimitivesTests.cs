@@ -196,6 +196,68 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that the managed conditional deletion reports a file removed after it was opened, a file whose
+    ///     folder was removed after it was opened, and a file whose folder is removed between the check of the name and
+    ///     its deletion by path, as not found rather than deleted or an exception.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteOpened_FileOrFolderRemovedBeforeOrDuringDelete_NotFound()
+    {
+        // Arrange: root/a/f.txt, root/b/g.txt, and root/c/h.txt are opened for deletion; f.txt and folder b are removed
+        // before the deletion, and folder c is removed by the seam after the name is checked
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        tree.Write("b/g.txt");
+        tree.Write("c/h.txt");
+        var primitives = new ManagedPrimitives
+        {
+            BeforeNameDeletion = path =>
+            {
+                if (path.EndsWith("h.txt", StringComparison.Ordinal))
+                {
+                    Directory.Delete(tree.R("c"), recursive: true);
+                }
+            },
+        };
+        using var root = primitives.OpenRoot(tree.Root);
+        using var a = primitives.OpenChild(root, "a", OpenIntent.ReadFolder).Handle!;
+        using var b = primitives.OpenChild(root, "b", OpenIntent.ReadFolder).Handle!;
+        using var c = primitives.OpenChild(root, "c", OpenIntent.ReadFolder).Handle!;
+        var (file, fileFacts) = OpenForDeletion(primitives, a, "f.txt");
+        var (inFolder, inFolderFacts) = OpenForDeletion(primitives, b, "g.txt");
+        var (during, duringFacts) = OpenForDeletion(primitives, c, "h.txt");
+        File.Delete(tree.R("a/f.txt"));
+        Directory.Delete(tree.R("b"), recursive: true);
+
+        // Act
+        var fileGone = primitives.DeleteOpened(a, "f.txt", file, fileFacts);
+        var folderGone = primitives.DeleteOpened(b, "g.txt", inFolder, inFolderFacts);
+        var folderGoneDuring = primitives.DeleteOpened(c, "h.txt", during, duringFacts);
+
+        // Assert
+        Assert.Equal(ChangeStatus.NotFound, fileGone);
+        Assert.Equal(ChangeStatus.NotFound, folderGone);
+        Assert.Equal(ChangeStatus.NotFound, folderGoneDuring);
+        Assert.False(Directory.Exists(tree.R("c")));
+    }
+
+    /// <summary>
+    ///     Opens a file for a conditional deletion, reads its facts, and closes the handle, so the file and its folder can
+    ///     be removed on every operating system; the managed deletion uses the handle only as an argument.
+    /// </summary>
+    /// <param name="primitives">The managed primitives.</param>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">The file name.</param>
+    /// <returns>The closed handle and the facts of the file.</returns>
+    private static (FsHandle Entry, EntryFacts Facts) OpenForDeletion(ManagedPrimitives primitives, FsHandle folder, string name)
+    {
+        var entry = primitives.OpenChild(folder, name, OpenIntent.DeleteFile).Handle!;
+        var facts = primitives.GetInfo(entry);
+        entry.Dispose();
+        return (entry, facts);
+    }
+
+    /// <summary>
     ///     Validates that a folder link is reported as a link, and an ordinary child is opened.
     /// </summary>
     [Fact]

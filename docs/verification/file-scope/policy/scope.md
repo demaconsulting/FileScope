@@ -99,6 +99,10 @@ Each requirement is followed by the tests that verify it.
 
 - `Scope_Read_PlainFile_EveryForm_EveryMode` - a file is read as text, as bytes, and as a stream in every mode, with its
   requested and final paths and length, and is not marked reduced.
+- `Scope_OpenRead_SeekThenRead_ReadsFromNewPosition` - in every mode the stream of `OpenRead` and of `TryOpenRead` is
+  seekable, and after a seek from the end, from the start, and from the current position a read returns the bytes at
+  the new position; this covers the .NET 11 fix on Linux and macOS (`O_NONBLOCK` cleared after the open), which CI
+  runs on every target framework.
 - `Scope_Read_FolderLinkToOutside_AppliedPerMode` - a folder link to the outside is followed in the follow mode and
   refused with `OutsideRoots` (within) and `LinkRefused` (block), and the exception's message equals the decision's.
 - `Scope_Read_HardLinkAndMissing_RefusedUnlessAllowed` - a hard-linked file is refused in the contained modes unless
@@ -238,6 +242,9 @@ that open the stream through the scope (see its verification design):
   `Path 'd' is a folder that is not empty; delete its entries first or use DeleteTree.`; a link to an empty outside
   folder is refused with `LinkRefused` by both forms with the same message, and the link and its target are kept; a
   file throws `FileNotFoundException`; a missing name is `NotFound`.
+- `Scope_DeleteEmptyFolder_FileHeldOpen_NotFoundFileKept` - in every link mode a file another handle holds sharing
+  reading only (without delete sharing on Windows) is refused by `TryDeleteEmptyFolder` with `NotFound` and by
+  `DeleteEmptyFolder` with `FileNotFoundException`, not a sharing violation, on every platform; the file is kept.
 - `Scope_DeleteEmptyFolder_ReadOnlyOutsideRootsAndRoot_RefusedNothingRemoved` - a read-only scope is `Denied`,
   `../outside/empty` and `out/empty` through a link to the outside are `OutsideRoots` in the within mode, the latter is
   `LinkRefused` in the block mode, and `.` is `NotRegularFile`; every folder is kept.

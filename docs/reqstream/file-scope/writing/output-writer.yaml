@@ -160,6 +160,7 @@ sections:
                   - OutputWriter_DeleteIf_InspectionStream_ReadOnlyFromStartAndClosedAfter
                   - OutputWriter_DeleteIf_NameReplacedBeforeDelete_ChangedOrPinnedNeverDeletesReplacement
                   - OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained
+                  - OutputWriter_DeleteIf_NameBasedFallbackFolderRemovedBeforeDelete_RefusedChanged
                   - OutputWriter_DeleteIf_AliasShapedFinalName_RefusedShortNameFileKept
                   - OutputWriter_DeleteIf_NestedRoot_RefusedNotRegularFile
 

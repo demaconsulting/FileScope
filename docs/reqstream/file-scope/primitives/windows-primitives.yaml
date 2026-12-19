@@ -175,16 +175,21 @@ sections:
               - id: FileScope-Primitives-WindowsPrimitives-DeleteEmptyFolder
                 title: >-
                   On Windows the WindowsPrimitives unit shall remove an empty folder beneath the open folder through a
-                  handle opened on the name with DELETE and FILE_OPEN_REPARSE_POINT, classifying the opened entry and
-                  marking that same handle for deletion, reporting a junction or symbolic link as a link and anything
-                  that is not a folder as not a folder without removing them, and a folder with entries
-                  (STATUS_DIRECTORY_NOT_EMPTY) as not empty, with the extended or the legacy disposition class.
+                  handle opened on the name with DELETE, FILE_OPEN_REPARSE_POINT, and FILE_DIRECTORY_FILE, classifying
+                  the opened entry and marking that same handle for deletion, reporting a junction or symbolic link as a
+                  link and anything that is not a folder as not a folder without removing them, classifying a name that
+                  refuses the directory open through an attributes-only open so a file another process holds without
+                  delete sharing is reported as not a folder rather than a sharing violation, and reporting a folder
+                  with entries (STATUS_DIRECTORY_NOT_EMPTY) as not empty, with the extended or the legacy disposition
+                  class.
                 justification: |
                   The decision and the deletion use one handle on the entry, so a link swapped in after the decision is
-                  never removed, and the system refuses a folder that has entries.
+                  never removed, and the system refuses a folder that has entries. A file is refused for its kind, so it
+                  must be classified even when another process holds it open without sharing deletion.
                 tests:
                   - "windows@WindowsPrimitives_DeleteEmptyFolder_JunctionFileNonEmptyAndEmpty_OnlyEmptyFolderRemoved"
                   - "windows@WindowsPrimitives_DeleteEmptyFolder_LegacyDisposition_EmptyRemovedNonEmptyRefused"
+                  - "windows@WindowsPrimitives_DeleteEmptyFolder_FileHeldWithoutDeleteSharing_NotFolderAndKept"
 
               - id: FileScope-Primitives-WindowsPrimitives-DeleteOpened
                 title: >-

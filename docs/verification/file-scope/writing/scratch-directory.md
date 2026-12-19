@@ -9,8 +9,11 @@ outside folder with files to prove that links inside a scratch folder are remove
 
 #### Test Environment
 
-The standard test runner on Windows, Linux, and macOS. The tests share one xUnit collection (`KeepTempEnvironment`)
-because one of them changes the environment variable `DEMA_KEEP_TEMP` and restores it afterwards. The test of a folder
+The standard test runner on Windows, Linux, and macOS. The tests are members of one xUnit collection
+(`KeepTempEnvironment`, declared in `Support/KeepTempEnvironment.cs` with `DisableParallelization = true`), because one
+of them changes the process-wide environment variable `DEMA_KEEP_TEMP` and restores it afterwards: while it is set,
+every scratch folder disposed in the process stays on disk, so the collection runs alone, after the parallel
+collections finish, and no test elsewhere observes the variable. The test of a folder
 held open runs on Windows only, the one platform that refuses to remove a folder with an open file in it, and skips
 elsewhere with the reason stated. The native-name test
 (`ScratchDirectory_NativePathOf_ColonName_ResolvedOnUnixRefusedOnWindows`) runs on every operating system with a

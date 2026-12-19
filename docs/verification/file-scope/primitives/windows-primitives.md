@@ -118,6 +118,9 @@ supplementary network test passes or skips.
     `NotEmpty`, an empty folder is removed, and a missing name is `NotFound`.
   - `WindowsPrimitives_DeleteEmptyFolder_LegacyDisposition_EmptyRemovedNonEmptyRefused` (Windows) - with the legacy
     disposition class forced, an empty folder is removed and a folder with an entry is `NotEmpty`.
+  - `WindowsPrimitives_DeleteEmptyFolder_FileHeldWithoutDeleteSharing_NotFolderAndKept` (Windows) - a file another
+    handle holds sharing reading only is `NotFolder` (not a sharing violation) with the extended and with the legacy
+    disposition class; the file is kept and the holder still reads its content.
 - `FileScope-Primitives-WindowsPrimitives-DeleteOpened`:
   - `WindowsPrimitives_OpenChild_DeleteIntent_OthersCannotWriteRenameOrDelete` (Windows) - while a file is held
     with the `DeleteFile` intent, an append, a rename, and a deletion by another opener each fail with an `IOException`,

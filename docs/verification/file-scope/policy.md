@@ -32,6 +32,9 @@ in `test/DemaConsulting.FileScope.Tests/Support/`:
   skipped on a machine that cannot create it, failed when the run sets `FILESCOPE_REQUIRE_LINKS=1`, as CI does.
 - `ScriptedPrimitives.cs`, `FaultInjectingPrimitives.cs`, and `RaceHarness.cs` - the scripted fake, the hook and
   handle-log wrapper, and the real-race attacker described in *PathWalker Unit Verification Design*.
+- `KeepTempEnvironment.cs` - the xUnit collection definition (`DisableParallelization = true`) of the tests that change
+  the process-wide `DEMA_KEEP_TEMP` environment variable, so they run alone, after the parallel collections finish
+  (see *ScratchDirectory Unit Verification Design*).
 
 ### Acceptance Criteria
 

@@ -66,6 +66,9 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
 - `FileScope-Primitives-ManagedPrimitives-DeleteOpened`:
   - `ManagedPrimitives_DeleteOpened_UnchangedAndReplaced_RemovedOrChanged` - with the inspected file's handle held, a
     name holding another file is `Changed` and kept, the inspected name is deleted, and a second deletion is `NotFound`.
+  - `ManagedPrimitives_DeleteOpened_FileOrFolderRemovedBeforeOrDuringDelete_NotFound` - a file removed after it was
+    opened, a file whose folder was removed after it was opened, and a file whose folder is removed by the
+    `BeforeNameDeletion` seam between the check and the deletion by path are each `NotFound`, never an exception.
 - `FileScope-Primitives-ManagedPrimitives-NameMetadata`:
   - `ManagedPrimitives_StatChild_FileLinkMissing_Kinds` - a file is `File` with the identity the managed facts report
     and permission bits outside Windows only, a folder is `Folder`, a symbolic link (where one can be created) is
