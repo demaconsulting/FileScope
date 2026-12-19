@@ -72,11 +72,18 @@ image on macOS where the runner can create one. Documented only: a real NFS, SMB
 provide.
 
 **FAT short names.** On Linux and macOS a FAT12, FAT16, or FAT32 volume finds an entry by its 8.3 short alias, such as
-`LONGFI~1.TXT`, as well as by its long name; exFAT has no short names. FileScope refuses the short-name shape with
-`ShortName` only on Windows, so on Linux and macOS the alias reaches the entry. Contained scopes refuse the FAT family
-as an unknown file system (above), so this applies only in `Scope.Trusted()` or with `AcceptReducedGuarantees`, which
-is already reported as reduced. No current rule refuses an entry by matching its name against a pattern, so the alias
-has no effect today; the planned deny patterns must account for it (issue #38, threat model R21). Documented only.
+`LONGFI~1.TXT`, as well as by its long name; exFAT has no short names. Two checks refuse aliases with `ShortName`. On
+Windows only, the contained modes refuse a written path segment of the short-name shape before any I/O. On every
+platform, the `block` mode compares the real path of each opened entry with the requested spelling and refuses an
+alias-shaped mismatch; this works only when the real path spells the long name, and the Linux FAT driver names an
+entry by the spelling it was last looked up by, so the real path can be the alias itself (not verified for the macOS
+FAT driver). Contained scopes refuse the FAT family as an unknown file system (above), so on Linux and macOS an alias
+reaches an entry only in the `follow` mode (including `Scope.Trusted()`), in the `within` mode with
+`AcceptReducedGuarantees`, and in the `block` mode with `AcceptReducedGuarantees` when the real path spells the alias;
+the last two are reported as reduced. No current rule refuses an entry by matching its name against a pattern, so the
+alias has no effect today; the planned deny patterns must account for it (issue #38, threat model R21). Covered: the
+`block`-mode spelling check, with injected real paths on every platform; the behavior of real FAT volumes is
+documented only.
 
 **FUSE and other userspace file systems.** A file system run by a program reports whatever that program says about hard
 links and names, so FileScope cannot give the contained-mode guarantees on it. It is refused by default, and with
