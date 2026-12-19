@@ -15,6 +15,11 @@ FileScope library; its test projects are out of scope.
 | A5 | The set of files a compliance tool selects | Completeness, determinism |
 | A6 | The user's network credentials (sent automatically when a path reaches a share) | Confidentiality |
 
+Refusal messages are part of what an agent host passes to a language model, so they must not disclose A1: a message
+names only text the caller wrote. In particular the refused link of a `LinkRefused` refusal (`PathDecision.LinkPath`,
+0.2.0) is always a prefix of the caller's own input, never a link's target, whose text may name a location outside the
+roots.
+
 ## Trust Boundaries
 
 FileScope serves two different trust situations, selected by the link mode of the scope.

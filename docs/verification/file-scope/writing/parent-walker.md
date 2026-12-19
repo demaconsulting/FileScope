@@ -56,3 +56,7 @@ is checked), every refusal carries the expected fault, no folder is created outs
     system and reduced guarantees accepted, asking for the refusal refuses an existing parent below `root/mnt` and a
     missing one with `NetworkRefused` (hint naming the `Try` form), `root/mnt/sub` is not created, and no handle leaks;
     without the request the same reach creates the folders and is marked reduced, and a local reach is not marked.
+- `FileScope-Writing-ParentWalker-LinkComponent`:
+  - `ParentWalker_Reach_LinkInParentChain_LinkPathIsWrittenPrefix` - a link in the folders of a change's target is
+    refused in the block mode naming the caller's text through the link, whether the link is the parent itself, a folder
+    above a missing parent, or met while the missing folders are created.

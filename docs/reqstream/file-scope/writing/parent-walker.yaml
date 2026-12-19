@@ -27,6 +27,17 @@ sections:
                   - ParentWalker_Reach_LinkToOutsideInChain_AppliedPerMode
                   - ParentWalker_Reach_FolderNotLocal_RefusedOrMarkedReduced
 
+              - id: FileScope-Writing-ParentWalker-LinkComponent
+                title: >-
+                  When the ParentWalker unit reaches the folder of a target through a link the link mode refuses, it
+                  shall name the link by the caller's text through it, counting the written segments of the target after
+                  the folder it walks, also while it creates missing folders.
+                justification: |
+                  The parent walk resolves only part of the written path, so it must tell the walk how much of the text
+                  follows (issue 34).
+                tests:
+                  - ParentWalker_Reach_LinkInParentChain_LinkPathIsWrittenPrefix
+
               - id: FileScope-Writing-ParentWalker-FlushCreated
                 title: >-
                   When durable, the ParentWalker unit shall flush the folder in which it created a missing folder after

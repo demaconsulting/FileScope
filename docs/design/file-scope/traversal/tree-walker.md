@@ -59,7 +59,8 @@ handling.
 **Link entry** - a link matters when its path is selected or something below it could be. When it is not selected and
 will not be entered (links are not followed and no pattern names it literally), it is reported as `LinkNotEntered`
 (or `DepthLimited` when it would have been entered) without being resolved. Otherwise `AccessEvaluator.CheckLink`
-refuses it in the block mode, and the target is resolved through the link mode - `PathWalker.Resolve(root, requested,
+refuses it in the block mode (naming the link's reported path as the link, so the diagnostic's message says the path
+is a link the scope refuses), and the target is resolved through the link mode - `PathWalker.Resolve(root, requested,
 Facts)` in the within mode, `PathWalker.OpenFollowing(path, Facts)` in the follow mode. A file target that is selected
 is matched; a folder target is entered only when asked, by resolving it again with `ReadFolder`.
 

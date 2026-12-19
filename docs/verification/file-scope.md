@@ -67,6 +67,11 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 ### Policy and Containment
 
 - **LinkModes**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses`.
+- **LinkComponent**: `FileScope_LinkRefused_LinkInPath_MessageNamesLinkNotTarget` - a contained block-mode scope refuses
+  a read through `docs/shared`, a link to the outside, with a `PathAccessException` whose `LinkPath` is `docs/shared`
+  and whose message is exactly
+  `Path 'docs/shared/secret.txt' passes through the symbolic link or junction 'docs/shared' that the scope refuses; ...`;
+  the Try form reports the same link path and message, and the outside folder is named nowhere.
 - **TrustedDefault**: `FileScope_TrustedDefault_BaseOnly_FollowsLinksWithoutRoots` - `Scope.Trusted` with only a base
   folder is in the follow mode with no roots, reads through a folder link to the outside, and writes through it.
 - **Roots**: `FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots`,

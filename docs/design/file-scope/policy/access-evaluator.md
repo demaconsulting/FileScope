@@ -62,7 +62,9 @@ reduced guarantees accepted, and allowed in the follow mode. No POSIX call class
 the mounted root, so such an entry is never trusted as local, and the locality rule keeps its single decision point.
 Otherwise the listing is allowed.
 
-**`CheckLink(string input)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in block mode, allowed
+**`CheckLink(string input, string? linkPath)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in
+block mode through `PathDecision.RefuseLink(input, linkPath)`, so the decision and its message name the written link
+component the walker found (or no link when it is null), allowed
 (to be walked) in within mode. The follow mode never reaches it, because it opens by path.
 
 **`CheckUnchanged(EntryFacts first, EntryFacts second, string input)`** - decides whether two observations of

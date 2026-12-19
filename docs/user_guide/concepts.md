@@ -387,7 +387,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `DeviceNamespace` | A device path such as `\\.\` or `\\?\GLOBALROOT` |
 | `AlternateStream`, `ShortName` | An alternate data stream, or a short name in a contained mode |
 | `InvalidName`, `ReservedName`, `TooLong` | A name that is not valid or not portable |
-| `LinkRefused` | A link where the link mode does not allow it |
+| `LinkRefused` | A link where the link mode does not allow it (named in `LinkPath` as written, 0.2.0) |
 | `HardLinkRefused` | A file with more than one hard link in a contained mode |
 | `OutsideRoots` | A path, or the file actually opened, outside every root |
 | `NetworkRefused` | A network share or a file system not known to be local, in a contained mode |
@@ -410,6 +410,14 @@ answers what `Exists` asks). An allowed decision also reports whether the operat
 (`ReducedGuarantees`). The throwing forms that return plain data cannot carry that report, so in a scope that reports
 race safety they refuse a reduced operation with `NetworkRefused` instead; this is the only case in which a decision
 differs from what its throwing form does.
+
+A `LinkRefused` refusal names the refused link when it is a component of the path the caller wrote (0.2.0): the
+decision's and the exception's `LinkPath` is the caller's own text up to and including the link, for example
+`docs/shared` for `docs/shared/a.md`, and the message says the path passes through that link (or is that link). The
+link's target is never named, so a message passed to a language model discloses nothing outside the roots. `LinkPath`
+is null for other faults and when the link cannot be named in the caller's text: a link above the written path (in the
+base folder or a root), or one that changed before the walk could find it again. `LinkPath` takes part in the
+decision's equality and appears in its `ToString`.
 
 These guarantees hold for every refusal:
 

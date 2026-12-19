@@ -62,9 +62,18 @@ including the template check for every `PathFault` value.
 ##### FileScope-Paths-PathErrors-Contract: Documented Messages
 
 - `PathErrors_Messages_MatchCommandLineContractExamples` - the messages of the five faults the command-line contract
-  shows (`DriveRelative` for `C:docs/*.md`, `OutsideRoots` for `../secret.txt`, `LinkRefused` for `docs/shared`,
-  `NotFound` for `docs/missing.md`, and `HardLinkRefused` for `notes.md`) equal the documented lines character for
-  character.
+  shows (`DriveRelative` for `C:docs/*.md`, `OutsideRoots` for `../secret.txt`, `LinkRefused` for `docs/shared/a.md`
+  through the link `docs/shared`, `NotFound` for `docs/missing.md`, and `HardLinkRefused` for `notes.md`) equal the
+  documented lines character for character.
 - `PathErrors_ToException_MapsFaultCategory` - a refused `NotFound` decision maps to a `FileNotFoundException` (see
   above). That its `FileName` is the path as written is verified through the scope that raises it, in
   `Scope_Errors_MissingAndRefused_FileNameFaultAndInputAsWritten` (see *Scope*).
+
+##### FileScope-Paths-PathErrors-LinkPath: The Refused Link Named
+
+- `PathErrors_LinkRefused_LinkPath_NamedInMessageAndException` - a link refusal of `docs/shared/a.md` through
+  `docs/shared` carries the link path and says the path passes through that link; one whose link path is the whole input
+  says the path is the link; the exception of the throwing form has the same link path and message and round-trips to an
+  equal decision; a copy without the link path is not equal; `ToString` shows the link path.
+- `PathErrors_LinkRefused_NoLinkPath_MessageUnchanged` - without a link path the refusal equals the 0.1.0 refusal and
+  keeps its message; other refusals, allowed decisions, and exceptions built with the public constructors have none.

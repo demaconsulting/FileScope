@@ -32,8 +32,9 @@ and these planned units, which arrive in a later step:
 - **Exposes internally** `PathSyntax.Parse` with the `PathRules` and `ParsedPath` types (form, root text, segment list,
   trailing separator flag, and hazard flags for alternate streams, short names, and trailing dots or spaces), the
   `PathNormalizer` operations, the `IdentityRule` selection, `FsPath.Resolve` with explicit rules and
-  `FsPath.IsUnderNormalized`, and `PathDecision.Allow`, `Refuse`, and `ToException`, used by the
-  Policy subsystem; `PathRules` is also used by the Primitives subsystem.
+  `FsPath.IsUnderNormalized`, `PathSyntax.PrefixThroughSegment` (the written text through a refused link, 0.2.0), and
+  `PathDecision.Allow`, `Refuse`, `RefuseLink`, and `ToException`, used by the Policy and Writing subsystems;
+  `PathRules` is also used by the Primitives subsystem.
 - **Consumes** `IFileSystemPrimitives` (`OpenRoot` and `ListNames`) for on-disk case and, when implemented,
   configuration search.
 

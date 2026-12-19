@@ -193,6 +193,16 @@ sections:
                   - OutputWriter_RefuseReduced_NothingCreatedReplacedOrRemoved
                   - OutputWriter_DeleteStaleTemporaries_ReducedWithRefuseReduced_RefusedNothingRemoved
 
+              - id: FileScope-Writing-OutputWriter-LinkAtName
+                title: >-
+                  The OutputWriter unit shall refuse a link at the name of an empty-folder deletion or a conditional
+                  deletion with LinkRefused naming the path itself as the link, with the hint to use Delete.
+                justification: |
+                  The named entry is the link, so the message says so rather than that the path passes through one
+                  (issue 34).
+                tests:
+                  - OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath
+
               - id: FileScope-Writing-OutputWriter-Durability
                 title: >-
                   When durable, the OutputWriter unit shall flush an atomic write's temporary file before the

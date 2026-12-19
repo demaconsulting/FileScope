@@ -113,7 +113,7 @@ prefix and context of its own. The lines below are exactly `Error: ` plus the ca
 ```text
 Error: Path 'C:docs/*.md' is drive-relative; write 'C:/docs/*.md' or a relative path.
 Error: Path '../secret.txt' is outside the allowed roots; add a folder that contains it to the allowed roots.
-Error: Path 'docs/shared' passes through a symbolic link or junction that the scope refuses; name the link's target directly or use a link mode that allows links.
+Error: Path 'docs/shared/a.md' passes through the symbolic link or junction 'docs/shared' that the scope refuses; name the link's target directly or use a link mode that allows links.
 Error: Path 'docs/missing.md' does not exist.
 Error: Path 'notes.md' names a file with more than one hard link; copy the file instead of hard-linking it.
 Warning: Pattern 'docs/**/*.md' matched nothing.
@@ -125,6 +125,8 @@ The guarantees a tool can rely on:
 
 - `PathException` and `PathAccessException` carry the `Fault` (a stable code) and the `Input`, the path exactly as the
   caller wrote it; `PathDecision` carries the same two values and the same `Message`.
+- A `LinkRefused` refusal also carries `LinkPath` (0.2.0): the refused link as the caller wrote it (`docs/shared` in the
+  example above), never its target, or null when the link is not part of the written path.
 - A missing entry throws `FileNotFoundException`, whose `FileName` is the path exactly as the caller wrote it and whose
   `Message` is the catalog text (`Path 'docs/missing.md' does not exist.`).
 - A tool that wants its own wording wraps the exception and builds its message from `Fault` and `Input`; it keeps the

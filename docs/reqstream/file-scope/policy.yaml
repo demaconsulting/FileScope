@@ -346,6 +346,20 @@ sections:
             tests:
               - PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope
 
+          - id: FileScope-Policy-LinkComponent
+            title: >-
+              When the Policy subsystem refuses a path with LinkRefused because of a link that is a component of the
+              path the caller wrote, it shall name that component in the caller's text (relative or fully qualified as
+              written) in the decision, the exception, and the message, never by the link's target.
+            justification: |
+              Decomposes FileScope-System-LinkComponent (issue 34).
+            children:
+              - FileScope-Policy-PathWalker-LinkComponent
+              - FileScope-Policy-AccessEvaluator-Links
+              - FileScope-Policy-Scope-LinkComponent
+            tests:
+              - PolicySubsystem_LinkComponent_LinkInPath_DecisionNamesWrittenLink
+
           - id: FileScope-Policy-Durability
             title: >-
               The Policy subsystem shall take the durability of a scope's atomic writes from its options, durable unless

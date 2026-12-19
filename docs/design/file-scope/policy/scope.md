@@ -252,7 +252,9 @@ Refusals become decisions in the `Try` forms and `PathException`, `PathAccessExc
 the throwing forms. The documented error guarantees hold for both: a missing entry throws `FileNotFoundException`
 whose `FileName` is the path as the caller wrote it and whose message is the shared catalog text of the fault (the
 decision's message), and every refusal carries its `Fault` and its `Input` as written on the exception and on the
-decision (`PathException`, `PathAccessException`, `PathDecision`). Operating-system errors that are not decisions
+decision (`PathException`, `PathAccessException`, `PathDecision`). A `LinkRefused` refusal carries the same
+`LinkPath` and message on the decision and on the exception (requirement `FileScope-Policy-Scope-LinkComponent`): the
+throwing forms raise `decision.ToException()`, which keeps it. Operating-system errors that are not decisions
 (`UnauthorizedAccessException` from the operating
 system, `IOException`) propagate from both forms. A null path or text throws `ArgumentNullException`; an undefined
 `ScopeAccess` passed to `Check` throws `ArgumentOutOfRangeException`; any operation

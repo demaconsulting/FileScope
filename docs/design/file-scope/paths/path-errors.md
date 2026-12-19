@@ -24,8 +24,9 @@ walk findings) is not part of this unit: it is part of the glob result of the Tr
 `PathFault` values are part of the public contract: values may be added, existing values are never renumbered or
 removed. Both exception types and `PathDecision` are immutable. `Input` is the path as the caller wrote it (null is
 reported as empty); `Hint` is the one fix in the message, or null. An allowed decision has `PathFault.None`, an empty
-message, and no hint. Both exception types also have the internal member `ToDecision()` (see *Exception
-Constructors*).
+message, and no hint. `PathDecision` and `PathAccessException` also carry `LinkPath` (0.2.0, see
+*PathDecision.LinkPath and RefuseLink*). Both exception types also have the internal member `ToDecision()` (see
+*Exception Constructors*).
 
 #### Key Methods
 
@@ -57,6 +58,27 @@ name-based fallback (threat model R11 and R15). The internal `WithReducedGuarant
 marked when it is allowed and `reduced` is true, and unchanged otherwise, so a refusal is never marked and a marker,
 once set, is kept while the steps of one operation are combined. `Allow` and `Refuse` never set it.
 
+##### PathDecision.LinkPath and RefuseLink(input, linkPath, hint = null)
+
+`LinkPath` (0.2.0, issue 34) is an `init` property outside the positional parameters, like `ReducedGuarantees`, so the
+shipped constructor, `Deconstruct`, and `Equals(PathDecision)` signatures are unchanged. It names the symbolic link or
+junction of a `LinkRefused` refusal in the caller's own text: when set it is a prefix of `Input` that ends at a segment
+boundary (`PathSyntax.PrefixThroughSegment`), equal to `Input` when the named entry itself is the link, and never a
+link's target, so it discloses nothing the caller did not write. It is null for every other fault, an allowed decision,
+and a link that cannot be named in the written text. The internal factory `RefuseLink` is the single source of a named
+link refusal: it formats the message with the link path and sets the property, so the two always agree;
+`RefuseLink(input, null)` equals `Refuse(LinkRefused, input)`.
+
+**Equality decision.** The property is deliberately part of the synthesized equality, hash code, and `ToString` (as
+`ReducedGuarantees` is), rather than excluded by a hand-written equality that could miss a property added later. It is
+not breaking in practice: whenever the library sets it, the message names it too, so two library decisions that differ
+only in `LinkPath` cannot occur. `ToString()` gains `LinkPath = ...`, a text change recorded in the changelog.
+
+`PathAccessException` carries the same value in a public get-only `LinkPath`, set only by an internal constructor
+`(fault, input, hint, linkPath, innerException)` that the public four-parameter constructor now chains to with a null
+link path; `ToException()` uses it, so the throwing form has the same message and link path as the decision, and
+`ToDecision()` returns it again.
+
 ##### PathDecision.RefuseUnreported(input)
 
 Returns `Refuse(NetworkRefused, input, hint)` with a hint that names the `Try` form of the operation. A form whose
@@ -69,13 +91,16 @@ a report. In such a scope only a folder or entry that is not local can reduce an
 
 Maps a refused decision to the exception the throwing form raises: `NotFound` becomes `FileNotFoundException` (with the
 message and the input as file name), an input fault becomes `PathException`, and every other fault becomes
-`PathAccessException`. **Throws:** `InvalidOperationException` for an allowed decision.
+`PathAccessException` (with the decision's `LinkPath`). **Throws:** `InvalidOperationException` for an allowed decision.
 
-##### PathMessages.Format(fault, input, hint)
+##### PathMessages.Format(fault, input, hint, linkPath = null)
 
 Builds `{what}.` or `{what}; {hint}.`, where `{what}` names the fault with the input in single quotes, for example
-`Path 'C:docs' is drive-relative; write 'C:/docs' or a relative path.` Every control character in the input and the
-hint is replaced with `?`, so a newline in a file name cannot forge a second output line. The default fix of
+`Path 'C:docs' is drive-relative; write 'C:/docs' or a relative path.` For `LinkRefused` with a link path `{what}` is
+`Path 'docs/shared' is a symbolic link or junction that the scope refuses` when the link path equals the input and
+`Path 'docs/shared/a.md' passes through the symbolic link or junction 'docs/shared' that the scope refuses` otherwise;
+without one it is the earlier `passes through a symbolic link or junction` text. Every control character in the input
+and the hint is replaced with `?`, so a newline in a file name cannot forge a second output line. The default fix of
 `DriveRelative` is built from the input (a separator inserted after the drive designator).
 
 ##### Documented Error Guarantees

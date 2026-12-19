@@ -134,5 +134,9 @@ Each requirement is followed by the test that verifies it.
   follow and within modes and refused in the block mode, and a link to the outside met while following links is
   entered in the follow mode, refused with `OutsideRoots` in the within mode, and with `LinkRefused` in the block mode.
 
+- **FileScope-Policy-LinkComponent** - `PolicySubsystem_LinkComponent_LinkInPath_DecisionNamesWrittenLink`: a link
+  refused in the block mode is named by the caller's own text through it for a read below the link, a metadata query of
+  the link itself, and a fully qualified path, and never by its target.
+
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

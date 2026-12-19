@@ -23,7 +23,9 @@ their tests one consistent, safe way to work with the file system.
 > the User Guide chapter *Release Status and the Path to a Stable Version*). The unreleased 0.2.0 adds the safe deletion
 > of an empty folder (`Scope.DeleteEmptyFolder`, issue 30), the deletion of a file bound to the caller's inspection of
 > it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, and the stable temporary-name contract with its
-> cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32). Every API in this document that is not
+> cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
+> (`ScopeOptions.Durability`, issue 33), and the naming of a refused link in the caller's text (`PathDecision.LinkPath`,
+> issue 34). Every API in this document that is not
 > listed above is planned (see *Implementation Plan*), and a planned API, including deny patterns and
 > `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation in the threat model.
 

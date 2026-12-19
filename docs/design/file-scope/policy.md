@@ -34,7 +34,7 @@ omitted.
   `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
   an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
-  `AccessEvaluator.CheckLink(string)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
+  `AccessEvaluator.CheckLink(string, string?)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
   `AccessEvaluator.CheckMount(bool, FileSystemLocality, string)`, `RootSet.IsRoot(FileIdentity)`,
   `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)`,
   `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and

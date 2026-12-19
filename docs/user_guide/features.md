@@ -84,6 +84,8 @@ reference in the package's `api/` folder documents the members.
 - **FS-FEAT-036**: Durability option (0.2.0): `ScopeOptions.Durability` is `Durable` by default (the content is flushed
   before an atomic write's replacement and, on Linux and macOS, the folder after it, so the result survives a power
   loss) or `Relaxed` (no flushes, still an atomic replacement); `Scope.Durability` reports it (threat model R25)
+- **FS-FEAT-037**: Named link component (0.2.0): a `LinkRefused` refusal names the refused link as the caller wrote it
+  (`PathDecision.LinkPath` and `PathAccessException.LinkPath`, and the message), never by its target
 
 ## Planned, Not Yet Features
 

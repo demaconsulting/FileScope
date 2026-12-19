@@ -296,6 +296,16 @@ sections:
                   - Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept
                   - "windows@Scope_DeleteIf_RealShortName_RefusedShortNamePredicateNotRun"
 
+              - id: FileScope-Policy-Scope-LinkComponent
+                title: >-
+                  The Scope unit shall report a LinkRefused refusal with the same link path and message in the decision
+                  of its Try forms and in the exception of its throwing forms, for reads, writes, and deletions.
+                justification: |
+                  Tools turn the refusal into their own error either way, and the named link component must not depend
+                  on the form the tool called (issue 34).
+                tests:
+                  - Scope_LinkRefused_ThrowingAndTryForms_SameLinkPathAndMessage
+
               - id: FileScope-Policy-Scope-Durability
                 title: >-
                   The Scope unit shall pass the durability of its options to every atomic write it makes and report it,

@@ -79,3 +79,19 @@ sections:
                 tests:
                   - PathErrors_Messages_MatchCommandLineContractExamples
                   - PathErrors_ToException_MapsFaultCategory
+
+              - id: FileScope-Paths-PathErrors-LinkPath
+                title: >-
+                  For a LinkRefused refusal with a link path, the PathErrors unit shall carry the link path in the
+                  decision and in the exception of the throwing form, describe the path as being that link when the link
+                  path is the whole input and as passing through that link otherwise, keep the previous message when
+                  there is no link path, and include the link path in the decision's equality.
+                justification: |
+                  A tool must be able to tell the user which component of the path to change (issue 34). The link path
+                  is a non-positional property, so the shipped constructor and deconstruction are unchanged; two
+                  decisions that differ in it describe different refusals, and the library always names it in the
+                  message too.
+                tests:
+                  - PathErrors_LinkRefused_LinkPath_NamedInMessageAndException
+                  - PathErrors_LinkRefused_NoLinkPath_MessageUnchanged
+                  - PathErrors_Messages_MatchCommandLineContractExamples

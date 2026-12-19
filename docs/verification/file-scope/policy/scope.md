@@ -52,6 +52,12 @@ Each requirement is followed by the tests that verify it.
 - `Scope_Durability_FromOptions_Reported` - trusted and contained scopes report `Durable`, a scope created with relaxed
   durability reports `Relaxed`, and both write an output whole.
 
+**FileScope-Policy-Scope-LinkComponent** - the throwing and Try forms name a refused link the same way:
+
+- `Scope_LinkRefused_ThrowingAndTryForms_SameLinkPathAndMessage` - a link refused in the block mode is reported by the
+  throwing and the Try forms of a read, a write, and a deletion with the same link path (the caller's text through the
+  link) and the same message, and the link's target is not named.
+
 **FileScope-Policy-Scope-TrustedDefault** - options with only a base folder create the trusted scope:
 
 - `Scope_Create_TrustedAndContainedFactories_DefaultsApplied` - as above.

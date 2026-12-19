@@ -33,7 +33,9 @@ unit holds no other state and is thread-safe while the walker's root set is open
    the volume root in the follow mode. No segment means the target is the root itself: `NotRegularFile`.
 3. Check the final name under Windows rules: a trailing dot or space is `InvalidName` and a reserved device name
    (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip the dot or open a device.
-4. Open the parent with the folder intent: `PathWalker.Resolve(root, parents, ReadFolder, input)` in the contained
+4. Open the parent with the folder intent: `PathWalker.Resolve(root, parents, ReadFolder, input, inputTrailing: 1)`, the
+   one written segment after the parent being the final name, so a link refused on the way is named by the caller's text
+   through it (issue 34; the creating walk of step 5 passes the written segments after each prefix), in the contained
    modes (kernel fast path or component walk, link mode applied, every folder classified), and
    `PathWalker.OpenFollowing` by path in the follow mode. An allowed result is returned with its decision, which carries
    the reduced-guarantee marker of the walk.

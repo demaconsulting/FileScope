@@ -37,6 +37,9 @@ closed; and each diagnostic has the expected kind, path, and fault.
   following.
 - `TreeWalker_Walk_LinkCycle_EnteredOnce` - with link following a link to an ancestor is resolved and skipped as
   visited; without it the link is reported as not entered.
+- `TreeWalker_Walk_BlockModeLink_RefusalMessageNamesLink` - in the block mode with link following, a link to the outside
+  is reported as refused with `LinkRefused` and the message `Path 'docs/shared' is a symbolic link or junction that the
+  scope refuses; ...`, never naming the outside folder; the other file still matches.
 
 **FileScope-Traversal-TreeWalker-Cycles**:
 

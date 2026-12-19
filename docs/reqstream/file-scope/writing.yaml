@@ -106,6 +106,20 @@ sections:
             tests:
               - WritingSubsystem_DeleteIf_InspectedFile_DeletedOnlyWhenAcceptedAndUnchanged
 
+          - id: FileScope-Writing-LinkAtName
+            title: >-
+              When the Writing subsystem refuses a change with LinkRefused, it shall name the link by the caller's text:
+              a link in the folders of the target by the written folder path through it, and a link at the name of an
+              empty-folder or conditional deletion by the path itself.
+            justification: |
+              Decomposes FileScope-System-LinkComponent (issue 34): a change is refused by the walk of its folders or at
+              its final name, and both must name the link the same way a read does.
+            children:
+              - FileScope-Writing-OutputWriter-LinkAtName
+              - FileScope-Writing-ParentWalker-LinkComponent
+            tests:
+              - WritingSubsystem_LinkComponent_LinkInChainOrAtName_Named
+
           - id: FileScope-Writing-Durability
             title: >-
               When durable, the Writing subsystem shall flush an atomic write's content (whole or streamed) to storage

@@ -158,6 +158,25 @@ sections:
         tests:
           - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
 
+      - id: FileScope-System-LinkComponent
+        title: >-
+          When the library refuses a path with the LinkRefused fault because of a symbolic link or junction that is a
+          component of the path the caller wrote, it shall name that component as the caller wrote it (the written
+          prefix through the link) in the message, the decision, and the exception, and never name the link's target.
+        tags: [system, security]
+        justification: |
+          A user told only that a long path passes through some refused link cannot tell which folder to fix (issue
+          34). Naming the component in the caller's own text helps without disclosing anything: a link's target may lie
+          outside the roots and must never appear in a message an agent host passes to a language model. Where the link
+          cannot be named in the written text (above it, or changed before it could be found again) the message names
+          only the path, as before.
+        children:
+          - FileScope-Paths-LinkComponent
+          - FileScope-Policy-LinkComponent
+          - FileScope-Writing-LinkAtName
+        tests:
+          - FileScope_LinkRefused_LinkInPath_MessageNamesLinkNotTarget
+
       - id: FileScope-System-TrustedDefault
         title: >-
           The library shall default to a trusted scope that follows links and does not enforce roots.

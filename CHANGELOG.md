@@ -6,9 +6,10 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.2.0 (unreleased)
 
-Adds two safe deletions to `Scope`, a cleanup of the temporary files that killed writes leave behind, and a durability
-option for atomic writes. Existing behavior is unchanged except that a durable write now also flushes its folder on
-Linux and macOS; every addition is additive to the 0.1.0 API.
+Adds two safe deletions to `Scope`, a cleanup of the temporary files that killed writes leave behind, a durability
+option for atomic writes, and the name of the refused link in `LinkRefused`. Existing behavior is unchanged except that
+a durable write now also flushes its folder on Linux and macOS and a `LinkRefused` message names the link when it can;
+every addition is additive to the 0.1.0 API.
 
 ### 0.2.0 additions
 
@@ -41,6 +42,13 @@ Linux and macOS; every addition is additive to the 0.1.0 API.
   it on Linux and macOS (`fsync`; `F_FULLFSYNC` on macOS) and the parent of every folder the write created, so the
   replacement itself survives a power loss or an operating-system crash. `Relaxed` flushes nothing and keeps the
   one-step replacement. An undefined value is refused with `InvalidOption` when the scope is created.
+- `PathDecision.LinkPath` and `PathAccessException.LinkPath` (issue 34): a `LinkRefused` refusal caused by a link that
+  is a component of the path the caller wrote names that link in the caller's own text (the written prefix through it,
+  for example `docs/shared` for `docs/shared/a.md`), never by its target. The message changes accordingly: `Path
+  'docs/shared/a.md' passes through the symbolic link or junction 'docs/shared' that the scope refuses; ...`, or `Path
+  'docs/shared' is a symbolic link or junction that the scope refuses; ...` when the path is the link. `LinkPath` is an
+  init-only, non-positional property, so the shipped constructor and deconstruction are unchanged; it takes part in the
+  decision's equality and appears in `ToString`. Tools that compare refusal messages verbatim see the new text.
 
 ### 0.2.0 fixes
 
@@ -73,6 +81,10 @@ Linux and macOS; every addition is additive to the 0.1.0 API.
   flushes no folder, and storage that ignores flush requests gives no durability. A folder flush that fails after the
   rename throws `IOException` with the destination already replaced. The durable default adds one folder flush per write
   on Linux and macOS.
+- **Named link component.** `LinkPath` is null, and the message keeps the 0.1.0 wording, when the link cannot be named
+  in the caller's text: a link above the written path (reached in the base folder or a root), a link met after the walk
+  already followed another link, or a link the kernel fast path refused on Linux or macOS that changed before the walk
+  could find it again. A link loop in the within mode names the first link the walk met.
 
 ## 0.1.0 (2026-12-15)
 

@@ -191,3 +191,7 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_DeleteStaleTemporaries_ReplacedBeforeRemoval_ReplacementKept` - a new file renamed over the old
     temporary name just before the removal step reads it (deterministic race injection) is kept with its content
     (returning 0), and no handle leaks.
+- `FileScope-Writing-OutputWriter-LinkAtName`:
+  - `OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath` - an empty-folder deletion and a conditional
+    deletion that find a link at the name refuse it in every link mode naming the path itself as the link, with the hint
+    to use `Delete`.

@@ -93,6 +93,10 @@ refusal carries the expected `PathFault`.
   - `WritingSubsystem_ScratchNativeNames_ColonName_PlatformRules` - a name with a colon is written on Linux and macOS
     and refused as an alternate stream on Windows (each operating system with its own expectation), while `PathOf` stays
     portable.
+- `FileScope-Writing-LinkAtName`:
+  - `WritingSubsystem_LinkComponent_LinkInChainOrAtName_Named` - a link in the folders of a write's destination is named
+    as the written folder path, a link at the name of an empty-folder deletion as the path itself, and nothing is
+    written or removed.
 - `FileScope-Writing-ScratchLinks`:
   - `WritingSubsystem_ScratchLinks_HardLinkAndFolderLink_CreatedInsideDisposedTargetKept` - the scratch workspace
     creates a hard link and the system's folder link through `LinkCreator`, a link to a folder outside the workspace is

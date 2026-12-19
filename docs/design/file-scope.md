@@ -361,9 +361,14 @@ public class PathAccessException : UnauthorizedAccessException
     public PathFault Fault { get; }
     public string Input { get; }
     public string? Hint { get; }
+    public string? LinkPath { get; }                         // 0.2.0: the refused link as written
 }
 
-public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint);
+public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, string Input, string Message, string? Hint)
+{
+    public bool ReducedGuarantees { get; init; }
+    public string? LinkPath { get; init; }                   // 0.2.0: LinkRefused only; a prefix of Input
+}
 
 public sealed record PathDiagnostic(PathDiagnosticKind Kind, string Path, string Message)
 {

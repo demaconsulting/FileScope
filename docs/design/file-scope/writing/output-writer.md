@@ -139,7 +139,8 @@ is removed as the link and a hard link removes only that name.
    the root set holds every root without sharing deletion, so no nested root can be renamed onto the name.
    A denial of the metadata throws `UnauthorizedAccessException` naming the path as written.
 3. `DeleteEmptyFolder` of the final name, one primitive call that decides on the entry itself: `Done` is allowed (marked
-   reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` with the hint
+   reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` (built with
+   `PathDecision.RefuseLink(path, path, ...)`, so the path itself is named as the link) with the hint
    `use Delete to remove the link itself` (no link mode makes this operation follow or remove a link), `NotFolder` and
    `NotFound` are `NotFound` (the convention for a folder intent on a non-folder, as `List` reports a file), and
    `AccessDenied` throws `UnauthorizedAccessException`.
@@ -149,17 +150,17 @@ is removed as the link and a hard link removes only that name.
 
 1. `Reach` without creating folders (and `refuseReduced`); a refusal is returned.
 2. Open the final name relative to the parent handle with
-   `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path,
-   requestedFromListing: false)`, which decides on the opened handle exactly as a walk to it would (kind, locality,
-   mount, settled-name confirmation, real path under a root, hard links, and in the block mode the spelling). A link is
-   refused with `LinkRefused` and the hint above; a folder, also one another handle holds without delete sharing (such
-   as a nested root reached through another spelling), is refused with `NotRegularFile`; every other refusal
-   (`NotFound`, `HardLinkRefused`,
-   `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`, `Changed`) is returned as is. The caller wrote the
-   final name, so the spelling is classified as for a path walk: a final name written as a short-name alias is refused
-   with `ShortName` and its normal hint, never `Changed`, and any other mismatch is `Changed`. Under the Windows path
-   rules `Reach` already refuses the alias lexically, before any I/O; the spelling check decides where the lexical rules
-   do not flag it, such as a short-name file system accepted with reduced guarantees on Linux or macOS.
+   `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path, requestedFromListing:
+   false)`, which decides on the opened handle exactly as a walk to it would (kind, locality, mount, settled-name
+   confirmation, real path under a root, hard links, and in the block mode the spelling). A link is refused with
+   `LinkRefused`, the path itself as its `LinkPath`, and the hint above; a folder, also one another handle holds without
+   delete sharing (such as a nested root reached through another spelling), is refused with `NotRegularFile`; every
+   other refusal (`NotFound`, `HardLinkRefused`, `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`,
+   `Changed`) is returned as is. The caller wrote the final name, so the spelling is classified as for a path walk: a
+   final name written as a short-name alias is refused with `ShortName` and its normal hint, never `Changed`, and any
+   other mismatch is `Changed`. Under the Windows path rules `Reach` already refuses the alias lexically, before any
+   I/O; the spelling check decides where the lexical rules do not flag it, such as a short-name file system accepted
+   with reduced guarantees on Linux or macOS.
 3. When `refuseReduced` is set and the parent or the opened entry ran with reduced guarantees, refuse with
    `NetworkRefused` before the predicate runs.
 4. Take the facts of the decision as the inspected facts, and run the predicate on an `InspectionStream` over the
