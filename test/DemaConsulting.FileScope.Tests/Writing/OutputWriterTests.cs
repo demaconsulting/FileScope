@@ -1997,6 +1997,38 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a durable atomic write whose folder flush fails after the replacement reports the failure, with
+    ///     the destination already holding the new content, no temporary file left, and no handle leaked.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_DurableFolderFlushFails_ThrowsDestinationReplacedNoLeak()
+    {
+        // Arrange: an existing destination; every folder flush fails
+        using var tree = new TestTree();
+        tree.Write("out/f.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            Before = (operation, _) =>
+            {
+                if (operation == PrimitiveOperation.FlushFolder)
+                {
+                    throw new IOException("flush failed");
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var failure = Assert.Throws<IOException>(() => scope.Writer.WriteFile("out/f.txt", "NEW"u8, refuseReduced: false));
+
+        // Assert: the replacement ran before the flush; nothing else is left behind and no handle leaks
+        Assert.Equal("flush failed", failure.Message);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("out/f.txt")));
+        Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
     ///     Validates that a durable replacement that keeps the destination's permission bits applies them before the
     ///     content flush, so the flush also covers the kept mode, both for a whole-file write and for the commit of an
     ///     atomic write stream.

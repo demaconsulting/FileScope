@@ -176,6 +176,9 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed` - when every folder flush fails, a
     durable exclusive creation and a durable replacement at open throw the flush's `IOException` after their change
     (the new file stays at its name) and no handle leaks.
+  - `OutputWriter_WriteFile_DurableFolderFlushFails_ThrowsDestinationReplacedNoLeak` - when every folder flush fails,
+    a durable atomic write over an existing file throws the flush's `IOException` after the replacement: the
+    destination holds the new content, no temporary file is left, and no handle leaks.
   - `OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush` (Linux and macOS) - a durable
     whole-file write and a durable stream commit over files with mode 0640 set the kept permissions, flush the file,
     and replace the destination, in that order, and both destinations keep mode 0640.

@@ -215,13 +215,14 @@ sections:
                   owner-only creation mode instead of the kept mode, and the folder flush keeps the rename or the new
                   name itself after a power loss (issue 33: after the rename and after creating a new entry); the
                   streams of a replacement at open and an exclusive creation belong to the caller, who flushes their
-                  content.
+                  content. A failed folder flush is reported, never ignored.
                 tests:
                   - OutputWriter_WriteFile_Durable_FlushesFileThenReplacesThenFlushesFolder
                   - OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes
                   - OutputWriter_OpenReplaceAndCreateNew_Durable_FolderFlushedAfterChange
                   - OutputWriter_OpenReplaceAndCreateNew_Relaxed_NothingFlushed
                   - OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed
+                  - OutputWriter_WriteFile_DurableFolderFlushFails_ThrowsDestinationReplacedNoLeak
                   - "ubuntu@OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush"
                   - "macos@OutputWriter_WriteFileAndPublish_DurableKeptMode_PermissionsSetBeforeFileFlush"
 

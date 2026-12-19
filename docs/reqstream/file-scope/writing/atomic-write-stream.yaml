@@ -29,6 +29,7 @@ sections:
                   - AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole
                   - AtomicWriteStream_Commit_Durable_FlushesFileThenFolder
                   - AtomicWriteStream_Commit_Relaxed_ReplacedWithoutFlushes
+                  - AtomicWriteStream_Commit_DurableFolderFlushFails_ThrowsDestinationReplacedDisposeQuiet
                   - "ubuntu@AtomicWriteStream_Commit_ExistingFileModeKept"
                   - "macos@AtomicWriteStream_Commit_ExistingFileModeKept"
 
