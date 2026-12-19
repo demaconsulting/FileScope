@@ -119,4 +119,4 @@ sections:
                   .NET cannot open a folder as a file to flush it; the name-based fallback reports reduced guarantees in
                   a contained scope, and its missing folder flush is part of threat model R25 (issue 33).
                 tests:
-                  - ManagedPrimitives_FlushFileAndFolder_Succeed
+                  - ManagedPrimitives_FlushFileAndFolder_CreatedFile_FlushedFolderUnchanged

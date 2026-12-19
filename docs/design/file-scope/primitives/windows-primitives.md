@@ -125,21 +125,20 @@ needs `FILE_WRITE_ATTRIBUTES`, requested only for tree removals) before the lega
 deletion fails. One private `DeleteEntry` with a `DeleteMode` (`Single`, `Tree`, `EmptyFolder`) serves `DeleteChild`,
 `DeleteTreeEntry`, and `DeleteEmptyFolder`: `EmptyFolder` reports a name surrogate as `Link` and an entry that is not a
 folder as `NotFolder` without marking it, marks a folder for deletion without ignoring the read-only attribute, and
-reports `STATUS_DIRECTORY_NOT_EMPTY` as `NotEmpty`. `OpenChild` with `OpenIntent.DeleteFile` requests `GENERIC_READ |
-DELETE | SYNCHRONIZE` with share mode `FILE_SHARE_READ` only (`OpenRelative` takes the share mode, `HoldShare` by
-default), so while the handle is held no other process can write, rename, or delete the file, and a file another process
-holds for writing or without delete sharing fails the open with a sharing violation. The open also passes
-`FILE_NON_DIRECTORY_FILE`, which NTFS checks before the share access, so a folder is never opened with delete access: a
-name that refuses it with `STATUS_FILE_IS_A_DIRECTORY` (a folder, also one another handle holds without delete sharing,
-or a junction) is classified through an attributes-only `OpenIntent.Facts` open, which no sharing mode refuses: a link
-is reported as `Link`, a folder is returned as `Opened` for the caller to refuse for its kind (`NotRegularFile`), and a
-name that no longer holds a folder is reported as `NotFound`, so an attributes-only handle on a file never reaches
-`DeleteOpened`. `DeleteOpened` marks that same handle for deletion (`FileDispositionInformationEx` with `DELETE |
-POSIX_SEMANTICS`, falling back to the legacy class), so there is no window between the inspection and the deletion, and
-the name is removed when the handle closes. `GetPermissions` returns `null` and `SetPermissions` does nothing: a new
-file inherits its folder's access-control list (threat model R5). `GetInfo` reports the size and the last write time
-from
-`BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens the name relative to the folder with
+reports `STATUS_DIRECTORY_NOT_EMPTY` as `NotEmpty`. `OpenChild` with `OpenIntent.DeleteFile` requests
+`GENERIC_READ | DELETE | SYNCHRONIZE` with share mode `FILE_SHARE_READ` only (`OpenRelative` takes the share mode,
+`HoldShare` by default), so while the handle is held no other process can write, rename, or delete the file, and a file
+another process holds for writing or without delete sharing fails the open with a sharing violation. The open also
+passes `FILE_NON_DIRECTORY_FILE`, which NTFS checks before the share access, so a folder is never opened with delete
+access: a name that refuses it with `STATUS_FILE_IS_A_DIRECTORY` (a folder, also one another handle holds without delete
+sharing, or a junction) is classified through an attributes-only `OpenIntent.Facts` open, which no sharing mode refuses:
+a link is reported as `Link`, a folder is returned as `Opened` for the caller to refuse for its kind (`NotRegularFile`),
+and a name that no longer holds a folder is reported as `NotFound`, so an attributes-only handle on a file never reaches
+`DeleteOpened`. `DeleteOpened` marks that same handle for deletion (`FileDispositionInformationEx` with
+`DELETE | POSIX_SEMANTICS`, falling back to the legacy class), so there is no window between the inspection and the
+deletion, and the name is removed when the handle closes. `GetPermissions` returns `null` and `SetPermissions` does
+nothing: a new file inherits its folder's access-control list (threat model R5). `GetInfo` reports the size and the last
+write time from `BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens the name relative to the folder with
 `FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT` only, an access that no sharing mode refuses and that
 needs no read access, and reports the kind from `FILE_ATTRIBUTE_TAG_INFO` (`KindOf`), the identity as `GetInfo` reports
 it, and no permission bits; a gone name is `null` and `STATUS_ACCESS_DENIED` throws `UnauthorizedAccessException`.

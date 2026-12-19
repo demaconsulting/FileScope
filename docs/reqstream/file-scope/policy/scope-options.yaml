@@ -45,4 +45,4 @@ sections:
                   while keeping the atomic replacement (issue 33); the default keeps the power-loss promise.
                 tests:
                   - ScopeOptions_Defaults_TrustedScope
-                  - ScopeOptions_DurabilityValues_PublicValues
+                  - ScopeOptions_Durability_PublicValues_DurableDefaultAndRelaxed

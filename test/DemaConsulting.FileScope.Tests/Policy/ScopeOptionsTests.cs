@@ -29,7 +29,7 @@ public class ScopeOptionsTests
     ///     copy with relaxed durability differs from the original.
     /// </summary>
     [Fact]
-    public void ScopeOptions_DurabilityValues_PublicValues()
+    public void ScopeOptions_Durability_PublicValues_DurableDefaultAndRelaxed()
     {
         // Arrange
         var original = new ScopeOptions { BaseDirectory = "/base" };

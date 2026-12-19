@@ -456,7 +456,7 @@ public class ManagedPrimitivesTests
     ///     flush, which it cannot perform (a managed folder handle holds only its path), without changing the folder.
     /// </summary>
     [Fact]
-    public void ManagedPrimitives_FlushFileAndFolder_Succeed()
+    public void ManagedPrimitives_FlushFileAndFolder_CreatedFile_FlushedFolderUnchanged()
     {
         // Arrange
         using var tree = new TestTree();

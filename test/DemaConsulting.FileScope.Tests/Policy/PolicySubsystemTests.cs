@@ -642,7 +642,7 @@ public class PolicySubsystemTests
     ///     refuses an undefined value with InvalidOption, and writes an output whole in both durabilities.
     /// </summary>
     [Fact]
-    public void PolicySubsystem_Durability_OptionValidatedAndReported()
+    public void PolicySubsystem_Durability_DefaultRelaxedAndUndefined_ValidatedAndReported()
     {
         // Arrange
         using var tree = new TestTree();

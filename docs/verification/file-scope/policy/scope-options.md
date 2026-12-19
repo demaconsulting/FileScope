@@ -44,6 +44,6 @@ Each requirement is followed by the tests that verify it.
 
 **FileScope-Policy-ScopeOptions-Durability** - the public durability values and the default:
 
-- `ScopeOptions_DurabilityValues_PublicValues` - the values are durable (0, also the default value of the enumeration)
-  and relaxed; options default to durable and a copy with relaxed durability differs from the original.
+- `ScopeOptions_Durability_PublicValues_DurableDefaultAndRelaxed` - the values are durable (0, also the default value of
+  the enumeration) and relaxed; options default to durable and a copy with relaxed durability differs from the original.
 - `ScopeOptions_Defaults_TrustedScope` - options with only a base folder are durable.

@@ -370,7 +370,7 @@ sections:
               - FileScope-Policy-ScopeOptions-Durability
               - FileScope-Policy-Scope-Durability
             tests:
-              - PolicySubsystem_Durability_OptionValidatedAndReported
+              - PolicySubsystem_Durability_DefaultRelaxedAndUndefined_ValidatedAndReported
 
           - id: FileScope-Policy-StaleTemporaries
             title: >-

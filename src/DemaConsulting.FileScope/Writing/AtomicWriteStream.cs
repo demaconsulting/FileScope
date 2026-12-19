@@ -299,8 +299,8 @@ public sealed class AtomicWriteStream : Stream
 
     /// <inheritdoc/>
     /// <remarks>
-    ///     Writes the buffered content to the temporary file; <see cref="Commit"/> makes it durable with the scope's
-    ///     default <see cref="Durability.Durable"/>.
+    ///     Writes the buffered content to the temporary file; <see cref="Commit"/> makes it durable unless the scope's
+    ///     durability is <see cref="Durability.Relaxed"/>.
     /// </remarks>
     public override void Flush()
     {
