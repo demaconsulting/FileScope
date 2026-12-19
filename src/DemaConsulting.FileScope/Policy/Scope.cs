@@ -22,6 +22,9 @@ namespace DemaConsulting.FileScope;
 ///         (input faults), <see cref="PathAccessException"/> (access refusals), or <see cref="FileNotFoundException"/>
 ///         (a missing entry), and the <c>Try</c> forms return the same fault and message as a <see cref="PathDecision"/>,
 ///         except for a reduced operation that a throwing form refuses because its result cannot report it (below).
+///         A <see cref="PathFault.LinkRefused"/> refusal names the refused symbolic link or junction as the caller wrote
+///         it, in its message and in <see cref="PathDecision.LinkPath"/> (and <see cref="PathAccessException.LinkPath"/>),
+///         where it is a component of the written path; it never reveals a link's target.
 ///         Operating-system errors that are not decisions (a sharing violation, a full disk, a denial by the operating
 ///         system) are thrown by both forms with their usual .NET types.
 ///     </para>

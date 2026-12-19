@@ -112,6 +112,187 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a link loop refused after the link budget in the within mode names the first link the walk met,
+    ///     a written component.
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_WithinModeLinkLoop_LinkPathIsFirstLink()
+    {
+        // Arrange: a -> b and b -> a
+        using var tree = new TestTree();
+        tree.FolderLink("a", tree.R("b"));
+        tree.FolderLink("b", tree.R("a"));
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            using var scope = tree.Open(LinkMode.Within, primitives, fast);
+
+            // Act
+            var decision = scope.Walker.TryOpen("a/f.txt", OpenIntent.ReadFile).Decision;
+
+            // Assert
+            Assert.True(decision.Fault == PathFault.LinkRefused, name);
+            Assert.True(decision.LinkPath == "a", name);
+            Assert.StartsWith("Path 'a/f.txt' passes through the symbolic link or junction 'a' that the scope refuses; remove the link loop", decision.Message, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link refused in the block mode is named by the caller's own text through it, for a relative
+    ///     path, a path with '.' and '..' segments, and a fully qualified path, with and without the kernel fast path
+    ///     (whose refusal is walked again to find the link), and that the throwing form carries the same link path.
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_BlockModeLinkInPath_LinkPathIsWrittenPrefix()
+    {
+        // Arrange: root/docs/shared is a link to root/real, which holds a.md
+        using var tree = new TestTree();
+        tree.Write("real/a.md");
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.R("real"));
+        var absolute = tree.R("docs/shared/a.md");
+        var cases = new (string Input, string LinkPath)[]
+        {
+            ("docs/shared/a.md", "docs/shared"),
+            ("./docs/../docs/shared/a.md", "./docs/../docs/shared"),
+            ("docs/shared", "docs/shared"),
+            (absolute, absolute[..^"/a.md".Length]),
+        };
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            using var scope = tree.Open(LinkMode.Block, primitives, fast);
+            foreach (var (input, linkPath) in cases)
+            {
+                // Act
+                var decision = scope.Walker.TryOpen(input, OpenIntent.Facts).Decision;
+                var thrown = Assert.Throws<PathAccessException>(() => scope.Walker.Open(input, OpenIntent.Facts));
+
+                // Assert
+                var label = $"{name}: {input}";
+                Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                Assert.True(linkPath == decision.LinkPath, label);
+                Assert.StartsWith(input, decision.Input, StringComparison.Ordinal);
+                Assert.Equal(linkPath, thrown.LinkPath);
+                Assert.Equal(decision.Message, thrown.Message);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a refused link to the outside is named by the caller's text only: the decision's link path and
+    ///     message never contain the link's target.
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_LinkToOutside_LinkPathNeverNamesTarget()
+    {
+        // Arrange: root/out is a link to the outside folder
+        using var tree = new TestTree();
+        tree.FolderLink("out", tree.Outside);
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            using var scope = tree.Open(LinkMode.Block, primitives, fast);
+
+            // Act
+            var decision = scope.Walker.TryOpen("out/secret.txt", OpenIntent.ReadFile).Decision;
+
+            // Assert
+            Assert.True(decision.Fault == PathFault.LinkRefused, name);
+            Assert.True(decision.LinkPath == "out", name);
+            Assert.DoesNotContain(tree.Outside, decision.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("outside", decision.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link the kernel fast path refused, but that is replaced by a folder before the walk that names
+    ///     it, is still refused with LinkRefused and the message without a link path (Linux and macOS, where the fast
+    ///     path exists; deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_KernelRefusalLinkRemovedBeforeWalkAgain_LinkRefusedWithoutLinkPath()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipUnless((platform.Capabilities & PrimitiveCapabilities.KernelResolve) != 0, "no kernel fast path on this platform");
+
+        // Arrange: root/docs/shared is a link; right after the fast path refuses it, it becomes a real folder
+        using var tree = new TestTree();
+        tree.Write("real/a.md");
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.R("real"));
+        var primitives = new FaultInjectingPrimitives(platform);
+        var replaced = false;
+        primitives.After = (operation, _) =>
+        {
+            if (operation == PrimitiveOperation.KernelResolve && !replaced)
+            {
+                replaced = true;
+                File.Delete(tree.R("docs/shared"));
+                tree.Write("docs/shared/a.md");
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives, useKernelFastPath: true);
+
+        // Act
+        var decision = scope.Walker.TryOpen("docs/shared/a.md", OpenIntent.ReadFile).Decision;
+
+        // Assert
+        Assert.True(replaced);
+        Assert.Equal(PathFault.LinkRefused, decision.Fault);
+        Assert.Null(decision.LinkPath);
+        Assert.StartsWith("Path 'docs/shared/a.md' passes through a symbolic link or junction that the scope refuses;", decision.Message, StringComparison.Ordinal);
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Validates that a link above the written path (the base folder is reached through a link inside the root) is
+    ///     refused in the block mode without a link path, because the caller wrote no text for it.
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_LinkAboveWrittenPath_LinkPathNull()
+    {
+        // Arrange: root/l is a link to root/real; the base folder is root/l/sub
+        using var tree = new TestTree();
+        tree.Write("real/sub/f.txt");
+        tree.FolderLink("l", tree.R("real"));
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            using var roots = RootSet.Open(platform, tree.R("l/sub"), [tree.Root], LinkMode.Block, false);
+            var walker = new PathWalker(roots, new AccessEvaluator(roots, allowHardLinks: false), fast);
+
+            // Act
+            var decision = walker.TryOpen("f.txt", OpenIntent.ReadFile).Decision;
+
+            // Assert
+            Assert.True(decision.Fault == PathFault.LinkRefused, name);
+            Assert.True(decision.LinkPath is null, name);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link opened as a child of a held folder is refused naming the child's path as the link.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_Link_LinkPathIsChildPath()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("link", tree.Outside);
+        using var scope = tree.Open(LinkMode.Within);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var (status, result) = scope.Walker.OpenChild(root.Handle, root, ["link"], "link", OpenIntent.Facts, "out/link");
+
+        // Assert
+        Assert.Equal(ChildStatus.Link, status);
+        Assert.Equal(PathFault.LinkRefused, result.Decision.Fault);
+        Assert.Equal("out/link", result.Decision.LinkPath);
+        Assert.StartsWith("Path 'out/link' is a symbolic link or junction that the scope refuses;", result.Decision.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     ///     Validates that missing entries are refused with NotFound and that a folder read as a file is refused with
     ///     NotRegularFile.
     /// </summary>

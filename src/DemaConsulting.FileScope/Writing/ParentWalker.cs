@@ -118,7 +118,7 @@ internal sealed class ParentWalker
 
         // Open the parent directly; only a missing folder needs the creating walk
         var parents = segments.Take(segments.Count - 1).ToList();
-        var direct = OpenFolder(resolved, root, parents, path);
+        var direct = OpenFolder(resolved, root, parents, path, inputTrailing: 1);
         if (direct.Decision.IsAllowed)
         {
             // A caller that cannot report a reduction refuses it before any change
@@ -179,7 +179,7 @@ internal sealed class ParentWalker
             (root, segments) = Roots.RootFor(resolved)!.Value;
         }
 
-        var opened = OpenFolder(resolved, root, segments, path);
+        var opened = OpenFolder(resolved, root, segments, path, inputTrailing: 0);
         if (!opened.Decision.IsAllowed)
         {
             return ParentResult.Refused(opened.Decision);
@@ -226,10 +226,14 @@ internal sealed class ParentWalker
     /// <param name="root">The held root in the contained modes, or <see langword="null"/> in the follow mode.</param>
     /// <param name="segments">The folder's segments below the root or the volume root.</param>
     /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="inputTrailing">
+    ///     How many written segments of <paramref name="input"/> follow the folder (one for the parent of the final name),
+    ///     so a link refused on the way is named by the caller's text through it (<see cref="PathDecision.LinkPath"/>).
+    /// </param>
     /// <returns>The walk result: the open folder or the refusal.</returns>
-    private WalkResult OpenFolder(ResolvedPath resolved, HeldRoot? root, IReadOnlyList<string> segments, string input) =>
+    private WalkResult OpenFolder(ResolvedPath resolved, HeldRoot? root, IReadOnlyList<string> segments, string input, int inputTrailing) =>
         root is not null
-            ? Walker.Resolve(root, segments, OpenIntent.ReadFolder, input)
+            ? Walker.Resolve(root, segments, OpenIntent.ReadFolder, input, inputTrailing)
             : Walker.OpenFollowing(new ResolvedPath(resolved.Root, segments, resolved.Rules), OpenIntent.ReadFolder, input);
 
     /// <summary>
@@ -252,7 +256,7 @@ internal sealed class ParentWalker
         string input,
         bool refuseReduced)
     {
-        var start = OpenFolder(resolved, root, [], input);
+        var start = OpenFolder(resolved, root, [], input, inputTrailing: parents.Count + 1);
         if (!start.Decision.IsAllowed)
         {
             return ParentResult.Refused(start.Decision);
@@ -274,7 +278,7 @@ internal sealed class ParentWalker
                 // Reach the next folder; when it is missing, create it in the folder already verified and reach it again,
                 // so whatever now has the name is decided by the walker under the link mode
                 var prefix = parents.Take(depth).ToList();
-                var next = OpenFolder(resolved, root, prefix, input);
+                var next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                 if (!next.Decision.IsAllowed && next.Decision.Fault == PathFault.NotFound)
                 {
                     switch (Primitives.CreateFolder(current!, prefix[^1]))
@@ -290,10 +294,10 @@ internal sealed class ParentWalker
                                 Primitives.FlushFolder(current!);
                             }
 
-                            next = OpenFolder(resolved, root, prefix, input);
+                            next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                             break;
                         default:
-                            next = OpenFolder(resolved, root, prefix, input);
+                            next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                             break;
                     }
                 }

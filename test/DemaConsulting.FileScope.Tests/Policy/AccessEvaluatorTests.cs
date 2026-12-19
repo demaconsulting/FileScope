@@ -601,6 +601,38 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a link refused in block mode carries the written link path in its decision and names it in the
+    ///     message, that a link that is the path itself is described as the link, that an unnamed link keeps the
+    ///     unnamed message, and that the within mode allows the link without a link path.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckLink_BlockMode_RefusedWithLinkPath()
+    {
+        // Arrange
+        using var block = Open(LinkMode.Block, PathRules.Posix, "/root");
+        using var within = Open(LinkMode.Within, PathRules.Posix, "/root");
+
+        // Act
+        var through = block.CheckLink("docs/shared/a.md", "docs/shared");
+        var itself = block.CheckLink("docs/shared", "docs/shared");
+        var unnamed = block.CheckLink("docs/shared/a.md", null);
+        var allowed = within.CheckLink("docs/shared/a.md", "docs/shared");
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, through.Fault);
+        Assert.Equal("docs/shared", through.LinkPath);
+        Assert.StartsWith(
+            "Path 'docs/shared/a.md' passes through the symbolic link or junction 'docs/shared' that the scope refuses;",
+            through.Message,
+            StringComparison.Ordinal);
+        Assert.StartsWith("Path 'docs/shared' is a symbolic link or junction that the scope refuses;", itself.Message, StringComparison.Ordinal);
+        Assert.Null(unnamed.LinkPath);
+        Assert.StartsWith("Path 'docs/shared/a.md' passes through a symbolic link or junction that the scope refuses;", unnamed.Message, StringComparison.Ordinal);
+        Assert.True(allowed.IsAllowed);
+        Assert.Null(allowed.LinkPath);
+    }
+
+    /// <summary>
     ///     Opens a scripted scope with one root.
     /// </summary>
     /// <param name="mode">The link mode.</param>
@@ -667,8 +699,9 @@ public class AccessEvaluatorTests
         ///     Decides on a met link (see <see cref="AccessEvaluator.CheckLink"/>).
         /// </summary>
         /// <param name="input">The input.</param>
+        /// <param name="linkPath">The written text through the link, or <see langword="null"/>.</param>
         /// <returns>The decision.</returns>
-        public PathDecision CheckLink(string input) => Evaluator.CheckLink(input);
+        public PathDecision CheckLink(string input, string? linkPath = null) => Evaluator.CheckLink(input, linkPath);
 
         /// <summary>
         ///     Closes the roots.

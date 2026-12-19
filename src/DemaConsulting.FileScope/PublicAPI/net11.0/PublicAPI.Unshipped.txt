@@ -2,6 +2,9 @@
 DemaConsulting.FileScope.Durability
 DemaConsulting.FileScope.Durability.Durable = 0 -> DemaConsulting.FileScope.Durability
 DemaConsulting.FileScope.Durability.Relaxed = 1 -> DemaConsulting.FileScope.Durability
+DemaConsulting.FileScope.PathAccessException.LinkPath.get -> string?
+DemaConsulting.FileScope.PathDecision.LinkPath.get -> string?
+DemaConsulting.FileScope.PathDecision.LinkPath.init -> void
 DemaConsulting.FileScope.PathFault.NotEmpty = 27 -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.Scope.DeleteEmptyFolder(string! path) -> void
 DemaConsulting.FileScope.Scope.DeleteIf(string! path, System.Func<System.IO.Stream!, bool>! predicate) -> bool

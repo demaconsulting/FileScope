@@ -1750,6 +1750,37 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates through the public API that a block-mode scope names the refused link in the path the caller wrote:
+    ///     the message names the written link component and the exception and decision carry it as LinkPath, while the
+    ///     link's target, outside the roots, is named nowhere and nothing outside is read.
+    /// </summary>
+    [Fact]
+    public void FileScope_LinkRefused_LinkInPath_MessageNamesLinkNotTarget()
+    {
+        // Arrange: root/docs/shared is a link to the outside folder
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.Outside);
+        using var scope = Scope.Contained(tree.Root, [tree.Root]);
+
+        // Act
+        var error = Assert.Throws<PathAccessException>(() => scope.ReadAllText("docs/shared/secret.txt"));
+        var tried = scope.TryReadAllText("docs/shared/secret.txt", out var text, out var decision);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, error.Fault);
+        Assert.Equal("docs/shared", error.LinkPath);
+        Assert.Equal(
+            "Path 'docs/shared/secret.txt' passes through the symbolic link or junction 'docs/shared' that the scope refuses; name the link's target directly or use a link mode that allows links.",
+            error.Message);
+        Assert.False(tried);
+        Assert.Null(text);
+        Assert.Equal(error.LinkPath, decision.LinkPath);
+        Assert.Equal(error.Message, decision.Message);
+        Assert.DoesNotContain(tree.Outside, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     ///     Validates contained listing: a folder is listed with a link to the outside reported as a link and not
     ///     followed, and listing through that link is refused, so no outside name is revealed.
     /// </summary>

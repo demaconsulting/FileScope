@@ -52,6 +52,31 @@ public class TreeWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a link met by a block-mode walk that is asked to follow links is reported as refused with a
+    ///     message that names the link itself (its path as reported), never its target.
+    /// </summary>
+    [Fact]
+    public void TreeWalker_Walk_BlockModeLink_RefusalMessageNamesLink()
+    {
+        // Arrange: root/docs/shared is a link to the outside folder
+        using var tree = new TestTree();
+        tree.Write("docs/a.txt");
+        tree.FolderLink("docs/shared", tree.Outside);
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var report = scope.WalkTree(PatternList.Of("**/*.txt"), new GlobOptions { FollowLinks = true });
+
+        // Assert
+        var refused = Assert.Single(report.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused);
+        Assert.Equal(PathFault.LinkRefused, refused.Fault);
+        Assert.Equal("docs/shared", refused.Path);
+        Assert.StartsWith("Path 'docs/shared' is a symbolic link or junction that the scope refuses;", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(tree.Outside, refused.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(["docs/a.txt"], report.Matched(tree));
+    }
+
+    /// <summary>
     ///     Validates that a folder the list excludes as a whole is never listed.
     /// </summary>
     [Fact]

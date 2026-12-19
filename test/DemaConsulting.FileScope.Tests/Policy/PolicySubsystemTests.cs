@@ -610,6 +610,34 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem names a link refused in the block mode by the caller's own text through it, for a
+    ///     read below the link, a metadata query of the link itself, and a fully qualified path, and never by its target.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_LinkComponent_LinkInPath_DecisionNamesWrittenLink()
+    {
+        // Arrange: root/docs/shared is a link to the outside folder
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.Outside);
+        using var scope = tree.OpenScope(LinkMode.Block);
+        var absolute = tree.R("docs/shared/secret.txt");
+
+        // Act
+        scope.TryReadAllText("docs/shared/secret.txt", out _, out var below);
+        scope.TryGetInfo("docs/shared", out _, out var itself);
+        scope.TryReadAllText(absolute, out _, out var rooted);
+
+        // Assert
+        Assert.Equal("docs/shared", below.LinkPath);
+        Assert.Equal("docs/shared", itself.LinkPath);
+        Assert.StartsWith("Path 'docs/shared' is a symbolic link or junction that the scope refuses;", itself.Message, StringComparison.Ordinal);
+        Assert.Equal(absolute[..^"/secret.txt".Length], rooted.LinkPath);
+        Assert.All(new[] { below, itself, rooted }, decision => Assert.Equal(PathFault.LinkRefused, decision.Fault));
+        Assert.All(new[] { below, itself, rooted }, decision => Assert.DoesNotContain(tree.Outside, decision.Message, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     ///     Validates that the subsystem takes an atomic write's durability from the scope's options (durable by default),
     ///     refuses an undefined value with InvalidOption, and writes an output whole in both durabilities.
     /// </summary>

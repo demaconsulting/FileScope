@@ -109,6 +109,36 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a link in the folders of a change's target is refused in the block mode naming the caller's
+    ///     text through the link, whether the link is the parent itself, a folder above a missing parent, or met while
+    ///     the missing folders are created.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_LinkInParentChain_LinkPathIsWrittenPrefix()
+    {
+        // Arrange: root/docs/shared is a link to root/real
+        using var tree = new TestTree();
+        tree.Folder("real");
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.R("real"));
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            using var scope = tree.Open(LinkMode.Block, platform, fast);
+
+            // Act
+            using var parent = scope.Parents.Reach("docs/shared/f.txt", createMissing: false, refuseReduced: false);
+            using var deeper = scope.Parents.Reach("docs/shared/new/f.txt", createMissing: true, refuseReduced: false);
+
+            // Assert
+            Assert.True(parent.Decision.Fault == PathFault.LinkRefused, name);
+            Assert.True(parent.Decision.LinkPath == "docs/shared", name);
+            Assert.True(deeper.Decision.Fault == PathFault.LinkRefused, name);
+            Assert.True(deeper.Decision.LinkPath == "docs/shared", name);
+            Assert.False(Directory.Exists(tree.R("real/new")), name);
+        }
+    }
+
+    /// <summary>
     ///     Validates that the folder of a target is returned open, as the folder itself, with the final name, in every
     ///     link mode.
     /// </summary>

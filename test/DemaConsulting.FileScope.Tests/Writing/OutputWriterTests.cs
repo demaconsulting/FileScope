@@ -1390,6 +1390,38 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that an empty-folder deletion and a conditional deletion that find a link at the name refuse it in
+    ///     every link mode naming the path itself as the link, with the hint to use Delete.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/a/link is a link to an empty outside folder
+            using var tree = new TestTree();
+            tree.Folder("a");
+            Directory.CreateDirectory(tree.O("empty"));
+            tree.FolderLink("a/link", tree.O("empty"));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var folder = scope.Writer.DeleteEmptyFolder("a/link", refuseReduced: false);
+            var (deleted, conditional) = scope.Writer.DeleteIf("a/link", _ => true, refuseReduced: false);
+
+            // Assert
+            Assert.Equal(PathFault.LinkRefused, folder.Fault);
+            Assert.Equal("a/link", folder.LinkPath);
+            Assert.Equal("Path 'a/link' is a symbolic link or junction that the scope refuses; use Delete to remove the link itself.", folder.Message);
+            Assert.False(deleted);
+            Assert.Equal(PathFault.LinkRefused, conditional.Fault);
+            Assert.Equal("a/link", conditional.LinkPath);
+            Assert.Equal(folder.Message, conditional.Message);
+            Assert.True(Directory.Exists(tree.R("a/link")), mode.ToString());
+        }
+    }
+
+    /// <summary>
     ///     Validates the stable temporary-name pattern: exactly '.fs-', twelve lowercase hexadecimal digits, and '.tmp',
     ///     on a single name, and nothing else.
     /// </summary>

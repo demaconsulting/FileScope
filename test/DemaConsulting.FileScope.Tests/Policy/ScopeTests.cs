@@ -1008,6 +1008,43 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that a link refused in the block mode is named the same way by the throwing and the Try forms of a
+    ///     read, a write, and a deletion: the same link path (the caller's text through the link) and the same message,
+    ///     and that the link's target is not named.
+    /// </summary>
+    [Fact]
+    public void Scope_LinkRefused_ThrowingAndTryForms_SameLinkPathAndMessage()
+    {
+        // Arrange: root/docs/shared is a link to the outside folder
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        tree.FolderLink("docs/shared", tree.Outside);
+        using var scope = tree.OpenScope(LinkMode.Block);
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        scope.TryReadAllText("docs/shared/secret.txt", out _, out var read);
+        var readError = Assert.Throws<PathAccessException>(() => scope.ReadAllText("docs/shared/secret.txt"));
+        scope.TryWriteAllText("docs/shared/new/out.txt", "X", out var write);
+        var writeError = Assert.Throws<PathAccessException>(() => scope.WriteAllText("docs/shared/new/out.txt", "X"));
+        scope.TryDelete("docs/shared/f.txt", out var delete);
+        var deleteError = Assert.Throws<PathAccessException>(() => scope.Delete("docs/shared/f.txt"));
+
+        // Assert
+        foreach (var (decision, error) in new[] { (read, readError), (write, writeError), (delete, deleteError) })
+        {
+            Assert.Equal(PathFault.LinkRefused, decision.Fault);
+            Assert.Equal("docs/shared", decision.LinkPath);
+            Assert.Equal(decision.LinkPath, error.LinkPath);
+            Assert.Equal(decision.Message, error.Message);
+            Assert.Contains("'docs/shared'", decision.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(tree.Outside, decision.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that the temporary-name predicate refuses a null name and needs no scope.
     /// </summary>
     [Fact]

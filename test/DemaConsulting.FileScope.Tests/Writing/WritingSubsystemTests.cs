@@ -367,6 +367,33 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the subsystem names a link it refuses by the caller's text: a link in the folders of a write's
+    ///     destination is named as the written folder path, and a link at the name of an empty-folder deletion as the path
+    ///     itself, and nothing is written or removed.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_LinkComponent_LinkInChainOrAtName_Named()
+    {
+        // Arrange: root/out is a link to the outside folder
+        using var tree = new TestTree();
+        tree.FolderLink("out", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.Open(LinkMode.Block);
+
+        // Act
+        var write = scope.Writer.WriteFile("out/reports/r.txt", "R"u8, refuseReduced: false);
+        var folder = scope.Writer.DeleteEmptyFolder("out", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, write.Fault);
+        Assert.Equal("out", write.LinkPath);
+        Assert.Equal(PathFault.LinkRefused, folder.Fault);
+        Assert.Equal("out", folder.LinkPath);
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.True(Directory.Exists(tree.R("out")));
+    }
+
+    /// <summary>
     ///     Validates that a streaming atomic write in progress keeps its content in one temporary file of the stable
     ///     pattern beside the destination, which the subsystem's predicate recognizes, and that nothing is left once the
     ///     write is discarded.

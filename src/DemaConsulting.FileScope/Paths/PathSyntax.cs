@@ -206,6 +206,76 @@ internal static class PathSyntax
     }
 
     /// <summary>
+    ///     Returns the caller's own text of a path up to and including the surviving segment that has a given number of
+    ///     surviving segments after it.
+    /// </summary>
+    /// <remarks>
+    ///     Used to name the component of a path that a refusal is about (the link a walk refused) in the caller's own
+    ///     words, never in a resolved or link-target form. The root of a rooted path is kept as written; empty and
+    ///     <c>.</c> segments do not survive; <c>..</c> removes the surviving segment before it (or nothing, when there is
+    ///     none, as above a base folder). So for <c>docs/../shared/a.md</c> with one trailing segment the result is
+    ///     <c>docs/../shared</c>. Pure and thread-safe.
+    /// </remarks>
+    /// <param name="path">The path as the caller wrote it. Must not be null.</param>
+    /// <param name="trailingSegments">How many surviving segments of the path follow the wanted one; zero or more.</param>
+    /// <param name="rules">The lexical rules the path was written under.</param>
+    /// <returns>
+    ///     A prefix of <paramref name="path"/> that ends at a segment boundary, or <see langword="null"/> when the path
+    ///     has no surviving segment with that many after it (for example a component above the written text) or cannot be
+    ///     classified.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> or <paramref name="rules"/> is null.</exception>
+    public static string? PrefixThroughSegment(string path, int trailingSegments, PathRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(rules);
+        if (path.Length == 0 || trailingSegments < 0)
+        {
+            return null;
+        }
+
+        // The tail is a suffix of the text, so the root as written is everything before it
+        string tail;
+        try
+        {
+            (_, _, tail) = rules.IsWindows ? ClassifyWindows(path, rules) : ClassifyPosix(path);
+        }
+        catch (PathException)
+        {
+            return null;
+        }
+
+        // Record where each surviving segment ends in the original text, applying '.' and '..' as a collapse does
+        var offset = path.Length - tail.Length;
+        var ends = new List<int>();
+        var start = 0;
+        for (var index = 0; index <= tail.Length; index++)
+        {
+            if (index < tail.Length && !rules.IsSeparator(tail[index]))
+            {
+                continue;
+            }
+
+            var segment = tail.AsSpan(start, index - start);
+            if (segment is "..")
+            {
+                if (ends.Count > 0)
+                {
+                    ends.RemoveAt(ends.Count - 1);
+                }
+            }
+            else if (segment.Length > 0 && segment is not ".")
+            {
+                ends.Add(offset + index);
+            }
+
+            start = index + 1;
+        }
+
+        return trailingSegments < ends.Count ? path[..ends[ends.Count - 1 - trailingSegments]] : null;
+    }
+
+    /// <summary>
     ///     Classifies a path under the POSIX rules: a leading '/' is the root, everything else is relative.
     /// </summary>
     /// <param name="path">The path as written.</param>

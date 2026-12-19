@@ -244,4 +244,30 @@ public class PathsSubsystemTests
         Assert.Equal("Path '/etc' is rooted where a relative path is required; write a path relative to its base folder.", ex.Message);
         Assert.NotNull(ex.Hint);
     }
+
+    /// <summary>
+    ///     Validates that the subsystem names a refused link component in the caller's own text: the written prefix
+    ///     through the link is found under both rule sets, and a link refusal built from it carries it in the decision,
+    ///     the message, and the exception of the throwing form, which round-trips to the same decision.
+    /// </summary>
+    [Fact]
+    public void PathsSubsystem_LinkComponent_DecisionAndException_CarryLinkPath()
+    {
+        // Arrange: the link is the second written segment of each path
+        var posix = PathSyntax.PrefixThroughSegment("docs/./shared/a.md", 1, PathRules.Posix);
+        var windows = PathSyntax.PrefixThroughSegment(@"C:\work\shared\a.md", 1, PathRules.Windows);
+
+        // Act
+        var decision = PathDecision.RefuseLink("docs/./shared/a.md", posix);
+        var exception = Assert.IsType<PathAccessException>(decision.ToException());
+
+        // Assert
+        Assert.Equal("docs/./shared", posix);
+        Assert.Equal(@"C:\work\shared", windows);
+        Assert.Equal("docs/./shared", decision.LinkPath);
+        Assert.Contains("the symbolic link or junction 'docs/./shared'", decision.Message, StringComparison.Ordinal);
+        Assert.Equal("docs/./shared", exception.LinkPath);
+        Assert.Equal(decision.Message, exception.Message);
+        Assert.Equal(decision, exception.ToDecision());
+    }
 }

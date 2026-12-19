@@ -570,7 +570,7 @@ internal sealed class OutputWriter
         {
             ChangeStatus.Done => PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees),
             ChangeStatus.NotEmpty => PathDecision.Refuse(PathFault.NotEmpty, path),
-            ChangeStatus.Link => PathDecision.Refuse(PathFault.LinkRefused, path, LinkAtNameHint),
+            ChangeStatus.Link => PathDecision.RefuseLink(path, path, LinkAtNameHint),
             ChangeStatus.AccessDenied => throw Denied(path),
             _ => PathDecision.Refuse(PathFault.NotFound, path),
         };
@@ -652,7 +652,7 @@ internal sealed class OutputWriter
             folder, parent.Root, parent.Requested, parent.Name, OpenIntent.DeleteFile, path, requestedFromListing: false);
         if (status == ChildStatus.Link)
         {
-            return (false, PathDecision.Refuse(PathFault.LinkRefused, path, LinkAtNameHint));
+            return (false, PathDecision.RefuseLink(path, path, LinkAtNameHint));
         }
 
         if (!opened.Decision.IsAllowed)
