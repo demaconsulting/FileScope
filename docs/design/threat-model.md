@@ -252,9 +252,11 @@ R16). This was a finding of the security review of pull request 8.
 
 Paths are classified lexically before any I/O. Device-namespace, drive-relative, and root-relative paths are refused in
 every mode. Extended-length paths are normalized as ordinary paths, including `..` collapse, so they cannot hide an
-escape. Alternate data streams are refused in every mode; short names are refused in the contained modes, where the real
-path of the opened entry (which the operating system reports in its long form) is also compared with the requested
-spelling. These checks decide name safety and containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it
+escape. Alternate data streams are refused in every mode. Short names are refused lexically in the contained modes on
+Windows, and in the `block` mode the real path of the opened entry is also compared with the requested spelling on
+every platform. That comparison relies on the operating system reporting the long name, as Windows does; the Linux
+FAT driver can report the alias spelling instead, so FAT aliases are not reliably caught there (R21). These checks
+decide name safety and containment, not exclusion: FileScope 0.1.0 has no deny patterns, so it
 cannot keep a caller out of a subtree (such as `.git` or a secret store) that lies inside a root, even though a name
 that passes the checks above is still judged on the opened entry. Planned deny patterns are to be
 matched against the on-disk names of the opened entries, so that case and normalization variants cannot avoid them
