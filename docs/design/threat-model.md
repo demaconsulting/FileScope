@@ -374,6 +374,10 @@ there is no command line to inject into.
   - The replacement of an output is not confirmed by identity (R17), because identity is derived from the path.
   - Mounts are not compared (`HandleMount` is not claimed), so a bind mount of an outside folder, or another local
     volume mounted inside a root, is entered and `MountCrossing` never applies (R3).
+  - A conditional deletion (`DeleteIf`) checks the name and then deletes it by path as two steps, and `File.Delete`
+    reports no missing file, so a file that another process removes in the instant between them is reported as
+    deleted, although nothing was removed by this call; the name no longer holds the file either way. A file or its
+    folder removed before the check, or a folder removed before the deletion, is reported as not deleted (`Changed`).
   Agent hosts on such platforms should not accept reduced guarantees.
 - **R12 - macOS names are not permanent.** macOS gives no permanent signal that the name a handle was opened by was
   removed, so the refusal of the remove, re-create, and remove toggle rests on the inode change time advancing between

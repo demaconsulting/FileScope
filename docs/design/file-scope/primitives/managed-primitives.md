@@ -58,7 +58,11 @@ any other entry that is not a folder as `NotFolder`, removes a folder with `Dire
 reports a folder that still has entries as `NotEmpty`; `OpenChild` with `OpenIntent.DeleteFile` opens the file for
 reading sharing reading and deletion (so the name can be deleted while the handle is held), and `DeleteOpened` reports a
 name that is no longer a regular file with the inspected path-derived identity as `Changed` and otherwise deletes it
-with `File.Delete`; `GetPermissions` and `SetPermissions` use `File.GetUnixFileMode` and `File.SetUnixFileMode` (nothing
+with `File.Delete`, reporting a name or folder that is gone, during the check or the deletion
+(`FileNotFoundException` or `DirectoryNotFoundException`), as `NotFound`; `File.Delete` reports no missing file, so a
+file removed by another process between the check and the deletion is reported as `Done` (R11). The internal
+`BeforeNameDeletion` seam, set only by tests on an instance of their own, runs in that window. `GetPermissions` and
+`SetPermissions` use `File.GetUnixFileMode` and `File.SetUnixFileMode` (nothing
 on Windows). `StatChild` reports a link (`LinkTarget` set) as `Link` without an identity, a missing name as `null`, and
 any other entry with its kind, its path-derived identity, and, outside Windows, `File.GetUnixFileMode` of the path.
 Every change names the folder again, so a folder swapped for a link after the walk redirects it (R11). The identity

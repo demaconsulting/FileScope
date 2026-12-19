@@ -79,6 +79,9 @@ no temporary file remains after success or failure, and every refusal carries th
     deleted; no handle leaks.
   - `OutputWriter_DeleteIf_NameBasedFallback_DeletedAndReducedWhenContained` - on the injected name-based fallback an
     accepted file is deleted and a declined one kept, both allowed and reduced in the contained modes.
+  - `OutputWriter_DeleteIf_NameBasedFallbackFolderRemovedBeforeDelete_RefusedChanged` - on the injected name-based
+    fallback, the folder holding the accepted file is removed just before the deletion (deterministic race injection):
+    the deletion reports not deleted with `Changed`, never deleted or an exception.
   - `OutputWriter_DeleteIf_AliasShapedFinalName_RefusedShortNameFileKept` - on every operating system, a final name
     written as `ALIAS~1.TXT` whose opened file is reported at the real path of `LongFileName.txt` (an injected alias,
     with the name treated as pinned) is refused in the block mode with `ShortName` and the hint

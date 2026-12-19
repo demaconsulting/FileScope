@@ -873,6 +873,39 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that, on the name-based fallback, a file whose folder is removed after the inspection, just before
+    ///     the deletion, is reported as not deleted and refused as changed rather than deleted or an exception
+    ///     (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteIf_NameBasedFallbackFolderRemovedBeforeDelete_RefusedChanged()
+    {
+        // Arrange: just before the deletion, the folder root/a holding the inspected file is removed
+        using var tree = new TestTree();
+        tree.Write("a/f.txt");
+        var primitives = new FaultInjectingPrimitives(ManagedPrimitives.Instance);
+        var removed = false;
+        primitives.Before = (operation, _) =>
+        {
+            if (operation == PrimitiveOperation.DeleteOpened && !removed)
+            {
+                removed = true;
+                Directory.Delete(tree.R("a"), recursive: true);
+            }
+        };
+        using var scope = tree.Open(LinkMode.Follow, primitives);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteIf("a/f.txt", _ => true, refuseReduced: false);
+
+        // Assert
+        Assert.True(removed);
+        Assert.False(deleted);
+        Assert.Equal(PathFault.Changed, decision.Fault);
+        Assert.False(Directory.Exists(tree.R("a")));
+    }
+
+    /// <summary>
     ///     Validates that a final name written as a short-name alias is refused with ShortName and its normal hint in the
     ///     block mode, never Changed, before the predicate runs, keeping both files, with no handle leaked, on every
     ///     operating system: under the Windows rules the written path is refused lexically, and elsewhere the alias is
