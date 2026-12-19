@@ -206,16 +206,21 @@ sections:
               - id: FileScope-Writing-OutputWriter-Durability
                 title: >-
                   When durable, the OutputWriter unit shall flush an atomic write's temporary file before the
-                  replacement and the destination folder after it, and when relaxed it shall flush neither; a
-                  replacement at open and an exclusive creation shall flush nothing in either durability.
+                  replacement and the destination folder after it, flush the destination folder after a replacement at
+                  open and after an exclusive creation, and flush the parent of every folder it creates on the way; when
+                  relaxed it shall flush none of them. It shall never flush the content of a replacement at open or an
+                  exclusive creation, whose stream the caller flushes.
                 justification: |
                   The content flush keeps a published name from naming an empty or partial file and the folder flush
-                  keeps the rename itself after a power loss (issue 33); the streams of a replacement at open and an
-                  exclusive creation belong to the caller, who flushes them.
+                  keeps the rename or the new name itself after a power loss (issue 33: after the rename and after
+                  creating a new entry); the streams of a replacement at open and an exclusive creation belong to the
+                  caller, who flushes their content.
                 tests:
                   - OutputWriter_WriteFile_Durable_FlushesFileThenReplacesThenFlushesFolder
                   - OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes
-                  - OutputWriter_OpenReplaceAndCreateNew_AnyDurability_NoFlush
+                  - OutputWriter_OpenReplaceAndCreateNew_Durable_FolderFlushedAfterChange
+                  - OutputWriter_OpenReplaceAndCreateNew_Relaxed_NothingFlushed
+                  - OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed
 
               - id: FileScope-Writing-OutputWriter-TemporaryName
                 title: >-

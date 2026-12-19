@@ -195,8 +195,9 @@ the read; see the threat model, residual risk R22. There is deliberately no stre
 place, because it would write through links and hard links. A log that must be in the file from the first flushed byte
 uses `Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the
 same temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
-through, and the returned write stream is a normal seekable one whose content survives a program crash (a power loss
-needs the caller's own `FileStream.Flush(true)`). The previous file survives a failed open that fails before the
+through, and the returned write stream is a normal seekable one whose content survives a program crash (with the
+default durability the replaced name also survives a power loss; the written content then needs the caller's own
+`FileStream.Flush(true)`). The previous file survives a failed open that fails before the
 replacement; a `Changed` refusal after it means the previous file was already replaced. On Windows that stream holds
 delete access, so readers must open it with `FileShare.Delete` as well as read and write until it is disposed (see
 *Platform Notes*).
@@ -258,8 +259,10 @@ leaves the old file. What a power loss or an operating-system crash can leave de
 - **`Relaxed`** flushes nothing, which is faster for many small outputs that a tool can regenerate. After a power loss
   or an operating-system crash the destination may be empty, partial, or the old file.
 
-`CreateOrReplace` and `CreateNew` flush nothing in either mode: their streams belong to the caller, who calls
-`FileStream.Flush(true)` when an entry must survive a power loss.
+`CreateOrReplace` and `CreateNew` follow the durability for the name only: when durable they flush the folder (Linux and
+macOS) after replacing or creating the file, so the name survives a power loss, and when relaxed they flush nothing.
+Their content belongs to the caller, who calls `FileStream.Flush(true)` on the stream when the written bytes must
+survive a power loss.
 
 ## Temporary Files of Writes
 

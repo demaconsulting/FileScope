@@ -85,22 +85,28 @@ without the content and the later commit. `Scope` has already checked the change
    replacement closes the temporary handle, removes the temporary name (best effort), keeps the previous destination,
    and propagates.
 5. On POSIX only (`ConfirmsReplacement`), `NameIs` confirms from the destination name's metadata that it holds the new
-   file; otherwise the handle is closed and `Changed` is returned with no stream, as in `WriteFile`. This step follows
-   the replacement, so after a `Changed` the previous file has already been replaced (it is kept only for failures
+   file; otherwise the handle is closed and `Changed` is returned with no stream, as in `WriteFile`. When durable,
+   `Primitives.FlushFolder` first flushes the folder, so the replaced name survives a power loss (a no-op on Windows
+   and the name-based fallback); a failing flush closes the handle and propagates. This step follows the replacement,
+   so after a `Changed` or a failed flush the previous file has already been replaced (it is kept only for failures
    before step 4 completes).
 6. Return `FsHandle.OpenWriteStream()` as the stream: a write-only, seekable `FileStream` that owns the handle, so the
    caller disposes it, with the allowed decision marked reduced when reaching the folder was.
 
 Nothing is published later, so the content is in the destination from the first flushed byte and survives a crash or a
-missed dispose; nothing is flushed at open in either durability, so power-loss durability is the caller's
-`FileStream.Flush(true)`. This is replace-at-open, not in-place truncation (decision C10 holds: nothing truncates a file
+missed dispose. When durable, the folder flush of step 5 makes the replaced name survive a power loss (and `Reach`
+flushes the parent of every folder it created); when relaxed nothing is flushed. The content is never flushed by the
+writer: power-loss durability of the written bytes is the caller's `FileStream.Flush(true)` on the returned stream.
+This is replace-at-open, not in-place truncation (decision C10 holds: nothing truncates a file
 in place): a symbolic link, junction, or hard link at the name is replaced as a name, and its target and the other names
 of a hard-linked file keep their content. This is deliberately different from `FileMode.Create`, which writes through
 links. The returned type is `Stream`, so no public type is added.
 
 **`CreateNew(string path, bool refuseReduced)`** - `Reach` with missing folders created (and `refuseReduced`), then one
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
-entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`.
+entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`. When durable, a `Done` creation
+is followed by `Primitives.FlushFolder` on the folder, so the new name survives a power loss; a failing flush closes the
+new handle and propagates (the new, empty file stays). The content is the caller's to flush, as for `OpenReplace`.
 
 **`OpenWriteAtomic(string path, bool refuseReduced)`** - steps 1 to 3 of `WriteFile` (reach the folder with missing
 folders created, inspect the destination, create the temporary file), returning an `AtomicWriteStream` (write-only and

@@ -98,8 +98,10 @@ including a link, is `Exists`. The returned stream owns the handle.
 and replaces the destination name with the still-empty temporary file at once (step 6; on Windows a rename of the open
 handle), confirms the replacement on POSIX (step 8), and returns the temporary handle as a write-only, seekable
 `FileStream` that the caller owns. Nothing is published later, so the content is in the destination from the first
-flushed byte and survives a program crash or a missed dispose; nothing is flushed at open in either durability (a caller
-that needs power-loss durability flushes the stream with `FileStream.Flush(true)`). A failure before the replacement
+flushed byte and survives a program crash or a missed dispose. When durable, the folder is flushed after the
+replacement, so the replaced name survives a power loss; the content is the caller's to flush (a caller that needs
+power-loss durability of the written bytes flushes the stream with `FileStream.Flush(true)`). A failure before the
+replacement
 removes the temporary file, keeps the previous destination, and propagates. A link or hard link at the name is replaced
 as a name, never written through. On Windows the handle holds `DELETE` access with share read and write, so the file
 cannot be replaced or deleted while the stream is open, and another process can open it for reading only when it shares
@@ -147,12 +149,13 @@ them through `FaultInjectingPrimitives`:
 | `WriteFile`, `WriteAllText` | `FlushFile`, `ReplaceName`, `FlushFolder` | `ReplaceName` |
 | `AtomicWriteStream.Commit`, `Write` | `FlushFile`, `ReplaceName`, `FlushFolder` | `ReplaceName` |
 | A folder created by `ParentWalker` | `FlushFolder` of its parent | nothing |
-| `CreateOrReplace`, `CreateNew` | nothing (the caller's stream) | nothing |
+| `CreateOrReplace` | `ReplaceName`, `FlushFolder` (content: the caller's stream) | `ReplaceName` |
+| `CreateNew` | `CreateFile`, `FlushFolder` (content: the caller's stream) | `CreateFile` |
 | Deletions, `DeleteStaleTemporaries` | nothing | nothing |
 
-`FlushFolder` follows the rename outside the cleanup of the temporary file, because the replacement already happened;
-an `IOException` from it propagates and means the destination was replaced but its durability not confirmed. Windows
-and the name-based fallback flush no folder (threat model R25).
+`FlushFolder` follows the rename (or the creation) outside the cleanup of the temporary file, because the change already
+happened; an `IOException` from it propagates and means the destination was replaced or created but its durability not
+confirmed. Windows and the name-based fallback flush no folder (threat model R25).
 
 #### InPlaceRewriter
 

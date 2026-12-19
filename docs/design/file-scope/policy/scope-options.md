@@ -20,8 +20,9 @@ command-line tool (decision C12) with durable writes.
 | `Durability` | `Durability` | `Durable` | `Relaxed` skips every flush of an atomic write (threat model R25). |
 
 `ScopeAccess` is `Read` or `Write`. `Durability` (declared in `ScopeOptions.cs` beside `ScopeAccess`) is `Durable` (0,
-the default: the content is flushed before the replacement and, on Linux and macOS, the folder after it) or `Relaxed`
-(nothing is flushed; the replacement stays atomic). The values name what the caller gets, not which call is skipped, as
+the default: the content is flushed before the replacement and, on Linux and macOS, the folder after it, also after a
+replacement at open or an exclusive creation, whose content the caller flushes) or `Relaxed` (nothing is flushed; the
+replacement stays atomic). The values name what the caller gets, not which call is skipped, as
 `LinkMode` does. The record is immutable (`init` properties) and compares by value; `with` copies it with changes. The
 `init` accessor of `Roots` copies the given collection into a private nested `RootList` (a `ReadOnlyCollection<string>`
 over a private array), also when `with` sets it, so a caller that changes its array or list afterwards does not change

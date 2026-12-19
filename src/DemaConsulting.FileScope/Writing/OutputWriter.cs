@@ -18,7 +18,8 @@ namespace DemaConsulting.FileScope;
 ///     after the decision. Decisions are returned, not thrown; operating-system errors that are not decisions propagate.
 ///     Thread-safe while the scope's root set is open; concurrent writes of one destination each replace it whole.
 ///     <see cref="OpenReplace"/> applies the same destination handling at open time, for an output written entry by
-///     entry.
+///     entry. When durable, it and <see cref="CreateNew"/> flush the folder after their change too, so the name survives
+///     a power loss; their content is the caller's to flush.
 /// </remarks>
 internal sealed class OutputWriter
 {
@@ -289,11 +290,14 @@ internal sealed class OutputWriter
     ///     A link or hard link at the
     ///     destination is replaced as a name; its target, and the other names of a hard-linked file, are never written.
     ///     Nothing is published later: the content is in the destination from the first flushed byte, so it survives a
-    ///     program crash or a missed dispose. Nothing is flushed to storage at open in either durability: surviving a power
-    ///     loss or an operating-system crash is the caller's flush of the returned stream (for example
-    ///     <c>FileStream.Flush(true)</c>). A crash between creating the temporary file and replacing the name can leave an
-    ///     empty temporary file of the stable pattern, as an atomic write can, which <see cref="DeleteStaleTemporaries"/>
-    ///     removes.
+    ///     program crash or a missed dispose. When the scope is durable (the default), the folder is flushed after the
+    ///     replacement at open (on Linux and macOS; a no-op on Windows and the name-based fallback), so the replaced name
+    ///     survives a power loss; a relaxed scope flushes nothing. The content is the caller's to flush: surviving a power
+    ///     loss or an operating-system crash with the written bytes takes the caller's flush of the returned stream (for
+    ///     example <c>FileStream.Flush(true)</c>). A crash between creating the temporary file and replacing the name can
+    ///     leave an empty temporary file of the stable pattern, as an atomic write can, which
+    ///     <see cref="DeleteStaleTemporaries"/> removes. A folder flush that fails follows the replacement: the
+    ///     destination already holds the new, empty file.
     /// </remarks>
     /// <param name="path">The destination as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a replacement whose folder was reached with reduced guarantees.</param>
@@ -354,15 +358,22 @@ internal sealed class OutputWriter
         }
 
         // POSIX renames by name: confirm that the destination is the new file, not an entry swapped in for the
-        // temporary name by another writer of the same folder
+        // temporary name by another writer of the same folder; a durable replacement flushes the folder first, so the
+        // replaced name survives a power loss (a no-op on Windows and the name-based fallback)
         bool confirmed;
         try
         {
+            if (Durable)
+            {
+                Primitives.FlushFolder(folder);
+            }
+
             confirmed = !confirm || NameIs(folder, parent.Name, identity);
         }
         catch
         {
-            // The replacement happened; only the confirmation failed, so close the handle that would otherwise leak
+            // The replacement happened; only the flush or the confirmation failed, so close the handle that would
+            // otherwise leak
             temporary.Dispose();
             throw;
         }
@@ -459,7 +470,10 @@ internal sealed class OutputWriter
     ///     The creation is one operation relative to the verified folder, without a separate existence check: any entry
     ///     that already has the name, including a symbolic link or junction (even a dangling one), is refused with
     ///     <see cref="PathFault.Exists"/>, so another process cannot win a race between a check and the creation and a
-    ///     link can never redirect it.
+    ///     link can never redirect it. When the scope is durable (the default), the folder is flushed after the creation
+    ///     (on Linux and macOS; a no-op on Windows and the name-based fallback), so the new name survives a power loss; a
+    ///     relaxed scope flushes nothing. The content is the caller's to flush through the returned stream (for example
+    ///     <c>FileStream.Flush(true)</c>). A folder flush that fails follows the creation: the new, empty file stays.
     /// </remarks>
     /// <param name="path">The new file as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a creation whose folder was reached with reduced guarantees.</param>
@@ -481,6 +495,21 @@ internal sealed class OutputWriter
         }
 
         var created = Primitives.CreateFile(parent.Folder!, parent.Name, CreatePermissions.Default);
+        if (created.Status == ChangeStatus.Done && Durable)
+        {
+            // A durable creation flushes the folder, so the new name survives a power loss (a no-op on Windows and the
+            // name-based fallback); the new file stays, and its handle is closed, if the flush fails
+            try
+            {
+                Primitives.FlushFolder(parent.Folder!);
+            }
+            catch
+            {
+                created.Handle!.Dispose();
+                throw;
+            }
+        }
+
         return created.Status switch
         {
             ChangeStatus.Done => (created.Handle!.OpenWriteStream(), PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees)),

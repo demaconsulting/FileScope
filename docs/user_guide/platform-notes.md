@@ -65,9 +65,11 @@ results instead of asking again. No measurement is claimed here; measure a tool'
 **Durable writes.** By default an atomic write (`WriteFile`, `WriteAllText`, `Write`, `AtomicWriteStream.Commit`)
 flushes the content to storage before the rename and then flushes the destination folder with `fsync` on the held folder
 handle, so after a power loss or an operating-system crash the destination holds the new, complete file; a folder the
-write created is made durable the same way. On macOS the folder is flushed with `fcntl(F_FULLFSYNC)`, the flush .NET
-uses for files, falling back to `fsync` where the file system refuses it. A file system that cannot flush a folder
-(`EINVAL`, some FUSE and 9p file systems) is accepted silently and gives no folder durability. With
+write created is made durable the same way. `CreateOrReplace` and `CreateNew` flush the folder the same way after
+replacing or creating the file, so the name is durable; their content is the caller's `FileStream.Flush(true)`. On macOS
+the folder is flushed with `fcntl(F_FULLFSYNC)`, the flush .NET uses for files, falling back to `fsync` where the file
+system refuses it. A file system that cannot flush a folder (`fsync` failing with `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, or
+`ENOSYS`, as some FUSE, 9p, and network file systems do) is accepted silently and gives no folder durability. With
 `ScopeOptions.Durability = Durability.Relaxed` nothing is flushed. Covered: the order of the flushes is tested on every
 platform through the primitives, and the folder flush itself on Ubuntu (and on macOS in CI); a real power loss is not
 tested.

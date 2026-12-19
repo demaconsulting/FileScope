@@ -166,8 +166,16 @@ no temporary file remains after success or failure, and every refusal carries th
     path), in that order.
   - `OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes` - in every link mode a relaxed write replaces a longer file
     whole with no flush and no temporary file left.
-  - `OutputWriter_OpenReplaceAndCreateNew_AnyDurability_NoFlush` - in both durabilities a replacement at open and an
-    exclusive creation flush nothing (only the replacement's rename is recorded).
+  - `OutputWriter_OpenReplaceAndCreateNew_Durable_FolderFlushedAfterChange` - in every link mode, durable, a
+    replacement at open records the temporary file's creation, the replacement, and a flush of the destination folder;
+    an exclusive creation records the creation and a flush of the folder; and an exclusive creation in a missing folder
+    records the folder's creation, a flush of its parent, the creation, and a flush of the new folder. No file is
+    flushed.
+  - `OutputWriter_OpenReplaceAndCreateNew_Relaxed_NothingFlushed` - relaxed, a replacement at open, an exclusive
+    creation, and a replacement at open in two missing folders record their creations and replacements and no flush.
+  - `OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed` - when every folder flush fails, a
+    durable exclusive creation and a durable replacement at open throw the flush's `IOException` after their change
+    (the new file stays at its name) and no handle leaks.
 - `FileScope-Writing-OutputWriter-TemporaryName`:
   - `OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern` - `.fs-0123456789ab.tmp` and
     `.fs-ffffffffffff.tmp` are temporary names; uppercase digits, 11 or 13 digits, a non-hexadecimal digit, `.TMP`,

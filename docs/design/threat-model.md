@@ -588,10 +588,13 @@ there is no command line to inject into.
   the content is flushed before the rename and NTFS and ReFS journal the rename, so recovery yields the old or the new
   complete file, but the rename itself may be rolled back. The **name-based fallback** cannot open a folder to flush it
   (its contained use is reported reduced, R11). A file system that **ignores flush requests** (some FUSE, network, or
-  virtualized storage; Linux `EINVAL` for a folder is ignored) gives no durability, as R16 limits other promises.
-  `CreateOrReplace` and `CreateNew` flush nothing at open in either durability: their streams belong to the caller. A
-  failure of the folder flush after the rename is reported as an `IOException`: the destination was replaced, but its
-  durability could not be confirmed. None of this affects containment: flushes never resolve a name.
+  virtualized storage; a folder `fsync` failing with `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, or `ENOSYS` is ignored) gives no
+  durability, as R16 limits other promises. `CreateOrReplace` and `CreateNew`, when durable, flush the folder after the
+  replacement at open or the creation (and the parent of every folder they create), so the name survives; their content
+  belongs to the caller, who flushes the returned stream (`FileStream.Flush(true)`), and relaxed they flush nothing. A
+  failure of the folder flush after the rename or the creation is reported as an `IOException`: the destination was
+  replaced or created, but its durability could not be confirmed. None of this affects containment: flushes never
+  resolve a name.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple
@@ -661,8 +664,9 @@ Notes:
    handle of the temporary file with the folder handle as root and a bare name, and
    `FileDispositionInformationEx` with POSIX semantics; both fall back to `FileRenameInformation` and
    `FileDispositionInformation` on file systems that reject the extended classes.
-7. Added in 0.2.0 (issue 33): a durable write also flushes the folder after the rename, `fsync` of the held folder
-   descriptor on Linux and `fcntl(F_FULLFSYNC)` with an `fsync` fallback on macOS; Windows flushes no folder (R25).
+7. Added in 0.2.0 (issue 33): a durable write also flushes the folder after the rename (and a durable replacement at
+   open or exclusive creation after its change), `fsync` of the held folder descriptor on Linux and
+   `fcntl(F_FULLFSYNC)` with an `fsync` fallback on macOS; Windows flushes no folder (R25).
 
 ### Caveats Found by the Spike
 

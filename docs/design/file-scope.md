@@ -473,7 +473,8 @@ and the following segregation controls the security risks identified in the *Thr
 
 **Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
-handle (a link is removed itself, never its target).
+handle (a link is removed itself, never its target). A durable creation flushes the folder after it (Linux and macOS),
+so the new name survives a power loss; its content is the caller's to flush.
 
 **Empty-folder deletion** (`Scope.DeleteEmptyFolder`) reaches the parent folder without creating folders and removes
 the name in one operating-system call relative to the parent handle that decides on the entry itself: only a folder that
@@ -499,8 +500,9 @@ skipped and the cleanup continues.
 **Replace at open** (`Scope.CreateOrReplace`) runs the decision, reach, and temporary-file steps of the output write,
 then replaces the destination name with the still-empty temporary file at once and returns the temporary file's handle
 as a write-only, seekable stream; nothing is committed later, so the content is in the destination from the first
-flushed byte, and a failure before the replacement removes the temporary file and keeps the previous destination. A link
-or hard link at the name is replaced as a name.
+flushed byte, and a failure before the replacement removes the temporary file and keeps the previous destination. When
+durable, the folder is flushed after the replacement (Linux and macOS), so the replaced name survives a power loss; the
+content is the caller's to flush. A link or hard link at the name is replaced as a name.
 
 **Streaming write** (`Scope.OpenWriteAtomic`, `Scope.Write`) runs the decision, reach, and temporary-file steps of the
 output write and returns an `AtomicWriteStream`; the content is written to the temporary file in pieces, and the commit

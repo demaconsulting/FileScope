@@ -1109,7 +1109,11 @@ public sealed class Scope : IDisposable
     ///     The creation is one operation without a separate existence check: any entry that has the name, including a
     ///     symbolic link or junction (even a dangling one), is refused with <see cref="PathFault.Exists"/>. A creation
     ///     that ran with reduced guarantees is performed and marked here; <see cref="CreateNew"/>, whose bare stream cannot
-    ///     report it, refuses it before any change in a scope that reports race safety.
+    ///     report it, refuses it before any change in a scope that reports race safety. With the default
+    ///     <see cref="Durability.Durable"/>, the folder is flushed after the creation (on Linux and macOS), so the new
+    ///     name survives a power loss or an operating-system crash; to keep the written content too, flush the stream to
+    ///     storage (<see cref="FileStream.Flush(bool)"/> with true). With <see cref="Durability.Relaxed"/> nothing is
+    ///     flushed.
     /// </remarks>
     /// <param name="path">The new file as written.</param>
     /// <param name="stream">The write stream when allowed; otherwise <see langword="null"/>.</param>
@@ -1135,10 +1139,11 @@ public sealed class Scope : IDisposable
     ///         fails before the replacement (a refusal, a folder that cannot be created, a temporary file that cannot be
     ///         created). The replacement is confirmed afterwards, and a <see cref="PathFault.Changed"/> refusal then
     ///         means the previous file has already been replaced, so it is not kept in that case. What is written is
-    ///         in the destination from the first flushed byte, so it survives a program crash or a missed dispose; to
-    ///         survive a power loss or an operating-system crash, flush the stream to storage
-    ///         (<see cref="FileStream.Flush(bool)"/> with true), as nothing is flushed at open in either
-    ///         <see cref="ScopeOptions.Durability"/>. Nothing is
+    ///         in the destination from the first flushed byte, so it survives a program crash or a missed dispose. With the
+    ///         default <see cref="Durability.Durable"/>, the destination's folder is flushed after the replacement at
+    ///         open (on Linux and macOS), so the replaced name survives a power loss or an operating-system crash; to keep
+    ///         the written content too, flush the stream to storage (<see cref="FileStream.Flush(bool)"/> with true). With
+    ///         <see cref="Durability.Relaxed"/> nothing is flushed at open. Nothing is
     ///         committed later. A symbolic link, junction, or hard link
     ///         at the destination is replaced as a name and never written through: its target, and the other names of a
     ///         hard-linked file, keep their content. An existing regular file keeps its permissions on Linux and macOS

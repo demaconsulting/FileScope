@@ -125,10 +125,11 @@ sections:
               When durable, the Writing subsystem shall flush an atomic write's content (whole or streamed) to storage
               before the replacement, its destination folder after the replacement, and the parent of every folder it
               created; when relaxed it shall flush nothing; and in both it shall replace the destination in one step.
-              A replacement at open and an exclusive creation shall flush nothing in either durability.
+              When durable, a replacement at open and an exclusive creation shall flush the destination folder after
+              their change, leaving their content to the caller's stream.
             justification: |
-              Decomposes FileScope-System-Durability (issue 33): the rename and the created folders are folder changes,
-              which survive a power loss on Linux and macOS only once their folders are flushed.
+              Decomposes FileScope-System-Durability (issue 33): the rename, the new name, and the created folders are
+              folder changes, which survive a power loss on Linux and macOS only once their folders are flushed.
             children:
               - FileScope-Writing-OutputWriter-Durability
               - FileScope-Writing-AtomicWriteStream-Commit

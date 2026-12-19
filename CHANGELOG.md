@@ -43,8 +43,11 @@ every addition is additive to the 0.1.0 API.
 - `ScopeOptions.Durability`, `Scope.Durability`, and the `Durability` enumeration (issue 33): `Durable` (the default)
   flushes an atomic write's content before the replacement, as before, and now also flushes the destination folder after
   it on Linux and macOS (`fsync`; `F_FULLFSYNC` on macOS) and the parent of every folder the write created, so the
-  replacement itself survives a power loss or an operating-system crash. `Relaxed` flushes nothing and keeps the
-  one-step replacement. An undefined value is refused with `InvalidOption` when the scope is created.
+  replacement itself survives a power loss or an operating-system crash. `CreateOrReplace` and `CreateNew`, when
+  durable, now flush the folder after replacing or creating the file (and the parent of every folder they create), so
+  the name survives too; their content remains the caller's to flush (`FileStream.Flush(true)`). `Relaxed` flushes
+  nothing and keeps the one-step replacement. An undefined value is refused with `InvalidOption` when the scope is
+  created.
 - `PathDecision.LinkPath` and `PathAccessException.LinkPath` (issue 34): a `LinkRefused` refusal caused by a link that
   is a component of the path the caller wrote names that link in the caller's own text (the written prefix through it,
   for example `docs/shared` for `docs/shared/a.md`), never by its target. The message changes accordingly: `Path
@@ -83,9 +86,10 @@ every addition is additive to the 0.1.0 API.
   write can leave the destination empty, partial, or old (concurrent readers still never see a partial file). On Windows
   no folder is flushed even when durable, because no supported API lets a standard user do it: NTFS journals the rename,
   so the destination holds the old or the new complete file, but the rename may be rolled back. The name-based fallback
-  flushes no folder, and storage that ignores flush requests gives no durability. A folder flush that fails after the
-  rename throws `IOException` with the destination already replaced. The durable default adds one folder flush per write
-  on Linux and macOS.
+  flushes no folder, and storage that ignores flush requests gives no durability (a folder `fsync` that the file system
+  does not support, `EINVAL`, `ENOTSUP`/`EOPNOTSUPP`, or `ENOSYS`, is ignored). A folder flush that fails after the
+  rename or the creation throws `IOException` with the destination already replaced or created. The durable default adds
+  one folder flush per write, replacement at open, and exclusive creation on Linux and macOS.
 - **Named link component.** `LinkPath` is null, and the message keeps the 0.1.0 wording, when the link cannot be named
   in the caller's text: a link above the written path (reached in the base folder or a root), a link met after the walk
   already followed another link, or a link the kernel fast path refused on Linux or macOS that changed before the walk

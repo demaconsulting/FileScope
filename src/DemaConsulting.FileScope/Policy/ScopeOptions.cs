@@ -22,8 +22,10 @@ public enum ScopeAccess
 ///     Every atomic write (<see cref="Scope.WriteFile"/>, <see cref="Scope.WriteAllText"/>, <see cref="Scope.Write"/>,
 ///     and <see cref="AtomicWriteStream.Commit"/>) replaces its destination in one step whatever the durability, so a
 ///     concurrent reader never sees a partial file and a killed program never leaves one. The durability decides what a
-///     power loss or an operating-system crash right after the write can leave. Values may be added; existing values
-///     are never renumbered or removed.
+///     power loss or an operating-system crash right after the write can leave. The replacement at open
+///     (<see cref="Scope.CreateOrReplace"/>) and the exclusive creation (<see cref="Scope.CreateNew"/>) follow it for the
+///     name only: when durable they flush the folder after their change, and the content of their streams is the
+///     caller's to flush. Values may be added; existing values are never renumbered or removed.
 /// </remarks>
 public enum Durability
 {
@@ -125,8 +127,10 @@ public sealed record ScopeOptions
     ///     macOS, the folder's) while keeping the one-step replacement, for a tool that writes many small outputs it can
     ///     regenerate. An undefined value is refused with <see cref="PathFault.InvalidOption"/> when the scope is created.
     ///     The replacement at open (<see cref="Scope.CreateOrReplace"/>) and the exclusive creation
-    ///     (<see cref="Scope.CreateNew"/>) flush nothing in either mode: their streams belong to the caller, who flushes
-    ///     them to storage (for example <c>FileStream.Flush(true)</c>) when that matters.
+    ///     (<see cref="Scope.CreateNew"/>) flush, when durable, the destination's folder after the replacement or the
+    ///     creation (on Linux and macOS), and the parent of every folder they create, so the name survives a power loss;
+    ///     relaxed, they flush nothing. Their content belongs to the caller, who flushes the returned stream to storage
+    ///     (for example <c>FileStream.Flush(true)</c>) when that matters.
     /// </remarks>
     public Durability Durability { get; init; } = Durability.Durable;
 

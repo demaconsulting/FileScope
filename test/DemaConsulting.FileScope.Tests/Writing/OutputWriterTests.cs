@@ -1889,32 +1889,140 @@ public class OutputWriterTests
     }
 
     /// <summary>
-    ///     Validates that a replacement at open and an exclusive creation flush nothing, in either durability: their
-    ///     streams belong to the caller.
+    ///     Validates that, when durable (the default), a replacement at open flushes the destination's folder after the
+    ///     replacement and an exclusive creation flushes it after the creation, and that a missing folder of either is
+    ///     created with its parent flushed, in every link mode; the content is never flushed, as it is the caller's.
     /// </summary>
     [Fact]
-    public void OutputWriter_OpenReplaceAndCreateNew_AnyDurability_NoFlush()
+    public void OutputWriter_OpenReplaceAndCreateNew_Durable_FolderFlushedAfterChange()
     {
-        foreach (var durability in Enum.GetValues<Durability>())
+        foreach (var mode in Enum.GetValues<LinkMode>())
         {
-            // Arrange
+            // Arrange: out/x.log exists; out/new/ is missing
             using var tree = new TestTree();
             tree.Write("out/x.log", "OLD");
             var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-            var steps = RecordWriteSteps(primitives);
-            using var scope = tree.Open(LinkMode.Block, primitives, durability: durability);
+            var steps = RecordChangeSteps(primitives);
+            using var scope = tree.Open(mode, primitives);
 
             // Act
             var (replaced, replacedDecision) = scope.Writer.OpenReplace("out/x.log", refuseReduced: false);
             replaced!.Dispose();
+            var replaceSteps = steps.ToList();
+            steps.Clear();
             var (created, createdDecision) = scope.Writer.CreateNew("out/n.txt", refuseReduced: false);
             created!.Dispose();
+            var createSteps = steps.ToList();
+            steps.Clear();
+            var (nested, nestedDecision) = scope.Writer.CreateNew("out/new/n.txt", refuseReduced: false);
+            nested!.Dispose();
 
             // Assert
-            Assert.True(replacedDecision.IsAllowed, durability.ToString());
-            Assert.True(createdDecision.IsAllowed, durability.ToString());
-            Assert.Equal(["ReplaceName"], steps);
+            var label = mode.ToString();
+            Assert.True(replacedDecision.IsAllowed, label);
+            Assert.True(createdDecision.IsAllowed, label);
+            Assert.True(nestedDecision.IsAllowed, label);
+            Assert.Equal(["CreateFile", "ReplaceName", "FlushFolder:" + tree.R("out")], replaceSteps);
+            Assert.Equal(["CreateFile", "FlushFolder:" + tree.R("out")], createSteps);
+            Assert.Equal(
+                ["CreateFolder", "FlushFolder:" + tree.R("out"), "CreateFile", "FlushFolder:" + tree.R("out/new")],
+                steps);
+            Assert.True(File.Exists(tree.R("out/new/n.txt")), label);
         }
+    }
+
+    /// <summary>
+    ///     Validates that, when relaxed, a replacement at open and an exclusive creation flush nothing, also when a missing
+    ///     folder is created on the way.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_OpenReplaceAndCreateNew_Relaxed_NothingFlushed()
+    {
+        // Arrange: out/x.log exists; a/b/ is missing
+        using var tree = new TestTree();
+        tree.Write("out/x.log", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = RecordChangeSteps(primitives);
+        using var scope = tree.Open(LinkMode.Block, primitives, durability: Durability.Relaxed);
+
+        // Act
+        var (replaced, replacedDecision) = scope.Writer.OpenReplace("out/x.log", refuseReduced: false);
+        replaced!.Dispose();
+        var (created, createdDecision) = scope.Writer.CreateNew("out/n.txt", refuseReduced: false);
+        created!.Dispose();
+        var (missing, missingDecision) = scope.Writer.OpenReplace("a/b/x.log", refuseReduced: false);
+        missing!.Dispose();
+
+        // Assert
+        Assert.True(replacedDecision.IsAllowed);
+        Assert.True(createdDecision.IsAllowed);
+        Assert.True(missingDecision.IsAllowed);
+        Assert.Equal(
+            ["CreateFile", "ReplaceName", "CreateFile", "CreateFolder", "CreateFolder", "CreateFile", "ReplaceName"],
+            steps);
+        Assert.True(File.Exists(tree.R("a/b/x.log")));
+    }
+
+    /// <summary>
+    ///     Validates that a durable exclusive creation whose folder flush fails reports the failure, keeps the new file,
+    ///     and closes its handle.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateNew_DurableFolderFlushFails_ThrowsFileKeptHandleClosed()
+    {
+        // Arrange: every folder flush fails
+        using var tree = new TestTree();
+        tree.Folder("out");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            Before = (operation, _) =>
+            {
+                if (operation == PrimitiveOperation.FlushFolder)
+                {
+                    throw new IOException("flush failed");
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var created = Assert.Throws<IOException>(() => scope.Writer.CreateNew("out/n.txt", refuseReduced: false));
+        var replaced = Assert.Throws<IOException>(() => scope.Writer.OpenReplace("out/n.txt", refuseReduced: false));
+
+        // Assert: both changes happened before the flush; no handle leaks
+        Assert.Equal("flush failed", created.Message);
+        Assert.Equal("flush failed", replaced.Message);
+        Assert.Equal(["n.txt"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
+    }
+
+    /// <summary>
+    ///     Records the creations, replacements, and folder flushes of a change, in order: "CreateFile", "CreateFolder",
+    ///     "ReplaceName", and "FlushFolder:" with the real path of the flushed folder.
+    /// </summary>
+    /// <param name="primitives">The primitives to observe.</param>
+    /// <returns>The list the steps are appended to.</returns>
+    private static List<string> RecordChangeSteps(FaultInjectingPrimitives primitives)
+    {
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            switch (operation)
+            {
+                case PrimitiveOperation.CreateFile:
+                case PrimitiveOperation.CreateFolder:
+                case PrimitiveOperation.ReplaceName:
+                case PrimitiveOperation.FlushFile:
+                    steps.Add(operation.ToString());
+                    break;
+                case PrimitiveOperation.FlushFolder:
+                    steps.Add("FlushFolder:" + argument);
+                    break;
+                default:
+                    break;
+            }
+        };
+        return steps;
     }
 
     /// <summary>

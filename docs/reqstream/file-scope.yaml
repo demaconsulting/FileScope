@@ -677,8 +677,9 @@ sections:
         title: >-
           By default the library shall flush an atomic write's content to storage before replacing the destination
           and, on Linux and macOS, flush the destination folder after the replacement and the parent of every folder
-          the write created; when the caller chooses relaxed durability it shall flush nothing and still replace the
-          destination in one step.
+          the write created, and flush the destination folder after a replacement at open or an exclusive creation
+          (whose content the caller flushes); when the caller chooses relaxed durability it shall flush nothing and
+          still replace the destination in one step.
         tags: [system]
         justification: |
           A durable write must leave the new, complete file after a power loss or an operating-system crash: on Linux

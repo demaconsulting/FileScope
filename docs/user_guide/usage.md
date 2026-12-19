@@ -299,7 +299,9 @@ With `Durability.Relaxed` the replacement stays atomic: another program reading 
 content, never a partial file, and a killed tool never leaves a partial file. Only a power loss or an operating-system
 crash can leave the destination empty, partial, or old. `scope.Durability` reports the choice. On Windows the folder is
 never flushed (no supported way exists for a standard user); see *Platform Notes*. `CreateOrReplace` and `CreateNew`
-flush nothing in either mode: call `FileStream.Flush(true)` on their stream when an entry must survive a power loss.
+follow the durability for the name only: when durable they flush the folder (Linux and macOS) after replacing or
+creating the file, so the name survives a power loss, and when relaxed they flush nothing. Their content is yours to
+flush: call `FileStream.Flush(true)` on their stream when the written bytes must survive a power loss.
 
 ## Writing a Large Output as a Stream
 
@@ -368,7 +370,9 @@ file is intact; the one failure after it is the confirmation on Linux and macOS 
 file, which reports `Changed` when another writer swapped the name, and then the previous file has already been
 replaced. The stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first
 flushed byte and survives a program crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry
-is flushed (to survive a power loss as well, call `FileStream.Flush(true)` on the stream after the entries that matter).
+is flushed. With the default durability the folder is flushed when the stream is opened (Linux and macOS), so the
+replaced name survives a power loss; to keep the entries through a power loss as well, call `FileStream.Flush(true)` on
+the stream after the entries that matter.
 Unlike `OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.
 
 A symbolic link, junction, or hard link at the destination is replaced as a name and never written through, the same

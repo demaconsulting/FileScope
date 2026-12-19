@@ -204,7 +204,7 @@ removed when it closes); Linux and macOS have no deletion by descriptor, so the 
 `AT_SYMLINK_NOFOLLOW`) must show the inspected device, inode, size, change and modification times, and link count
 immediately before `unlinkat`, and any difference is `Changed` (the window between the two calls is threat model R23).
 
-`FlushFile` and `FlushFolder` (0.2.0, issue 33) are the flushes of a durable atomic write, primitives rather than calls
+`FlushFile` and `FlushFolder` (0.2.0, issue 33) are the flushes of a durable write, primitives rather than calls
 on `FsHandle` so the Writing subsystem's tests observe them. Every implementation flushes a file with the shared
 `FileSystemPrimitives.FlushToDisk` (`RandomAccess.FlushToDisk`: `FlushFileBuffers`, `fsync`, or `F_FULLFSYNC` with an
 `fsync` fallback on macOS). `PosixPrimitives` flushes a folder with `fsync` on its descriptor (folders are opened
