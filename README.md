@@ -43,6 +43,8 @@ junctions, and reads and writes that are decided on the files actually opened.
   accept it
 - 🧽 **Crash Cleanup**: temporary files are named by a stable pattern (`Scope.IsTemporaryName`), and
   `DeleteStaleTemporaries` removes old leftovers of killed writes without ever following a link
+- 💾 **Durable or Relaxed Writes**: atomic writes survive a power loss by default (content and folder flushed);
+  `ScopeOptions.Durability = Durability.Relaxed` skips the flushes and keeps the atomic replace
 - 🧰 **Scratch Fixture Helpers**: `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create test fixtures
   and return the full path
 - 🏷️ **Native Scratch Names**: `ScratchDirectory.NativePathOf` applies the platform's own naming rules where

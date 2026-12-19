@@ -141,6 +141,10 @@ every write is named `.fs-`, then 12 lowercase hexadecimal digits, then `.tmp` (
 changed in a minor or patch version, so a tool may rely on it to filter its listings and to clean up with
 `Scope.DeleteStaleTemporaries`.
 
+**Additions in 0.2.0 (unshipped).** The public enumeration `Durability` (used by `ScopeOptions.Durability` and
+`Scope.Durability`) is new in 0.2.0, with the other 0.2.0 members listed in `PublicAPI.Unshipped.txt`; they join the
+frozen API when 0.2.0 is released.
+
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
 `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
 `UndefinedVariable` and `InvalidOption` already exist (`InvalidOption` is raised by `Scope.Create`); `UndefinedVariable`

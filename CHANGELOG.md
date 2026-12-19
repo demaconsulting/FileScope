@@ -6,8 +6,9 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.2.0 (unreleased)
 
-Adds two safe deletions to `Scope` and a cleanup of the temporary files that killed writes leave behind. Existing
-behavior is unchanged; every addition is additive to the 0.1.0 API.
+Adds two safe deletions to `Scope`, a cleanup of the temporary files that killed writes leave behind, and a durability
+option for atomic writes. Existing behavior is unchanged except that a durable write now also flushes its folder on
+Linux and macOS; every addition is additive to the 0.1.0 API.
 
 ### 0.2.0 additions
 
@@ -35,6 +36,11 @@ behavior is unchanged; every addition is additive to the 0.1.0 API.
   pattern exactly, it is a regular file (never a link or a folder, which are never followed), and its last write is at
   least the given age ago, relative to the verified folder and only while the name still holds the file that was
   checked. A negative age throws `ArgumentOutOfRangeException`.
+- `ScopeOptions.Durability`, `Scope.Durability`, and the `Durability` enumeration (issue 33): `Durable` (the default)
+  flushes an atomic write's content before the replacement, as before, and now also flushes the destination folder after
+  it on Linux and macOS (`fsync`; `F_FULLFSYNC` on macOS) and the parent of every folder the write created, so the
+  replacement itself survives a power loss or an operating-system crash. `Relaxed` flushes nothing and keeps the
+  one-step replacement. An undefined value is refused with `InvalidOption` when the scope is created.
 
 ### 0.2.0 fixes
 
@@ -60,6 +66,13 @@ behavior is unchanged; every addition is additive to the 0.1.0 API.
   who may write the file can change, and a name checked just before its removal can be replaced in between; both need
   write permission on the folder, which already allows deleting the file, so the cleanup deletes nothing such a user
   could not already delete.
+- **Durability (threat model R25).** With `Durability.Relaxed` a power loss or an operating-system crash right after a
+  write can leave the destination empty, partial, or old (concurrent readers still never see a partial file). On Windows
+  no folder is flushed even when durable, because no supported API lets a standard user do it: NTFS journals the rename,
+  so the destination holds the old or the new complete file, but the rename may be rolled back. The name-based fallback
+  flushes no folder, and storage that ignores flush requests gives no durability. A folder flush that fails after the
+  rename throws `IOException` with the destination already replaced. The durable default adds one folder flush per write
+  on Linux and macOS.
 
 ## 0.1.0 (2026-12-15)
 

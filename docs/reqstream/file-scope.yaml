@@ -642,7 +642,8 @@ sections:
         tags: [system]
         justification: |
           Report writers in every tool overwrite in place and so write through links and hard links, and a
-          killed run leaves half-written files (decision C10; SpdxTool B9).
+          killed run leaves half-written files (decision C10; SpdxTool B9). What survives a power loss is
+          FileScope-System-Durability.
         children:
           - FileScope-Writing-AtomicReplace
           - FileScope-Writing-CreateParents
@@ -652,6 +653,27 @@ sections:
         tests:
           - FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough
           - FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged
+
+      - id: FileScope-System-Durability
+        title: >-
+          By default the library shall flush an atomic write's content to storage before replacing the destination
+          and, on Linux and macOS, flush the destination folder after the replacement and the parent of every folder
+          the write created; when the caller chooses relaxed durability it shall flush nothing and still replace the
+          destination in one step.
+        tags: [system]
+        justification: |
+          A durable write must leave the new, complete file after a power loss or an operating-system crash: on Linux
+          and macOS a rename is durable only once its folder is flushed, so flushing the content alone, as 0.1.0 did,
+          could lose the replacement (issue 33). Tools that write many small outputs they can regenerate may trade
+          that promise for speed while keeping the atomic replacement, so a reader never sees a partial file. Windows
+          offers no supported folder flush to a standard user; that residual and the relaxed consequences are threat
+          model R25.
+        children:
+          - FileScope-Writing-Durability
+          - FileScope-Policy-Durability
+          - FileScope-Primitives-Flush
+        tests:
+          - FileScope_Durability_DefaultAndRelaxed_OutputReplacedAtomically
 
       - id: FileScope-System-CreateNew
         title: >-

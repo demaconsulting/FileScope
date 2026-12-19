@@ -27,6 +27,17 @@ sections:
                   - ParentWalker_Reach_LinkToOutsideInChain_AppliedPerMode
                   - ParentWalker_Reach_FolderNotLocal_RefusedOrMarkedReduced
 
+              - id: FileScope-Writing-ParentWalker-FlushCreated
+                title: >-
+                  When durable, the ParentWalker unit shall flush the folder in which it created a missing folder after
+                  each creation, and when relaxed it shall flush no folder.
+                justification: |
+                  A created folder's name is a change of its parent folder, so a durable write into a new folder must
+                  flush that parent or a power loss can lose the folder with the output in it (issue 33).
+                tests:
+                  - ParentWalker_Reach_CreateMissingDurable_FlushesParentOfEachCreatedFolder
+                  - ParentWalker_Reach_CreateMissingRelaxed_NoFolderFlush
+
               - id: FileScope-Writing-ParentWalker-ReachFolder
                 title: >-
                   The ParentWalker unit shall return a folder that is itself the target as an open handle, a root

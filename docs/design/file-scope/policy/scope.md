@@ -17,6 +17,7 @@ place where a contained scope fails closed (decision D5), as the approved design
 | `IsReadOnly` | `bool` | True when every change is refused with `Denied`. |
 | `HasRaceSafety` | `bool` | Platform and roots at creation (`RootSet.HasRaceSafety`). |
 | `Roots` | `IReadOnlyList<string>` | Real paths of the roots captured at creation; empty in the follow mode. |
+| `Durability` | `Durability` | What the atomic writes promise after a power loss, from the options (0.2.0). |
 
 A scope owns a `RootSet`, an `AccessEvaluator`, a `PathWalker`, and an `OutputWriter` and a `TreeDeleter` over one
 `ParentWalker`; it is
@@ -62,13 +63,15 @@ public bool TryFolderExists(string path, out bool exists, out PathDecision decis
 **`Create(ScopeOptions)`** (and `Trusted(base)`, `Trusted()`, `Contained(base, roots, mode = Block)`, and the internal
 `Create(options, primitives, useKernelFastPath)` that tests use):
 
-1. Refuse null options, base, or roots with `ArgumentNullException`, and an undefined link mode with `InvalidOption`.
+1. Refuse null options, base, or roots with `ArgumentNullException`, and an undefined link mode or durability with
+   `InvalidOption` (hints `use follow, within, or block` and `use durable or relaxed`).
 2. In a contained mode, require every `RaceSafe` operation of the primitives; without them throw `PathException` with
    `Unsupported` unless `AcceptReducedGuarantees` is set, in which case use `ManagedPrimitives`.
 3. Open the `RootSet` (base, roots, and mode rules; real paths; held handles; locality classification).
 4. In a contained mode without the opt-in, refuse the first root that is not local with `PathAccessException`
    (`NetworkRefused`, the root as given), closing every root first.
-5. Build the evaluator (hard links, read-only) and the walker.
+5. Build the evaluator (hard links, read-only) and the walker, and pass the options' durability to the one
+   `ParentWalker` that the `OutputWriter` and the `TreeDeleter` share (`Scope.Durability` reads it back).
 
 `Trusted()` is `Trusted(Environment.CurrentDirectory)`: the one place a command-line tool reads the working directory,
 read once at the call, so a later change of the working directory does not move the scope. A trusted scope holds no

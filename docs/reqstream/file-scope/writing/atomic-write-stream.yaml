@@ -14,17 +14,21 @@ sections:
             requirements:
               - id: FileScope-Writing-AtomicWriteStream-Commit
                 title: >-
-                  On commit the AtomicWriteStream unit shall flush the streamed content to storage and replace the
+                  On commit the AtomicWriteStream unit shall flush the streamed content to storage (and, after the
+                  replacement, the folder) unless the scope's durability is relaxed, and replace the
                   destination name with the temporary file in one step, so the destination holds the complete content,
                   replacing a file, symbolic link, or hard link there as a name and never writing through it, and, on
                   Linux and macOS, keeping the permission bits of a replaced file.
                 justification: |
                   A large output is written in pieces without being held in memory, and a reader never sees a partial
-                  file; replacing the name never writes through a link or a hard link (decision C10).
+                  file; replacing the name never writes through a link or a hard link (decision C10). The flushes make
+                  the result survive a power loss unless the caller relaxed the durability (issue 33).
                 tests:
                   - AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries
                   - AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough
                   - AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole
+                  - AtomicWriteStream_Commit_Durable_FlushesFileThenFolder
+                  - AtomicWriteStream_Commit_Relaxed_ReplacedWithoutFlushes
                   - "ubuntu@AtomicWriteStream_Commit_ExistingFileModeKept"
                   - "macos@AtomicWriteStream_Commit_ExistingFileModeKept"
 

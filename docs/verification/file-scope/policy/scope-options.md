@@ -41,3 +41,9 @@ Each requirement is followed by the tests that verify it.
 
 - `ScopeOptions_LinkModeAndAccess_PublicValues` - the link modes are follow, within, and block, and the access kinds are
   read and write.
+
+**FileScope-Policy-ScopeOptions-Durability** - the public durability values and the default:
+
+- `ScopeOptions_DurabilityValues_PublicValues` - the values are durable (0, also the default value of the enumeration)
+  and relaxed; options default to durable and a copy with relaxed durability differs from the original.
+- `ScopeOptions_Defaults_TrustedScope` - options with only a base folder are durable.

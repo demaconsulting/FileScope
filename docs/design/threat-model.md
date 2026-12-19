@@ -112,7 +112,8 @@ actually opened, never on path text alone.
   link in the chain is refused; in within mode its target is read and re-walked from a held handle (an absolute target
   from a root's handle), so the walk can only reach entries under a root. The final operation (exclusive create, rename,
   delete) is performed relative to the last folder handle, so no name is ever resolved twice. An output is written to a
-  new temporary file created exclusively in that folder, flushed to disk, and renamed over the destination name relative
+  new temporary file created exclusively in that folder, flushed to disk (unless the caller chose relaxed durability,
+  R25), and renamed over the destination name relative
   to the same handle; the temporary file is owner-only when it replaces an existing file, and it is removed when the
   write fails. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename the
   destination is opened again relative to the folder handle and its identity must be the temporary file's, or the write
@@ -567,6 +568,21 @@ there is no command line to inject into.
   name, which no writer of the library does; and a zero or small minimum age removes the in-flight temporary file of a
   concurrent writer, whose commit then fails with an `IOException` while its destination is kept (availability for that
   writer, never data outside the scope). The age is the caller's choice and is documented.
+- **R25 - Durability after a power loss or an operating-system crash.** A durable atomic write (the default,
+  `ScopeOptions.Durability`) flushes the temporary file before the rename and, on Linux and macOS, the folder after it
+  (`fsync` of the held folder descriptor; `fcntl(F_FULLFSYNC)` with an `fsync` fallback on macOS, as .NET flushes files)
+  and the parent of every folder the write created, so the destination survives with the new, complete content. The
+  residuals: **Relaxed** is an explicit opt-in that flushes nothing; atomicity still holds (a concurrent reader never
+  sees a partial file and a killed program never leaves one), but after a power loss or an operating-system crash the
+  destination may be empty, partial, or the old file. **Windows** has no supported per-folder flush for a standard user
+  (`FlushFileBuffers` on a folder needs write access to it, on a volume administrator rights), so no folder is flushed:
+  the content is flushed before the rename and NTFS and ReFS journal the rename, so recovery yields the old or the new
+  complete file, but the rename itself may be rolled back. The **name-based fallback** cannot open a folder to flush it
+  (its contained use is reported reduced, R11). A file system that **ignores flush requests** (some FUSE, network, or
+  virtualized storage; Linux `EINVAL` for a folder is ignored) gives no durability, as R16 limits other promises.
+  `CreateOrReplace` and `CreateNew` flush nothing at open in either durability: their streams belong to the caller. A
+  failure of the folder flush after the rename is reported as an `IOException`: the destination was replaced, but its
+  durability could not be confirmed. None of this affects containment: flushes never resolve a name.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple
@@ -585,7 +601,7 @@ modes never read or listed a secret or changed the outside folder.
 | Identity, link count | Volume serial and file index | `fstat` | `fstat` |
 | List an open folder | `FileFullDirectoryInfo` | `fdopendir` | `fdopendir` |
 | Create exclusively | `NtCreateFile`, `FILE_CREATE` | `openat`, `O_CREAT`, `O_EXCL`, `O_NOFOLLOW` | Same as Linux |
-| Replace a name beneath | `FileRenameInformationEx` (note 6) | `renameat` after `fsync` | Same as Linux |
+| Replace a name beneath | `FileRenameInformationEx` (note 6) | `renameat` after `fsync` (note 7) | Same as Linux |
 | Delete beneath | `FileDispositionInformationEx` (note 6) | `unlinkat` | `unlinkat` |
 | Junction without administrator | `FSCTL_SET_REPARSE_POINT` | N/A | N/A |
 | Local file system (note 5) | Name, device, remote checks | `fstatfs` type allowlist | `fstatfs` name, flags |
@@ -636,6 +652,8 @@ Notes:
    handle of the temporary file with the folder handle as root and a bare name, and
    `FileDispositionInformationEx` with POSIX semantics; both fall back to `FileRenameInformation` and
    `FileDispositionInformation` on file systems that reject the extended classes.
+7. Added in 0.2.0 (issue 33): a durable write also flushes the folder after the rename, `fsync` of the held folder
+   descriptor on Linux and `fcntl(F_FULLFSYNC)` with an `fsync` fallback on macOS; Windows flushes no folder (R25).
 
 ### Caveats Found by the Spike
 

@@ -43,10 +43,12 @@ The unit holds no other state and is thread-safe while the scope's root set is o
 3. Create a temporary file named by the stable pattern (`.fs-` + 12 random lowercase hexadecimal digits + `.tmp`, see
    *Temporary-Name Contract*) with `CreateFile`, owner-only when permissions were kept; a collision draws
    another name, at most eight times (then `Changed`); a vanished folder is `Changed`.
-4. Write and flush the content through the temporary handle (`FsHandle.WriteAndFlush`), apply the kept permissions,
+4. Write the content through the temporary handle (`FsHandle.Write`) and, when durable, flush it with
+   `Primitives.FlushFile`, apply the kept permissions,
    read the temporary file's identity (where the replacement is confirmed), and `ReplaceName` it over the destination
    name. If any of these steps throws, the temporary handle is closed, the temporary name is removed (best effort), and
-   the exception propagates.
+   the exception propagates. When durable, `Primitives.FlushFolder` then flushes the folder (after the replacement, so
+   outside that cleanup; a failure propagates with the destination already replaced).
 5. Where opened names are not pinned and the primitives read identity from a handle (`HandleIdentity`), read the
    destination name's metadata again with `StatChild` and refuse with `Changed` unless it is not a link and has the
    temporary file's identity, so an output whose kept permissions forbid reading it is still confirmed; a denial of the
@@ -90,10 +92,11 @@ without the content and the later commit. `Scope` has already checked the change
    caller disposes it, with the allowed decision marked reduced when reaching the folder was.
 
 Nothing is published later, so the content is in the destination from the first flushed byte and survives a crash or a
-missed dispose; no `fsync` happens at open. This is replace-at-open, not in-place truncation (decision C10 holds:
-nothing truncates a file in place): a symbolic link, junction, or hard link at the name is replaced as a name, and its
-target and the other names of a hard-linked file keep their content. This is deliberately different from
-`FileMode.Create`, which writes through links. The returned type is `Stream`, so no public type is added.
+missed dispose; nothing is flushed at open in either durability, so power-loss durability is the caller's
+`FileStream.Flush(true)`. This is replace-at-open, not in-place truncation (decision C10 holds: nothing truncates a file
+in place): a symbolic link, junction, or hard link at the name is replaced as a name, and its target and the other names
+of a hard-linked file keep their content. This is deliberately different from `FileMode.Create`, which writes through
+links. The returned type is `Stream`, so no public type is added.
 
 **`CreateNew(string path, bool refuseReduced)`** - `Reach` with missing folders created (and `refuseReduced`), then one
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
@@ -110,11 +113,11 @@ written once; an output that must survive a crash uses `OpenReplace`.
 
 **`Publish(folder, temporary, temporaryName, destinationName, permissions, path)`** (internal, called by
 `AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): flush
-the temporary file to storage (`RandomAccess.FlushToDisk`), apply the kept permissions, read the temporary file's
-identity where the replacement is confirmed, and `ReplaceName` it over the destination; on any failure close the
-temporary handle, remove the temporary name (best effort), and rethrow; otherwise close the temporary handle and confirm
-the destination as in step 5, returning `Changed` when it does not hold the written file. The folder handle stays with
-the caller.
+the temporary file to storage when durable (`Primitives.FlushFile`), apply the kept permissions, read the temporary
+file's identity where the replacement is confirmed, and `ReplaceName` it over the destination; on any failure close the
+temporary handle, remove the temporary name (best effort), and rethrow; otherwise close the temporary handle, flush the
+folder when durable (`Primitives.FlushFolder`), and confirm the destination as in step 5, returning `Changed` when it
+does not hold the written file. The folder handle stays with the caller.
 
 **`Discard(folder, temporary, temporaryName)`** (internal) - close the temporary file, then remove its name (best
 effort); the destination is never touched.
@@ -290,7 +293,7 @@ or alters the destination (threat model R20), and `DeleteStaleTemporaries` remov
 - **Paths** - `PathDecision`, `PathFault`, and `FsPath.Join` (the path of a cleanup candidate as reported).
 - **Primitives** - `StatChild`, `GetInfo`, `ListNames`, `SetPermissions`, `CreateFile`, `ReplaceName`,
   `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`, `OpenIntent.Facts`, `OpenedNamesPinned`,
-  `Capabilities` (`HandleIdentity`), and `FsHandle` (`WriteAndFlush`, `OpenWriteStream`, `Native`).
+  `FlushFile`, `FlushFolder`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`Write`, `OpenWriteStream`, `Native`).
 
 #### Callers
 

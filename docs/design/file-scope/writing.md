@@ -54,12 +54,13 @@ It contains these units; all but `InPlaceRewriter` are implemented:
 In the contained modes the walk starts at the held handle of the root that contains the target (`RootSet.RootFor`) and
 resolves the parent folder with `PathWalker`, which applies the link mode to every segment. A missing folder is created
 beneath its parent when `createMissing` is set (then opened without following, so a folder swapped in after creation is
-detected), and the walk continues from it. The result is the verified handle of the parent folder and the final name;
-every change is then made relative to that handle. In the follow mode the parent is opened by path, following links,
-and missing folders are created relative to the handle of their parent opened the same way. When `refuseReduced` is
-set (by the throwing forms of `Scope`, whose results cannot report a reduced guarantee), a folder reached with reduced
-guarantees is refused with `NetworkRefused` as soon as it is reached, before any folder is created inside it, and the
-change that `OutputWriter` would make next is not made. See *ParentWalker* below.
+detected), and the walk continues from it; when durable, the parent of each created folder is flushed. The result is the
+verified handle of the parent folder and the final name; every change is then made relative to that handle. In the
+follow mode the parent is opened by path, following links, and missing folders are created relative to the handle of
+their parent opened the same way. When `refuseReduced` is set (by the throwing forms of `Scope`, whose results cannot
+report a reduced guarantee), a folder reached with reduced guarantees is refused with `NetworkRefused` as soon as it is
+reached, before any folder is created inside it, and the change that `OutputWriter` would make next is not made. See
+*ParentWalker* below.
 
 #### OutputWriter
 
@@ -74,9 +75,12 @@ change that `OutputWriter` would make next is not made. See *ParentWalker* below
    metadata fails the write before anything is created, so an existing file never receives default permissions.
 3. Create a temporary file of the stable pattern `.fs-<12 lowercase hex digits>.tmp` exclusively beneath the parent,
    owner-only when it will receive the destination's permissions.
-4. Write the content and flush it to storage (`FlushFileBuffers` or `fsync`).
+4. Write the content and, when durable (the default), flush it to storage with the primitive `FlushFile`
+   (`FlushFileBuffers`, `fsync`, or `F_FULLFSYNC`).
 5. Apply the saved permissions (less the setuid, setgid, and sticky bits), or the default permissions for a new file.
-6. Replace the destination name with the temporary name beneath the parent, in one step.
+6. Replace the destination name with the temporary name beneath the parent, in one step, and, when durable, flush the
+   parent with the primitive `FlushFolder` (`fsync` on Linux, `F_FULLFSYNC` on macOS, nothing on Windows and the
+   name-based fallback), so the rename survives a power loss.
 7. On any failure, delete the temporary name beneath the parent and rethrow.
 8. Where opened names are not pinned and identities come from handles (Linux and macOS rename by name), confirm from the
    destination name's metadata, without following a link, that it holds the written file; otherwise refuse with
@@ -94,7 +98,8 @@ including a link, is `Exists`. The returned stream owns the handle.
 and replaces the destination name with the still-empty temporary file at once (step 6; on Windows a rename of the open
 handle), confirms the replacement on POSIX (step 8), and returns the temporary handle as a write-only, seekable
 `FileStream` that the caller owns. Nothing is published later, so the content is in the destination from the first
-flushed byte and survives a crash or a missed dispose; no `fsync` happens at open. A failure before the replacement
+flushed byte and survives a program crash or a missed dispose; nothing is flushed at open in either durability (a caller
+that needs power-loss durability flushes the stream with `FileStream.Flush(true)`). A failure before the replacement
 removes the temporary file, keeps the previous destination, and propagates. A link or hard link at the name is replaced
 as a name, never written through. On Windows the handle holds `DELETE` access with share read and write, so the file
 cannot be replaced or deleted while the stream is open, and another process can open it for reading only when it shares
@@ -127,6 +132,24 @@ and the `Facts` intent (never following a link; decided as a metadata query, so 
 modes unless allowed) and kept when its last write time is at least `minimumAge` ago. Then each kept name is removed
 with `DeleteChild` relative to the folder handle, only while `StatChild` still shows the regular file of the decided
 identity. A link or a folder is never a candidate, and nothing below a subfolder is considered (threat model R24).
+
+#### Durability
+
+`ScopeOptions.Durability` (issue 33) reaches the subsystem through the `ParentWalker` constructor, and `OutputWriter`
+reads it from there. The flushes are primitives (`FlushFile`, `FlushFolder`), not calls on the handle, so tests observe
+them through `FaultInjectingPrimitives`:
+
+| Operation | Durable (default) | Relaxed |
+| --- | --- | --- |
+| `WriteFile`, `WriteAllText` | `FlushFile`, `ReplaceName`, `FlushFolder` | `ReplaceName` |
+| `AtomicWriteStream.Commit`, `Write` | `FlushFile`, `ReplaceName`, `FlushFolder` | `ReplaceName` |
+| A folder created by `ParentWalker` | `FlushFolder` of its parent | nothing |
+| `CreateOrReplace`, `CreateNew` | nothing (the caller's stream) | nothing |
+| Deletions, `DeleteStaleTemporaries` | nothing | nothing |
+
+`FlushFolder` follows the rename outside the cleanup of the temporary file, because the replacement already happened;
+an `IOException` from it propagates and means the destination was replaced but its durability not confirmed. Windows
+and the name-based fallback flush no folder (threat model R25).
 
 #### InPlaceRewriter
 

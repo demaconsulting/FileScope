@@ -39,15 +39,17 @@ exception propagates, so a partial temporary file never remains. Writing after a
 `InvalidOperationException`; writing after a discard throws `ObjectDisposedException`. Arguments are validated
 (`ArgumentNullException`, `ArgumentOutOfRangeException`).
 
-**`Flush`** writes the buffered bytes to the temporary file; it does not make them durable, `Commit` does.
+**`Flush`** writes the buffered bytes to the temporary file; it does not make them durable, `Commit` does (when the
+scope's `Durability` is `Durable`, the default).
 
 **`Commit`** and the internal `TryCommit`:
 
 1. A stream already committed returns the allowed decision again; a discarded stream throws `ObjectDisposedException`.
 2. Write the buffered bytes (a failure discards the stream and propagates).
-3. `OutputWriter.Publish`: flush the content to storage, apply the kept permissions, replace the destination name with
-   the temporary name in one step, and, where opened names are not pinned and identities come from handles, confirm that
-   the destination holds the written file (see *OutputWriter*).
+3. `OutputWriter.Publish`: when durable, flush the content to storage; apply the kept permissions; replace the
+   destination name with the temporary name in one step; when durable, flush the folder (Linux and macOS); and, where
+   opened names are not pinned and identities come from handles, confirm that the destination holds the written file
+   (see *OutputWriter*).
 4. Close the folder handle. An allowed decision marks the stream committed. A refused decision marks it failed (see
    below). When publishing throws, the writer has already removed the temporary name; the stream closes the folder,
    marks itself discarded, and the exception propagates.

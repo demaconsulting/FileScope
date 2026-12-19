@@ -266,6 +266,10 @@ safety only, and report their outcome counts.
   while the predicate inspects it is never deleted with its new content: on Linux and macOS the deletion is refused with
   `Changed` and the new content is kept, and on Windows the append fails while the file is held, so the inspected
   content is what is deleted.
+- **Durability**: `FileScope_Durability_DefaultAndRelaxed_OutputReplacedAtomically` - in the follow mode, with the
+  default durability a whole and a streamed write flush two files and two folders (observed on the primitives), and
+  with relaxed durability nothing; in both, a hard link to an outside file at the destination is replaced without
+  writing through it, the streamed output is written, and no temporary file remains.
 - **TemporaryNames** and **StaleTemporaries**:
   `FileScope_StaleTemporaries_CrashLeftoverBesideOutput_CleanedUpOutputKept`
   - in every link mode a streaming atomic write in progress keeps its content in exactly one entry beside the output

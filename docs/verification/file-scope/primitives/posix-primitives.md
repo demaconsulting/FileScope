@@ -132,6 +132,10 @@ and a failed directory read is an error instead of a short listing.
   - `PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening` (Ubuntu and macOS) - a file with mode
     0000 is reported as `File` with mode 0000 and the identity of its opened handle, without being opened; a symbolic
     link is `Link` and is not followed; a missing name is `null`.
+- `FileScope-Primitives-PosixPrimitives-Flush`:
+  - `PosixPrimitives_FlushFileAndFolder_HeldHandles_Succeed` (Ubuntu and macOS) - a created file is written, flushed,
+    and renamed over a new name, and the held root and a reopened descriptor of it are flushed, with no error; the
+    folder then holds only the renamed file with its content.
 - Supplementary, not linked to a requirement (Ubuntu and macOS):
   - `PosixPrimitives_OpenRootAndChild_FileReadAtOffset_ReadsFromOffset` - a file opened by path with `OpenRoot`, by name
     with each file intent of `OpenChild`, and through `TryKernelResolve` (where it opens) reads at the offset it is

@@ -205,3 +205,16 @@ sections:
                 tests:
                   - "ubuntu@PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening"
                   - "macos@PosixPrimitives_StatChild_UnreadableFileLinkMissing_MetadataWithoutOpening"
+
+              - id: FileScope-Primitives-PosixPrimitives-Flush
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall flush an open file through RandomAccess.FlushToDisk
+                  and an open folder with fsync on its descriptor, retrying an interrupted call (EINTR), ignoring a file
+                  system that cannot flush a folder (EINVAL), and reporting any other error as an IOException.
+                justification: |
+                  A rename is a change of the folder, so on Linux it is durable only once the folder is flushed
+                  (issue 33); the folder descriptors are opened O_RDONLY with O_DIRECTORY, never O_PATH, so they can be
+                  flushed.
+                tests:
+                  - "ubuntu@PosixPrimitives_FlushFileAndFolder_HeldHandles_Succeed"
+                  - "macos@PosixPrimitives_FlushFileAndFolder_HeldHandles_Succeed"

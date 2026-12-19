@@ -73,7 +73,10 @@ public sealed record ScopeOptions
     // planned, not available in 0.1.0 (threat model R21): public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }
     public bool AcceptReducedGuarantees { get; init; }
+    public Durability Durability { get; init; } = Durability.Durable;   // 0.2.0: Relaxed skips every flush
 }
+
+public enum Durability { Durable, Relaxed }                  // 0.2.0
 
 public sealed class Scope : IDisposable
 {
@@ -88,6 +91,7 @@ public sealed class Scope : IDisposable
     public bool IsReadOnly { get; }
     public bool HasRaceSafety { get; }                       // false only with AcceptReducedGuarantees (platform or roots)
     public IReadOnlyList<string> Roots { get; }              // real paths captured at creation
+    public Durability Durability { get; }                    // 0.2.0: from ScopeOptions.Durability
 
     public string Resolve(string path);                      // lexical; throws PathException
     public PathDecision Check(string path, ScopeAccess access);
@@ -453,9 +457,12 @@ and the following segregation controls the security risks identified in the *Thr
 2. **Decision**: lexical and pre-checks as for a read, and the read-only rule (`Denied`).
 3. **Reach**: `ParentWalker` walks to the destination folder through `PathWalker`, creating missing folders
    exclusively and holding each folder handle.
-4. **Write**: `OutputWriter` creates a temporary file exclusively in that folder, writes it, and flushes it to disk.
-5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle; on Linux and
-   macOS the destination's identity is then confirmed, because the rename is by name.
+4. **Write**: `OutputWriter` creates a temporary file exclusively in that folder, writes it, and (durable, the default)
+   flushes it to disk.
+5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle; when durable,
+   the folder is flushed on Linux and macOS (`fsync`, `F_FULLFSYNC` on macOS) so the rename survives a power loss; on
+   Linux and macOS the destination's identity is then confirmed, because the rename is by name. With relaxed durability
+   nothing is flushed and the replacement is still one step.
 6. **Output**: the destination is a regular file with the new content, and the decision reports whether the walk
    relied on a reduced guarantee; on failure the temporary file is removed.
 
@@ -490,7 +497,8 @@ or hard link at the name is replaced as a name.
 
 **Streaming write** (`Scope.OpenWriteAtomic`, `Scope.Write`) runs the decision, reach, and temporary-file steps of the
 output write and returns an `AtomicWriteStream`; the content is written to the temporary file in pieces, and the commit
-(at the end of `Write`'s action, or an explicit `Commit`) flushes it, replaces the destination name, and confirms it. A
+(at the end of `Write`'s action, or an explicit `Commit`) flushes it (when durable), replaces the destination name,
+flushes the folder (when durable, on Linux and macOS), and confirms it. A
 stream disposed without a commit, or a failing action, removes the temporary file and leaves the destination as it was.
 
 **Tree deletion** (`Scope.DeleteTree`) reaches the parent folder without creating folders and removes the target

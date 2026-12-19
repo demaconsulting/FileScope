@@ -35,6 +35,12 @@ is checked), every refusal carries the expected fault, no folder is created outs
     returned open as the folders themselves with an empty name; `a/b` carries its own segments (`a`, `b`) and, in the
     contained modes, the held root (the root has no segments); a file and a missing folder are `NotFound` with no
     handle; the outside folder is `OutsideRoots` in the contained modes and opened in the follow mode.
+- `FileScope-Writing-ParentWalker-FlushCreated`:
+  - `ParentWalker_Reach_CreateMissingDurable_FlushesParentOfEachCreatedFolder` - reaching `a/x/y/f.txt` with `a`
+    existing creates `x` and flushes `a`, then creates `y` and flushes `a/x`, in that order; the existing folder is not
+    flushed.
+  - `ParentWalker_Reach_CreateMissingRelaxed_NoFolderFlush` - with relaxed durability `x/y` is created and no folder is
+    flushed.
 - `FileScope-Writing-ParentWalker-CreateMissing`:
   - `ParentWalker_Reach_MissingFolders_CreatedOnlyWhenAsked` - in every link mode `x/y/f.txt` is `NotFound` without
     creation and creates `x/y` with it.

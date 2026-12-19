@@ -279,3 +279,20 @@ sections:
               - FileScope-Primitives-ManagedPrimitives-DeleteOpened
             tests:
               - PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt
+
+          - id: FileScope-Primitives-Flush
+            title: >-
+              The Primitives subsystem shall flush an open file to storage on every platform and an open folder's
+              entries to storage on Linux and macOS through held handles, and accept a folder flush where the platform
+              offers no supported one (Windows and the name-based fallback) without changing anything.
+            justification: |
+              Decomposes FileScope-System-Durability (issue 33): a rename changes the folder, not the file, so a
+              durable write must flush the folder after it where the operating system allows it.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-Flush
+              - FileScope-Primitives-PosixPrimitives-Flush
+              - FileScope-Primitives-MacPrimitives-FullFsync
+              - FileScope-Primitives-WindowsPrimitives-Flush
+              - FileScope-Primitives-ManagedPrimitives-Flush
+            tests:
+              - PrimitivesSubsystem_Flush_EveryImplementation_FileAndFolderFlushed

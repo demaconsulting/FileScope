@@ -160,6 +160,14 @@ no temporary file remains after success or failure, and every refusal carries th
     injected name-based fallback, and with only the old temporary file reported on an unknown file system, asking for
     the refusal refuses the cleanup with `NetworkRefused` and keeps the file (returning 0); without the request the
     cleanup removes it (returning 1) and marks the decision reduced.
+- `FileScope-Writing-OutputWriter-Durability`:
+  - `OutputWriter_WriteFile_Durable_FlushesFileThenReplacesThenFlushesFolder` - in every link mode a write into an
+    existing folder flushes the temporary file, replaces the destination, and flushes that folder (recorded by its real
+    path), in that order.
+  - `OutputWriter_WriteFile_Relaxed_ReplacedWithoutFlushes` - in every link mode a relaxed write replaces a longer file
+    whole with no flush and no temporary file left.
+  - `OutputWriter_OpenReplaceAndCreateNew_AnyDurability_NoFlush` - in both durabilities a replacement at open and an
+    exclusive creation flush nothing (only the replacement's rename is recorded).
 - `FileScope-Writing-OutputWriter-TemporaryName`:
   - `OutputWriter_IsTemporaryName_PatternCases_MatchesOnlyExactPattern` - `.fs-0123456789ab.tmp` and
     `.fs-ffffffffffff.tmp` are temporary names; uppercase digits, 11 or 13 digits, a non-hexadecimal digit, `.TMP`,

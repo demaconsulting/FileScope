@@ -346,6 +346,18 @@ sections:
             tests:
               - PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope
 
+          - id: FileScope-Policy-Durability
+            title: >-
+              The Policy subsystem shall take the durability of a scope's atomic writes from its options, durable unless
+              relaxed is chosen, report it, and refuse an undefined durability with the InvalidOption fault.
+            justification: |
+              Decomposes FileScope-System-Durability (issue 33).
+            children:
+              - FileScope-Policy-ScopeOptions-Durability
+              - FileScope-Policy-Scope-Durability
+            tests:
+              - PolicySubsystem_Durability_OptionValidatedAndReported
+
           - id: FileScope-Policy-StaleTemporaries
             title: >-
               The Policy subsystem shall remove stale temporary files only from a folder it reaches under the scope's

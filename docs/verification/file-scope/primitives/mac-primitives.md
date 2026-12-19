@@ -80,3 +80,6 @@ real path is reported in its `/private` spelling; hard-link real paths are repor
   - `PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata` - see *PosixPrimitives*; it verifies the layout end to
     end on the Arm64 macOS runner. CI has no macOS x64 runner, so the `$INODE64` layout on x64 is verified by the pure
     test only (it is the same layout).
+- `FileScope-Primitives-MacPrimitives-FullFsync`:
+  - `MacPrimitives_FlushFolder_FullFsync_Succeeds` (macOS) - the root of a temporary tree and a subfolder opened from it
+    are flushed with `F_FULLFSYNC` (or the `fsync` fallback) without an error, and the subfolder's file remains.

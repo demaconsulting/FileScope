@@ -279,6 +279,28 @@ fails with `IOException` (a sharing violation) and the old content stays. A read
 with `UnauthorizedAccessException`; on Linux and macOS it is replaced and keeps its permissions (less the setuid,
 setgid, and sticky bits).
 
+## Choosing Durability
+
+By default every atomic write (`WriteFile`, `WriteAllText`, `Write`, and the commit of `OpenWriteAtomic`) is durable:
+the content is flushed to storage before the destination is replaced and, on Linux and macOS, the folder is flushed
+after it, so a power loss or an operating-system crash right after the write leaves the new, complete file. A tool that
+writes many small outputs it can regenerate (a cache, an index, intermediate files) can trade that for speed:
+
+```csharp
+using var scope = Scope.Create(new ScopeOptions
+{
+    BaseDirectory = workingDirectory,
+    Durability = Durability.Relaxed,   // no flushes; the replacement is still one step
+});
+scope.WriteAllText("cache/index.json", json);
+```
+
+With `Durability.Relaxed` the replacement stays atomic: another program reading the file sees the old or the new
+content, never a partial file, and a killed tool never leaves a partial file. Only a power loss or an operating-system
+crash can leave the destination empty, partial, or old. `scope.Durability` reports the choice. On Windows the folder is
+never flushed (no supported way exists for a standard user); see *Platform Notes*. `CreateOrReplace` and `CreateNew`
+flush nothing in either mode: call `FileStream.Flush(true)` on their stream when an entry must survive a power loss.
+
 ## Writing a Large Output as a Stream
 
 `WriteFile` takes the whole content as a span. An output that should not be held in memory twice (a large PDF, an
@@ -344,10 +366,10 @@ The destination is replaced when the stream is opened: a temporary file is creat
 once, with the same handling of the destination as `WriteFile`. If opening fails before the replacement, the previous
 file is intact; the one failure after it is the confirmation on Linux and macOS that the destination still holds the new
 file, which reports `Changed` when another writer swapped the name, and then the previous file has already been
-replaced. The
-stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first flushed byte
-and survives a crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry is flushed. Unlike
-`OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.
+replaced. The stream is a normal write-only, seekable `FileStream`, so the content is in the destination from the first
+flushed byte and survives a program crash or a missed dispose; use `AutoFlush = true` on a `StreamWriter` so each entry
+is flushed (to survive a power loss as well, call `FileStream.Flush(true)` on the stream after the entries that matter).
+Unlike `OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.
 
 A symbolic link, junction, or hard link at the destination is replaced as a name and never written through, the same
 as in `WriteFile`. This differs from `new FileStream(path, FileMode.Create)`, which writes through a link. On Linux

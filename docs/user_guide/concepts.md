@@ -183,22 +183,23 @@ A generated output (a report, a log, a results file) is written to a new tempora
 moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
 file, never written through, in every mode. A streaming write (`Scope.OpenWriteAtomic` and `Scope.Write`) works the same
 way: the data goes to a temporary file next to the destination, and `Commit()` flushes it to storage and replaces the
-destination in one step; disposing the stream without a commit discards the temporary file and leaves the old content
-intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are created. On Linux and
-macOS a replaced output keeps the permission bits of the file it replaces, even when the program cannot read that file,
-except the setuid, setgid, and sticky bits, which are cleared so new content never runs with the old file's owner or
-group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not available** in the current API) is meant for a tool
-that fixes a file in place (a `--fix` option): it will rewrite the file the link points to, after checking that the file
-has not changed since it was read. Until it exists, a fixer writes its result with `WriteFile` or `Write`, which
-replaces the name (a link at the name is replaced, not followed) and does not detect a change made after the read; see
-the threat model, residual risk R22. There is deliberately no stream that truncates a destination in place, because it
-would write through links and hard links. A log that must be in the file from the first flushed byte uses
-`Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the same
-temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
-through, and the returned write stream is a normal seekable one whose content survives a crash. The previous file
-survives a failed open that fails before the replacement; a `Changed` refusal after it means the previous file was
-already replaced. On Windows that stream holds delete access, so readers must open it with `FileShare.Delete` as well as
-read and write until it is disposed (see *Platform Notes*).
+destination in one step (see *Durability* below); disposing the stream without a commit discards the temporary file and
+leaves the old content intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are
+created. On Linux and macOS a replaced output keeps the permission bits of the file it replaces, even when the program
+cannot read that file, except the setuid, setgid, and sticky bits, which are cleared so new content never runs with the
+old file's owner or group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not available** in the current API)
+is meant for a tool that fixes a file in place (a `--fix` option): it will rewrite the file the link points to, after
+checking that the file has not changed since it was read. Until it exists, a fixer writes its result with `WriteFile` or
+`Write`, which replaces the name (a link at the name is replaced, not followed) and does not detect a change made after
+the read; see the threat model, residual risk R22. There is deliberately no stream that truncates a destination in
+place, because it would write through links and hard links. A log that must be in the file from the first flushed byte
+uses `Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the
+same temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
+through, and the returned write stream is a normal seekable one whose content survives a program crash (a power loss
+needs the caller's own `FileStream.Flush(true)`). The previous file survives a failed open that fails before the
+replacement; a `Changed` refusal after it means the previous file was already replaced. On Windows that stream holds
+delete access, so readers must open it with `FileShare.Delete` as well as read and write until it is disposed (see
+*Platform Notes*).
 
 ## Existence Checks
 
@@ -244,6 +245,21 @@ Windows nobody else can write, rename, or delete the file from the open to the d
 inspection and the deletion. On Linux and macOS, which cannot delete through a handle, a change during the inspection
 and a different file at the name just before the deletion are refused with `Changed`; the instant between that last
 check and the deletion remains, which can only affect a writer that may already delete the file (threat model R23).
+
+## Durability
+
+An atomic write is always one step: a concurrent reader sees the old or the new complete file, and a killed program
+leaves the old file. What a power loss or an operating-system crash can leave depends on `ScopeOptions.Durability`:
+
+- **`Durable`** (the default) flushes the new content to storage before the rename and, on Linux and macOS, flushes the
+  folder after it (and the parent of every folder the write created), so the destination holds the new, complete file.
+  On Windows the folder cannot be flushed by a standard user; the rename is journaled, so the destination holds the old
+  or the new complete file (see *Platform Notes*).
+- **`Relaxed`** flushes nothing, which is faster for many small outputs that a tool can regenerate. After a power loss
+  or an operating-system crash the destination may be empty, partial, or the old file.
+
+`CreateOrReplace` and `CreateNew` flush nothing in either mode: their streams belong to the caller, who calls
+`FileStream.Flush(true)` when an entry must survive a power loss.
 
 ## Temporary Files of Writes
 

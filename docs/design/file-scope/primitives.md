@@ -59,6 +59,8 @@ internal interface IFileSystemPrimitives
     CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions); // exclusive, no follow
     ChangeStatus CreateFolder(FsHandle folder, string name);                        // exclusive, no follow
     void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName); // one step
+    void FlushFile(FsHandle file);                                                  // content to storage (0.2.0)
+    void FlushFolder(FsHandle folder);                                              // fsync; no-op on Windows (0.2.0)
     ChangeStatus DeleteChild(FsHandle folder, string name);                         // a link is removed as a link
     ChangeStatus DeleteTreeEntry(FsHandle folder, string name);                     // file, link, or empty folder
     ChangeStatus DeleteEmptyFolder(FsHandle folder, string name);                   // empty folder only, never a link
@@ -76,7 +78,7 @@ internal sealed class FsHandle : IDisposable    // owns a SafeFileHandle and rec
     public T Use<T>(Func<nint, T> call);        // calls with the raw value while holding a reference
     public Stream OpenReadStream();             // transfers ownership to the stream
     public Stream OpenWriteStream();            // transfers ownership to the stream
-    public void WriteAndFlush(ReadOnlySpan<byte> content); // writes at offset 0 and flushes to storage
+    public void Write(ReadOnlySpan<byte> content);   // writes at offset 0; FlushFile flushes it (0.2.0)
 }
 
 internal readonly record struct CreateResult(FsHandle? Handle, ChangeStatus Status);
@@ -169,6 +171,8 @@ The write side changes one name relative to an open folder handle and never foll
 | `CreateFile` | `NtCreateFile`, `FILE_CREATE` | `openat`, `O_CREAT`, `O_EXCL`, `O_NOFOLLOW` | `FileMode.CreateNew` |
 | `CreateFolder` | `NtCreateFile`, `FILE_CREATE` | `mkdirat` | `Directory.CreateDirectory` |
 | `ReplaceName` | `NtSetInformationFile` rename of the handle | `renameat` in one folder | `File.Move` |
+| `FlushFile` | `FlushFileBuffers` | `fsync` (macOS `F_FULLFSYNC`) | `RandomAccess.FlushToDisk` |
+| `FlushFolder` | nothing (no standard-user API) | `fsync` (macOS `F_FULLFSYNC`) | nothing |
 | `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |
 | `DeleteTreeEntry` | disposition, read-only ignored | `unlinkat`, `AT_REMOVEDIR` | `File.Delete`, `Directory.Delete` |
 | `DeleteEmptyFolder` | disposition of the folder's handle | `unlinkat`, `AT_REMOVEDIR` | `Directory.Delete` |
@@ -199,6 +203,15 @@ process can write, rename, or delete the file while it is held and the dispositi
 removed when it closes); Linux and macOS have no deletion by descriptor, so the name's metadata (`fstatat`,
 `AT_SYMLINK_NOFOLLOW`) must show the inspected device, inode, size, change and modification times, and link count
 immediately before `unlinkat`, and any difference is `Changed` (the window between the two calls is threat model R23).
+
+`FlushFile` and `FlushFolder` (0.2.0, issue 33) are the flushes of a durable atomic write, primitives rather than calls
+on `FsHandle` so the Writing subsystem's tests observe them. Every implementation flushes a file with the shared
+`FileSystemPrimitives.FlushToDisk` (`RandomAccess.FlushToDisk`: `FlushFileBuffers`, `fsync`, or `F_FULLFSYNC` with an
+`fsync` fallback on macOS). `PosixPrimitives` flushes a folder with `fsync` on its descriptor (folders are opened
+`O_RDONLY | O_DIRECTORY`, never `O_PATH`), retrying `EINTR` and ignoring `EINVAL` (a file system that cannot flush a
+folder); `MacPrimitives` overrides it with `fcntl(F_FULLFSYNC)` in its two-argument form and the same `fsync` fallback.
+Windows offers a standard user no supported folder flush and the name-based fallback cannot open a folder as a file, so
+both do nothing (threat model R25).
 
 A POSIX creation clears any permission bit beyond the requested mode with `fchmod` before returning the handle, which
 also guards against a mode lost by the variadic `openat` calling convention (macOS Arm64 passes its mode on the stack;
@@ -269,8 +282,9 @@ relies on:
 - **The write side differs from the approved sketch**: `CreateFile` returns a `CreateResult` with a `ChangeStatus`
   instead of throwing for an existing name, `ReplaceName` also takes the open source handle (Windows renames the handle
   itself), `DeleteChild` classifies the entry itself instead of taking its kind, and `GetPermissions`/`SetPermissions`
-  replace `SetPermissionsFrom`. Writing and flushing go through `FsHandle.WriteAndFlush` and `OpenWriteStream`, so
-  only the Primitives subsystem touches the file content.
+  replace `SetPermissionsFrom`. Writing goes through `FsHandle.Write` and `OpenWriteStream`, and flushing through the
+  primitives `FlushFile` and `FlushFolder` (0.2.0, issue 33, so tests observe the flushes of a durable write), so only
+  the Primitives subsystem touches the file content.
 - **Owner-only temporary files only when needed**: `CreatePermissions.OwnerOnly` (0600) is used for a temporary file
   that will receive an existing file's permissions; a temporary file for a new output is created with the default
   mode, because there is no race-free way to read the umask on macOS and the default is what the output gets anyway.

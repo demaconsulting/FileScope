@@ -59,6 +59,11 @@ refusal carries the expected `PathFault`.
   - `WritingSubsystem_DeleteIf_InspectedFile_DeletedOnlyWhenAcceptedAndUnchanged` - the predicate reads each opened
     file; the generated file it accepts is deleted, the edited file it declines is kept, and a link at the name is
     refused with `LinkRefused` without running the predicate, the outside unchanged.
+- `FileScope-Writing-Durability`:
+  - `WritingSubsystem_Durability_DurableAndRelaxed_SameAtomicResult` - in the within mode, an atomic write over an
+    existing file and a streamed write into a missing folder give the same files in both durabilities with no temporary
+    file left; when durable the primitives flush two files and three folders (the two destination folders and the
+    folder the missing one was created in), and when relaxed nothing.
 - `FileScope-Writing-TemporaryNames`:
   - `WritingSubsystem_TemporaryNames_WriteInProgress_StablePatternBesideDestination` - while a streaming atomic write is
     in progress its folder holds exactly one entry, whose name matches `^\.fs-[0-9a-f]{12}\.tmp$` and is recognized by

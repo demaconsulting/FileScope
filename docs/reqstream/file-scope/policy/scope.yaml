@@ -296,6 +296,17 @@ sections:
                   - Scope_DeleteIf_PredicateThrows_ExceptionPropagatesFileKept
                   - "windows@Scope_DeleteIf_RealShortName_RefusedShortNamePredicateNotRun"
 
+              - id: FileScope-Policy-Scope-Durability
+                title: >-
+                  The Scope unit shall pass the durability of its options to every atomic write it makes and report it,
+                  and refuse an undefined durability with the InvalidOption fault when the scope is created.
+                justification: |
+                  The durability is chosen once per scope (issue 33); an undefined value is configuration, refused like
+                  an undefined link mode.
+                tests:
+                  - Scope_Create_UndefinedDurability_RefusedInvalidOption
+                  - Scope_Durability_FromOptions_Reported
+
               - id: FileScope-Policy-Scope-IsTemporaryName
                 title: >-
                   The Scope unit shall offer a static predicate that is true exactly for a single name of the

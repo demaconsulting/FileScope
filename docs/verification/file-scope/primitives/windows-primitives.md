@@ -140,3 +140,6 @@ supplementary network test passes or skips.
     any sharing is reported as `File` with the identity of its opened handle and no permission bits, because the
     attribute-only open is refused by no sharing mode; a folder is `Folder`, a junction is `Link` and is not followed,
     and a missing name is `null`.
+- `FileScope-Primitives-WindowsPrimitives-Flush`:
+  - `WindowsPrimitives_FlushFileAndFolder_HeldHandles_SucceedFolderUnchanged` (Windows) - a created file is flushed
+    through its handle and keeps its content, and the folder flush returns without changing the folder's entries.

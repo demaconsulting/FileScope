@@ -81,6 +81,9 @@ reference in the package's `api/` folder documents the members.
   on a single name, and `Scope.DeleteStaleTemporaries` and `TryDeleteStaleTemporaries` remove, from the direct entries
   of one folder reached through the scope, only regular files of that pattern older than a given age, never following or
   removing a link or a folder (threat model R24)
+- **FS-FEAT-036**: Durability option (0.2.0): `ScopeOptions.Durability` is `Durable` by default (the content is flushed
+  before an atomic write's replacement and, on Linux and macOS, the folder after it, so the result survives a power
+  loss) or `Relaxed` (no flushes, still an atomic replacement); `Scope.Durability` reports it (threat model R25)
 
 ## Planned, Not Yet Features
 

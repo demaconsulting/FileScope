@@ -127,5 +127,9 @@ operation opens an entry outside the folder it was given.
   - `PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt` - a file opened with the
     `DeleteFile` intent is removed while its name still holds it; where opened names are not pinned, a name that holds
     another file than the inspected one is `Changed` and kept.
+- `FileScope-Primitives-Flush` (each test runs on the platform and the managed implementations):
+  - `PrimitivesSubsystem_Flush_EveryImplementation_FileAndFolderFlushed` - a written temporary file is flushed, renamed
+    over an existing file, and its folder flushed, with no error; the destination holds the new content, and flushing a
+    handle without a native file handle throws `InvalidOperationException`.
 - `FileScope-Primitives-FileFacts` also covers the public file identity: see *FileId* for its unit tests, which read the
   identity of hard links and links through these primitives.

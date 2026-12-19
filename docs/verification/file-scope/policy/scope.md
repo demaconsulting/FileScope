@@ -44,6 +44,14 @@ Each requirement is followed by the tests that verify it.
 - `Scope_Create_InvalidOptions_Refused` - a relative base, roots in the follow mode, no roots in a contained mode, an
   undefined link mode, a missing root, and null arguments are refused before any root is held.
 
+**FileScope-Policy-Scope-Durability** - the durability of the options reaches every atomic write:
+
+- `Scope_Create_UndefinedDurability_RefusedInvalidOption` - an undefined durability value is refused with
+  `PathException` and `InvalidOption`, the value as the input, and the hint `use durable or relaxed`, in the follow and
+  the block mode.
+- `Scope_Durability_FromOptions_Reported` - trusted and contained scopes report `Durable`, a scope created with relaxed
+  durability reports `Relaxed`, and both write an output whole.
+
 **FileScope-Policy-Scope-TrustedDefault** - options with only a base folder create the trusted scope:
 
 - `Scope_Create_TrustedAndContainedFactories_DefaultsApplied` - as above.

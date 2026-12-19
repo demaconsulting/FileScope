@@ -113,6 +113,9 @@ Each requirement is followed by the test that verifies it.
   `PolicySubsystem_StaleTemporaries_ContainedScope_OnlyInsideRootsRemoved` shows the same for the stale-temporary
   cleanup: `DeleteStaleTemporaries` of such a folder throws `NetworkRefused` and keeps its temporary file, and
   `TryDeleteStaleTemporaries` removes it and marks the decision reduced.
+- **FileScope-Policy-Durability** - `PolicySubsystem_Durability_OptionValidatedAndReported`: within-mode scopes created
+  with the default and with relaxed durability report `Durable` and `Relaxed` and both write an output whole; an
+  undefined durability is refused with `InvalidOption`.
 - **FileScope-Policy-TemporaryNames** - `PolicySubsystem_TemporaryNames_PatternAndOtherNames_RecognizedWithoutScope`:
   without a scope, `Scope.IsTemporaryName` is true for two names of the exact pattern and false for uppercase digits, 11
   digits, another extension, a path, and an ordinary name.

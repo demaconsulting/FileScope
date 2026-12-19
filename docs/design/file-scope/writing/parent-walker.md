@@ -13,6 +13,7 @@ returns.
 | Member | Type | Description |
 | --- | --- | --- |
 | `Walker` | `PathWalker` | The walker of the scope, which carries its `RootSet`, `AccessEvaluator`, and primitives. |
+| `Durability` | `Durability` | The scope's durability (default `Durable`), also read by the writer. |
 
 `Reach` returns a `ParentResult(FsHandle? Folder, string Name, PathDecision Decision)`: the open folder (owned by the
 caller, disposed with the result) and the final name when allowed, or the refusal with no handle. An allowed result also
@@ -37,11 +38,13 @@ unit holds no other state and is thread-safe while the walker's root set is open
    `PathWalker.OpenFollowing` by path in the follow mode. An allowed result is returned with its decision, which carries
    the reduced-guarantee marker of the walk.
 5. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
-   or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its
-   parent and then opened again through the walker, so whatever has the name by then is decided under the link mode (a
-   link swapped in after the creation is refused in block mode and must map onto a root in within mode). `Exists` from
+   or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its parent
+   and then opened again through the walker, so whatever has the name by then is decided under the link mode (a link
+   swapped in after the creation is refused in block mode and must map onto a root in within mode). `Exists` from
    `CreateFolder` (a concurrent creation, or a file) is followed by the same reopening, which refuses a non-folder with
-   `NotFound`. The reduced-guarantee markers of every walk are combined.
+   `NotFound`. After a `Done` creation, and only with `Durability.Durable`, the parent the folder was created in is
+   flushed (`FlushFolder`), so a durable write never loses the new folder's name in a power loss. The reduced-guarantee
+   markers of every walk are combined.
 6. When `refuseReduced` is set, a folder reached with reduced guarantees is refused with
    `PathDecision.RefuseUnreported` (`NetworkRefused`, a hint naming the `Try` form) and its handle closed: the direct
    parent in step 4, the start in step 5, and each folder of step 5 as soon as it is reached, before it becomes the
@@ -74,7 +77,7 @@ not return is closed, also on exceptions.
 
 - **Policy** - `PathWalker` (`CheckPath`, `Resolve`, `OpenFollowing`), and through it `RootSet` and `AccessEvaluator`.
 - **Paths** - `ResolvedPath`, `PathDecision`, `PathFault`, `PortableName.IsReserved`.
-- **Primitives** - `CreateFolder` and `FsHandle`.
+- **Primitives** - `CreateFolder`, `FlushFolder`, and `FsHandle`.
 
 #### Callers
 
