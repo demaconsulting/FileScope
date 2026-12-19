@@ -99,6 +99,10 @@ Each requirement is followed by the tests that verify it.
 
 - `Scope_Read_PlainFile_EveryForm_EveryMode` - a file is read as text, as bytes, and as a stream in every mode, with its
   requested and final paths and length, and is not marked reduced.
+- `Scope_OpenRead_SeekThenRead_ReadsFromNewPosition` - in every mode the stream of `OpenRead` and of `TryOpenRead` is
+  seekable, and after a seek from the end, from the start, and from the current position a read returns the bytes at
+  the new position; this covers the .NET 11 fix on Linux and macOS (`O_NONBLOCK` cleared after the open), which CI
+  runs on every target framework.
 - `Scope_Read_FolderLinkToOutside_AppliedPerMode` - a folder link to the outside is followed in the follow mode and
   refused with `OutsideRoots` (within) and `LinkRefused` (block), and the exception's message equals the decision's.
 - `Scope_Read_HardLinkAndMissing_RefusedUnlessAllowed` - a hard-linked file is refused in the contained modes unless

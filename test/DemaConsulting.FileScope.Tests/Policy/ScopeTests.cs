@@ -204,6 +204,57 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that the stream of an opened file is seekable in every link mode, through both forms: after a seek
+    ///     from the end, from the start, and from the current position, a read continues from the new position (on .NET
+    ///     11 on Linux and macOS a handle opened non-blocking would read from where the previous read ended).
+    /// </summary>
+    [Fact]
+    public void Scope_OpenRead_SeekThenRead_ReadsFromNewPosition()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/f.txt", "0123456789");
+            using var scope = tree.OpenScope(mode);
+
+            // Act: read the start, then seek from the end, from the start, and from the current position
+            string tryLast;
+            using var file = scope.OpenRead("a/f.txt");
+            var first = ReadText(file.Stream, 2);
+            file.Stream.Seek(-3, SeekOrigin.End);
+            var fromEnd = ReadText(file.Stream, 3);
+            file.Stream.Seek(4, SeekOrigin.Begin);
+            var fromStart = ReadText(file.Stream, 2);
+            file.Stream.Seek(1, SeekOrigin.Current);
+            var fromCurrent = ReadText(file.Stream, 1);
+            var opened = scope.TryOpenRead("a/f.txt", out var tryFile, out var decision);
+            using (tryFile)
+            {
+                tryFile!.Stream.Seek(-1, SeekOrigin.End);
+                tryLast = ReadText(tryFile.Stream, 1);
+            }
+
+            // Assert
+            Assert.True(file.Stream.CanSeek, mode.ToString());
+            Assert.Equal("01", first);
+            Assert.Equal("789", fromEnd);
+            Assert.Equal("45", fromStart);
+            Assert.Equal("7", fromCurrent);
+            Assert.True(opened, mode.ToString());
+            Assert.True(decision.IsAllowed, mode.ToString());
+            Assert.Equal("9", tryLast);
+        }
+
+        static string ReadText(Stream stream, int count)
+        {
+            var buffer = new byte[count];
+            stream.ReadExactly(buffer);
+            return System.Text.Encoding.ASCII.GetString(buffer);
+        }
+    }
+
+    /// <summary>
     ///     Validates the link modes on reads through a folder link to the outside: followed in the follow mode, refused as
     ///     outside the roots in the within mode and as a link in the block mode, with an access exception from the throwing
     ///     form whose message equals the decision's.

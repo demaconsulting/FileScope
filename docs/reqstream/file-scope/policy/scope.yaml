@@ -86,13 +86,16 @@ sections:
 
               - id: FileScope-Policy-Scope-Read
                 title: >-
-                  The Scope unit shall open a regular file for reading through the policy walk and return its stream,
-                  requested and final paths, and length, and read whole files as bytes and as text (UTF-8 unless a
-                  byte-order mark says otherwise), applying the link mode and the hard-link refusal.
+                  The Scope unit shall open a regular file for reading through the policy walk and return its read-only,
+                  seekable stream, positioned at the start, in which a read continues from the position a seek sets,
+                  with its requested and final paths and length, and read whole files as bytes and as text (UTF-8 unless
+                  a byte-order mark says otherwise), applying the link mode and the hard-link refusal.
                 justification: |
-                  Tools and agent hosts read through one API that decides on the opened handle.
+                  Tools and agent hosts read through one API that decides on the opened handle; a reader that seeks
+                  (for example to a trailer at the end of the file) must read the bytes at the position it chose.
                 tests:
                   - Scope_Read_PlainFile_EveryForm_EveryMode
+                  - Scope_OpenRead_SeekThenRead_ReadsFromNewPosition
                   - Scope_Read_FolderLinkToOutside_AppliedPerMode
                   - Scope_Read_HardLinkAndMissing_RefusedUnlessAllowed
 
