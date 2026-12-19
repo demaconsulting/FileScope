@@ -46,8 +46,8 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 💾 **Durable or Relaxed Writes**: by default atomic writes flush their content, and on Linux and macOS also the
   folder, so they survive a power loss (Windows journals the rename but cannot flush the folder; see *Platform Notes*);
   `ScopeOptions.Durability = Durability.Relaxed` skips the flushes and keeps the atomic replace
-- 🔗 **Named Link Refusals**: a `LinkRefused` refusal names the refused link as you wrote it (`LinkPath`), never its
-  target
+- 🔗 **Named Link Refusals**: a `LinkRefused` refusal names the refused link as you wrote it (`LinkPath`) when the link
+  is a component of the path you wrote, never its target
 - 🧰 **Scratch Fixture Helpers**: `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create test fixtures
   and return the full path
 - 🏷️ **Native Scratch Names**: `ScratchDirectory.NativePathOf` applies the platform's own naming rules where

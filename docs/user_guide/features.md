@@ -87,7 +87,9 @@ reference in the package's `api/` folder documents the members.
   `CreateNew` flush the folder after their change on Linux and macOS, leaving their content to the caller) or `Relaxed`
   (no flushes, still an atomic replacement); `Scope.Durability` reports it (threat model R25)
 - **FS-FEAT-037**: Named link component (0.2.0): a `LinkRefused` refusal names the refused link as the caller wrote it
-  (`PathDecision.LinkPath` and `PathAccessException.LinkPath`, and the message), never by its target
+  (`PathDecision.LinkPath` and `PathAccessException.LinkPath`, and the message) when the link is a component of the path
+  the caller wrote, never by its target; `LinkPath` is null when the link cannot be named in the caller's text (a link
+  above the written path, or one that changed before the walk could find it again)
 
 ## Planned, Not Yet Features
 
