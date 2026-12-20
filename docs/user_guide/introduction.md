@@ -12,18 +12,21 @@ temporary workspace.
 matches globs, applies the access policy, and reads and writes the file system through a handle-based operating-system
 layer](architecture.svg)
 
-> **Status: stable, 0.1.0 (2026-12-15).** The public API is frozen in the shipped baseline, and a package that depends
-> on FileScope can ship stable versions (see *Release Status and the Path to a Stable Version*). This guide describes
-> the behavior and API decided on 2026-12-04.
+> **Status: stable, 0.2.0 (2026-12-19).** The public API is frozen in the shipped baseline, which the first stable
+> release, 0.1.0 (2026-12-15), started; the 0.2.0 additions join it in 0.2.0, so the frozen public API is now the 0.2.0
+> API (the 0.1.0 surface plus the 0.2.0 additions), and a package that depends on FileScope can ship
+> stable versions (see *Release Status and the Path to a Stable Version*). This guide describes the behavior and API
+> decided on 2026-12-04.
 > The path API (`FsPath`, `PathIdentity`, `FileId`, `PortableName`, and the error types `PathFault`, `PathException`,
-> `PathAccessException`, and `PathDecision`), the scope API (`Scope`, `ScopeOptions`, `LinkMode`, and the results
-> `ScopedFile`, `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, real paths, file
-> identity, writing (atomic and streaming), exclusive creation, and deletion (single entries and trees),
+> `PathAccessException`, and `PathDecision`), the scope API (`Scope`, `ScopeOptions`, `LinkMode`, `Durability`, and the
+> results `ScopedFile`, `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, real
+> paths, file identity, writing (atomic and streaming), exclusive creation, and deletion (single entries, empty folders,
+> inspected files, stale temporary files, and trees),
 > `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob` with `GlobResult`,
 > `GlobMatch`, and `PathDiagnostic`) are available. **Planned and not available in the current API**: deny patterns
 > (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the command-line
 > helper (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. Code samples that use them are marked as
-> planned and must not be relied on. Because the first two do not exist, FileScope 0.1.0 cannot exclude a subtree inside
+> planned and must not be relied on. Because the first two do not exist, FileScope 0.2.0 cannot exclude a subtree inside
 > a root and does not detect a file that changes between a tool's read and its write (see *Residual Risks* in the threat
 > model, R21 and R22).
 

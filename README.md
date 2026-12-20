@@ -80,8 +80,10 @@ Requires .NET 8 or later.
 dotnet add package DemaConsulting.FileScope
 ```
 
-FileScope `0.1.0` is the first stable release (2026-12-15), and its public API is frozen. Because it is stable, a tool
-or library that depends on it can ship stable versions too (NuGet refuses to pack a stable package that depends on a
+FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, and the current
+release is `0.2.0` (2026-12-19), whose additions join the shipped baseline, so the frozen API is now the 0.2.0 API
+(the 0.1.0 surface plus the 0.2.0 additions). Because FileScope is stable, a tool or
+library that depends on it can ship stable versions too (NuGet refuses to pack a stable package that depends on a
 prerelease package, `NU5104`). See [Release Status][link-guide-stability] for the stability criteria and the
 [Changelog](CHANGELOG.md) for what each release contains.
 

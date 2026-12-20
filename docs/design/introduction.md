@@ -3,7 +3,7 @@
 This document provides the design for FileScope, a dependency-free .NET library that gives tools, agent hosts, and
 their tests one consistent, safe way to work with the file system.
 
-> **Status: released as 0.1.0; partly implemented.** The owner decided the design's decisions on 2026-12-04 (see
+> **Status: released as 0.2.0; partly implemented.** The owner decided the design's decisions on 2026-12-04 (see
 > *Decisions*). The first implementation step delivered the Paths subsystem (without `ConfigLocator` and
 > `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem.
 > The second step delivered the public `Scope` facade with `ScopeOptions` (the Policy subsystem except
@@ -20,14 +20,17 @@ their tests one consistent, safe way to work with the file system.
 > gate `ScratchDirectory.RequireLink` with `LinkUnavailableException`, a fix for real-path and same-file queries while a
 > `CreateOrReplace` stream is open on Windows, and a fix that reports a folder renamed during a block-mode walk as
 > `Changed`. The stable `0.1.0` was released on 2026-12-15 and freezes the public API in `PublicAPI.Shipped.txt` (see
-> the User Guide chapter *Release Status and the Path to a Stable Version*). The unreleased 0.2.0 adds the safe deletion
-> of an empty folder (`Scope.DeleteEmptyFolder`, issue 30), the deletion of a file bound to the caller's inspection of
-> it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, and the stable temporary-name contract with its
-> cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
-> (`ScopeOptions.Durability`, issue 33), and the naming of a refused link in the caller's text (`PathDecision.LinkPath`,
-> issue 34). Every API in this document that is not
-> listed above is planned (see *Implementation Plan*), and a planned API, including deny patterns and
-> `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation in the threat model.
+> the User Guide chapter *Release Status and the Path to a Stable Version*). The 0.2.0 release (2026-12-19) adds the
+> safe deletion of an empty folder (`Scope.DeleteEmptyFolder`, issue 30), the deletion of a file bound to the caller's
+> inspection of it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, the stable temporary-name contract
+> with its cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
+> (`ScopeOptions.Durability`, issue 33, with the folder flush of a durable write on Linux and macOS), the naming of a
+> refused link in the caller's text (`PathDecision.LinkPath`, issue 34), and a fix that keeps the `Scope.OpenRead`
+> stream seekable on .NET 11 on Linux and macOS; its additions join the shipped baseline
+> (`PublicAPI.Shipped.txt`) in 0.2.0, so the frozen public API is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0
+> additions). Every API in this document that is not listed above is planned (see *Implementation Plan*), and a
+> planned API, including deny patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
+> in the threat model.
 
 ## Purpose
 
@@ -275,7 +278,8 @@ The implementation is planned in six right-sized steps, each one pull request wi
    0.1.0-beta.3; replace-at-open (`Scope.CreateOrReplace`), the `Try` existence forms, and the `ScratchDirectory`
    native names and write helpers followed in 0.1.0-beta.4 (issue #13, the first adopter's feedback on beta.3);
    `InPlaceRewriter` is still planned. The link-fixture gate `ScratchDirectory.RequireLink` and
-   `LinkUnavailableException` followed in 0.1.0-beta.5 (pull request 19).
+   `LinkUnavailableException` followed in 0.1.0-beta.5 (pull request 19). 0.2.0 added `DeleteEmptyFolder`, `DeleteIf`,
+   the stale-temporary cleanup, and the durability option (issues 30 to 33).
 6. **Testing package** (dropped by the owner in 0.1.0-beta.3) - no `DemaConsulting.FileScope.Testing` package will be
    published. A temporary workspace is a production need (the self-validation of a tool extracts files to temporary
    folders), so it lives in the core package as `ScratchDirectory`. Link creation for tests followed (issue #13, item

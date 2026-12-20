@@ -4,6 +4,9 @@ DemaConsulting.FileScope.AtomicWriteStream.Commit() -> void
 DemaConsulting.FileScope.AtomicWriteStream.DestinationPath.get -> string!
 DemaConsulting.FileScope.AtomicWriteStream.IsCommitted.get -> bool
 DemaConsulting.FileScope.AtomicWriteStream.ReducedGuarantees.get -> bool
+DemaConsulting.FileScope.Durability
+DemaConsulting.FileScope.Durability.Durable = 0 -> DemaConsulting.FileScope.Durability
+DemaConsulting.FileScope.Durability.Relaxed = 1 -> DemaConsulting.FileScope.Durability
 DemaConsulting.FileScope.EntryKind
 DemaConsulting.FileScope.EntryKind.File = 0 -> DemaConsulting.FileScope.EntryKind
 DemaConsulting.FileScope.EntryKind.Folder = 1 -> DemaConsulting.FileScope.EntryKind
@@ -72,6 +75,7 @@ DemaConsulting.FileScope.PathAccessException
 DemaConsulting.FileScope.PathAccessException.Fault.get -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.PathAccessException.Hint.get -> string?
 DemaConsulting.FileScope.PathAccessException.Input.get -> string!
+DemaConsulting.FileScope.PathAccessException.LinkPath.get -> string?
 DemaConsulting.FileScope.PathAccessException.PathAccessException(DemaConsulting.FileScope.PathFault fault, string! input, string? hint = null) -> void
 DemaConsulting.FileScope.PathAccessException.PathAccessException(DemaConsulting.FileScope.PathFault fault, string! input, string? hint, System.Exception? innerException) -> void
 DemaConsulting.FileScope.PathDecision
@@ -85,6 +89,8 @@ DemaConsulting.FileScope.PathDecision.Input.get -> string!
 DemaConsulting.FileScope.PathDecision.Input.init -> void
 DemaConsulting.FileScope.PathDecision.IsAllowed.get -> bool
 DemaConsulting.FileScope.PathDecision.IsAllowed.init -> void
+DemaConsulting.FileScope.PathDecision.LinkPath.get -> string?
+DemaConsulting.FileScope.PathDecision.LinkPath.init -> void
 DemaConsulting.FileScope.PathDecision.Message.get -> string!
 DemaConsulting.FileScope.PathDecision.Message.init -> void
 DemaConsulting.FileScope.PathDecision.PathDecision() -> void
@@ -136,6 +142,7 @@ DemaConsulting.FileScope.PathFault.MountCrossing = 26 -> DemaConsulting.FileScop
 DemaConsulting.FileScope.PathFault.NetworkRefused = 14 -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.PathFault.NoMatch = 19 -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.PathFault.None = 0 -> DemaConsulting.FileScope.PathFault
+DemaConsulting.FileScope.PathFault.NotEmpty = 27 -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.PathFault.NotFound = 17 -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.PathFault.NotRegularFile = 16 -> DemaConsulting.FileScope.PathFault
 DemaConsulting.FileScope.PathFault.OutsideRoots = 13 -> DemaConsulting.FileScope.PathFault
@@ -169,8 +176,12 @@ DemaConsulting.FileScope.Scope.Check(string! path, DemaConsulting.FileScope.Scop
 DemaConsulting.FileScope.Scope.CreateNew(string! path) -> System.IO.Stream!
 DemaConsulting.FileScope.Scope.CreateOrReplace(string! path) -> System.IO.Stream!
 DemaConsulting.FileScope.Scope.Delete(string! path) -> void
+DemaConsulting.FileScope.Scope.DeleteEmptyFolder(string! path) -> void
+DemaConsulting.FileScope.Scope.DeleteIf(string! path, System.Func<System.IO.Stream!, bool>! predicate) -> bool
+DemaConsulting.FileScope.Scope.DeleteStaleTemporaries(string! folder, System.TimeSpan minimumAge) -> int
 DemaConsulting.FileScope.Scope.DeleteTree(string! path) -> void
 DemaConsulting.FileScope.Scope.Dispose() -> void
+DemaConsulting.FileScope.Scope.Durability.get -> DemaConsulting.FileScope.Durability
 DemaConsulting.FileScope.Scope.Exists(string! path) -> bool
 DemaConsulting.FileScope.Scope.FileExists(string! path) -> bool
 DemaConsulting.FileScope.Scope.FolderExists(string! path) -> bool
@@ -192,6 +203,9 @@ DemaConsulting.FileScope.Scope.Roots.get -> System.Collections.Generic.IReadOnly
 DemaConsulting.FileScope.Scope.TryCreateNew(string! path, out System.IO.Stream? stream, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryCreateOrReplace(string! path, out System.IO.Stream? stream, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryDelete(string! path, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.Scope.TryDeleteEmptyFolder(string! path, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.Scope.TryDeleteIf(string! path, System.Func<System.IO.Stream!, bool>! predicate, out bool deleted, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.Scope.TryDeleteStaleTemporaries(string! folder, System.TimeSpan minimumAge, out int deleted, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryDeleteTree(string! path, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryExists(string! path, out bool exists, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryFileExists(string! path, out bool exists, out DemaConsulting.FileScope.PathDecision decision) -> bool
@@ -221,6 +235,8 @@ DemaConsulting.FileScope.ScopeOptions.AllowHardLinks.get -> bool
 DemaConsulting.FileScope.ScopeOptions.AllowHardLinks.init -> void
 DemaConsulting.FileScope.ScopeOptions.BaseDirectory.get -> string!
 DemaConsulting.FileScope.ScopeOptions.BaseDirectory.init -> void
+DemaConsulting.FileScope.ScopeOptions.Durability.get -> DemaConsulting.FileScope.Durability
+DemaConsulting.FileScope.ScopeOptions.Durability.init -> void
 DemaConsulting.FileScope.ScopeOptions.Equals(DemaConsulting.FileScope.ScopeOptions? other) -> bool
 DemaConsulting.FileScope.ScopeOptions.LinkMode.get -> DemaConsulting.FileScope.LinkMode
 DemaConsulting.FileScope.ScopeOptions.LinkMode.init -> void
@@ -362,6 +378,7 @@ static DemaConsulting.FileScope.PortableName.IsSafePackageSegment(string! segmen
 static DemaConsulting.FileScope.PortableName.IsValid(string! segment, out DemaConsulting.FileScope.PathFault fault) -> bool
 static DemaConsulting.FileScope.Scope.Contained(string! baseDirectory, System.Collections.Generic.IEnumerable<string!>! roots, DemaConsulting.FileScope.LinkMode linkMode = DemaConsulting.FileScope.LinkMode.Block) -> DemaConsulting.FileScope.Scope!
 static DemaConsulting.FileScope.Scope.Create(DemaConsulting.FileScope.ScopeOptions! options) -> DemaConsulting.FileScope.Scope!
+static DemaConsulting.FileScope.Scope.IsTemporaryName(string! name) -> bool
 static DemaConsulting.FileScope.Scope.Trusted() -> DemaConsulting.FileScope.Scope!
 static DemaConsulting.FileScope.Scope.Trusted(string! baseDirectory) -> DemaConsulting.FileScope.Scope!
 static DemaConsulting.FileScope.ScopeOptions.operator !=(DemaConsulting.FileScope.ScopeOptions? left, DemaConsulting.FileScope.ScopeOptions? right) -> bool

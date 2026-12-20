@@ -1,8 +1,8 @@
 # Release Status and the Path to a Stable Version
 
-FileScope is stable. The current release is `0.1.0` (2026-12-15), the first stable release; the versions before it were
-prereleases such as `0.1.0-beta.N`. The public API is frozen in `PublicAPI.Shipped.txt`: a breaking change to a
-shipped member needs a new major version, and additions are minor changes.
+FileScope is stable. The current release is `0.2.0` (2026-12-19); the first stable release was `0.1.0` (2026-12-15),
+and the versions before it were prereleases such as `0.1.0-beta.N`. The public API is frozen in `PublicAPI.Shipped.txt`:
+a breaking change to a shipped member needs a new major version, and additions are minor changes, as in `0.2.0`.
 
 ## Consequence for Packages That Depend on FileScope
 
@@ -33,10 +33,11 @@ candidate, and the release notes in `CHANGELOG.md` are complete.
   section is released and dated 2026-12-15.
 
 The planned items below are **not provided** by any beta and are not part of the frozen API. They are additive and do
-not block a stable release, and the stable release `0.1.0` does not provide them either: deny patterns
+not block a stable release, and the stable releases `0.1.0` and `0.2.0` do not provide them either: deny patterns
 (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the shared
 command-line options (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. They are added in later
-releases without changing the existing API. The two that are security controls leave residual risks in 0.1.0: FileScope
+releases without changing the existing API. The two that are security controls leave residual risks in 0.1.0 and
+0.2.0: FileScope
 cannot exclude a subtree inside a root, and it does not detect a file that changes between a tool's read and its write.
 The threat model states both (R21 and R22) and what a host or tool must do meanwhile.
 
@@ -141,9 +142,12 @@ every write is named `.fs-`, then 12 lowercase hexadecimal digits, then `.tmp` (
 changed in a minor or patch version, so a tool may rely on it to filter its listings and to clean up with
 `Scope.DeleteStaleTemporaries`.
 
-**Additions in 0.2.0 (unshipped).** The public enumeration `Durability` (used by `ScopeOptions.Durability` and
-`Scope.Durability`) is new in 0.2.0, with the other 0.2.0 members listed in `PublicAPI.Unshipped.txt`; they join the
-frozen API when 0.2.0 is released.
+**Additions in 0.2.0 (shipped).** The public enumeration `Durability` (used by `ScopeOptions.Durability` and
+`Scope.Durability`) is new in 0.2.0, as are `Scope.DeleteEmptyFolder`, `DeleteIf`, `IsTemporaryName`, and
+`DeleteStaleTemporaries` with their `Try` forms, `PathFault.NotEmpty`, and `PathDecision.LinkPath` and
+`PathAccessException.LinkPath`. The 0.2.0 release moved them from `PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt`,
+so they join the shipped baseline in 0.2.0: the frozen public API is now the 0.2.0 API (the 0.1.0 surface above plus
+these additions), with 30 public types.
 
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
 `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
@@ -198,6 +202,12 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   instead of as a short-name alias (issue 9). The link fixture API is complete in beta.5 and is frozen at 0.1.0.
 - **0.1.0 (stable, 2026-12-15)**: no library change relative to beta.5. The public API baseline moved from the
   unshipped to the shipped files, so the API is frozen, and the release notes and adopter evidence are complete.
+- **0.2.0 (stable, 2026-12-19)**: additions only. `Scope.DeleteEmptyFolder` and `DeleteIf` with `PathFault.NotEmpty`
+  (issues 30 and 31), the stable temporary-name contract with `Scope.IsTemporaryName` and `DeleteStaleTemporaries`
+  (issue 32), the `Durability` option with the folder flush of a durable write on Linux and macOS (issue 33), and
+  `LinkPath` in a `LinkRefused` refusal (issue 34), and a fix that keeps the `OpenRead` stream seekable on .NET 11 on
+  Linux and macOS. The 0.2.0 declarations moved to the shipped files, and each package's SBOMs now have their own
+  identity and are attached to the release as standalone files.
 
-`CHANGELOG.md` in the repository root records every release, including the 0.1.0 content; the generated build
+`CHANGELOG.md` in the repository root records every release, including the 0.1.0 and 0.2.0 content; the generated build
 notes of each release list its changes in detail.

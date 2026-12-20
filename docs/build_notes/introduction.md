@@ -28,8 +28,10 @@ changes and improvements included in this release.
 
 ## Release Status
 
-FileScope `0.1.0` (2026-12-15) is the first stable release; the versions before it, `0.1.0-beta.N`, were prereleases.
-Because FileScope is now stable, a tool or library that depends on it is no longer blocked from stable versions by
+FileScope `0.1.0` (2026-12-15) was the first stable release; the versions before it, `0.1.0-beta.N`, were prereleases,
+and the releases after it, starting with `0.2.0` (2026-12-19), are stable. Each release's additions join the shipped
+baseline in that release, so the frozen public API of `0.2.0` is the 0.1.0 surface plus the 0.2.0 additions.
+Because FileScope is stable, a tool or library that depends on it is not blocked from stable versions by
 NuGet's prerelease-dependency rule (`NU5104`). The FileScope User Guide chapter *Release Status and the Path to a Stable
 Version* records the criteria that were met for the stable release. The checked-in `CHANGELOG.md` is the curated,
 user-facing record of each release (the API policy, platform support, known limitations, and adopter evidence); this
