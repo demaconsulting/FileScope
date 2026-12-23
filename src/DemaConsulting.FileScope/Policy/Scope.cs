@@ -47,7 +47,7 @@ namespace DemaConsulting.FileScope;
 ///         held root handles and must not run concurrently with an operation.
 ///     </para>
 /// </remarks>
-public sealed class Scope : IDisposable
+public sealed class Scope : IDisposable, IResourceResolver
 {
     /// <summary>The held roots, base folder, link mode, and primitives.</summary>
     private readonly RootSet _roots;
@@ -355,6 +355,53 @@ public sealed class Scope : IDisposable
         var finalPath = FinalPathOf(result, path);
         file = new ScopedFile(result.Handle!.OpenReadStream(), path, finalPath, result.Facts!.Length, decision.ReducedGuarantees);
         return true;
+    }
+
+    /// <summary>
+    ///     Opens the file that a reference, as a document wrote it, names, resolved against the logical location of the
+    ///     referring file: the scope as an <see cref="IResourceResolver"/>.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The reference is classified first and what is never a local file is refused before any file-system access:
+    ///         a remote URL (<see cref="PathFault.RemoteRefused"/>), a network path or a 'file:' URI with a host
+    ///         (<see cref="PathFault.NetworkRefused"/>), a device path (<see cref="PathFault.DeviceNamespace"/>), an
+    ///         alternate data stream (<see cref="PathFault.AlternateStream"/>), a drive-relative path
+    ///         (<see cref="PathFault.DriveRelative"/>), text with a control character (<see cref="PathFault.InvalidName"/>),
+    ///         and a 'data:' URI (<see cref="PathFault.Unsupported"/>).
+    ///     </para>
+    ///     <para>
+    ///         A relative reference is resolved lexically against the folder of <paramref name="referrer"/> and the result
+    ///         is read relative to <see cref="BaseDirectory"/>, as <see cref="TryOpenRead"/> reads a relative path: a
+    ///         referrer <c>docs/doc.md</c> means <c>BaseDirectory/docs/doc.md</c>, whether or not that file exists. A
+    ///         reference that leaves the base folder with '..' is allowed in the follow mode and refused with
+    ///         <see cref="PathFault.OutsideRoots"/> in the within and block modes. A rooted reference ('/x', 'C:\x', a
+    ///         local 'file:' URI) ignores the referrer: the follow mode allows it, a contained scope only under a root, and
+    ///         one on another volume than the base folder is refused with <see cref="PathFault.Unsupported"/>, because it
+    ///         has no location relative to it.
+    ///     </para>
+    ///     <para>
+    ///         The file is then opened exactly as by <see cref="TryOpenRead"/>, so every decision (roots, link mode, hard
+    ///         links, mounts, network and unknown file systems, regular file) is made on the opened handle. The
+    ///         <see cref="Resource.Location"/> is the resolved location as written, never a link target; the
+    ///         <see cref="Resource.Identity"/> is the real path (<see cref="ScopedFile.FinalPath"/>). Percent escapes and
+    ///         fragments are not decoded: they belong to the consumer.
+    ///     </para>
+    /// </remarks>
+    /// <param name="reference">The reference as written. Must not be null.</param>
+    /// <param name="referrer">The logical location of the referring file; the root (the default value) when there is none.</param>
+    /// <param name="resource">The opened resource when allowed; otherwise <see langword="null"/>. The caller disposes it.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the open was reduced.</param>
+    /// <returns>True when the file was opened.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="reference"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies access.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        ThrowIfDisposed();
+        return ScopeResolution.TryOpen(this, reference, referrer, out resource, out decision);
     }
 
     /// <summary>

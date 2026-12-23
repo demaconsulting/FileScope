@@ -109,6 +109,28 @@ public enum PathFault
     ///     folder); nothing was removed.
     /// </summary>
     NotEmpty,
+
+    /// <summary>
+    ///     A reference with a remote scheme ('http', 'https', 'ftp', ...): a resolver never fetches it. Added in 0.2.1.
+    /// </summary>
+    RemoteRefused,
+
+    /// <summary>
+    ///     A resource longer than the size limit of a resolver (see <see cref="ResourceLimits"/>). Added in 0.2.1.
+    /// </summary>
+    TooLarge,
+
+    /// <summary>
+    ///     More distinct resources than the count limit of a resolver (see <see cref="ResourceLimits"/>). Added in 0.2.1.
+    /// </summary>
+    TooMany,
+
+    /// <summary>
+    ///     An entry that a layer of an overlay removed on purpose (see <see cref="MemoryResources.Hide"/>): it exists below
+    ///     and is masked above. It appears only between layers: an overlay reports it as <see cref="NotFound"/>. Added in
+    ///     0.2.1.
+    /// </summary>
+    Hidden,
 }
 
 /// <summary>
@@ -420,7 +442,7 @@ public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, stri
 
         return Fault switch
         {
-            PathFault.NotFound => new FileNotFoundException(Message, Input),
+            PathFault.NotFound or PathFault.Hidden => new FileNotFoundException(Message, Input),
             _ when PathMessages.IsInputFault(Fault) => new PathException(Fault, Input, Hint, null),
             _ => new PathAccessException(Fault, Input, Hint, LinkPath, null),
         };
@@ -489,7 +511,7 @@ internal static class PathMessages
         or PathFault.DriveRelative or PathFault.RootRelative or PathFault.DeviceNamespace or PathFault.InvalidName
         or PathFault.ReservedName or PathFault.TooLong or PathFault.AlternateStream or PathFault.ShortName
         or PathFault.Ambiguous or PathFault.UndefinedVariable or PathFault.InvalidOption or PathFault.Unsupported
-        or PathFault.NoMatch or PathFault.Exists or PathFault.InvalidPattern;
+        or PathFault.NoMatch or PathFault.Exists or PathFault.InvalidPattern or PathFault.RemoteRefused;
 
     /// <summary>
     ///     Describes what is wrong with the quoted input for a fault (the message without its fix).
@@ -527,6 +549,10 @@ internal static class PathMessages
         PathFault.InvalidPattern => $"Pattern {quoted} is not a valid glob pattern",
         PathFault.MountCrossing => $"Path {quoted} is on another mounted file system than the folder that contains it",
         PathFault.NotEmpty => $"Path {quoted} is a folder that is not empty",
+        PathFault.RemoteRefused => $"Path {quoted} is a remote reference that is never fetched",
+        PathFault.TooLarge => $"Path {quoted} is larger than the size limit",
+        PathFault.TooMany => $"Path {quoted} is beyond the limit on the number of distinct resources",
+        PathFault.Hidden => $"Path {quoted} was removed by an overlay layer",
         _ => $"Path {quoted} is refused",
     };
 
@@ -554,6 +580,7 @@ internal static class PathMessages
         PathFault.NetworkRefused => "use a root on a local file system or accept reduced guarantees explicitly",
         PathFault.MountCrossing => "add the mounted folder to the allowed roots",
         PathFault.NotEmpty => "delete its entries first or use DeleteTree",
+        PathFault.RemoteRefused => "download the file and reference it by a relative path",
         PathFault.Ambiguous => "write the exact case",
         PathFault.Changed => "retry the operation",
         PathFault.Exists => "choose another name or remove the existing entry",
