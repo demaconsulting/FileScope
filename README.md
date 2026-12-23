@@ -58,6 +58,11 @@ junctions, and reads and writes that are decided on the files actually opened.
 - 🪪 **Real Path and File Identity**: `GetRealPath`, `FileId`, and `IsSameFile` see through links and hard links
 - 🌐 **Glob Patterns**: `*`, `**`, `?`, `[...]`, opt-in `{a,b}`, and ordered `!` excludes, ignoring case by default
 - 🌲 **Loop-Safe Traversal**: Links found while walking aren't entered unless asked; no folder is visited twice
+- 📎 **Resource Resolver**: `IResourceResolver` reads the content a document references (an image, an include) from a
+  `Scope`, from memory (`MemoryResources`), or from anything a host supplies; a remote, network, or device reference is
+  refused before any I/O
+- 🧱 **Resolver Decorators**: `Overlay` (unsaved memory over files, with `Hide`), `WithLimits`, `Recording`, `Filter`,
+  `WithSearchFolders`, and `WithCancellation` compose and never weaken the resolver they wrap
 - 🧮 **Deterministic Results**: Matches are deduplicated and in ordinal order, with counts and diagnostics
 - 🧪 **In-Memory Matching**: Match zip entries or report paths with the same engine and no disk access
 - 🚫 **Banned-API List for Adopters**: An opt-in list that keeps `System.IO` file APIs from bypassing FileScope
@@ -81,8 +86,9 @@ dotnet add package DemaConsulting.FileScope
 ```
 
 FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, and the current
-release is `0.2.0` (2026-12-19), whose additions join the shipped baseline, so the frozen API is now the 0.2.0 API
-(the 0.1.0 surface plus the 0.2.0 additions). Because FileScope is stable, a tool or
+release is `0.2.0` (2026-12-19), whose additions joined the shipped baseline, so the frozen API is the 0.2.0 API
+(the 0.1.0 surface plus the 0.2.0 additions). The next release, `0.2.1`, is a patch release that adds the resource
+resolver and nothing else (see the [Changelog](CHANGELOG.md)). Because FileScope is stable, a tool or
 library that depends on it can ship stable versions too (NuGet refuses to pack a stable package that depends on a
 prerelease package, `NU5104`). See [Release Status][link-guide-stability] for the stability criteria and the
 [Changelog](CHANGELOG.md) for what each release contains.
@@ -126,6 +132,18 @@ using var workspace = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
 if (!workspace.TryReadAllText(requestedPath, out var content, out var decision))
 {
     Console.WriteLine($"Refused ({decision.Fault}): {decision.Message}");   // e.g. OutsideRoots, LinkRefused
+}
+
+// A document that references an image: read it from the scope, or from memory over the scope (unsaved text wins)
+var document = ContentLocation.Parse("docs/doc.md");
+var resolver = new MemoryResources().Add("docs/doc.md", editorText).Overlay(workspace);
+if (!resolver.TryOpen("img/logo.png", document, out var image, out var refusal))
+{
+    Console.WriteLine($"{refusal.Fault}: {refusal.Message}");   // NotFound, RemoteRefused for https:, OutsideRoots, ...
+}
+else
+{
+    using (image) { /* image.Stream, image.Location, image.Length */ }
 }
 
 // Paths: Join refuses a rooted later segment instead of silently dropping the base

@@ -81,6 +81,29 @@ removed calls `Delete()`, which throws on failure.
 To look at what a failed run left behind, set the environment variable `DEMA_KEEP_TEMP=1`: disposal then keeps the
 folder. An explicit `Delete()` ignores the variable, because it is an explicit request.
 
+## Testing Code That Reads Referenced Content
+
+A library that takes an `IResourceResolver` needs no folder in its tests: `MemoryResources` holds the documents and
+their images in memory, so the test runs the same on every platform and leaves nothing to clean up. A test of the
+refusals asks the same resolver for a reference that must be refused:
+
+```csharp
+var resources = new MemoryResources()
+    .Add("docs/doc.md", "![Logo](img/logo.png)")
+    .Add("docs/img/logo.png", new byte[] { 1, 2, 3 });
+
+var recording = resources.Recording();
+var result = Renderer.Render(recording, ContentLocation.Parse("docs/doc.md"));
+
+Assert.Contains(recording.Accesses, access => access.Reference == "img/logo.png" && access.Decision.IsAllowed);
+Assert.False(resources.TryOpen("https://example.com/logo.png", out _, out var decision));
+Assert.Equal(PathFault.RemoteRefused, decision.Fault);
+```
+
+To test against real files, put them in a `ScratchDirectory` and pass a contained scope over its `Path` as the resolver
+(`Scope.Contained(workspace.Path, ["."], LinkMode.Within)`); `Overlay` then layers the in-memory content of the test
+over those files.
+
 ## Testing Link Handling Without Privileges
 
 Tests of link handling need links, and the kind of link decides what the account must be allowed to do:
