@@ -265,7 +265,7 @@ internal sealed class SearchFolderResolver(IResourceResolver inner, ContentLocat
 /// </summary>
 /// <param name="inner">The wrapped resolver.</param>
 /// <param name="token">The token to observe.</param>
-internal sealed class CancellableResolver(IResourceResolver inner, CancellationToken token) : IResourceResolver
+internal sealed class CancellationResolver(IResourceResolver inner, CancellationToken token) : IResourceResolver
 {
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)

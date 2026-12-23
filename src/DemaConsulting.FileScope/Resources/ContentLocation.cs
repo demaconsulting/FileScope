@@ -192,7 +192,7 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
     }
 
     /// <summary>
-    ///     Compares two locations ordinally.
+    ///     Compares two locations with a case-sensitive ordinal comparison.
     /// </summary>
     /// <param name="other">The other location.</param>
     /// <returns>True when both have the same normalized path.</returns>
@@ -211,7 +211,7 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
     public override string ToString() => Path;
 
     /// <summary>
-    ///     Compares two locations ordinally.
+    ///     Compares two locations with a case-sensitive ordinal comparison.
     /// </summary>
     /// <param name="left">The first location.</param>
     /// <param name="right">The second location.</param>
@@ -219,7 +219,7 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
     public static bool operator ==(ContentLocation left, ContentLocation right) => left.Equals(right);
 
     /// <summary>
-    ///     Compares two locations ordinally.
+    ///     Compares two locations with a case-sensitive ordinal comparison.
     /// </summary>
     /// <param name="left">The first location.</param>
     /// <param name="right">The second location.</param>

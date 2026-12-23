@@ -39,7 +39,8 @@ public class ContentLocationTests
     }
 
     /// <summary>
-    ///     Validates that a location is compared ordinally on every platform: two spellings that differ only in case are two
+    ///     Validates that a location is compared case-sensitively (ordinal) on every platform: two spellings that differ
+    ///     only in case are two
     ///     locations, so the comparison never depends on the file system.
     /// </summary>
     [Fact]

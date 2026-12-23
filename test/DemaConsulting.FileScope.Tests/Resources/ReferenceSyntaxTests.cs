@@ -149,27 +149,43 @@ public class ReferenceSyntaxTests
     }
 
     /// <summary>
-    ///     Validates that an escaped form of a file: URI cannot smuggle in what the plain form refuses, and that a file:
-    ///     URI must be absolute.
+    ///     Validates that an escaped form of a file: URI cannot smuggle in what the plain form refuses: the decoded path is
+    ///     classified again.
     /// </summary>
-    /// <param name="reference">The reference as written.</param>
+    /// <param name="decoded">The path that the URI decodes to, after its leading slash.</param>
     /// <param name="fault">The expected fault.</param>
     [Theory]
-    [InlineData("file:///%5C%5Cserver%5Cshare%5Ca.png", PathFault.NetworkRefused)]
-    [InlineData("file:///%2F%2Fserver/share/a.png", PathFault.NetworkRefused)]
-    [InlineData("file:///%0Aa.png", PathFault.InvalidName)]
-    [InlineData("file:///%00a.png", PathFault.InvalidName)]
-    [InlineData("file:///%5C%5C.%5CCOM1", PathFault.DeviceNamespace)]
-    [InlineData("file:relative.png", PathFault.Unsupported)]
-    public void ReferenceSyntax_TryClassify_FileUri_EscapedFormsRefused(string reference, PathFault fault)
+    [InlineData(@"\\server\share\a.png", PathFault.NetworkRefused)]
+    [InlineData("//server/share/a.png", PathFault.NetworkRefused)]
+    [InlineData("\na.png", PathFault.InvalidName)]
+    [InlineData("\u0000a.png", PathFault.InvalidName)]
+    [InlineData(@"\\.\COM1", PathFault.DeviceNamespace)]
+    public void ReferenceSyntax_TryClassify_FileUri_EscapedFormsRefused(string decoded, PathFault fault)
     {
-        // Arrange / Act
+        // Arrange: escape every character that is special, so the plain text of the path never appears in the URI
+        var reference = "file:///" + Uri.EscapeDataString(decoded);
+
+        // Act
         var classified = ReferenceSyntax.TryClassify(reference, out _, out _, out var decision);
 
         // Assert
         Assert.False(classified);
         Assert.Equal(fault, decision.Fault);
         Assert.Equal(reference, decision.Input);
+    }
+
+    /// <summary>
+    ///     Validates that a file: URI must be absolute.
+    /// </summary>
+    [Fact]
+    public void ReferenceSyntax_TryClassify_FileUri_NotAbsolute_Unsupported()
+    {
+        // Arrange / Act
+        var classified = ReferenceSyntax.TryClassify("file:relative.png", out _, out _, out var decision);
+
+        // Assert
+        Assert.False(classified);
+        Assert.Equal(PathFault.Unsupported, decision.Fault);
     }
 
     /// <summary>

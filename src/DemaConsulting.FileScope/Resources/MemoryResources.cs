@@ -21,9 +21,9 @@ namespace DemaConsulting.FileScope;
 ///     </para>
 ///     <para>
 ///         Content is copied when it is added, so a caller cannot change the input of a running operation. Locations are
-///         compared ordinally unless the instance was created to ignore case, for a host that overlays a case-insensitive
-///         disk; then <see cref="Resource.Location"/> and <see cref="Resource.Identity"/> use the spelling that was added
-///         first, so all spellings are one resource. Safe to use from several threads.
+///         compared case-sensitively (ordinal) unless the instance was created to ignore case, for a host that overlays
+///         a case-insensitive disk; then <see cref="Resource.Location"/> and <see cref="Resource.Identity"/> use the
+///         spelling that was added first, so all spellings are one resource. Safe to use from several threads.
 ///     </para>
 /// </remarks>
 public sealed class MemoryResources : IResourceResolver

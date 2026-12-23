@@ -209,6 +209,6 @@ public static class ResourceResolverExtensions
     public static IResourceResolver WithCancellation(this IResourceResolver inner, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(inner);
-        return new CancellableResolver(inner, token);
+        return new CancellationResolver(inner, token);
     }
 }
