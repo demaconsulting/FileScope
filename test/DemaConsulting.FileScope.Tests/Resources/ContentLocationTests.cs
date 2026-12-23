@@ -196,6 +196,27 @@ public class ContentLocationTests
     }
 
     /// <summary>
+    ///     Validates that text that normalizes to white space only names nothing and is refused, so every accepted location
+    ///     parses back to itself.
+    /// </summary>
+    [Fact]
+    public void ContentLocation_Resolve_BlankAfterNormalization_Refused()
+    {
+        // Arrange
+        var from = ContentLocation.Parse("doc.md");
+
+        // Act
+        var resolved = from.TryResolve("./ ", out _, out var resolveDecision);
+        var parsed = ContentLocation.TryParse("./ ", out _, out var parseDecision);
+
+        // Assert
+        Assert.False(resolved);
+        Assert.Equal(PathFault.InvalidName, resolveDecision.Fault);
+        Assert.False(parsed);
+        Assert.Equal(PathFault.InvalidName, parseDecision.Fault);
+    }
+
+    /// <summary>
     ///     Validates that resolution in a folder starts from the location itself rather than from its folder.
     /// </summary>
     [Fact]

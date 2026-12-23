@@ -195,6 +195,33 @@ public class ScopeResolutionTests
     }
 
     /// <summary>
+    ///     Validates that a name with a character that Windows cannot name is a refusal there and a miss elsewhere, never an
+    ///     operating-system exception, so a document with such a reference cannot crash its reader.
+    /// </summary>
+    /// <param name="reference">The reference as written.</param>
+    [Theory]
+    [InlineData("a|b.txt")]
+    [InlineData("a?b.txt")]
+    [InlineData("a*b.txt")]
+    [InlineData("a<b>.txt")]
+    [InlineData("a\"b.txt")]
+    [InlineData("dir/a?v=1")]
+    public void ScopeResolution_TryOpen_CharactersWindowsCannotName_RefusedWithoutException(string reference)
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var opened = scope.TryOpen(reference, ContentLocation.Root, out var resource, out var decision);
+
+        // Assert
+        Assert.False(opened);
+        Assert.Null(resource);
+        Assert.Equal(OperatingSystem.IsWindows() ? PathFault.InvalidName : PathFault.NotFound, decision.Fault);
+    }
+
+    /// <summary>
     ///     Validates that a folder is not a resource: it is refused NotRegularFile, and so is the root.
     /// </summary>
     [Fact]

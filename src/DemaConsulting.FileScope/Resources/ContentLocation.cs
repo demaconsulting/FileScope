@@ -130,7 +130,14 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
             return false;
         }
 
-        location = new ContentLocation(Normalize(text));
+        var normalized = Normalize(text);
+        if (IsBlank(normalized))
+        {
+            decision = PathDecision.Refuse(PathFault.InvalidName, path, "name a file");
+            return false;
+        }
+
+        location = new ContentLocation(normalized);
         decision = PathDecision.Allow(path);
         return true;
     }
@@ -172,7 +179,14 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
             return false;
         }
 
-        target = new ContentLocation(Normalize(Path.Length == 0 ? text : Path + "/" + text));
+        var normalized = Normalize(Path.Length == 0 ? text : Path + "/" + text);
+        if (IsBlank(normalized))
+        {
+            decision = PathDecision.Refuse(PathFault.InvalidName, reference, "name a file");
+            return false;
+        }
+
+        target = new ContentLocation(normalized);
         decision = PathDecision.Allow(reference);
         return true;
     }
@@ -211,6 +225,13 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
     /// <param name="right">The second location.</param>
     /// <returns>True when they differ.</returns>
     public static bool operator !=(ContentLocation left, ContentLocation right) => !left.Equals(right);
+
+    /// <summary>
+    ///     Decides whether a normalized path is only white space, which names nothing (the empty path is the root, not blank).
+    /// </summary>
+    /// <param name="normalized">The normalized path.</param>
+    /// <returns>True when the path is not empty but has no visible character.</returns>
+    private static bool IsBlank(string normalized) => normalized.Length > 0 && string.IsNullOrWhiteSpace(normalized);
 
     /// <summary>
     ///     Normalizes path text lexically: separators, '.', empty segments, and collapsible '..' segments.

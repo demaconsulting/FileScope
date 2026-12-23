@@ -32,6 +32,14 @@ internal static class ScopeResolution
             return false;
         }
 
+        // Windows cannot name a file with these characters, and the operating system reports the attempt as an I/O error
+        // rather than a decision; a reference with one is a refusal, like a control character
+        if (OperatingSystem.IsWindows() && text.AsSpan().IndexOfAny("<>\"|?*") >= 0)
+        {
+            decision = PathDecision.Refuse(PathFault.InvalidName, reference);
+            return false;
+        }
+
         string scopePath;
         ContentLocation location;
         if (kind == ReferenceKind.Relative)
