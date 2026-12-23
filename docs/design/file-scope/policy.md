@@ -29,7 +29,8 @@ omitted.
 ### Interfaces
 
 - **Exposes** `Scope`, `ScopeOptions`, `ScopeAccess`, `LinkMode`, `ScopedFile`, `ScopedListing`, `ScopedEntry`, and
-  `ScopedEntryInfo`; `FileAccessCommandLine` is planned (see *External Interfaces* in the system design).
+  `ScopedEntryInfo`; `Scope` is also an `IResourceResolver` of the Resources subsystem (`Scope.TryOpen`, 0.2.1);
+  `FileAccessCommandLine` is planned (see *External Interfaces* in the system design).
 - **Exposes internally** `Scope.Create(options, primitives, useKernelFastPath)` (the substitution point for tests),
   `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
@@ -45,7 +46,8 @@ omitted.
   Traversal use to reach entries.
 - **Consumes** Paths (parsing, normalization, identity, faults), the primitives, and Writing (`ParentWalker`,
   `OutputWriter`, `AtomicWriteStream`, `TreeDeleter`), Glob (`PatternList`, `GlobOptions`), and Traversal
-  (`GlobEnumerator` for `Scope.Glob`); deny patterns and the planned `InPlaceRewriter` once they land.
+  (`GlobEnumerator` for `Scope.Glob`); deny patterns and the planned `InPlaceRewriter` once they land. Resources
+  (`ScopeResolution`) consumes `Scope.TryOpenRead` and `Scope.Resolve` in the other direction, for `Scope.TryOpen`.
 
 ### Design
 
@@ -114,6 +116,9 @@ Each operation resolves the path against `BaseDirectory` and runs the written-pa
   reaches the parent folder (or, for the cleanup, the folder itself) through `ParentWalker`.
 - `IsTemporaryName` (static) recognizes the stable temporary-name pattern of the writes on a single name.
 - `Check` makes the lexical decision of an operation without I/O.
+- `TryOpen` (`IResourceResolver`) opens the file that a reference, as a document wrote it, names: it classifies the
+  reference, resolves it against the logical location of the referring file, and reads it as `TryOpenRead` reads a
+  path, so the decision on the opened handle applies (see the Resources subsystem and *ScopeResolution*).
 
 Each operation has a `Try` form that returns a `PathDecision` (with `ReducedGuarantees`) instead of throwing.
 

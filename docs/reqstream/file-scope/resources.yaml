@@ -1,0 +1,256 @@
+---
+# Subsystem Requirements for Resources
+#
+# The Resources subsystem owns the reading of content that a document refers to: the one classifier of
+# reference text, the logical location of a file, the opened resource, the in-memory resolver, the
+# decorators that layer, limit, filter, record, and search resolvers, and the resolution of a reference
+# through a scope. It makes no file-system decision of its own: every decision about roots, links, hard
+# links, and file systems is the Policy subsystem's, made on the opened handle.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Resources Requirements
+        requirements:
+          - id: FileScope-Resources-NeverLocal
+            title: >-
+              The Resources subsystem shall refuse a reference that is never a local file (a URI with a remote scheme,
+              a network path, a device path, a stream selector, a drive-relative path, an empty reference, and a
+              reference with a control character) with a fault that names it, before any file-system access or lookup,
+              in the same way for a scope and for memory, and shall not fetch a remote reference.
+            justification: |
+              Decomposes FileScope-System-ReferenceRefusals. A tool that reads what a document refers to is handed
+              text by whoever wrote the document; a remote URL, a network share, a device, or a stream must be refused
+              with a reason that a user or a language model can act on, never fetched or opened.
+            children:
+              - FileScope-Resources-ReferenceSyntax-NeverLocal
+              - FileScope-Resources-ReferenceSyntax-InvalidText
+              - FileScope-Resources-ReferenceSyntax-FileUri
+              - FileScope-Resources-ReferenceSyntax-NullReference
+              - FileScope-Resources-MemoryResources-Refusals
+              - FileScope-Resources-ScopeResolution-NeverLocal
+            tests:
+              - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
+              - ResourcesSubsystem_HostResolver_ComposesWithTheStandardOnes
+
+          - id: FileScope-Resources-ReferrerRelative
+            title: >-
+              The Resources subsystem shall resolve a relative reference against the folder of the logical location of
+              the file that contains it, whether that file is on disk or only in memory, and resolve the references
+              inside what it opened against the location where that was found, never against the process working
+              directory.
+            justification: |
+              Decomposes FileScope-System-ReadReferencedContent. A relative reference means a file next to its
+              document; a document that exists only in an editor still has a location, and a nested reference must
+              resolve from where its own document was found, whichever layer supplied it.
+            children:
+              - FileScope-Resources-ReferenceSyntax-Relative
+              - FileScope-Resources-ReferenceSyntax-Rooted
+              - FileScope-Resources-ContentLocation-Resolve
+              - FileScope-Resources-ScopeResolution-Relative
+            tests:
+              - ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound
+
+          - id: FileScope-Resources-Location
+            title: >-
+              The Resources subsystem shall identify content by a logical location that is normalized, relative to the
+              root of one namespace, compared by ordinal rules on every operating system, and distinct from a native
+              path.
+            justification: |
+              Decomposes FileScope-System-ReadReferencedContent. The location of a document is the referrer of its
+              references; it must not depend on separators, on '.' segments, or on the case rule of the disk, and it
+              must not be mistakable for a path that a file API accepts.
+            children:
+              - FileScope-Resources-ContentLocation-Normalize
+              - FileScope-Resources-ContentLocation-Ordinal
+              - FileScope-Resources-ContentLocation-Parts
+              - FileScope-Resources-ContentLocation-Parse
+            tests:
+              - ResourcesSubsystem_TwoSpellingsOfOneFile_OneIdentity
+
+          - id: FileScope-Resources-Identity
+            title: >-
+              The Resources subsystem shall report with every opened resource the stream it owns, where it was found,
+              an identity that is the same for two spellings of one file and different for a file and an in-memory
+              resource, and its length when known, and shall release everything behind the stream when the resource is
+              disposed.
+            justification: |
+              Decomposes FileScope-System-ReadReferencedContent. A host detects cycles, includes a file once, and
+              sizes its reads from what the resource reports, and must not leak the handle of a file it opened.
+            children:
+              - FileScope-Resources-Resource-Members
+              - FileScope-Resources-Resource-Dispose
+              - FileScope-Resources-Resource-Identity
+              - FileScope-Resources-ScopeResolution-Identity
+            tests:
+              - ResourcesSubsystem_TwoSpellingsOfOneFile_OneIdentity
+              - ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound
+
+          - id: FileScope-Resources-Containment
+            title: >-
+              The Resources subsystem shall let a scope decide every reference that leaves its base folder or is
+              rooted, allowing it in the follow mode and refusing it with the OutsideRoots fault in a contained mode,
+              and shall never let a decorator or a layer above the scope allow what the scope refuses.
+            justification: |
+              Decomposes FileScope-System-ReferenceRefusals. A document inside the roots must not reach a file outside
+              them through '..' or an absolute path, and adding an overlay, a limit, or a filter to a contained scope
+              must keep it contained.
+            children:
+              - FileScope-Resources-ScopeResolution-AboveBase
+              - FileScope-Resources-ScopeResolution-Rooted
+            tests:
+              - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
+
+          - id: FileScope-Resources-ScopeReferences
+            title: >-
+              The Resources subsystem shall resolve a reference through a scope with the decisions the scope makes for
+              any read, on the opened handle: the roots, the link mode, the hard-link refusal, and the regular-file
+              rule, from several threads, and shall give the caller the ownership of the file.
+            justification: |
+              Decomposes FileScope-System-ReadReferencedContent. The resolver is exactly as safe as the scope it
+              wraps, because it opens through the same operation, so every race-safe, handle-based decision of the
+              Policy subsystem is inherited and none is made again.
+            children:
+              - FileScope-Resources-ScopeResolution-RegularFiles
+              - FileScope-Resources-ScopeResolution-Links
+              - FileScope-Resources-ScopeResolution-HardLinks
+              - FileScope-Resources-ScopeResolution-Ownership
+              - FileScope-Policy-Scope-ResolveReference
+            tests:
+              - ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound
+              - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
+
+          - id: FileScope-Resources-MemoryContent
+            title: >-
+              The Resources subsystem shall serve named content from memory, with no file system, by the same location
+              rules as a scope, copying the content when it is added and comparing locations by ordinal rules unless the
+              host asks to ignore case.
+            justification: |
+              Decomposes FileScope-System-ReadReferencedContent. Editors, previews, and tests hold documents that are
+              not on disk, and a build must be able to read the files they refer to without a file system.
+            children:
+              - FileScope-Resources-MemoryResources-Content
+              - FileScope-Resources-MemoryResources-Spelling
+              - FileScope-Resources-MemoryResources-IgnoreCase
+              - FileScope-Resources-MemoryResources-Copy
+              - FileScope-Resources-MemoryResources-InvalidLocation
+            tests:
+              - ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound
+              - ResourcesSubsystem_HostResolver_ComposesWithTheStandardOnes
+
+          - id: FileScope-Resources-Overlay
+            title: >-
+              The Resources subsystem shall layer resolvers so that the top one answers first and the one below
+              supplies what the top one does not have, so that a hidden entry reads as missing through every layer
+              below it, and so that a refusal other than a miss in any layer is final.
+            justification: |
+              Decomposes FileScope-System-ResourceLayering. An editor reads unsaved content over saved files and
+              keeps the containment of the scope it layers over; a denial in one layer must never be bypassed through
+              another.
+            children:
+              - FileScope-Resources-MemoryResources-Hide
+              - FileScope-Resources-ResourceResolvers-Overlay
+              - FileScope-Resources-ResourceResolvers-OverlayRefusals
+            tests:
+              - ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound
+              - ResourcesSubsystem_HostResolver_ComposesWithTheStandardOnes
+              - ResourcesSubsystem_ConcurrentOverlayUse_ConsistentResults
+
+          - id: FileScope-Resources-Limits
+            title: >-
+              The Resources subsystem shall let a host limit the size of every resource and the number of distinct
+              resources that any resolver opens, and shall read a whole resource only under a byte limit, refusing a
+              resource that is over a limit with the TooLarge or TooMany fault before the content is used.
+            justification: |
+              Decomposes FileScope-System-ResourceLayering. A document set can refer to very many files or to one that
+              is too large to hold; one limit applies to memory, file, and host resolvers alike.
+            children:
+              - FileScope-Resources-ResourceResolvers-ReadAllBytes
+              - FileScope-Resources-ResourceResolvers-Limits
+            tests:
+              - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
+              - ResourcesSubsystem_HostResolver_ComposesWithTheStandardOnes
+
+          - id: FileScope-Resources-Recording
+            title: >-
+              The Resources subsystem shall let a host record every resolution of a resolver, allowed or refused, in
+              call order, with where each resource was found and its identity.
+            justification: |
+              Decomposes FileScope-System-ResourceLayering. Build tools report the files a build read, invalidate
+              caches from them, and audit what an agent read.
+            children:
+              - FileScope-Resources-ResourceResolvers-Recording
+            tests:
+              - ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound
+              - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
+              - ResourcesSubsystem_ConcurrentOverlayUse_ConsistentResults
+
+          - id: FileScope-Resources-HostControls
+            title: >-
+              The Resources subsystem shall let a host add to any resolver a predicate that refuses a resource after
+              it was opened, an ordered list of folders that is searched after a miss and never past a refusal, and
+              cancellation that stops further resolutions.
+            justification: |
+              Decomposes FileScope-System-ResourceLayering. A host has rules that the library cannot know, a resource
+              path that its documents rely on, and long builds that its user cancels.
+            children:
+              - FileScope-Resources-ResourceResolvers-Filter
+              - FileScope-Resources-ResourceResolvers-SearchFolders
+              - FileScope-Resources-ResourceResolvers-Cancellation
+            tests:
+              - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
+
+          - id: FileScope-Resources-HostResolvers
+            title: >-
+              The Resources subsystem shall let a host supply its own resolver with one method, reuse the location
+              rules and the classifier in it, and compose it with the standard resolvers and decorators, which treat
+              its misses and refusals as they treat their own.
+            justification: |
+              Decomposes FileScope-System-ResourceLayering. A host that reads a zip file, a database, or an
+              allow-listed HTTP source must get the same layering, limits, and refusals as a file does.
+            children:
+              - FileScope-Resources-ResourceResolvers-Contract
+            tests:
+              - ResourcesSubsystem_HostResolver_ComposesWithTheStandardOnes
+
+          - id: FileScope-Resources-ThreadSafety
+            title: >-
+              The Resources subsystem shall let a scope, in-memory content, an overlay, limits, a filter, and a
+              recording be used from many threads at once with the right content and the right accounting.
+            justification: |
+              Decomposes FileScope-System-ResourceLayering. A build resolves references on several threads, while an
+              editor changes unsaved content.
+            children:
+              - FileScope-Resources-MemoryResources-ThreadSafe
+              - FileScope-Resources-ScopeResolution-ThreadSafe
+            tests:
+              - ResourcesSubsystem_ConcurrentOverlayUse_ConsistentResults
+
+          - id: FileScope-Resources-Robustness
+            title: >-
+              The Resources subsystem shall never throw for any reference text, shall report every refused reference
+              as a one-line message, shall normalize every accepted location to one form that parses to itself, and
+              shall never open anything outside the roots of a contained scope, whatever text a reference contains.
+            justification: |
+              Decomposes FileScope-System-ReferenceRefusals. Reference text comes from documents that an attacker may
+              have written; the repository has no fuzz harness, so seeded random and hostile references stand in for
+              one, with fixed seeds so that a failure is reproducible.
+            tests:
+              - ResourceRobustness_ContentLocation_RandomReferences_NeverThrowAndAlwaysNormalized
+              - ResourceRobustness_MemoryResources_RandomReferences_NeverThrowAndStayBelowTheRoot
+              - ResourceRobustness_ContainedScope_RandomReferences_NeverOpenOutsideTheRoot
+
+          - id: FileScope-Resources-Faults
+            title: >-
+              The Resources subsystem shall report a refusal that the resolver adds with its own fault code (a remote
+              reference, a resource over a size limit, one over a count limit, and a hidden entry), appended after the
+              shipped codes without renumbering any of them, with a one-line message and the exception type of its
+              kind.
+            justification: |
+              Decomposes FileScope-System-ErrorTypes and FileScope-System-Messages. Existing code stores and compares
+              fault numbers and catches the two exception types, so the new codes are only added at the end, and each
+              refusal is told apart from the faults that describe other problems.
+            children:
+              - FileScope-Paths-PathErrors-ResolverFaults
+            tests:
+              - ResourcesSubsystem_PathFault_NewValuesAreAppendedAfterTheShippedOnes

@@ -90,6 +90,15 @@ opened file so that a read after a seek continues from the new position on every
 `TryReadAllBytes` copies the stream to its end; `TryReadAllText` decodes it as UTF-8 unless a byte-order mark names
 another encoding, as `File.ReadAllText` does.
 
+**Resolving a reference** (0.2.1, requirement `FileScope-Policy-Scope-ResolveReference`) - `Scope` implements
+`IResourceResolver`, and `TryOpen(reference, referrer, out resource, out decision)` is the one resolver form: it
+refuses a null reference with `ArgumentNullException` and a disposed scope with `ObjectDisposedException` (before it
+classifies anything, so a disposed scope fails the same way for every reference), and then calls
+`ScopeResolution.TryOpen` of the Resources subsystem, which classifies the reference, maps it to a path relative to the
+base folder, and calls `TryOpenRead` (see *ScopeResolution*). The scope therefore adds no decision for a reference: the
+roots, the link mode, the hard-link refusal, the locality rules, and the regular-file rule apply on the opened handle
+exactly as for a path, and the `Resource` owns the returned `ScopedFile`.
+
 **Listing** - `TryList` runs `TryOpen(folder, ReadFolder)`, lists the opened handle with `ListNames`, closes it, and
 decides the listing with `AccessEvaluator.CheckListing` of whether any entry is `OtherFileSystem` (a mount point
 classified from its metadata in a folder that records no entry types): a refusal (`NetworkRefused`) replaces the
@@ -267,11 +276,13 @@ after `Dispose` throws `ObjectDisposedException`.
 - **Policy** - `ScopeOptions`, `RootSet`, `AccessEvaluator`, `PathWalker`.
 - **Traversal** - `GlobEnumerator` for `Glob`; **Glob** - `PatternList` and `GlobOptions`.
 - **Writing** - `ParentWalker`, `OutputWriter`, `AtomicWriteStream`, and `TreeDeleter`.
+- **Resources** - `IResourceResolver`, `Resource`, `ContentLocation`, and `ScopeResolution` for `TryOpen`.
 - **Paths** - `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exceptions.
 - **Primitives** - `FileSystemPrimitives.ForCurrentPlatform`, `ManagedPrimitives`, `ListNames`, `EntryKind`, `FsHandle`,
   and `FileId` (the conversion of the handle's identity).
 
 #### Callers
 
-Tools and agent hosts (the public API); `ScratchDirectory`, which keeps a trusted scope over its folder and deletes the
-folder through a trusted scope over its parent. The planned `FileAccessCommandLine` will create scopes.
+Tools and agent hosts (the public API), including every consumer of a scope as an `IResourceResolver` and the decorators
+of the Resources subsystem that wrap one; `ScratchDirectory`, which keeps a trusted scope over its folder and deletes
+the folder through a trusted scope over its parent. The planned `FileAccessCommandLine` will create scopes.

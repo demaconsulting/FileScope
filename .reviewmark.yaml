@@ -73,6 +73,7 @@ reviews:
       - "src/DemaConsulting.FileScope/buildTransitive/BannedSymbols.FileScope.txt"       # opt-in banned-API list
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.cs"  # integration tests
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Glob.cs"  # integration tests (glob patterns)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Resources.cs"  # integration tests (referenced content)
 
   # FileScope-Design Review (one per system)
   - id: FileScope-Design
@@ -192,6 +193,21 @@ reviews:
       - "docs/sysml2/model/file-scope/writing.sysml"                  # subsystem model
       - "docs/sysml2/model/file-scope/writing/*.sysml"                # unit models
       - "test/DemaConsulting.FileScope.Tests/Writing/WritingSubsystemTests.cs"  # subsystem tests
+  # FileScope-Resources Review (one per subsystem)
+  - id: FileScope-Resources
+    title: Review that the FileScope Resources Subsystem Design Satisfies its Requirements
+    context:
+      - "docs/design/file-scope.md"
+      - "docs/design/threat-model.md"
+      - "docs/reqstream/file-scope.yaml"
+    paths:
+      - "docs/reqstream/file-scope/resources.yaml"                      # subsystem requirements
+      - "docs/design/file-scope/resources.md"                           # subsystem design
+      - "docs/verification/file-scope/resources.md"                     # subsystem verification
+      - "docs/sysml2/model/file-scope/resources.sysml"                  # subsystem model
+      - "docs/sysml2/model/file-scope/resources/*.sysml"                # unit models
+      - "test/DemaConsulting.FileScope.Tests/Resources/ResourcesSubsystemTests.cs"  # subsystem tests
+      - "test/DemaConsulting.FileScope.Tests/Resources/ResourceRobustnessTests.cs"  # seeded robustness tests
   # FileScope-Paths-PathSyntax Review (one per unit)
   - id: FileScope-Paths-PathSyntax
     title: Review that FileScope PathSyntax Implementation is Correct
@@ -590,6 +606,91 @@ reviews:
       - "src/DemaConsulting.FileScope/Policy/ScopedEntry.cs"  # unit source (results)
       - "test/DemaConsulting.FileScope.Tests/Policy/ScopeTests.cs"  # unit tests
       - "test/DemaConsulting.FileScope.Tests/Policy/ScopeRaceTests.cs"  # unit race tests
+
+  # FileScope-Resources-ReferenceSyntax Review (one per unit)
+  - id: FileScope-Resources-ReferenceSyntax
+    title: Review that FileScope ReferenceSyntax Implementation is Correct
+    context:
+      - "docs/design/file-scope/resources.md"
+      - "docs/reqstream/file-scope/resources.yaml"
+      - "docs/design/threat-model.md"
+    paths:
+      - "docs/reqstream/file-scope/resources/reference-syntax.yaml"  # unit requirements
+      - "docs/design/file-scope/resources/reference-syntax.md"  # unit design
+      - "docs/verification/file-scope/resources/reference-syntax.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Resources/ReferenceSyntax.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Resources/ReferenceSyntaxTests.cs"  # unit tests
+
+  # FileScope-Resources-ContentLocation Review (one per unit)
+  - id: FileScope-Resources-ContentLocation
+    title: Review that FileScope ContentLocation Implementation is Correct
+    context:
+      - "docs/design/file-scope/resources.md"
+      - "docs/reqstream/file-scope/resources.yaml"
+    paths:
+      - "docs/reqstream/file-scope/resources/content-location.yaml"  # unit requirements
+      - "docs/design/file-scope/resources/content-location.md"  # unit design
+      - "docs/verification/file-scope/resources/content-location.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Resources/ContentLocation.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Resources/ContentLocationTests.cs"  # unit tests
+
+  # FileScope-Resources-Resource Review (one per unit)
+  - id: FileScope-Resources-Resource
+    title: Review that FileScope Resource Implementation is Correct
+    context:
+      - "docs/design/file-scope/resources.md"
+      - "docs/reqstream/file-scope/resources.yaml"
+    paths:
+      - "docs/reqstream/file-scope/resources/resource.yaml"  # unit requirements
+      - "docs/design/file-scope/resources/resource.md"  # unit design
+      - "docs/verification/file-scope/resources/resource.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Resources/Resource.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Resources/ResourceTests.cs"  # unit tests
+
+  # FileScope-Resources-MemoryResources Review (one per unit)
+  - id: FileScope-Resources-MemoryResources
+    title: Review that FileScope MemoryResources Implementation is Correct
+    context:
+      - "docs/design/file-scope/resources.md"
+      - "docs/reqstream/file-scope/resources.yaml"
+    paths:
+      - "docs/reqstream/file-scope/resources/memory-resources.yaml"  # unit requirements
+      - "docs/design/file-scope/resources/memory-resources.md"  # unit design
+      - "docs/verification/file-scope/resources/memory-resources.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Resources/MemoryResources.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Resources/MemoryResourcesTests.cs"  # unit tests
+
+  # FileScope-Resources-ResourceResolvers Review (one per unit)
+  - id: FileScope-Resources-ResourceResolvers
+    title: Review that FileScope ResourceResolvers Implementation is Correct
+    context:
+      - "docs/design/file-scope/resources.md"
+      - "docs/reqstream/file-scope/resources.yaml"
+      - "docs/design/threat-model.md"
+    paths:
+      - "docs/reqstream/file-scope/resources/resource-resolvers.yaml"  # unit requirements
+      - "docs/design/file-scope/resources/resource-resolvers.md"  # unit design
+      - "docs/verification/file-scope/resources/resource-resolvers.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Resources/IResourceResolver.cs"  # unit source (contract)
+      - "src/DemaConsulting.FileScope/Resources/ResourceResolverExtensions.cs"  # unit source (conveniences, factories)
+      - "src/DemaConsulting.FileScope/Resources/ResourceDecorators.cs"  # unit source (decorators)
+      - "src/DemaConsulting.FileScope/Resources/RecordingResources.cs"  # unit source (recording)
+      - "src/DemaConsulting.FileScope/Resources/ResourceRecords.cs"  # unit source (records)
+      - "test/DemaConsulting.FileScope.Tests/Resources/ResourceResolverExtensionsTests.cs"  # unit tests
+
+  # FileScope-Resources-ScopeResolution Review (one per unit)
+  - id: FileScope-Resources-ScopeResolution
+    title: Review that FileScope ScopeResolution Implementation is Correct
+    context:
+      - "docs/design/file-scope/resources.md"
+      - "docs/reqstream/file-scope/resources.yaml"
+      - "docs/design/threat-model.md"
+    paths:
+      - "docs/reqstream/file-scope/resources/scope-resolution.yaml"  # unit requirements
+      - "docs/design/file-scope/resources/scope-resolution.md"  # unit design
+      - "docs/verification/file-scope/resources/scope-resolution.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Resources/ScopeResolution.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Resources/ScopeResolutionTests.cs"  # unit tests
 
   # FileScope-TestSupport Review (local test support in the test project)
   - id: FileScope-TestSupport

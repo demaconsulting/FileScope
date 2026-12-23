@@ -1,0 +1,84 @@
+---
+# Software Unit Requirements for ReferenceSyntax
+#
+# These requirements describe the design-level behavior of the ReferenceSyntax unit of the Resources
+# subsystem, the one classifier of reference text; each decomposes a subsystem requirement that lists it
+# as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Resources Requirements
+        sections:
+          - title: ReferenceSyntax Requirements
+            requirements:
+              - id: FileScope-Resources-ReferenceSyntax-NeverLocal
+                title: >-
+                  The ReferenceSyntax unit shall refuse a reference that is never a local file, before any file-system
+                  access, with the fault that names it: RemoteRefused for a URI with a remote scheme, Unsupported for a
+                  'data:' URI, NetworkRefused for a network path or a 'file:' URI with a host, DeviceNamespace for a
+                  device path, AlternateStream for a stream selector, and DriveRelative for a drive-relative path.
+                justification: |
+                  Decomposes FileScope-Resources-NeverLocal. A document can name a remote file, a network share, a
+                  device, or a stream; a library that reads what a document refers to must never fetch or open any of
+                  them, and one classifier means that no resolver can forget a case.
+                tests:
+                  - ReferenceSyntax_TryClassify_NeverLocal_Refused
+
+              - id: FileScope-Resources-ReferenceSyntax-InvalidText
+                title: >-
+                  The ReferenceSyntax unit shall refuse a reference that is empty, only white space, or contains a
+                  control character with the InvalidName fault, and shall show the reference in the refusal with every
+                  control character replaced, so that no reference can forge a line of a message.
+                justification: |
+                  Decomposes FileScope-Resources-NeverLocal. Empty text names nothing and a control character can end a
+                  native path early or forge a line of an error message that a tool prints or hands to a language model.
+                tests:
+                  - ReferenceSyntax_TryClassify_NeverLocal_Refused
+                  - ReferenceSyntax_TryClassify_ControlCharacter_InputShownWithoutIt
+
+              - id: FileScope-Resources-ReferenceSyntax-Relative
+                title: >-
+                  The ReferenceSyntax unit shall classify a reference with no scheme, drive, or leading separator as
+                  relative and write its backslashes as slashes, and leave a fragment, a query, and a percent escape
+                  as written.
+                justification: |
+                  Decomposes FileScope-Resources-ReferrerRelative. A fragment, a query, and a percent escape belong to
+                  the document's own link syntax, which only the consumer knows, so decoding them here would resolve a
+                  different file than the one the consumer means.
+                tests:
+                  - ReferenceSyntax_TryClassify_Relative
+
+              - id: FileScope-Resources-ReferenceSyntax-Rooted
+                title: >-
+                  The ReferenceSyntax unit shall classify a reference that starts with a separator, or with a drive
+                  letter and a separator, as a rooted local path and return it as written.
+                justification: |
+                  Decomposes FileScope-Resources-ReferrerRelative. A rooted reference ignores the referring file, and
+                  whether it is allowed at all is the decision of the resolver that holds the roots.
+                tests:
+                  - ReferenceSyntax_TryClassify_Rooted
+
+              - id: FileScope-Resources-ReferenceSyntax-FileUri
+                title: >-
+                  The ReferenceSyntax unit shall classify a 'file:' URI with an empty or 'localhost' authority as the
+                  rooted local path it names, with its percent escapes decoded, shall classify the decoded path again
+                  so that an escaped form cannot name what the plain form refuses, and shall refuse a 'file:' URI that
+                  is not absolute with the Unsupported fault.
+                justification: |
+                  Decomposes FileScope-Resources-NeverLocal. Markdown and HTML documents write local files as 'file:'
+                  URIs; decoding them without classifying the result again would let an escaped backslash pair
+                  reach a network share that the text '\\server' cannot.
+                tests:
+                  - ReferenceSyntax_TryClassify_LocalFileUri_RootedAndDecoded
+                  - ReferenceSyntax_TryClassify_FileUri_EscapedFormsRefused
+                  - ReferenceSyntax_TryClassify_FileUri_NotAbsolute_Unsupported
+
+              - id: FileScope-Resources-ReferenceSyntax-NullReference
+                title: >-
+                  The ReferenceSyntax unit shall refuse a null reference with ArgumentNullException.
+                justification: |
+                  Decomposes FileScope-Resources-NeverLocal. A null reference is a programming error, not text from a
+                  document, so it is not a decision.
+                tests:
+                  - ReferenceSyntax_TryClassify_Null_Throws

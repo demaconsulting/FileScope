@@ -15,13 +15,14 @@ walk findings) is not part of this unit: it is part of the glob result of the Tr
 
 | Type | Kind | Description |
 | --- | --- | --- |
-| `PathFault` | public enum | `None` and one stable code per refusal, from `Rooted` to `NotEmpty` (appended) |
+| `PathFault` | public enum | `None` and one stable code per refusal, `Rooted` to `Hidden` (appended) |
 | `PathException` | public class : `ArgumentException` | An invalid input: `Fault`, `Input`, `Hint` |
 | `PathAccessException` | public class : `UnauthorizedAccessException` | An access refusal: `Fault`, `Input`, `Hint` |
 | `PathDecision` | public readonly record struct | `IsAllowed`, `Fault`, `Input`, `Message`, `Hint`, reduced marker |
 | `PathMessages` | internal static class | The message catalog |
 
-`PathFault` values are part of the public contract: values may be added, existing values are never renumbered or
+`PathFault` values are part of the public contract: values may be added (`RemoteRefused`, `TooLarge`, `TooMany`, and
+`Hidden` in 0.2.1), existing values are never renumbered or
 removed. Both exception types and `PathDecision` are immutable. `Input` is the path as the caller wrote it (null is
 reported as empty); `Hint` is the one fix in the message, or null. An allowed decision has `PathFault.None`, an empty
 message, and no hint. `PathDecision` and `PathAccessException` also carry `LinkPath` (0.2.0, see
@@ -89,9 +90,10 @@ a report. In such a scope only a folder or entry that is not local can reduce an
 
 ##### PathDecision.ToException()
 
-Maps a refused decision to the exception the throwing form raises: `NotFound` becomes `FileNotFoundException` (with the
-message and the input as file name), an input fault becomes `PathException`, and every other fault becomes
-`PathAccessException` (with the decision's `LinkPath`). **Throws:** `InvalidOperationException` for an allowed decision.
+Maps a refused decision to the exception the throwing form raises: `NotFound` and `Hidden` become
+`FileNotFoundException` (with the message and the input as file name), an input fault becomes `PathException`, and every
+other fault becomes `PathAccessException` (with the decision's `LinkPath`). **Throws:** `InvalidOperationException` for
+an allowed decision.
 
 ##### PathMessages.Format(fault, input, hint, linkPath = null)
 
@@ -118,14 +120,27 @@ fails a test.
 
 True for the faults that describe the written input: `Rooted`, `Escapes`, `DriveRelative`, `RootRelative`,
 `DeviceNamespace`, `InvalidName`, `ReservedName`, `TooLong`, `AlternateStream`, `ShortName`, `Ambiguous`,
-`UndefinedVariable`, `InvalidOption`, `Unsupported`, `NoMatch`, `Exists`, and `InvalidPattern` (a malformed glob
-pattern, whose message names a pattern rather than a path). The others (`LinkRefused`, `HardLinkRefused`,
-`OutsideRoots`, `NetworkRefused`, `Denied`, `NotRegularFile`, `NotFound`, `Changed`, `MountCrossing`, and `NotEmpty`)
-are access refusals. `MountCrossing` ("Path 'x' is on another mounted file system than the folder that contains it") has
+`UndefinedVariable`, `InvalidOption`, `Unsupported`, `NoMatch`, `Exists`, `InvalidPattern` (a malformed glob
+pattern, whose message names a pattern rather than a path), and `RemoteRefused` (a reference with a remote scheme,
+0.2.1). The others (`LinkRefused`, `HardLinkRefused`, `OutsideRoots`, `NetworkRefused`, `Denied`, `NotRegularFile`,
+`NotFound`, `Changed`, `MountCrossing`, `NotEmpty`, `TooLarge`, `TooMany`, and `Hidden`) are access refusals, except
+that `ToException()` reports `NotFound` and `Hidden` as a missing file. `MountCrossing` ("Path 'x' is on another
+mounted file system than the folder that contains it") has
 the hint "add the mounted folder to the allowed roots". `NotEmpty` (value 27, appended in 0.2.0: "Path 'x' is a folder
 that is not empty") has the hint "delete its entries first or use DeleteTree"; it is reported by the safe deletion of an
 empty folder. No earlier fault fits: `Exists` is an input fault whose text invites removing the entry, and `Changed`
 invites a retry, which would loop on a folder that stays non-empty.
+
+The four faults appended in 0.2.1 for the resource resolver keep the numbers 28 to 31 and add no behavior to any
+existing fault. `RemoteRefused` (28, "Path 'x' is a remote reference that is never fetched"; hint "download the file and
+reference it by a relative path") is the refusal of a reference with a remote scheme; no earlier fault fits, because
+`Unsupported` has no fix and `NetworkRefused` names a network path, not a URL. `TooLarge` (29, "Path 'x' is larger than
+the size limit") and `TooMany` (30, "Path 'x' is beyond the limit on the number of distinct resources") are refusals of
+a resolver's limits; the hint of `TooLarge` is the size facts, given by the resolver, and `TooMany` has none. `Hidden`
+(31, "Path 'x' was removed by an overlay layer") is an entry that a layer of an overlay masked on purpose; it appears
+only between layers, an overlay reports it as `NotFound`, and a caller that meets it directly gets a
+`FileNotFoundException` like a missing entry. A `PathFault` value is never renumbered, so a consumer that stores or
+compares fault numbers is not affected.
 
 #### Error Handling
 

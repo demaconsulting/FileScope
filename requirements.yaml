@@ -30,6 +30,13 @@ includes:
   - docs/reqstream/file-scope/policy/path-walker.yaml
   - docs/reqstream/file-scope/policy/scope-options.yaml
   - docs/reqstream/file-scope/policy/scope.yaml
+  - docs/reqstream/file-scope/resources.yaml
+  - docs/reqstream/file-scope/resources/reference-syntax.yaml
+  - docs/reqstream/file-scope/resources/content-location.yaml
+  - docs/reqstream/file-scope/resources/resource.yaml
+  - docs/reqstream/file-scope/resources/memory-resources.yaml
+  - docs/reqstream/file-scope/resources/resource-resolvers.yaml
+  - docs/reqstream/file-scope/resources/scope-resolution.yaml
   - docs/reqstream/file-scope/glob.yaml
   - docs/reqstream/file-scope/glob/glob-pattern.yaml
   - docs/reqstream/file-scope/glob/pattern-list.yaml

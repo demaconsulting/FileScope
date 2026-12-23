@@ -42,6 +42,13 @@ input-files:
   - docs/verification/file-scope/writing/tree-deleter.md
   - docs/verification/file-scope/writing/scratch-directory.md
   - docs/verification/file-scope/writing/link-creator.md
+  - docs/verification/file-scope/resources.md
+  - docs/verification/file-scope/resources/reference-syntax.md
+  - docs/verification/file-scope/resources/content-location.md
+  - docs/verification/file-scope/resources/resource.md
+  - docs/verification/file-scope/resources/memory-resources.md
+  - docs/verification/file-scope/resources/resource-resolvers.md
+  - docs/verification/file-scope/resources/scope-resolution.md
   - docs/verification/ots.md
   - docs/verification/ots/tools/apimark.md
   - docs/verification/ots/tools/buildmark.md

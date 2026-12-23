@@ -77,3 +77,15 @@ including the template check for every `PathFault` value.
   equal decision; a copy without the link path is not equal; `ToString` shows the link path.
 - `PathErrors_LinkRefused_NoLinkPath_MessageUnchanged` - without a link path the refusal equals the 0.1.0 refusal and
   keeps its message; other refusals, allowed decisions, and exceptions built with the public constructors have none.
+
+##### FileScope-Paths-PathErrors-ResolverFaults: Faults Added for the Resolver
+
+- `PathErrors_ResolverFaults_MessageFixAndExceptionType` - `RemoteRefused` for `https://x/y` has the message
+  `Path 'https://x/y' is a remote reference that is never fetched; download the file and reference it by a relative
+  path.` and maps to a `PathException`; `TooLarge` with a size hint has the message
+  `Path 'a.bin' is larger than the size limit; the resource is 10 bytes and the limit is 5.` and `TooMany` the message
+  `Path 'b.bin' is beyond the limit on the number of distinct resources.`, both mapping to a `PathAccessException`; and
+  `Hidden` has the message `Path 'c.bin' was removed by an overlay layer.` and maps to a `FileNotFoundException`.
+- `PathErrors_Message_EveryFault_OneLineQuotedWithPeriod` and `PathErrors_ToException_MapsFaultCategory` - as above; the
+  enumeration of every fault includes the four new values. That their numbers are 28 to 31 after `NotEmpty` (27) is
+  verified by the Resources subsystem test `ResourcesSubsystem_PathFault_NewValuesAreAppendedAfterTheShippedOnes`.

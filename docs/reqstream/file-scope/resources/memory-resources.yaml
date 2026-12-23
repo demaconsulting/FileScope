@@ -1,0 +1,104 @@
+---
+# Software Unit Requirements for MemoryResources
+#
+# These requirements describe the design-level behavior of the MemoryResources unit of the Resources
+# subsystem, the in-memory resolver; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Resources Requirements
+        sections:
+          - title: MemoryResources Requirements
+            requirements:
+              - id: FileScope-Resources-MemoryResources-Content
+                title: >-
+                  The MemoryResources unit shall open content that was added at a location when a reference resolves
+                  to it from the referring location, as a read-only seekable stream of the stored bytes, with the
+                  location where it was found, its length, and an identity that starts with 'memory:'.
+                justification: |
+                  Decomposes FileScope-Resources-MemoryContent. A document that exists only as a string in an editor or
+                  a test still has a location, and the files it refers to must be found next to it with no file
+                  system.
+                tests:
+                  - MemoryResources_TryOpen_RelativeToReferrer_ReturnsContentLocationAndIdentity
+
+              - id: FileScope-Resources-MemoryResources-Spelling
+                title: >-
+                  The MemoryResources unit shall find content by the normalized location, whatever spelling of the path
+                  was added or referenced, and shall compare locations by ordinal rules unless it was created to ignore
+                  case.
+                justification: |
+                  Decomposes FileScope-Resources-MemoryContent. Two spellings of one path must reach one entry, and
+                  the default comparison must be the one every platform has, so that a document does not work on one
+                  operating system and fail on another.
+                tests:
+                  - MemoryResources_TryOpen_SpellingsAndCase_NormalizedAndOrdinal
+
+              - id: FileScope-Resources-MemoryResources-IgnoreCase
+                title: >-
+                  When created to ignore case, the MemoryResources unit shall treat every spelling of a location as
+                  one entry and report the location and the identity with the spelling that was added first.
+                justification: |
+                  Decomposes FileScope-Resources-MemoryContent. A host that overlays unsaved content on a
+                  case-insensitive disk needs both spellings of one file to be one resource, or a cycle check and an
+                  include-once check would see two.
+                tests:
+                  - MemoryResources_IgnoreCase_OneResourceForEverySpelling
+
+              - id: FileScope-Resources-MemoryResources-Copy
+                title: >-
+                  The MemoryResources unit shall copy content when it is added, replace the content at a location that
+                  is added again, and store text as UTF-8 without a byte-order mark.
+                justification: |
+                  Decomposes FileScope-Resources-MemoryContent. A caller that reuses its buffer must not change the
+                  input of an operation that is already reading, and text must encode the same on every platform.
+                tests:
+                  - MemoryResources_Add_CopiesAndReplaces
+                  - MemoryResources_AddText_Utf8WithoutBom
+
+              - id: FileScope-Resources-MemoryResources-Hide
+                title: >-
+                  The MemoryResources unit shall let a caller hide a location, so that opening it reports the Hidden
+                  fault, remove an entry together with any hide on it, and add content again to uncover a hidden
+                  location, and shall list the locations that hold content in ordinal order without the hidden ones.
+                justification: |
+                  Decomposes FileScope-Resources-Overlay. An editor that has deleted a file it has not saved must make
+                  the file read as missing through an overlay, and must be able to undo that.
+                tests:
+                  - MemoryResources_HideRemoveAdd_MissHiddenAndRestored
+                  - MemoryResources_Locations_OrdinalOrderWithoutHidden
+
+              - id: FileScope-Resources-MemoryResources-Refusals
+                title: >-
+                  The MemoryResources unit shall refuse a reference that is never a local file before any lookup, a
+                  rooted reference with the Rooted fault, and a reference that leaves the root with the Escapes fault,
+                  and report a location with no content as NotFound.
+                justification: |
+                  Decomposes FileScope-Resources-NeverLocal and FileScope-Resources-Overlay. A memory namespace has no
+                  absolute paths and nothing above its root; it must say so in a way that an overlay can recognize as
+                  "not mine to judge" and pass to the layer below, which decides.
+                tests:
+                  - MemoryResources_TryOpen_RootedAndEscaping_Refused
+                  - MemoryResources_TryOpen_NeverLocalForms_RefusedBeforeLookup
+
+              - id: FileScope-Resources-MemoryResources-InvalidLocation
+                title: >-
+                  The MemoryResources unit shall refuse to add, remove, or hide a location that is not a relative
+                  logical path with a PathException, a location that is the root or above it with ArgumentException,
+                  and a missing location with ArgumentNullException.
+                justification: |
+                  Decomposes FileScope-Resources-MemoryContent. A location that the host supplies wrongly is a
+                  programming error to report where it is made, not a silent entry that no reference can reach.
+                tests:
+                  - MemoryResources_InvalidLocation_Throws
+
+              - id: FileScope-Resources-MemoryResources-ThreadSafe
+                title: >-
+                  The MemoryResources unit shall be safe to use from several threads, so that a resolution that runs
+                  while content is added, hidden, or removed sees either the old or the new state and never fails.
+                justification: |
+                  Decomposes FileScope-Resources-ThreadSafety. A host edits unsaved content while a build resolves
+                  references on other threads.
+                tests:
+                  - MemoryResources_ConcurrentUse_NoFailures

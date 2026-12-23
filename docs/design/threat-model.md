@@ -280,6 +280,17 @@ that passes the checks above is still judged on the opened entry. Planned deny p
 matched against the on-disk names of the opened entries, so that case and normalization variants cannot avoid them
 (R21).
 
+### References in Documents
+
+Text that a document uses to name a file (the resource resolver, 0.2.1) is written by whoever wrote the document, so it
+is hostile input. One classifier refuses, before any lookup and in every mode, what is never a local file: a remote URL
+(never fetched), a network path, a device path, a stream selector, a drive-relative path, empty text, and text with a
+control character, and a `file:` URI is decoded and classified again so that an escaped form cannot smuggle one in. A
+reference that passes is read through `Scope.TryOpenRead`, so it gets every handle-based decision of a path (roots, link
+mode, hard links, locality) and adds no new route around them. A layer or decorator above a scope never turns a refusal
+into an allowance: only a miss, and the forms that memory has no namespace for, fall through an overlay, and any other
+refusal is final. A host's own resolver is outside this model: it is as safe as the host makes it.
+
 ### Scratch Link Fixtures
 
 `ScratchDirectory.TryCreateLink` creates links for tests; it is a fixture helper, not an access-control mechanism. The

@@ -1,0 +1,137 @@
+---
+# Software Unit Requirements for ResourceResolvers
+#
+# These requirements describe the design-level behavior of the ResourceResolvers unit of the Resources
+# subsystem: the resolver contract, its convenience forms, the decorators (overlay, limits, filter, search
+# folders, cancellation), the recording resolver, and the limit, info, and access records. Each decomposes
+# a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Resources Requirements
+        sections:
+          - title: ResourceResolvers Requirements
+            requirements:
+              - id: FileScope-Resources-ResourceResolvers-Contract
+                title: >-
+                  The ResourceResolvers unit shall report a decision for every resolution of a reference, treat only
+                  NotFound and Hidden as a miss, open a resource with no referring file from the root, and offer a
+                  throwing form that raises FileNotFoundException for a miss, PathException for an input fault such as
+                  a remote reference, and PathAccessException for any other refusal, and shall refuse a missing
+                  resolver or reference with ArgumentNullException.
+                justification: |
+                  Decomposes FileScope-Resources-HostResolvers. A caller that searches several candidates must tell a
+                  miss, which it continues past, from a refusal, which it never continues past, and a host's own
+                  resolver is used through the same contract as the standard ones.
+                tests:
+                  - ResourceResolverExtensions_Open_ThrowsTheExceptionOfTheRefusal
+                  - ResourceResolverExtensions_IsMissing_OnlyForNotFoundAndHiddenRefusals
+                  - ResourceResolverExtensions_NullArguments_Throw
+
+              - id: FileScope-Resources-ResourceResolvers-Overlay
+                title: >-
+                  The ResourceResolvers unit shall layer two resolvers so that the top one answers first and the one
+                  below supplies what the top one does not have, treating NotFound, Rooted, and Escapes from a layer
+                  as not that layer's to judge, so that a trusted scope below still reaches an absolute path or a
+                  parent folder and a contained scope below still refuses it.
+                justification: |
+                  Decomposes FileScope-Resources-Overlay. An editor shows unsaved content over the saved files, and
+                  memory has no absolute paths and no namespace above its root, so those forms belong to the layer that
+                  holds the roots.
+                tests:
+                  - ResourceResolverExtensions_Overlay_MemoryOverScope_TopWinsAndBelowSupplies
+                  - ResourceResolverExtensions_Overlay_RootedAndEscaping_FallThroughToTheScope
+
+              - id: FileScope-Resources-ResourceResolvers-OverlayRefusals
+                title: >-
+                  The ResourceResolvers unit shall return a refusal other than a miss, Rooted, or Escapes from a layer
+                  of an overlay as the final answer, shall stop at a hidden entry and report it as NotFound so that no
+                  layer below can supply it, shall treat chained overlays as one overlay with several layers, and shall
+                  refuse a reference that is never local in the first layer before any layer below is called.
+                justification: |
+                  Decomposes FileScope-Resources-Overlay. A denial in one layer must never be bypassed through another,
+                  and layering must never weaken the scope below: a contained scope refuses the same references with
+                  or without a layer above it.
+                tests:
+                  - ResourceResolverExtensions_Overlay_RefusalInTopLayer_IsFinal
+                  - ResourceResolverExtensions_Overlay_Hidden_MasksEveryLayerBelowAndReadsAsNotFound
+                  - ResourceResolverExtensions_Overlay_DoesNotWeakenTheScope
+
+              - id: FileScope-Resources-ResourceResolvers-ReadAllBytes
+                title: >-
+                  The ResourceResolvers unit shall read a whole resource under a byte limit, refusing a resource whose
+                  known length is over the limit before reading any byte and a stream of unknown length that is longer
+                  than the limit with the TooLarge fault, and returning content that is exactly at the limit.
+                justification: |
+                  Decomposes FileScope-Resources-Limits. A reader that loads what a document refers to must not be made
+                  to exhaust memory by a file that is huge or a stream that never ends.
+                tests:
+                  - ResourceResolverExtensions_TryReadAllBytes_OverTheLimit_TooLarge
+
+              - id: FileScope-Resources-ResourceResolvers-Limits
+                title: >-
+                  The ResourceResolvers unit shall apply a size limit to every resource a resolver opens, refusing one
+                  of known length over the limit with the TooLarge fault before any byte is read and buffering one of
+                  unknown length up to the limit; shall refuse the next distinct resource beyond an optional count limit
+                  with the TooMany fault, counting by identity so that a repeat of a counted resource and a miss are
+                  free; and shall refuse a negative limit with ArgumentOutOfRangeException.
+                justification: |
+                  Decomposes FileScope-Resources-Limits. A document set can refer to a thousand files or to one that is
+                  too large to hold; a host sets one limit for memory, file, and host resolvers alike, and counting
+                  distinct resources lets a document refer to one image twice.
+                tests:
+                  - ResourceResolverExtensions_WithLimits_KnownLength_TooLargeBeforeReading
+                  - ResourceResolverExtensions_WithLimits_UnknownLength_BoundedAndBuffered
+                  - ResourceResolverExtensions_WithLimits_Count_DistinctIdentitiesOnly
+                  - ResourceResolverExtensions_WithLimits_EdgeValues
+
+              - id: FileScope-Resources-ResourceResolvers-Recording
+                title: >-
+                  The ResourceResolvers unit shall record every resolution of the resolver it wraps, allowed or
+                  refused, in call order, with the reference, the referrer, the location and identity when opened, and
+                  the decision, so that a host can list the files a build read or tell which layer of an overlay
+                  supplied a resource, and shall record safely from several threads.
+                justification: |
+                  Decomposes FileScope-Resources-Recording. A build tool reports its dependencies, invalidates caches
+                  from them, and audits what an agent read.
+                tests:
+                  - ResourceResolverExtensions_Recording_RecordsEveryCallInOrder
+                  - ResourceResolverExtensions_Recording_OverOverlay_ShowsSupplyingLayer_ThreadSafe
+
+              - id: FileScope-Resources-ResourceResolvers-Filter
+                title: >-
+                  The ResourceResolvers unit shall let a host predicate that sees the reference, the referrer, the
+                  location, the identity, and the length of an opened resource refuse it with a reason, reporting the
+                  Denied fault with the reason as the hint, disposing a refused resource unread, and, when the
+                  predicate throws, disposing the resource and propagating the exception.
+                justification: |
+                  Decomposes FileScope-Resources-HostControls. A host has rules that the library cannot know, such as
+                  never reading a key file; the predicate sees memory and disk resources alike and must not leak a
+                  handle when it refuses or fails.
+                tests:
+                  - ResourceResolverExtensions_Filter_DeniesWithReasonAndDisposes
+                  - ResourceResolverExtensions_Filter_ThrowingPredicate_PropagatesAndDisposes
+
+              - id: FileScope-Resources-ResourceResolvers-SearchFolders
+                title: >-
+                  The ResourceResolvers unit shall, after a miss relative to the referrer, try each configured folder
+                  in order as a path from the root, end the search at the first refusal other than a miss and return
+                  that refusal, not search a rooted reference, and return the original miss when every folder misses.
+                justification: |
+                  Decomposes FileScope-Resources-HostControls. Tools that search a resource path must not search past
+                  a refusal, or a denial in one folder would be bypassed by a later one.
+                tests:
+                  - ResourceResolverExtensions_WithSearchFolders_MissThenFoldersInOrder
+                  - ResourceResolverExtensions_WithSearchFolders_RefusalEndsTheSearch
+
+              - id: FileScope-Resources-ResourceResolvers-Cancellation
+                title: >-
+                  The ResourceResolvers unit shall throw OperationCanceledException before each resolution once the
+                  observed token is canceled, without calling the wrapped resolver, and pass resolutions through before
+                  that.
+                justification: |
+                  Decomposes FileScope-Resources-HostControls. A host that cancels a long build must not wait for every
+                  remaining reference to be opened.
+                tests:
+                  - ResourceResolverExtensions_WithCancellation_ThrowsOnceCanceled

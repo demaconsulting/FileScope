@@ -1,0 +1,49 @@
+---
+# Software Unit Requirements for Resource
+#
+# These requirements describe the design-level behavior of the Resource unit of the Resources subsystem,
+# an opened resource; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Resources Requirements
+        sections:
+          - title: Resource Requirements
+            requirements:
+              - id: FileScope-Resources-Resource-Members
+                title: >-
+                  The Resource unit shall report the stream it owns, the location where it was found, an identity, the
+                  length in bytes when known, and whether it was opened with reduced guarantees, taking the length of a
+                  seekable stream from the stream when none is given and reporting it as unknown for a stream that
+                  cannot seek, and shall refuse a missing stream or identity with ArgumentNullException.
+                justification: |
+                  Decomposes FileScope-Resources-Identity. A consumer renders the stream, resolves the references inside
+                  it from the location, detects cycles by the identity, sizes its buffers by the length, and tells its
+                  user when a file came from a network or unknown file system, so each must be available from the
+                  resource itself.
+                tests:
+                  - Resource_Create_ReportsMembersAndInfersLength
+                  - Resource_Create_NonSeekableStream_LengthUnknownUnlessGiven
+                  - Resource_Create_NullArguments_Throw
+
+              - id: FileScope-Resources-Resource-Dispose
+                title: >-
+                  The Resource unit shall dispose its stream and the object that owns the handle behind it when it is
+                  disposed, and shall tolerate a second disposal.
+                justification: |
+                  Decomposes FileScope-Resources-Identity. A resource that is read from disk holds a file handle that
+                  pins the file on Windows; the caller of a resolver has one object to dispose and must not leak the
+                  handle behind it.
+                tests:
+                  - Resource_Dispose_DisposesStreamAndOwner
+
+              - id: FileScope-Resources-Resource-Identity
+                title: >-
+                  The Resource unit shall let a resolver give a resource an identity that tells where the content came
+                  from, so that the identity of a file and of an in-memory resource at the same location differ.
+                justification: |
+                  Decomposes FileScope-Resources-Identity. A host that overlays unsaved content on disk and detects
+                  cycles by identity must not treat the saved file and the unsaved text as one resource.
+                tests:
+                  - Resource_FromScopeAndMemory_IdentitiesDiffer
