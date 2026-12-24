@@ -2,7 +2,8 @@
 
 The examples in this chapter use the available API - `FsPath`, `PathIdentity`, `FileId`, `PortableName`, the error
 types,
-`Scope` with `ScopeOptions`, the glob types `PatternList`, `GlobPattern`, `GlobOptions`, and `GlobResult`, and
+`Scope` with `ScopeOptions`, the glob types `PatternList`, `GlobPattern`, `GlobOptions`, and `GlobResult`, the resolver
+types `IResourceResolver`, `ContentLocation`, `Resource`, and `MemoryResources`, and
 `ScratchDirectory` - unless their heading is marked **(planned)**. Planned examples use the command-line helper
 `FileAccessCommandLine`, `VariableExpander`, or `ReplaceInPlace`, which **do not exist in the current API** (as do
 `ScopeOptions.DenyPatterns` and `ConfigLocator`); their names and signatures may change before they are added, and
@@ -257,6 +258,177 @@ Contained scopes refuse a hard-linked file in `IsSameFile` unless `AllowHardLink
 fully qualified paths only, `FileId.TryGet(path, out var id)` and `FileId.IsSameFile(a, b)` follow
 links the way the operating system does.
 
+## Reading Referenced Content
+
+A document often refers to other content: a Markdown file to an image, a build file to a data file. `IResourceResolver`
+is the one abstraction for reading such content, whether it is a file, text in memory, or anything a host supplies.
+Its single method, `TryOpen(reference, referrer, out resource, out decision)`, takes the reference exactly as the
+document wrote it and the `ContentLocation` of the document that contains it, and returns an opened `Resource` or the
+decision that refused it. A miss is `NotFound`; every other fault is a refusal. The method never throws for either.
+
+A `ContentLocation` is a logical location such as `docs/doc.md`: normalized, with forward slashes, compared
+case-sensitively (an ordinal comparison, on every platform), and it need not exist on disk. The default value is the
+root, which stands for a reference that has no referring file. A relative reference resolves against the folder of the
+referrer. The `Resource` has the `Stream`, the `Location` it resolved to, the `Length` when known, and
+`ReducedGuarantees`; the caller disposes it. Its `Identity` (the real path for a scope, `memory:` and the path for
+memory) tells two references to one resource apart from two resources, for cycle detection; it is never for display.
+
+### Reading From a Scope
+
+`Scope` implements `IResourceResolver`, so a scope that already contains a workspace reads the content a document
+references with the same decisions as `TryOpenRead`: roots, link mode, hard links, mounts, and network file systems
+are decided on the opened file. Here `docs/doc.md` in the workspace references `img/logo.png`:
+
+```csharp
+using var scope = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
+var document = ContentLocation.Parse("docs/doc.md");   // the file that holds the reference
+
+if (scope.TryOpen("img/logo.png", document, out var image, out var decision))
+{
+    using (image)
+    {
+        Console.WriteLine($"{image.Location}: {image.Length} bytes");   // docs/img/logo.png: 4 bytes
+    }
+}
+else if (decision.IsMissing())
+{
+    Console.WriteLine($"No such image: {decision.Message}");
+}
+else
+{
+    Console.WriteLine($"Refused ({decision.Fault}): {decision.Message}");
+}
+```
+
+`IsMissing` is true for a miss, which a search over several candidates continues past; any other refusal ends the
+search. The scope refuses what is never a local file before it touches the file system: a remote reference
+(`https://example.com/logo.png`) is `RemoteRefused` and is never fetched, and a network (UNC) path, a device path, an
+alternate data stream, a drive-relative path, a reference with a control character, and a `data:` URI are refused too.
+A reference with `..` above the base folder is allowed in the `follow` mode and refused with `OutsideRoots` in the
+`within` and `block` modes. A rooted reference ignores the referrer: the `follow` mode allows it, and a contained scope
+only under a root. Fragments (`#page=2`) and percent escapes are not decoded; they belong to the consumer, which knows
+its own link syntax.
+
+### Reading From Memory
+
+`MemoryResources` holds named content at logical locations, with no file system. It suits a document that has not been
+saved, a generated document, and a test:
+
+```csharp
+byte[] logoBytes = [0x89, 0x50, 0x4E, 0x47];
+var memory = new MemoryResources()
+    .Add("docs/doc.md", "# Guide\n\n![Logo](img/logo.png)")
+    .Add("docs/img/logo.png", logoBytes);
+
+if (memory.TryOpen("docs/doc.md", out var doc, out _))
+{
+    using (doc)
+    {
+        var text = new StreamReader(doc.Stream).ReadToEnd();
+
+        // The reference in the text resolves against the folder of the document
+        if (memory.TryOpen("img/logo.png", doc.Location, out var logo, out var decision))
+        {
+            using (logo)
+            {
+                Console.WriteLine($"{logo.Location}: {logo.Length} bytes");   // docs/img/logo.png: 4 bytes
+            }
+        }
+        else
+        {
+            Console.WriteLine($"Refused ({decision.Fault}): {decision.Message}");
+        }
+    }
+}
+```
+
+`Add` copies the content, so a caller cannot change the input of a running operation; `Remove`, `Hide`, `Contains`, and
+`Locations` complete the set. Locations are compared case-sensitively unless `new MemoryResources(ignoreCase: true)` is
+used, for a host that overlays a case-insensitive disk. The overload without a referrer, as in
+`memory.TryOpen("docs/doc.md", ...)` above, resolves against the root. `TryReadAllBytes` reads a whole resource with a
+size bound, and `Open` is the throwing form: it raises the exception that matches the refusal.
+
+### Layering Memory Over a Scope
+
+An editor or a build host has some content in memory that is newer than the disk. `Overlay` layers two resolvers: the
+top one answers first, and the one below supplies what the top one does not have. The decorators wrap any resolver and
+compose, and none of them weakens the resolver it wraps:
+
+```csharp
+using var scope = Scope.Contained(workspaceFolder, ["."], LinkMode.Within);
+
+// What the editor has not saved yet: a changed document and a deleted one
+var unsaved = new MemoryResources()
+    .Add("docs/doc.md", editorText)
+    .Hide("docs/old.md");
+
+var resolver = unsaved
+    .Overlay(scope)
+    .WithLimits(new ResourceLimits(MaxBytes: 5 * 1024 * 1024, MaxCount: 200))
+    .Recording();
+
+var document = ContentLocation.Parse("docs/doc.md");
+foreach (var reference in new[] { "doc.md", "img/logo.png", "old.md", "https://example.com/a.png" })
+{
+    if (resolver.TryOpen(reference, document, out var resource, out var decision))
+    {
+        using (resource)
+        {
+            Console.WriteLine($"{reference}: {resource.Location}");
+        }
+    }
+    else
+    {
+        Console.WriteLine($"{reference}: {decision.Fault}");
+    }
+}
+
+// The audit: every resolution, allowed or refused, in order
+foreach (var access in resolver.Accesses)
+{
+    Console.WriteLine($"{access.Referrer} -> {access.Reference}: {(access.Decision.IsAllowed ? access.Location : access.Decision.Fault)}");
+}
+```
+
+With a document on disk that references a logo file that exists only on disk, the loop prints:
+
+```text
+doc.md: docs/doc.md
+img/logo.png: docs/img/logo.png
+old.md: NotFound
+https://example.com/a.png: RemoteRefused
+```
+
+The unsaved `docs/doc.md` wins over the file on disk, `img/logo.png` is found only on disk and is still reached through
+the scope, and `old.md` is masked by `Hide` although it exists on disk (an unsaved delete; `Remove` uncovers the file
+again). A `NotFound` of the top layer falls through to the layer below, and so do `Rooted` and `Escapes` from memory,
+which has no such namespace: a trusted scope below still reaches an absolute path or a parent folder, and a
+contained scope below still refuses it. Any other refusal is final, including `Rooted` and `Escapes` from a scope or
+from your own resolver, so a denial in one layer can never be bypassed through another. A hidden entry stops the search
+and is reported as `NotFound`. Chained overlays are one overlay with
+several layers.
+
+The other decorators of `ResourceResolverExtensions` are:
+
+- `WithLimits(ResourceLimits)` refuses a resource longer than `MaxBytes` with `TooLarge` before any byte is read, and
+  the next distinct resource beyond `MaxCount` with `TooMany`. It counts the distinct resources it has opened, so use
+  one for each build or operation.
+- `Recording()` returns a `RecordingResources` whose `Accesses` list every resolution with its reference, referrer,
+  location, identity, and decision, for audit and dependency lists. Put it outermost to record what the caller saw.
+- `Filter(Func<ResourceInfo, string?>)` lets a host predicate refuse an opened resource, memory and disk alike: the
+  predicate returns null to allow it or the reason to refuse it, reported as `Denied`.
+- `WithSearchFolders(IEnumerable<ContentLocation>)` tries each folder, in order, after a miss relative to the referrer.
+  A refusal ends the search.
+- `WithCancellation(CancellationToken)` throws `OperationCanceledException` before each resolution once the token is
+  canceled.
+
+A host that wants more than these (a zip file, a database, an allow-listed HTTP source) implements the one method
+itself and reuses the classification of references through `ContentLocation.TryResolve`. These resolvers replace two
+workarounds: copying referenced files into a folder so that a library can read them, and a consumer's own policy type
+for what a document may reference. Neither is obsolete in the API, and no member is marked `[Obsolete]`. FileScope does
+not enumerate content through a resolver and has no asynchronous form; a host that needs either uses `Scope.List` and
+`Scope.Glob`, or its own code.
+
 ## Writing a Report
 
 ```csharp
@@ -412,7 +584,7 @@ hard links), so a tool can check that another output, such as `--results`, does 
 after it was read. The sketch below is the planned design only; do not write code against it:
 
 ```csharp
-// PLANNED - does not compile against FileScope 0.2.0
+// PLANNED - does not compile against FileScope 0.2.1
 var original = scope.ReadAllBytes("docs/guide.md");
 var fixedText = Formatter.Fix(original);
 scope.ReplaceInPlace("docs/guide.md", expectedOriginal: original, content: fixedText);
@@ -461,7 +633,7 @@ the others) that returns the decision
 instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolderExists` answer the existence questions the same
 way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
 throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
-Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.2.0
+Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.2.1
 cannot keep a caller out of part of a root. A host that must withhold a subtree grants narrower roots that leave it out,
 keeps secrets outside every root, and does not rely on FileScope to refuse a name inside a root (threat model, residual
 risk R21).
@@ -677,5 +849,9 @@ A tool that adopts FileScope routes every file and path access through it. The p
   collect any remaining gap in one small class that suppresses the rule.
 - **Tests**: use `ScratchDirectory` as the workspace and `TryCreateLink` for link fixtures (see *Testing Code That Uses
   FileScope*), and map each requirement to a test that always runs.
-- **Release status**: FileScope is stable (`0.1.0` and later; the current release is `0.2.0`), so a package that depends
+- **Referenced content**: a library that reads what a document references (an image, an include) takes an
+  `IResourceResolver` instead of a folder or its own policy type, so a host passes a `Scope`, a `MemoryResources`, or
+  an overlay of both (see *Reading Referenced Content*).
+- **Release status**: FileScope is stable (`0.1.0` and later; the current release is `0.2.0`, and `0.2.1` adds the
+  resolver), so a package that depends
   on it can ship stable versions (see *Release Status*).

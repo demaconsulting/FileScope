@@ -8,7 +8,7 @@ package FileScope_Interfaces {
     }
 
     port def ScopeApi {
-        doc /* Public scope operations: Scope (including the replace-at-open stream CreateOrReplace, the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists, the safe deletions DeleteEmptyFolder and DeleteIf, and the stale-temporary cleanup DeleteStaleTemporaries with their Try forms, and the static IsTemporaryName), ScopeOptions (with the Durability of atomic writes), LinkMode, Durability, and FileAccessCommandLine. */
+        doc /* Public scope operations: Scope (including the resolver form TryOpen of IResourceResolver, the replace-at-open stream CreateOrReplace, the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists, the safe deletions DeleteEmptyFolder and DeleteIf, and the stale-temporary cleanup DeleteStaleTemporaries with their Try forms, and the static IsTemporaryName), ScopeOptions (with the Durability of atomic writes), LinkMode, Durability, and FileAccessCommandLine. */
     }
 
     port def GlobApi {
@@ -21,5 +21,9 @@ package FileScope_Interfaces {
 
     port def PrimitivesApi {
         doc /* Internal handle-based operating-system interface; substitutable in tests to inject races. */
+    }
+
+    port def ResourcesApi {
+        doc /* Public resource-resolution operations: IResourceResolver (implemented by Scope, MemoryResources, and a host's own resolvers), ContentLocation, Resource, MemoryResources, the decorators and conveniences of ResourceResolverExtensions (Overlay, WithLimits, Filter, WithSearchFolders, WithCancellation, Recording, TryReadAllBytes, Open), RecordingResources, ResourceLimits, ResourceInfo, and ResourceAccess. */
     }
 }

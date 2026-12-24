@@ -28,7 +28,11 @@ their tests one consistent, safe way to work with the file system.
 > refused link in the caller's text (`PathDecision.LinkPath`, issue 34), and a fix that keeps the `Scope.OpenRead`
 > stream seekable on .NET 11 on Linux and macOS; its additions join the shipped baseline
 > (`PublicAPI.Shipped.txt`) in 0.2.0, so the frozen public API is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0
-> additions). Every API in this document that is not listed above is planned (see *Implementation Plan*), and a
+> additions). The 0.2.1 release adds, additively, the resource resolver of the new Resources subsystem (issue 47):
+> `IResourceResolver`, implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the
+> decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
+> appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. Every API in this document
+> that is not listed above is planned (see *Implementation Plan*), and a
 > planned API, including deny patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
 > in the threat model.
 
@@ -58,6 +62,9 @@ This document covers the design of one system, delivered as the NuGet package `D
   - **Traversal (Subsystem)** - loop-safe, pruned walks and glob enumeration
   - **Writing (Subsystem)** - atomic outputs (including streaming writes), replace-at-open, exclusive creation,
     in-place rewriting, link-safe tree deletion, scratch workspaces
+  - **Resources (Subsystem)** - reading what a document refers to: the reference classifier, logical locations, the
+    resolver contract (`Scope`, memory, and a host's own), and the overlay, limit, filter, search, cancellation, and
+    recording decorators
 
 Until a unit is implemented it is described in its subsystem's design, and the unit's own design, requirements, and
 verification files are created with its code. The implemented units have their own design, requirements, and
@@ -131,8 +138,11 @@ src/DemaConsulting.FileScope/
 │                       MacPrimitives.cs, ManagedPrimitives.cs, FileId.cs
 ├── Glob/             — GlobPattern.cs with GlobOptions.cs, PatternList.cs, PatternSplitter.cs
 ├── Traversal/        — VisitedSet.cs, TreeWalker.cs, GlobEnumerator.cs with GlobResult.cs
-└── Writing/          — ParentWalker.cs, OutputWriter.cs, AtomicWriteStream.cs, TreeDeleter.cs,
-                        ScratchDirectory.cs with LinkKind.cs, LinkCreator.cs; InPlaceRewriter (planned)
+├── Writing/          — ParentWalker.cs, OutputWriter.cs, AtomicWriteStream.cs, TreeDeleter.cs,
+│                       ScratchDirectory.cs with LinkKind.cs, LinkCreator.cs; InPlaceRewriter (planned)
+└── Resources/        — ReferenceSyntax.cs, ContentLocation.cs, Resource.cs, MemoryResources.cs, ScopeResolution.cs,
+                        IResourceResolver.cs with ResourceResolverExtensions.cs, ResourceDecorators.cs,
+                        RecordingResources.cs, and ResourceRecords.cs (the ResourceResolvers unit)
 
 src/DemaConsulting.FileScope/buildTransitive/
 └── DemaConsulting.FileScope.targets, BannedSymbols.FileScope.txt   — the opt-in banned-API list for adopters
@@ -258,7 +268,7 @@ The owner decided the remaining open items on 2026-12-04:
 
 ## Implementation Plan
 
-The implementation is planned in six right-sized steps, each one pull request with its tests and documents:
+The implementation is planned in seven right-sized steps, each one pull request with its tests and documents:
 
 1. **Paths and the contained-read core** (done) - the Paths subsystem without `ConfigLocator` and `VariableExpander`,
    the fault model, the read side of the Primitives subsystem for Windows, Linux, and macOS (built on the TOCTOU
@@ -280,7 +290,12 @@ The implementation is planned in six right-sized steps, each one pull request wi
    `InPlaceRewriter` is still planned. The link-fixture gate `ScratchDirectory.RequireLink` and
    `LinkUnavailableException` followed in 0.1.0-beta.5 (pull request 19). 0.2.0 added `DeleteEmptyFolder`, `DeleteIf`,
    the stale-temporary cleanup, and the durability option (issues 30 to 33).
-6. **Testing package** (dropped by the owner in 0.1.0-beta.3) - no `DemaConsulting.FileScope.Testing` package will be
+6. **Resource resolver** (done, 0.2.1, issue 47) - the Resources subsystem: the reference classifier, logical
+   locations, `IResourceResolver` implemented by `Scope.TryOpen`, `MemoryResources`, and the overlay, limit, filter,
+   search, cancellation, and recording decorators, with four faults appended to `PathFault`. The change is additive and
+   a patch release; a lister of resources (`IResourceLister`) and asynchronous forms are not part of it, by decision of
+   the owner.
+7. **Testing package** (dropped by the owner in 0.1.0-beta.3) - no `DemaConsulting.FileScope.Testing` package will be
    published. A temporary workspace is a production need (the self-validation of a tool extracts files to temporary
    folders), so it lives in the core package as `ScratchDirectory`. Link creation for tests followed (issue #13, item
    5) in the same class and the same package: `ScratchDirectory.TryCreateLink` creates hard links, junctions, and

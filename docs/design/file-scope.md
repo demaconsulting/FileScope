@@ -14,6 +14,7 @@ is made in another:
 | Lexical | Paths, Glob | Parse, normalize, join, classify, compare, and match path text | None (see note) |
 | Decision | Policy | Hold the scope; decide on written paths and opened entries | Through Primitives |
 | Operations | Traversal, Writing | Walk, enumerate, create, write, rewrite, and delete | Through Primitives |
+| Resolution | Resources | Classify references and open what a document names | Through Policy |
 | Platform | Primitives | Handle-based operating-system calls behind one interface | Direct |
 
 Note: the lexical layer reads folder listings, through Primitives, only for `FsPath.GetOnDiskCase` and `ConfigLocator`.
@@ -44,6 +45,12 @@ The subsystems collaborate as follows:
 - **Writing** reaches the target folder by a handle-relative walk and performs atomic replace (whole or streamed),
   replace-at-open, exclusive creation, tree deletion, and deletion relative to that folder, and provides scratch
   folders with write helpers; in-place rewriting is planned.
+- **Resources** (0.2.1) classifies reference text as a document wrote it, refusing what is never a local file before
+  any file-system access, resolves a relative reference against the logical location of the referring file, and opens
+  the result through a `Scope`, from memory, or from a host's own resolver, with decorators that layer, limit, filter,
+  record, and search them. It makes no file-system decision of its own: `Scope` implements its `IResourceResolver`
+  contract and reads through `Scope.TryOpenRead`, so the Policy decision on the opened handle applies to a reference as
+  it does to a path.
 
 ## External Interfaces
 
@@ -54,8 +61,10 @@ types (`LinkMode`, `ScopeAccess`, `ScopeOptions`, `Scope`, `ScopedFile`, `Scoped
 `ScopedEntryInfo`, and `EntryKind`), the glob types (`GlobOptions`, `GlobPattern`, `PatternList`, `GlobResult`,
 `GlobMatch`, `PathDiagnostic`, and `PathDiagnosticKind`), `FileId`, `AtomicWriteStream`, and `ScratchDirectory` are
 implemented as sketched, with the deviations listed after
-each sketch; members marked *planned* in the sketch, `FileAccessCommandLine`, `ConfigLocator`, and `VariableExpander`
-are planned.
+each sketch; the resolver types of the Resources subsystem (`IResourceResolver`, `ContentLocation`, `Resource`,
+`MemoryResources`, `ResourceResolverExtensions`, `RecordingResources`, `ResourceLimits`, `ResourceInfo`, and
+`ResourceAccess`, added in 0.2.1) are implemented as sketched in *Resources*; members marked *planned* in the sketch,
+`FileAccessCommandLine`, `ConfigLocator`, and `VariableExpander` are planned.
 
 ### Scope and Policy
 
@@ -78,7 +87,7 @@ public sealed record ScopeOptions
 
 public enum Durability { Durable, Relaxed }                  // 0.2.0
 
-public sealed class Scope : IDisposable
+public sealed class Scope : IDisposable, IResourceResolver
 {
     public static Scope Trusted(string baseDirectory);
     public static Scope Trusted();                           // base: the working directory, read once at creation
@@ -98,6 +107,8 @@ public sealed class Scope : IDisposable
 
     public ScopedFile OpenRead(string path);
     public bool TryOpenRead(string path, [NotNullWhen(true)] out ScopedFile? file, out PathDecision decision);
+    public bool TryOpen(string reference, ContentLocation referrer,       // 0.2.1: IResourceResolver; see Resources
+        [NotNullWhen(true)] out Resource? resource, out PathDecision decision);
     public byte[] ReadAllBytes(string path);
     public string ReadAllText(string path);
     public ScopedListing List(string folder);                // not recursive; sorted by ordinal name
@@ -334,6 +345,83 @@ public readonly record struct FileId(ulong Volume, UInt128 Index)    // volume+f
 // ScopedEntryInfo (a result of Scope.GetInfo) also carries: public FileId FileId { get; init; }
 ```
 
+### Resources
+
+```csharp
+public interface IResourceResolver                           // 0.2.1; implemented by Scope, MemoryResources, and hosts
+{
+    bool TryOpen(string reference, ContentLocation referrer,
+        [NotNullWhen(true)] out Resource? resource, out PathDecision decision);   // a miss is NotFound
+}
+
+public readonly struct ContentLocation : IEquatable<ContentLocation>   // normalized, forward slashes, ordinal
+{
+    public static ContentLocation Root { get; }              // also default(ContentLocation)
+    public string Path { get; }                              // empty for the root; a leading ".." is kept
+    public bool IsRoot { get; }
+    public bool IsEscaping { get; }                          // above the root
+    public string Name { get; }
+    public string Extension { get; }
+    public ContentLocation Folder { get; }
+    public static ContentLocation Parse(string path);        // relative paths only; throws PathException
+    public static bool TryParse(string path, out ContentLocation location, out PathDecision decision);
+    public bool TryResolve(string reference, out ContentLocation target, out PathDecision decision);          // from the folder
+    public bool TryResolveInFolder(string reference, out ContentLocation target, out PathDecision decision);  // as a folder
+}
+
+public sealed class Resource : IDisposable
+{
+    public Resource(Stream stream, ContentLocation location, string identity, long? length = null,
+        bool reducedGuarantees = false, IDisposable? owner = null);
+    public Stream Stream { get; }
+    public ContentLocation Location { get; }                 // where found, as written; never a link target
+    public string Identity { get; }                          // real path, or "memory:" and the location
+    public long? Length { get; }
+    public bool ReducedGuarantees { get; }
+}
+
+public sealed class MemoryResources : IResourceResolver      // thread-safe; content copied on Add
+{
+    public MemoryResources(bool ignoreCase = false);
+    public IReadOnlyList<ContentLocation> Locations { get; } // snapshot; hidden locations excluded
+    public MemoryResources Add(string location, ReadOnlySpan<byte> content);
+    public MemoryResources Add(string location, string text);     // UTF-8 without a byte-order mark
+    public MemoryResources Remove(string location);
+    public MemoryResources Hide(string location);                 // reads as missing through an overlay
+    public bool Contains(ContentLocation location);
+}
+
+public static class ResourceResolverExtensions
+{
+    public static bool IsMissing(this PathDecision decision);                  // NotFound or Hidden
+    public static bool TryOpen(this IResourceResolver resolver, string reference, out Resource? resource, out PathDecision decision);
+    public static bool TryReadAllBytes(this IResourceResolver resolver, string reference, ContentLocation referrer,
+        long maxBytes, out byte[]? content, out PathDecision decision);        // bounded; TooLarge
+    public static Resource Open(this IResourceResolver resolver, string reference, ContentLocation referrer = default);
+    public static IResourceResolver Overlay(this IResourceResolver top, IResourceResolver below);
+    public static IResourceResolver WithLimits(this IResourceResolver inner, ResourceLimits limits);
+    public static RecordingResources Recording(this IResourceResolver inner);
+    public static IResourceResolver Filter(this IResourceResolver inner, Func<ResourceInfo, string?> deny);
+    public static IResourceResolver WithSearchFolders(this IResourceResolver inner, IEnumerable<ContentLocation> folders);
+    public static IResourceResolver WithCancellation(this IResourceResolver inner, CancellationToken token);
+}
+
+public sealed class RecordingResources : IResourceResolver
+{
+    public IReadOnlyList<ResourceAccess> Accesses { get; }   // snapshot, in call order
+}
+
+public sealed record ResourceLimits(long MaxBytes = 16L * 1024 * 1024, int? MaxCount = null);
+public sealed record ResourceInfo(string Reference, ContentLocation Referrer, ContentLocation Location, string Identity, long? Length);
+public sealed record ResourceAccess(string Reference, ContentLocation Referrer, ContentLocation? Location,
+    string? Identity, PathDecision Decision);
+```
+
+The Resources API is additive (0.2.1, issue 47): no existing type, member, or fault number changed. A lister of
+resources (`IResourceLister`), asynchronous forms, and any `[Obsolete]` marking are not part of the release, by
+decision of the owner (see the *Resources Subsystem Design*). Reference text that is never
+a local file is refused with its own fault before any file-system access (see the *Resources Subsystem Design*).
+
 ### Errors
 
 ```csharp
@@ -342,7 +430,8 @@ public enum PathFault
     None, Rooted, Escapes, DriveRelative, RootRelative, DeviceNamespace, InvalidName, ReservedName, TooLong,
     AlternateStream, ShortName, LinkRefused, HardLinkRefused, OutsideRoots, NetworkRefused, Denied,
     NotRegularFile, NotFound, Exists, NoMatch, Ambiguous, Changed, UndefinedVariable, InvalidOption, Unsupported,
-    InvalidPattern
+    InvalidPattern, MountCrossing, NotEmpty,
+    RemoteRefused, TooLarge, TooMany, Hidden                 // 28 to 31, appended in 0.2.1 for the resolver
 }
 
 public class PathException : ArgumentException
@@ -385,6 +474,7 @@ public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEnt
 | `Scope` operations | Inbound | Method calls with path strings | Paths are resolved against `BaseDirectory` |
 | `FsPath`, `PathIdentity`, `PortableName` | Inbound | Static method calls | Lexical except `GetOnDiskCase` |
 | `GlobPattern`, `PatternList` | Inbound | Pattern strings | `/` separators; `\` also on Windows |
+| `IResourceResolver` | Inbound | Reference text and referrer location | Never-local text refused first |
 | `FileAccessCommandLine` (planned) | Inbound | Option name and value strings | Validated before any input is read |
 | Faults | Outbound | `PathException`, `PathAccessException`, `PathDecision` | One-line US English |
 | File system | Outbound | Operating-system calls through Primitives | Handles closed deterministically |
@@ -424,6 +514,11 @@ and the following segregation controls the security risks identified in the *Thr
   or is refused when its form cannot carry the report in a scope that reports race safety.
 - **Decide on handles** - in the contained modes no decision is made from path text alone after the lexical
   pre-check; the final decision uses the facts of the open handle.
+- **Classify references before any access** - reference text that is never a local file (remote, network, device,
+  stream, blank, or with a control character) is refused by one classifier in the Resources subsystem before any
+  lookup, and a reference is then opened through `Scope.TryOpenRead`, so it gets the decisions of an ordinary read; a
+  refusal other than a miss is final across the layers of an overlay, so no decorator or layer allows what the scope
+  below refuses.
 
 ## Data Flow
 
@@ -455,6 +550,25 @@ and the following segregation controls the security risks identified in the *Thr
    selected file is opened and decided like a metadata query (hard links, locality, containment).
 6. **Output**: deduplicated, sorted matches with counts, missing literals, diagnostics, and the reduced-guarantee
    marker.
+
+**Referenced read** (`IResourceResolver.TryOpen`, for example `Scope.TryOpen` or an overlay of `MemoryResources` over a
+scope):
+
+1. **Input**: the reference text exactly as the document wrote it, and the logical location of the referring file.
+2. **Classify**: `ReferenceSyntax` refuses what is never a local file (a remote URL, a network share, a device, a
+   stream, a drive-relative path, blank text, a control character) before any lookup; a layer of an overlay does this
+   first, so no layer below is called.
+3. **Locate**: a relative reference is resolved lexically against the folder of the referrer (`ContentLocation`); a
+   rooted one ignores the referrer.
+4. **Open**: a scope opens the path relative to its base folder with `Scope.TryOpenRead`, so the decision on the opened
+   handle (roots, link mode, hard links, locality) is the Policy subsystem's; memory looks the location up under its
+   lock and reports `Rooted` and `Escapes` for forms it has no namespace for.
+5. **Layer**: an overlay passes a miss to the next layer, and `Rooted` or `Escapes` too when the layer declares that it
+   has no such namespace (memory), and returns any other refusal at once;
+   the limit, filter, search-folder, cancellation, and recording decorators apply to what the layer below opened or
+   refused.
+6. **Output**: a `Resource` (stream, location as written, identity, length, reduced marker) the caller disposes, or the
+   decision of the refusal.
 
 **Output write** (`Scope.WriteFile`):
 
@@ -550,10 +664,10 @@ guarantee). The test project targets the same four frameworks.
 
 ### Error Model
 
-- **Input faults** (an invalid form, an escape, an invalid name) throw `PathException`, which derives from
-  `ArgumentException`.
-- **Access refusals** (outside the roots, a refused link, a hard link, a write to a read-only scope; a deny pattern once
-  deny patterns are implemented)
+- **Input faults** (an invalid form, an escape, an invalid name, a remote reference) throw `PathException`, which
+  derives from `ArgumentException`.
+- **Access refusals** (outside the roots, a refused link, a hard link, a write to a read-only scope, a resource over a
+  size or count limit; a deny pattern once deny patterns are implemented)
   throw `PathAccessException`, which derives from `UnauthorizedAccessException`.
 - **Operating-system errors** that are not decisions (a missing file, a sharing violation, a full disk) keep their
   .NET exception type (`FileNotFoundException`, `IOException`), with the path as the caller wrote it in the message.

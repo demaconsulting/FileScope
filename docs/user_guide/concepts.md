@@ -1,7 +1,8 @@
 # Concepts
 
 This chapter explains the ideas a caller needs before using the API: what a scope is, how paths are resolved and
-compared, how links are treated, and how glob patterns select files.
+compared, how links are treated, how glob patterns select files, and how a resolver reads the content a document
+references.
 
 ## Scope
 
@@ -378,6 +379,32 @@ The following rules apply to every glob:
 The same matcher also works on a list of relative paths in memory, for example the entries of a zip file or the paths
 in a static-analysis report.
 
+## Referenced Content and Resolvers
+
+A resolver turns a reference into opened content. The reference is the text exactly as a document wrote it, and the
+*referrer* is the logical location of the file that holds it (see *Reading Referenced Content* in the usage chapter).
+Three ideas set it apart from reading a path:
+
+- **A logical location is not a path.** A `ContentLocation` is normalized, uses forward slashes, is compared
+  case-sensitively (an ordinal comparison, on every platform, unlike the case rules of the file system), and need not
+  exist on disk, so a document held in memory can still be `docs/doc.md` and reach `docs/img/logo.png` as
+  `img/logo.png`. The default value is the root. A leading `..` is allowed in a location (`IsEscaping`), because whether
+  leaving the base is permitted is the resolver's decision, not the location's.
+- **The resolver classifies the reference, not the caller.** A remote reference (`https:`), a network (UNC) path, a
+  device path, an alternate data stream, a drive-relative path, a reference with a control character, and a `data:` URI
+  are refused before any input or output, so no resolver can forget a case. A scope never fetches anything.
+- **A scope decides as it does for a read.** `Scope.TryOpen` resolves the reference against the folder of the referrer
+  and opens the file as `TryOpenRead` does, so every decision (roots, link mode, hard links, mounts, network and unknown
+  file systems) is made on the opened handle, with no gap between a check and the open. A `..` above the base folder is
+  allowed in the `follow` mode and is `OutsideRoots` in the `within` and `block` modes.
+
+A resolver may be a `Scope`, a `MemoryResources`, a decorator that wraps another resolver (`Overlay`, `WithLimits`,
+`Recording`, `Filter`, `WithSearchFolders`, and `WithCancellation`), or an implementation of a host. A decorator never
+weakens the resolver it wraps: it opens a resource only through it and returns its refusals as they are. A miss
+(`NotFound`) is the only fault that lets a search continue; the others are refusals. The `Hidden` fault is reported
+only between overlay layers, and an overlay reports it as `NotFound`. The `Identity` of a resource (the real path for a
+scope, `memory:` and the path for memory) is for cycle detection and never for display.
+
 ## Errors and Decisions
 
 Every refusal carries a stable *fault* code and the path *as the caller wrote it*:
@@ -404,6 +431,9 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `MountCrossing` | A folder or file on another mounted local file system inside a root, in a contained mode |
 | `NotEmpty` | A folder that still has entries where an empty folder is required (`DeleteEmptyFolder`) |
 | `Unsupported` | A contained scope on a platform without the race-safe operations |
+| `RemoteRefused` | A remote reference such as `https:` that a resolver never fetches (0.2.1) |
+| `TooLarge`, `TooMany` | A resource over the size limit, or beyond the count limit, of `WithLimits` (0.2.1) |
+| `Hidden` | An entry masked by an overlay layer; an overlay reports it as `NotFound` (0.2.1) |
 
 A refused input throws `PathException`, which derives from `ArgumentException`; a refused access throws
 `PathAccessException`, which derives from `UnauthorizedAccessException`. Existing `catch` blocks for those two exception

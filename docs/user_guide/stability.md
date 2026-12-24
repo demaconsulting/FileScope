@@ -2,7 +2,8 @@
 
 FileScope is stable. The current release is `0.2.0` (2026-12-19); the first stable release was `0.1.0` (2026-12-15),
 and the versions before it were prereleases such as `0.1.0-beta.N`. The public API is frozen in `PublicAPI.Shipped.txt`:
-a breaking change to a shipped member needs a new major version, and additions are minor changes, as in `0.2.0`.
+a breaking change to a shipped member needs a new major version, and additions are minor changes, as in `0.2.0`; an
+addition that changes no existing behavior can also ship in a patch release, as `0.2.1` does.
 
 ## Consequence for Packages That Depend on FileScope
 
@@ -33,13 +34,12 @@ candidate, and the release notes in `CHANGELOG.md` are complete.
   section is released and dated 2026-12-15.
 
 The planned items below are **not provided** by any beta and are not part of the frozen API. They are additive and do
-not block a stable release, and the stable releases `0.1.0` and `0.2.0` do not provide them either: deny patterns
-(`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the shared
+not block a stable release, and the stable releases `0.1.0`, `0.2.0`, and `0.2.1` do not provide them either: deny
+patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the shared
 command-line options (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. They are added in later
-releases without changing the existing API. The two that are security controls leave residual risks in 0.1.0 and
-0.2.0: FileScope
-cannot exclude a subtree inside a root, and it does not detect a file that changes between a tool's read and its write.
-The threat model states both (R21 and R22) and what a host or tool must do meanwhile.
+releases without changing the existing API. The two that are security controls leave residual risks in 0.1.0, 0.2.0, and
+0.2.1: FileScope cannot exclude a subtree inside a root, and it does not detect a file that changes between a tool's
+read and its write. The threat model states both (R21 and R22) and what a host or tool must do meanwhile.
 
 ## Adopter Matrix and Pass Criteria
 
@@ -149,11 +149,31 @@ changed in a minor or patch version, so a tool may rely on it to filter its list
 so they join the shipped baseline in 0.2.0: the frozen public API is now the 0.2.0 API (the 0.1.0 surface above plus
 these additions), with 30 public types.
 
+**Additions in 0.2.1 (unreleased).** The resource resolver (issue 47) adds nine public types and one member of `Scope`:
+`IResourceResolver`, `ContentLocation`, `Resource`, `MemoryResources`, `ResourceResolverExtensions` (the decorators
+`Overlay`, `WithLimits`, `Recording`, `Filter`, `WithSearchFolders`, and `WithCancellation`, and the conveniences
+`IsMissing`, `TryOpen`, `TryReadAllBytes`, and `Open`), `RecordingResources`, `ResourceAccess`, `ResourceInfo`, and
+`ResourceLimits`, plus `Scope.TryOpen`, with which `Scope` implements `IResourceResolver`. `PathFault` gains four
+values, appended after the existing ones so that no existing value changes: `RemoteRefused`, `TooLarge`, `TooMany`, and
+`Hidden`. The 0.2.1 release moves these declarations from `PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt` of every
+target framework, so they join the shipped baseline in 0.2.1: the frozen public API is then the 0.2.0 API plus these
+additions, with 39 public types. Nothing is removed, changed, or marked `[Obsolete]`, and no existing behavior changes.
+
+**Compatibility note for 0.2.1: exhaustive switches over `PathFault`.** The new `PathFault` values are additive, but a
+consumer that switches *exhaustively* over `PathFault` (a `switch` expression with an arm for every value and no
+discard arm) gets the compiler warning CS8509 ("the switch expression does not handle all possible values") after
+updating. Under warnings as errors (`TreatWarningsAsErrors`) that warning breaks the build until the switch is given a
+default arm. This is the case the policy below already announces, and the fix is the one it names: add a default arm
+(for a refusal, treat an unknown fault like any other refusal). A consumer that does not switch over `PathFault`, or
+that already has a default arm, is not affected, and the source and binary compatibility of every existing member is
+unchanged.
+
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
 `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
 `UndefinedVariable` and `InvalidOption` already exist (`InvalidOption` is raised by `Scope.Create`); `UndefinedVariable`
 is reserved for the planned `VariableExpander`. The `PathFault` and `PathDiagnosticKind` enumerations may gain values
-in a later release, so a `switch` over them needs a default case.
+in a later release, so a `switch` over them needs a default case; `PathFault` gained `RemoteRefused`, `TooLarge`,
+`TooMany`, and `Hidden` in 0.2.1 (see the compatibility note above).
 
 ## Maintaining the Public API Baseline
 
@@ -208,6 +228,12 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   `LinkPath` in a `LinkRefused` refusal (issue 34), and a fix that keeps the `OpenRead` stream seekable on .NET 11 on
   Linux and macOS. The 0.2.0 declarations moved to the shipped files, and each package's SBOMs now have their own
   identity and are attached to the release as standalone files.
+- **0.2.1 (unreleased)**: additions only, in a patch release (issue 47). The resource resolver:
+  `IResourceResolver`, `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of
+  `ResourceResolverExtensions` (`Overlay`, `WithLimits`, `Recording`, `Filter`, `WithSearchFolders`, and
+  `WithCancellation`), with the `PathFault` values `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`. A consumer that
+  switches exhaustively over `PathFault` needs a default arm (CS8509 under warnings as errors). Enumeration and an
+  asynchronous form are not provided. The release moves the 0.2.1 declarations to the shipped files.
 
-`CHANGELOG.md` in the repository root records every release, including the 0.1.0 and 0.2.0 content; the generated build
-notes of each release list its changes in detail.
+`CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, and 0.2.1 content; the
+generated build notes of each release list its changes in detail.

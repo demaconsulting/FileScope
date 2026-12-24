@@ -15,8 +15,9 @@ in the fault-injecting test seam described in the introduction, and in the fail-
 primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
 local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` and, for the glob scenarios, its partial `FileScopeTests.Glob.cs` in the
-`DemaConsulting.FileScope.Tests` project; test names use the prefix `FileScope`.
+System tests reside in `FileScopeTests.cs` and, for the glob and resource scenarios, its partials
+`FileScopeTests.Glob.cs` and `FileScopeTests.Resources.cs` in the `DemaConsulting.FileScope.Tests` project; test names
+use the prefix `FileScope`.
 
 ## Test Environment
 
@@ -307,12 +308,31 @@ safety only, and report their outcome counts.
   kind it cannot is reported with a reason and is not one the run requires (so a run with `FILESCOPE_REQUIRE_LINKS=1`
   fails for a supported kind the machine cannot create); a link that would leave the workspace throws `PathException`.
 
+### Reading Referenced Content
+
+The scenarios below use only the public API (`Scope`, `ContentLocation`, `MemoryResources`, `IResourceResolver` and its
+extension methods) on real temporary trees and in memory; the seeded robustness tests of the Resources subsystem
+support **ReferenceRefusals** at the subsystem level.
+
+- **ReadReferencedContent**: `FileScope_ReadReferencedContent_FromScope_ResolvedAgainstTheDocumentAndContained` - a
+  contained within-mode scope opens `img/logo.txt` against the referring document `docs/doc.md`, with the location
+  `docs/img/logo.txt` and the file's content;
+  `FileScope_ReadReferencedContent_FromMemory_NoFileSystemNeeded` - a document and the file it references exist only in
+  memory, the reference resolves against the document, the bounded read returns the content, and the working
+  directory is neither used nor changed.
+- **ReferenceRefusals**: the same two tests - through the scope, a reference above the roots is `OutsideRoots` and an
+  `https` URL is `RemoteRefused`, and through memory a reference above the root is `Escapes`.
+- **ResourceLayering**: `FileScope_ReadReferencedContent_MemoryOverScope_UnsavedWinsAndContainmentHolds` - memory over a
+  contained scope under limits: unsaved content wins over the saved file, a file that exists only on disk is still
+  read, a hidden file reads as `NotFound`, and a reference above the roots is still `OutsideRoots`.
+
 ### Errors and Packaging
 
 - **ErrorTypes**: `FileScope_Errors_InputFault_IsArgumentException`,
-  `FileScope_Errors_AccessRefusal_IsUnauthorizedAccessException`.
+  `FileScope_Errors_AccessRefusal_IsUnauthorizedAccessException`. The four faults added for the resolver are verified
+  with the PathErrors unit and the Resources subsystem (`FileScope-Resources-Faults`).
 - **Messages**: `FileScope_Messages_EveryFault_OneLineWithInput` (iterates every fault, with a control character in the
-  input).
+  input, so it covers the faults added for the resolver).
 - **NeverExits**: `FileScope_Library_NoConsoleOrExitReferences` (reads the assembly metadata for references to
   `System.Console`, `Environment.Exit`, and `Environment.FailFast`).
 - **NoDependencies**: `FileScope_Library_ReferencesOnlyFrameworkAssemblies` (every assembly the library references is

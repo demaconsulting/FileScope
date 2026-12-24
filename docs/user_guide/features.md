@@ -90,6 +90,24 @@ reference in the package's `api/` folder documents the members.
   (`PathDecision.LinkPath` and `PathAccessException.LinkPath`, and the message) when the link is a component of the path
   the caller wrote, never by its target; `LinkPath` is null when the link cannot be named in the caller's text (a link
   above the written path, or one that changed before the walk could find it again)
+- **FS-FEAT-038**: Resource resolver (0.2.1): `IResourceResolver.TryOpen` reads the content a document references, from
+  files, memory, or anything a host supplies, through one abstraction; the reference is classified by the resolver, a
+  remote (`https:`), network, device, alternate-stream, drive-relative, control-character, or `data:` reference is
+  refused before any input or output, a miss is `NotFound` and every other fault is a refusal, and it never throws for
+  either
+- **FS-FEAT-039**: Reading referenced content from a scope (0.2.1): `Scope` implements `IResourceResolver`
+  (`Scope.TryOpen`): a reference resolves against the folder of the referrer's `ContentLocation` and is opened as
+  `TryOpenRead` opens a file, so roots, link mode, hard links, mounts, and network file systems are decided on the
+  opened handle; a `..` above the base is allowed in the `follow` mode and is `OutsideRoots` in the `within` and `block`
+  modes
+- **FS-FEAT-040**: Reading referenced content from memory (0.2.1): `MemoryResources` holds named content at logical
+  locations with no file system, compared case-sensitively unless created to ignore case, with `Add`, `Remove`, `Hide`,
+  `Contains`, and `Locations`
+- **FS-FEAT-041**: Resolver decorators (0.2.1): `Overlay` (memory over a scope: the top layer wins, `NotFound` falls
+  through, and so do `Rooted` and `Escapes` from memory, which has no such namespace, while any other refusal is final,
+  and `Hide` masks), `WithLimits` (`TooLarge` and
+  `TooMany`), `Recording` (an audit of every resolution), `Filter`, `WithSearchFolders`, and `WithCancellation`; no
+  decorator weakens the resolver it wraps
 
 ## Planned, Not Yet Features
 

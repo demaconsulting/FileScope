@@ -6,6 +6,8 @@ namespace DemaConsulting.FileScope;
 ///     it actually opened. Start at <c>Scope.Trusted</c> (a command-line tool) or <c>Scope.Contained</c> (an agent host
 ///     confined to its roots); <c>FsPath</c> joins, normalizes and resolves path text without touching the disk; and
 ///     <c>Scope.Glob</c> selects files with a <c>PatternList</c> of glob patterns, which also matches paths in memory.
+///     <c>IResourceResolver</c> reads the content that a document references (an image, an include) from a
+///     <c>Scope</c>, from <c>MemoryResources</c>, or from anything a host supplies.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -30,6 +32,16 @@ namespace DemaConsulting.FileScope;
 ///         operating system. <c>Scope.Glob</c> walks loop-safely through the scope's link mode, does not enter links it
 ///         finds unless <c>GlobOptions.FollowLinks</c> is set, and returns sorted <c>GlobResult.Matches</c> with
 ///         <c>Diagnostics</c> instead of throwing for an entry it could not use.
+///     </para>
+///     <para>
+///         A resolver turns a reference, as a document wrote it, into an opened <c>Resource</c>:
+///         <c>IResourceResolver.TryOpen(reference, referrer, ...)</c> takes the <c>ContentLocation</c> of the referring
+///         file, classifies the reference itself (a remote, network, device or stream reference is refused before any
+///         I/O), reports a miss as <c>PathFault.NotFound</c> and every other fault as a refusal, and never throws for
+///         either. <c>Scope</c> is a resolver with the same handle-based decisions as <c>TryOpenRead</c>;
+///         <c>MemoryResources</c> holds content with no file system; <c>Overlay</c>, <c>WithLimits</c>,
+///         <c>Recording</c>, <c>Filter</c>, <c>WithSearchFolders</c> and <c>WithCancellation</c> are decorators that
+///         never weaken the resolver they wrap.
 ///     </para>
 /// </remarks>
 /// <example>

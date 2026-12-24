@@ -4,6 +4,72 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
+## 0.2.1 (unreleased)
+
+A patch release that adds one capability and changes nothing that exists: a resource resolver, one abstraction for
+reading the content that a document references (an image, an include, a data file), from files, from memory, or from
+anything a host supplies. It closes issue 47. Every addition is additive to the 0.2.0 API and no existing behavior
+changes. The 0.2.1 declarations are recorded in `PublicAPI.Unshipped.txt` for every target framework (nothing in
+`PublicAPI.Shipped.txt` changes); the release moves them into the shipped baseline, which then is the 0.2.0 API plus
+the 0.2.1 additions, with 39 public types, under the same policy.
+
+### 0.2.1 compatibility note
+
+- **Exhaustive switches over `PathFault`.** `PathFault` gained four values (below), appended after the existing ones.
+  The addition is allowed by the API policy (a `switch` over `PathFault` needs a default case), but a consumer that
+  switches exhaustively over `PathFault`, with an arm for every value and no default arm, gets the compiler warning
+  CS8509 after updating, and under warnings as errors (`TreatWarningsAsErrors`) that warning breaks its build. Add a
+  default arm (treat an unknown fault like any other refusal). A consumer that has a default arm, or that does not
+  switch over `PathFault`, is not affected.
+
+### 0.2.1 additions
+
+- `IResourceResolver` (issue 47): `TryOpen(reference, referrer, out resource, out decision)` opens the content that a
+  reference names. The reference is the text exactly as the document wrote it, and the resolver, not the caller,
+  classifies it. A miss is `PathFault.NotFound`; every other fault is a refusal; the method never throws for either.
+- `ContentLocation`: the logical location of a piece of content, such as the referrer `docs/doc.md`: normalized, with
+  forward slashes, compared case-sensitively (ordinal, on every platform), not required to exist on disk, with the root
+  as its default value and a leading `..` allowed (`IsEscaping`). It has `Parse`, `TryParse`, `TryResolve`,
+  `TryResolveInFolder`, `Name`, `Extension`, and `Folder`.
+- `Resource`: the opened content, with `Stream`, `Location`, `Identity` (the real path for a scope, `memory:` and the
+  path for memory; for cycle detection, never for display), `Length`, and `ReducedGuarantees`. The caller disposes it.
+- `Scope.TryOpen`: `Scope` implements `IResourceResolver`. A reference resolves against the folder of the referrer and
+  is opened as `TryOpenRead` opens a file, so roots, link mode, hard links, mounts, and network and unknown file systems
+  are decided on the opened handle. A `..` above the base folder is allowed in the `follow` mode and refused with
+  `OutsideRoots` in the `within` and `block` modes. A remote reference (`https:`), a network (UNC) path, a device path,
+  an alternate data stream, a drive-relative path, a reference with a control character, and a `data:` URI are refused
+  before any input or output.
+- `MemoryResources`: named content at logical locations with no file system: `Add`, `Remove`, `Hide`, `Contains`,
+  `Locations`, and an `ignoreCase` option. Content is copied when it is added.
+- `ResourceResolverExtensions`: the decorators `Overlay` (memory over a scope: the top layer wins, `NotFound` falls
+  through to the layer below, and so do `Rooted` and `Escapes` from memory, which has no such namespace, any other
+  refusal is final, and `Hide` masks a lower entry),
+  `WithLimits(ResourceLimits)`, `Recording()` (`RecordingResources` and `ResourceAccess`), `Filter`,
+  `WithSearchFolders`, and `WithCancellation`, and the conveniences `IsMissing`, `TryOpen` (with the root as referrer),
+  `TryReadAllBytes`, and `Open`. No decorator weakens the resolver it wraps. `ResourceLimits` and `ResourceInfo` are
+  the records that `WithLimits` and `Filter` use.
+- `PathFault.RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden` (values 28 to 31): a remote reference that is never
+  fetched, a resource over the size limit, more distinct resources than the count limit, and an entry masked by an
+  overlay layer (reported by an overlay as `NotFound`). `RemoteRefused` is an input refusal (`PathException`).
+- Documentation: the user guide has the new section *Reading Referenced Content* (from a scope, from memory, and an
+  overlay of memory over a scope), the concepts of a resolver, the features FS-FEAT-038 to FS-FEAT-041, and the
+  compatibility note above.
+
+### 0.2.1 superseded workarounds
+
+No API is obsolete and nothing is marked `[Obsolete]`. Where a consumer copied files into a folder so that a library
+could read them, or wrote its own policy type for what a document may reference, the resolver supersedes the
+workaround: pass a `Scope` (or a `MemoryResources`, or an overlay of both) instead.
+
+### 0.2.1 known limitations
+
+- FileScope does not enumerate content through a resolver (there is no `IResourceLister`; the owner decided not to
+  ship one in 0.2.1) and the resolver has no asynchronous form.
+- Fragments (`#page=2`), queries, and percent escapes in a reference are not decoded or stripped; they belong to the
+  consumer, which knows its own link syntax.
+- The threat model's residual risks are unchanged: FileScope still cannot exclude a subtree inside a root (R21) and
+  does not detect a file that changes between a tool's read and its write (R22).
+
 ## 0.2.0 (2026-12-19)
 
 The first minor release after the stable 0.1.0. It adds two safe deletions to `Scope`, a cleanup of the temporary files

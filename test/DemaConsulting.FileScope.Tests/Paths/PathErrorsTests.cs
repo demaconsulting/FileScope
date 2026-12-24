@@ -298,4 +298,29 @@ public class PathErrorsTests
         var access = Assert.IsType<PathAccessException>(error);
         Assert.Equal(decision.Message, access.Message);
     }
+
+    /// <summary>
+    ///     Validates that the faults added for the resolver have their own one-line message and fix, and map to the
+    ///     exception type of their kind: a remote reference is an input fault, a limit is an access refusal, and a hidden
+    ///     entry is a missing file.
+    /// </summary>
+    [Fact]
+    public void PathErrors_ResolverFaults_MessageFixAndExceptionType()
+    {
+        // Arrange
+        var remote = PathDecision.Refuse(PathFault.RemoteRefused, "https://x/y");
+        var large = PathDecision.Refuse(PathFault.TooLarge, "a.bin", "the resource is 10 bytes and the limit is 5");
+        var many = PathDecision.Refuse(PathFault.TooMany, "b.bin");
+        var hidden = PathDecision.Refuse(PathFault.Hidden, "c.bin");
+
+        // Act / Assert
+        Assert.Equal("Path 'https://x/y' is a remote reference that is never fetched; download the file and reference it by a relative path.", remote.Message);
+        Assert.IsType<PathException>(remote.ToException());
+        Assert.Equal("Path 'a.bin' is larger than the size limit; the resource is 10 bytes and the limit is 5.", large.Message);
+        Assert.IsType<PathAccessException>(large.ToException());
+        Assert.Equal("Path 'b.bin' is beyond the limit on the number of distinct resources.", many.Message);
+        Assert.IsType<PathAccessException>(many.ToException());
+        Assert.Equal("Path 'c.bin' was removed by an overlay layer.", hidden.Message);
+        Assert.IsType<FileNotFoundException>(hidden.ToException());
+    }
 }

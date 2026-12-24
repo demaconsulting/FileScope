@@ -1,0 +1,178 @@
+---
+# Software Unit Requirements for ScopeResolution
+#
+# These requirements describe the design-level behavior of the ScopeResolution unit of the Resources
+# subsystem, which makes a Scope a resolver of references (Scope.TryOpen); each decomposes a subsystem
+# requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Resources Requirements
+        sections:
+          - title: ScopeResolution Requirements
+            requirements:
+              - id: FileScope-Resources-ScopeResolution-Relative
+                title: >-
+                  The ScopeResolution unit shall resolve a relative reference against the folder of the referring
+                  location, open the result relative to the base folder of the scope whether or not the referring file
+                  exists, open a reference with no referring file against the base folder and never the process
+                  working directory, and report a missing file as NotFound; and shall report for an opened file the
+                  location as the caller wrote it, its length, and a stream that reads it.
+                justification: |
+                  Decomposes FileScope-Resources-ReferrerRelative. A Markdown string that was never saved is still
+                  'docs/doc.md', and its references mean the files next to that path; a tool never reads the working
+                  directory except where the caller asked for it.
+                tests:
+                  - ScopeResolution_TryOpen_RelativeToLogicalReferrer_Opens
+                  - ScopeResolution_TryOpen_RootReferrer_UsesBaseFolderAndReportsMiss
+
+              - id: FileScope-Resources-ScopeResolution-AboveBase
+                title: >-
+                  The ScopeResolution unit shall allow a reference that leaves the base folder of the scope with '..'
+                  in the follow mode, with a location that is above the root, and shall refuse it with the
+                  OutsideRoots fault in the within and block modes, for a reference from the root and from a folder as
+                  well as for a referrer that is itself above the base folder.
+                justification: |
+                  Decomposes FileScope-Resources-Containment. A document above the base folder of a trusted tool is a
+                  legitimate referrer; a contained scope must not be left through a parent segment.
+                tests:
+                  - ScopeResolution_TryOpen_AboveTheBaseFolder_FollowAllowedContainedRefused
+
+              - id: FileScope-Resources-ScopeResolution-Rooted
+                title: >-
+                  The ScopeResolution unit shall let a rooted reference, as a path or as a local 'file:' URI, ignore the
+                  referrer and be decided by the roots of the scope: allowed inside the roots in every mode, and
+                  outside them only in the follow mode, otherwise refused with the OutsideRoots fault.
+                justification: |
+                  Decomposes FileScope-Resources-Containment. An absolute path in a document must not reach a file that
+                  the host did not grant, whatever document contains it.
+                tests:
+                  - ScopeResolution_TryOpen_RootedReference_DecidedByTheRoots
+
+              - id: FileScope-Resources-ScopeResolution-NeverLocal
+                title: >-
+                  The ScopeResolution unit shall refuse a reference that is never a local file in every mode before
+                  any file is touched, with the fault that names it, and on Windows shall refuse a name that contains
+                  one of the characters '<', '>', '"', '|', '?', and '*' with the InvalidName fault, so that the
+                  operating system never reports such a reference as an error that is not a decision.
+                justification: |
+                  Decomposes FileScope-Resources-NeverLocal. A document with a remote URL, a network share, a device, a
+                  stream, or a query-like name must be refused with a reason, never crash its reader; the platform
+                  difference is documented, because the other platforms can name such a file and so report a miss.
+                tests:
+                  - ScopeResolution_TryOpen_NeverLocalReferences_RefusedInEveryMode
+                  - ScopeResolution_TryOpen_CharactersWindowsCannotName_RefusedWithoutException
+                  - ScopeResolution_TryOpen_PercentEncodedStreamAndDeviceForms_RefusedInEveryMode
+
+              - id: FileScope-Resources-ScopeResolution-PlatformNames
+                title: >-
+                  The ScopeResolution unit shall follow the naming rules of the file system for case, Unicode
+                  normalization, trailing dots and spaces, and short (8.3) names without ever opening a file outside
+                  the roots: a case variant opens the file exactly where the folder ignores case; the composed and the
+                  decomposed spelling of a name are two files on Windows and Linux and, on macOS, a miss or the same
+                  file under the root; a name with a trailing dot or space is an ordinary name on Linux and macOS and,
+                  on Windows, is refused or opens a file under the root; and a real short-name alias is refused with
+                  ShortName in the block mode.
+                justification: |
+                  Decomposes FileScope-Resources-Containment. The classifier and the lexical location are the same on
+                  every platform, but what a name means is the file system's; the decision on the opened handle must
+                  hold wherever the operating system maps one spelling to another file.
+                tests:
+                  - ScopeResolution_TryOpen_CaseVariants_FollowTheFileSystemAndNeverLeaveTheRoots
+                  - "windows@ScopeResolution_TryOpen_UnicodeNormalizationVariants_DistinctFilesOnWindowsAndLinux"
+                  - "ubuntu@ScopeResolution_TryOpen_UnicodeNormalizationVariants_DistinctFilesOnWindowsAndLinux"
+                  - "macos@ScopeResolution_TryOpen_UnicodeNormalizationVariant_MacOS_MissOrTheSameFileUnderTheRoot"
+                  - "windows@ScopeResolution_TryOpen_TrailingDotsAndSpaces_Windows_NeverReadOutside"
+                  - "ubuntu@ScopeResolution_TryOpen_TrailingDotsAndSpaces_LinuxAndMacOS_AreOrdinaryNames"
+                  - "macos@ScopeResolution_TryOpen_TrailingDotsAndSpaces_LinuxAndMacOS_AreOrdinaryNames"
+                  - "windows@ScopeResolution_TryOpen_RealShortNameAlias_Windows_RefusedOrUnderTheRoot"
+                  - "ubuntu@ScopeResolution_TryOpen_ShortNameShape_LinuxAndMacOS_NeverAnAliasOutsideTheRoot"
+                  - "macos@ScopeResolution_TryOpen_ShortNameShape_LinuxAndMacOS_NeverAnAliasOutsideTheRoot"
+
+              - id: FileScope-Resources-ScopeResolution-Races
+                title: >-
+                  The ScopeResolution unit shall never read a file outside the roots of a contained scope when a final
+                  name or a parent folder is swapped for a link to the outside, or a hard-linked name is removed, at
+                  each point of a resolution, and while an attacker keeps swapping a folder with a link, a junction, or
+                  a hard link, and shall release every handle.
+                justification: |
+                  Decomposes FileScope-Resources-ScopeReferences. The decision is made on the opened handle, so a link
+                  swapped between a check and the open cannot redirect the read; the evidence must be produced on
+                  every platform, because the swap mechanisms differ.
+                tests:
+                  - ScopeResolution_TryOpen_SwapAtEachHook_RefusedOrOriginalAndNoLeak
+                  - ScopeResolution_TryOpen_ConcurrentSwapAndHardLinkFlip_NeverReadsOutside
+                  - "windows@ScopeResolution_TryOpen_JunctionToggle_Windows_NeverReadsOutside"
+
+              - id: FileScope-Resources-ScopeResolution-RegularFiles
+                title: >-
+                  The ScopeResolution unit shall refuse a reference that names a folder, or the root, with the
+                  NotRegularFile fault.
+                justification: |
+                  Decomposes FileScope-Resources-ScopeReferences. A resource is content to read; a folder has none, and
+                  reading it as a file would fail with an error that is not a decision.
+                tests:
+                  - ScopeResolution_TryOpen_FolderAndRoot_NotRegularFile
+
+              - id: FileScope-Resources-ScopeResolution-Links
+                title: >-
+                  The ScopeResolution unit shall apply the link mode of the scope to a reference whose path passes
+                  through a link: followed in the follow mode, refused with OutsideRoots in the within mode when the
+                  target is outside the roots and followed when inside, and refused with LinkRefused in the block mode,
+                  naming the link as written, and shall report the location as written and never the link target.
+                justification: |
+                  Decomposes FileScope-Resources-ScopeReferences. A document inside the roots must not reach a file
+                  outside them through a link, and the decision is the scope's own, made on the opened handle, so a
+                  link swapped after a check cannot redirect it.
+                tests:
+                  - ScopeResolution_TryOpen_LinkToOutside_FollowAllowedContainedRefused
+                  - ScopeResolution_TryOpen_LinkInsideRoots_WithinFollowsBlockRefuses_IdentityIsRealPath
+                  - ScopeResolution_TryOpen_SymbolicFileLinkToOutside_ContainedRefused
+
+              - id: FileScope-Resources-ScopeResolution-HardLinks
+                title: >-
+                  The ScopeResolution unit shall refuse a file with more than one hard link with the HardLinkRefused
+                  fault in the within and block modes, read it in the follow mode, and read it in a contained mode when
+                  the scope allows hard links.
+                justification: |
+                  Decomposes FileScope-Resources-ScopeReferences. A hard link inside a root can be the same file as one
+                  outside it, and only its link count reveals that (decision D2).
+                tests:
+                  - ScopeResolution_TryOpen_HardLink_ContainedRefused
+                  - ScopeResolution_TryOpen_HardLinkAllowedByScope_Opens
+
+              - id: FileScope-Resources-ScopeResolution-Identity
+                title: >-
+                  The ScopeResolution unit shall give a resource the real path of the opened file as its identity, so
+                  that two spellings of one file, through a link inside the roots, have one identity and two different
+                  locations.
+                justification: |
+                  Decomposes FileScope-Resources-Identity. A host that detects include cycles or includes a file once
+                  must see through a link; the location stays as written so that nested references still resolve
+                  against where the document was found.
+                tests:
+                  - ScopeResolution_TryOpen_RelativeToLogicalReferrer_Opens
+                  - ScopeResolution_TryOpen_LinkInsideRoots_WithinFollowsBlockRefuses_IdentityIsRealPath
+
+              - id: FileScope-Resources-ScopeResolution-Ownership
+                title: >-
+                  The ScopeResolution unit shall give the caller the ownership of the file handle behind a resource, so
+                  that disposing the resource releases the file, and shall refuse a null reference with
+                  ArgumentNullException and any reference after the scope is disposed with ObjectDisposedException.
+                justification: |
+                  Decomposes FileScope-Resources-ScopeReferences. A handle that outlives its resource pins the file on
+                  Windows; a disposed scope must fail the same way for every reference, so that a refusal never hides
+                  that the scope is gone.
+                tests:
+                  - ScopeResolution_TryOpen_DisposingTheResource_ReleasesTheFile
+                  - ScopeResolution_TryOpen_DisposedAndNull_Throw
+
+              - id: FileScope-Resources-ScopeResolution-ThreadSafe
+                title: >-
+                  The ScopeResolution unit shall be safe to use from several threads through one scope, each
+                  resolution returning its own content.
+                justification: |
+                  Decomposes FileScope-Resources-ThreadSafety. A scope is shared by the threads of a build.
+                tests:
+                  - ScopeResolution_TryOpen_ConcurrentUse_NoFailures

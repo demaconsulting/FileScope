@@ -1,0 +1,83 @@
+---
+# Software Unit Requirements for ContentLocation
+#
+# These requirements describe the design-level behavior of the ContentLocation unit of the Resources
+# subsystem, the logical location of content; each decomposes a subsystem requirement that lists it as a
+# child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Resources Requirements
+        sections:
+          - title: ContentLocation Requirements
+            requirements:
+              - id: FileScope-Resources-ContentLocation-Normalize
+                title: >-
+                  The ContentLocation unit shall normalize a location lexically, writing backslashes as slashes,
+                  dropping '.' and empty segments, collapsing a segment followed by '..', and keeping a leading '..',
+                  so that every spelling of one logical path is one location, and shall treat the empty path and the
+                  default value as the root.
+                justification: |
+                  Decomposes FileScope-Resources-Location. A document written on one platform is read on another and
+                  names the same file with different separators and with '.' and '..' segments; the logical path of a
+                  file must not depend on how its referrer spelled it. A document above the base folder of a trusted
+                  scope is a legitimate referrer there, so a leading '..' is kept rather than refused.
+                tests:
+                  - ContentLocation_Parse_Normalizes
+                  - ContentLocation_Root_IsDefault
+
+              - id: FileScope-Resources-ContentLocation-Ordinal
+                title: >-
+                  The ContentLocation unit shall compare two locations by ordinal rules, so that locations that differ
+                  only in case are different on every operating system, and give equal locations equal hash codes.
+                justification: |
+                  Decomposes FileScope-Resources-Location. A logical namespace that compared by the rule of the host
+                  file system would behave differently on each platform and would make a cycle check depend on where it
+                  ran; identity of two spellings on a case-insensitive disk is the job of the resource identity.
+                tests:
+                  - ContentLocation_Equals_DifferentCase_NotEqualOnEveryPlatform
+
+              - id: FileScope-Resources-ContentLocation-Parts
+                title: >-
+                  The ContentLocation unit shall report the name, the extension, the containing folder, whether the
+                  location is the root, and whether it is above the root, and shall return its normalized path as its
+                  text.
+                justification: |
+                  Decomposes FileScope-Resources-Location. A consumer chooses a renderer by extension and resolves
+                  nested references from the folder of the file; both must follow from the location without the
+                  consumer parsing paths again.
+                tests:
+                  - ContentLocation_Parts_AreDerivedFromThePath
+                  - ContentLocation_Root_IsDefault
+
+              - id: FileScope-Resources-ContentLocation-Parse
+                title: >-
+                  The ContentLocation unit shall accept only a relative path as a location, shall refuse every other
+                  form with the fault of the classifier (Rooted for a rooted path), shall refuse a path that is only
+                  white space after normalization with the InvalidName fault, and shall report the refusal as the
+                  decision of the Try form and as a PathException of the throwing form.
+                justification: |
+                  Decomposes FileScope-Resources-Location. A location is relative to the root of one namespace; a host
+                  path, a URL, or a stream selector accepted as a location could later be mistaken for a file-system
+                  path.
+                tests:
+                  - ContentLocation_Parse_NotARelativePath_Refused
+                  - ContentLocation_Resolve_BlankAfterNormalization_Refused
+                  - ContentLocation_NullText_Throws
+
+              - id: FileScope-Resources-ContentLocation-Resolve
+                title: >-
+                  The ContentLocation unit shall resolve a reference, as a document wrote it, against the folder of the
+                  referring location, or against a location taken as a folder, and shall refuse a reference that is
+                  never a local relative path with the fault of the classifier, a rooted reference with the Rooted
+                  fault, and a result that is only white space with the InvalidName fault.
+                justification: |
+                  Decomposes FileScope-Resources-ReferrerRelative. A relative reference means a file next to the
+                  document that contains it, whether or not that document exists on disk; one resolution rule shared by
+                  every resolver is what lets a host's own resolver agree with the standard ones.
+                tests:
+                  - ContentLocation_TryResolve_RelativeToTheReferringFolder
+                  - ContentLocation_TryResolveInFolder_StartsFromTheLocation
+                  - ContentLocation_TryResolve_NotLocalRelative_Refused
+                  - ContentLocation_Resolve_BlankAfterNormalization_Refused

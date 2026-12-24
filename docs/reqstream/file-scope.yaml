@@ -928,6 +928,66 @@ sections:
         tests:
           - FileScope_ScratchLinks_AllKinds_CreatedOrUnavailableWithReason
 
+      - id: FileScope-System-ReadReferencedContent
+        title: >-
+          The library shall open the content that a document refers to, from the reference as the document wrote it,
+          resolved against the logical location of the referring document, from a scope, from memory, or from memory
+          layered over a scope, giving the caller a stream, the location where the content was found, and an identity
+          that is the same for two spellings of one file.
+        tags: [system]
+        justification: |
+          Tools and agent hosts that render documents (Markdown, HTML, SVG, CSV references) read the files that a
+          document names, and an editor holds the document unsaved; one abstraction for files, memory, and a host's
+          own sources lets them share the safe path-handling of the library instead of each resolving references
+          itself (issue 47).
+        children:
+          - FileScope-Resources-ReferrerRelative
+          - FileScope-Resources-Location
+          - FileScope-Resources-Identity
+          - FileScope-Resources-ScopeReferences
+          - FileScope-Resources-MemoryContent
+        tests:
+          - FileScope_ReadReferencedContent_FromScope_ResolvedAgainstTheDocumentAndContained
+          - FileScope_ReadReferencedContent_FromMemory_NoFileSystemNeeded
+
+      - id: FileScope-System-ReferenceRefusals
+        title: >-
+          The library shall refuse a reference that is never a local file, or that would leave the roots of a
+          contained scope, with a fault that names the reason and before any content is read, and shall never fetch a
+          remote reference.
+        tags: [system]
+        justification: |
+          The text of a reference comes from a document that an attacker may have written; a remote URL, a network
+          share, a device, a stream selector, a parent segment, or an absolute path must be refused with a reason, so
+          that a document cannot make the host fetch, probe, or read what the host did not grant (issue 47).
+        children:
+          - FileScope-Resources-NeverLocal
+          - FileScope-Resources-Containment
+          - FileScope-Resources-Robustness
+        tests:
+          - FileScope_ReadReferencedContent_FromScope_ResolvedAgainstTheDocumentAndContained
+          - FileScope_ReadReferencedContent_FromMemory_NoFileSystemNeeded
+
+      - id: FileScope-System-ResourceLayering
+        title: >-
+          The library shall let a host layer unsaved content over a scope, with a deleted file reading as missing,
+          limit the size and the number of the resources read, record and filter what is read, search a list of
+          folders, cancel, and supply its own source of content, in any combination, without any layer allowing what
+          the scope below refuses.
+        tags: [system]
+        justification: |
+          An editor or an agent host reads unsaved text over saved files under limits, and audits what was read; each
+          addition must keep the containment of the scope, or a convenience would become a bypass (issue 47).
+        children:
+          - FileScope-Resources-Overlay
+          - FileScope-Resources-Limits
+          - FileScope-Resources-Recording
+          - FileScope-Resources-HostControls
+          - FileScope-Resources-HostResolvers
+          - FileScope-Resources-ThreadSafety
+        tests:
+          - FileScope_ReadReferencedContent_MemoryOverScope_UnsavedWinsAndContainmentHolds
+
       - id: FileScope-System-ErrorTypes
         title: >-
           The library shall report an invalid path input as an exception derived from ArgumentException and an access
@@ -940,6 +1000,7 @@ sections:
         children:
           - FileScope-Paths-Faults
           - FileScope-Policy-Denials
+          - FileScope-Resources-Faults
         tests:
           - FileScope_Errors_InputFault_IsArgumentException
           - FileScope_Errors_AccessRefusal_IsUnauthorizedAccessException
@@ -955,6 +1016,7 @@ sections:
         children:
           - FileScope-Paths-Faults
           - FileScope-Policy-Denials
+          - FileScope-Resources-Faults
         tests:
           - FileScope_Messages_EveryFault_OneLineWithInput
 

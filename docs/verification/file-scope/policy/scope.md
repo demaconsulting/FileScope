@@ -340,6 +340,17 @@ that open the stream through the scope (see its verification design):
 - `Scope_Glob_RefusedBase_DiagnosticNotException` - a pattern whose base is outside the roots gives a `Refused`
   diagnostic with `OutsideRoots` while the other pattern still matches.
 
+**FileScope-Policy-Scope-ResolveReference** - the scope is a resolver of references (0.2.1); the tests are the unit
+tests of the Resources subsystem's *ScopeResolution* unit, which reach it through `Scope.TryOpen` in the file
+`Resources/ScopeResolutionTests.cs`:
+
+- `ScopeResolution_TryOpen_RelativeToLogicalReferrer_Opens` - a reference resolves against the logical location of the
+  referring file, which is never written, in every link mode.
+- `ScopeResolution_TryOpen_NeverLocalReferences_RefusedInEveryMode` - a remote, network, device, stream, drive-relative,
+  empty, control-character, or `data:` reference is refused with its fault in every mode.
+- `ScopeResolution_TryOpen_DisposedAndNull_Throw` - a null reference throws `ArgumentNullException` and every reference
+  after `Dispose` throws `ObjectDisposedException`, even one that would be refused without any file access.
+
 **FileScope-Policy-Scope-Races** - changes are safe against concurrent link swaps:
 
 - `ScopeRace_WriteFile_ParentSwappedAtEachStep_NeverWritesOutside` - the destination folder replaced by a link to the

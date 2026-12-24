@@ -27,8 +27,8 @@ This document is intended for:
 
 This document covers the verification design for:
 
-- **FileScope (System)** and its **Paths**, **Policy**, **Primitives**, **Glob**, **Traversal**, and **Writing**
-  subsystems
+- **FileScope (System)** and its **Paths**, **Policy**, **Primitives**, **Glob**, **Traversal**, **Writing**, and
+  **Resources** subsystems
 
 The OTS tools (ApiMark, BuildMark, CanvasNet, FileAssert, LintMark, Pandoc, ReqStream, ReviewMark, SarifMark, SbomMark,
 SonarMark,
@@ -43,7 +43,7 @@ The following topics are explicitly excluded from this verification documentatio
 
 ## Verification Strategy
 
-The requirements fall into seven classes, each verified in its own way:
+The requirements fall into eight classes, each verified in its own way:
 
 | Class | Requirements | Approach |
 | --- | --- | --- |
@@ -52,6 +52,7 @@ The requirements fall into seven classes, each verified in its own way:
 | Race safety | Contained operations | Deterministic race injection through the primitive test seam |
 | Platform | Primitives | Per-platform tests with real links, junctions, and hard links |
 | Operations | Traversal, Writing | Fixture trees; failure injection between steps |
+| Resolution | Resources | Table-driven reference text; memory; scopes over trees; seeded random references |
 | Contract | Options, messages | Exact-text tests of parsing, help lines, and messages |
 | System | The system | End-to-end tests through the public API on temporary trees |
 

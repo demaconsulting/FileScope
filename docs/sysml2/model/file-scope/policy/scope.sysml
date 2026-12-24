@@ -13,10 +13,11 @@ package FileScope_Scope {
     private import FileScope_ManagedPrimitives::ManagedPrimitives;
     private import FileScope_PathErrors::PathErrors;
     private import FileScope_PathWalker::PathWalker;
+    private import FileScope_ScopeResolution::ScopeResolution;
     private import SoftwareItemMetadata::*;
 
     part def Scope {
-        doc /* The public entry point: creates a scope (failing closed in the contained modes), and resolves, checks, reads, lists, queries (kind, identity, real path, and non-throwing existence answers), writes (whole, streamed, or as a write-only replace-at-open stream for a log written entry by entry), creates, and deletes (a file, an empty folder, a file accepted by the caller's inspection of it, a tree, or the stale temporary files of killed writes, whose stable name pattern it recognizes) through it, reporting on every operation whether its guarantee was reduced. */
+        doc /* The public entry point: creates a scope (failing closed in the contained modes), and resolves, checks, reads, lists, queries (kind, identity, real path, and non-throwing existence answers), writes (whole, streamed, or as a write-only replace-at-open stream for a log written entry by entry), creates, and deletes (a file, an empty folder, a file accepted by the caller's inspection of it, a tree, or the stale temporary files of killed writes, whose stable name pattern it recognizes) through it, reporting on every operation whether its guarantee was reduced; also a resolver of references (IResourceResolver.TryOpen), which opens what a document refers to with the decisions of an ordinary read. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/Scope.cs", "src/DemaConsulting.FileScope/Policy/ScopedFile.cs", "src/DemaConsulting.FileScope/Policy/ScopedEntry.cs");
@@ -44,4 +45,7 @@ package FileScope_Scope {
 
     // Glob patterns are evaluated through the Traversal subsystem.
     dependency Scope to GlobEnumerator;
+
+    // Scope.TryOpen implements IResourceResolver through the Resources subsystem's mapping of a reference to a path.
+    dependency Scope to ScopeResolution;
 }

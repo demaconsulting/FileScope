@@ -95,3 +95,20 @@ sections:
                   - PathErrors_LinkRefused_LinkPath_NamedInMessageAndException
                   - PathErrors_LinkRefused_NoLinkPath_MessageUnchanged
                   - PathErrors_Messages_MatchCommandLineContractExamples
+
+              - id: FileScope-Paths-PathErrors-ResolverFaults
+                title: >-
+                  The PathErrors unit shall give the faults RemoteRefused, TooLarge, TooMany, and Hidden each a
+                  one-line message that quotes the input and, for RemoteRefused, a fix, shall report RemoteRefused as
+                  an input fault (a PathException), TooLarge and TooMany as access refusals (a PathAccessException),
+                  and Hidden as a missing file (a FileNotFoundException), and shall add the four faults after the
+                  existing ones without changing any existing fault.
+                justification: |
+                  Resolving a reference adds refusals that no earlier fault describes: a remote reference is invalid
+                  input, a limit is a refusal of access, and an entry hidden by an overlay is a missing file. Each needs
+                  its own message so that a tool can print it and a host can branch on it, and a consumer that stores
+                  fault numbers or catches the two exception types is not affected (additive change, 0.2.1).
+                tests:
+                  - PathErrors_ResolverFaults_MessageFixAndExceptionType
+                  - PathErrors_Message_EveryFault_OneLineQuotedWithPeriod
+                  - PathErrors_ToException_MapsFaultCategory

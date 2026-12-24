@@ -5,6 +5,7 @@ package FileScope {
     public import FileScope_GlobSubsystem::*;
     public import FileScope_TraversalSubsystem::*;
     public import FileScope_WritingSubsystem::*;
+    public import FileScope_ResourcesSubsystem::*;
     private import FileScope_Interfaces::*;
     private import SoftwareItemMetadata::*;
 
@@ -19,7 +20,7 @@ package FileScope {
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/NamespaceDoc.cs");
-            testFiles = ("test/DemaConsulting.FileScope.Tests/FileScopeTests.cs");
+            testFiles = ("test/DemaConsulting.FileScope.Tests/FileScopeTests.cs", "test/DemaConsulting.FileScope.Tests/FileScopeTests.Resources.cs");
             designFiles = ("docs/design/file-scope.md");
             verificationFiles = ("docs/verification/file-scope.md");
             requirementFiles = ("docs/reqstream/file-scope.yaml");
@@ -29,6 +30,7 @@ package FileScope {
         port scopeApi : ScopeApi;
         port globApi : GlobApi;
         port outputApi : OutputApi;
+        port resourcesApi : ResourcesApi;
 
         part paths : PathsSubsystem;
         part policy : PolicySubsystem;
@@ -36,5 +38,6 @@ package FileScope {
         part glob : GlobSubsystem;
         part traversal : TraversalSubsystem;
         part writing : WritingSubsystem;
+        part resources : ResourcesSubsystem;
     }
 }

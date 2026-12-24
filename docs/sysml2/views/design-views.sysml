@@ -40,6 +40,10 @@ package FileScopeDesignViews {
         expose WritingSubsystem;
     }
 
+    view ResourcesView {
+        expose ResourcesSubsystem;
+    }
+
     view PolicyDecisionView : GeneralView {
         doc /* The access decision and the race-safe operations it relies on. PathErrors, used by most units, is omitted. */
         expose FileScope_AccessEvaluator::AccessEvaluator;

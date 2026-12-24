@@ -429,3 +429,20 @@ sections:
                 tests:
                   - Scope_Glob_AfterDispose_ThrowsObjectDisposed
                   - Scope_Glob_RefusedBase_DiagnosticNotException
+
+              - id: FileScope-Policy-Scope-ResolveReference
+                title: >-
+                  The Scope unit shall be a resolver of references: it shall open the file that a reference, as a
+                  document wrote it, names, resolved against the logical location of the referring file, with the
+                  decisions of an ordinary read of the scope (roots, link mode, hard links, and file systems), refuse
+                  a reference that is never a local file with its own fault before any file is touched, and throw
+                  ArgumentNullException for a null reference and ObjectDisposedException after the scope was disposed.
+                justification: |
+                  Decomposes FileScope-Resources-ScopeReferences (additive in 0.2.1, issue 47). Hosts that read the
+                  files a document refers to need the scope to be the resolver, so that every handle-based decision of
+                  the scope applies to a reference as it does to a path; the mapping of a reference to a scope path is
+                  the ScopeResolution unit of the Resources subsystem.
+                tests:
+                  - ScopeResolution_TryOpen_RelativeToLogicalReferrer_Opens
+                  - ScopeResolution_TryOpen_NeverLocalReferences_RefusedInEveryMode
+                  - ScopeResolution_TryOpen_DisposedAndNull_Throw

@@ -1,1 +1,112 @@
 #nullable enable
+DemaConsulting.FileScope.ContentLocation
+DemaConsulting.FileScope.ContentLocation.ContentLocation() -> void
+DemaConsulting.FileScope.ContentLocation.Equals(DemaConsulting.FileScope.ContentLocation other) -> bool
+DemaConsulting.FileScope.ContentLocation.Extension.get -> string!
+DemaConsulting.FileScope.ContentLocation.Folder.get -> DemaConsulting.FileScope.ContentLocation
+DemaConsulting.FileScope.ContentLocation.IsEscaping.get -> bool
+DemaConsulting.FileScope.ContentLocation.IsRoot.get -> bool
+DemaConsulting.FileScope.ContentLocation.Name.get -> string!
+DemaConsulting.FileScope.ContentLocation.Path.get -> string!
+DemaConsulting.FileScope.ContentLocation.TryResolve(string! reference, out DemaConsulting.FileScope.ContentLocation target, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.ContentLocation.TryResolveInFolder(string! reference, out DemaConsulting.FileScope.ContentLocation target, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.IResourceResolver
+DemaConsulting.FileScope.IResourceResolver.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.MemoryResources
+DemaConsulting.FileScope.MemoryResources.Add(string! location, string! text) -> DemaConsulting.FileScope.MemoryResources!
+DemaConsulting.FileScope.MemoryResources.Add(string! location, System.ReadOnlySpan<byte> content) -> DemaConsulting.FileScope.MemoryResources!
+DemaConsulting.FileScope.MemoryResources.Contains(DemaConsulting.FileScope.ContentLocation location) -> bool
+DemaConsulting.FileScope.MemoryResources.Hide(string! location) -> DemaConsulting.FileScope.MemoryResources!
+DemaConsulting.FileScope.MemoryResources.Locations.get -> System.Collections.Generic.IReadOnlyList<DemaConsulting.FileScope.ContentLocation>!
+DemaConsulting.FileScope.MemoryResources.MemoryResources(bool ignoreCase = false) -> void
+DemaConsulting.FileScope.MemoryResources.Remove(string! location) -> DemaConsulting.FileScope.MemoryResources!
+DemaConsulting.FileScope.MemoryResources.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.PathFault.Hidden = 31 -> DemaConsulting.FileScope.PathFault
+DemaConsulting.FileScope.PathFault.RemoteRefused = 28 -> DemaConsulting.FileScope.PathFault
+DemaConsulting.FileScope.PathFault.TooLarge = 29 -> DemaConsulting.FileScope.PathFault
+DemaConsulting.FileScope.PathFault.TooMany = 30 -> DemaConsulting.FileScope.PathFault
+DemaConsulting.FileScope.RecordingResources
+DemaConsulting.FileScope.RecordingResources.Accesses.get -> System.Collections.Generic.IReadOnlyList<DemaConsulting.FileScope.ResourceAccess!>!
+DemaConsulting.FileScope.RecordingResources.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.Resource
+DemaConsulting.FileScope.Resource.Dispose() -> void
+DemaConsulting.FileScope.Resource.Identity.get -> string!
+DemaConsulting.FileScope.Resource.Length.get -> long?
+DemaConsulting.FileScope.Resource.Location.get -> DemaConsulting.FileScope.ContentLocation
+DemaConsulting.FileScope.Resource.ReducedGuarantees.get -> bool
+DemaConsulting.FileScope.Resource.Resource(System.IO.Stream! stream, DemaConsulting.FileScope.ContentLocation location, string! identity, long? length = null, bool reducedGuarantees = false, System.IDisposable? owner = null) -> void
+DemaConsulting.FileScope.Resource.Stream.get -> System.IO.Stream!
+DemaConsulting.FileScope.ResourceAccess
+DemaConsulting.FileScope.ResourceAccess.<Clone>$() -> DemaConsulting.FileScope.ResourceAccess!
+DemaConsulting.FileScope.ResourceAccess.Decision.get -> DemaConsulting.FileScope.PathDecision
+DemaConsulting.FileScope.ResourceAccess.Decision.init -> void
+DemaConsulting.FileScope.ResourceAccess.Deconstruct(out string! Reference, out DemaConsulting.FileScope.ContentLocation Referrer, out DemaConsulting.FileScope.ContentLocation? Location, out string? Identity, out DemaConsulting.FileScope.PathDecision Decision) -> void
+DemaConsulting.FileScope.ResourceAccess.Equals(DemaConsulting.FileScope.ResourceAccess? other) -> bool
+DemaConsulting.FileScope.ResourceAccess.Identity.get -> string?
+DemaConsulting.FileScope.ResourceAccess.Identity.init -> void
+DemaConsulting.FileScope.ResourceAccess.Location.get -> DemaConsulting.FileScope.ContentLocation?
+DemaConsulting.FileScope.ResourceAccess.Location.init -> void
+DemaConsulting.FileScope.ResourceAccess.Reference.get -> string!
+DemaConsulting.FileScope.ResourceAccess.Reference.init -> void
+DemaConsulting.FileScope.ResourceAccess.Referrer.get -> DemaConsulting.FileScope.ContentLocation
+DemaConsulting.FileScope.ResourceAccess.Referrer.init -> void
+DemaConsulting.FileScope.ResourceAccess.ResourceAccess(string! Reference, DemaConsulting.FileScope.ContentLocation Referrer, DemaConsulting.FileScope.ContentLocation? Location, string? Identity, DemaConsulting.FileScope.PathDecision Decision) -> void
+DemaConsulting.FileScope.ResourceInfo
+DemaConsulting.FileScope.ResourceInfo.<Clone>$() -> DemaConsulting.FileScope.ResourceInfo!
+DemaConsulting.FileScope.ResourceInfo.Deconstruct(out string! Reference, out DemaConsulting.FileScope.ContentLocation Referrer, out DemaConsulting.FileScope.ContentLocation Location, out string! Identity, out long? Length) -> void
+DemaConsulting.FileScope.ResourceInfo.Equals(DemaConsulting.FileScope.ResourceInfo? other) -> bool
+DemaConsulting.FileScope.ResourceInfo.Identity.get -> string!
+DemaConsulting.FileScope.ResourceInfo.Identity.init -> void
+DemaConsulting.FileScope.ResourceInfo.Length.get -> long?
+DemaConsulting.FileScope.ResourceInfo.Length.init -> void
+DemaConsulting.FileScope.ResourceInfo.Location.get -> DemaConsulting.FileScope.ContentLocation
+DemaConsulting.FileScope.ResourceInfo.Location.init -> void
+DemaConsulting.FileScope.ResourceInfo.Reference.get -> string!
+DemaConsulting.FileScope.ResourceInfo.Reference.init -> void
+DemaConsulting.FileScope.ResourceInfo.Referrer.get -> DemaConsulting.FileScope.ContentLocation
+DemaConsulting.FileScope.ResourceInfo.Referrer.init -> void
+DemaConsulting.FileScope.ResourceInfo.ResourceInfo(string! Reference, DemaConsulting.FileScope.ContentLocation Referrer, DemaConsulting.FileScope.ContentLocation Location, string! Identity, long? Length) -> void
+DemaConsulting.FileScope.ResourceLimits
+DemaConsulting.FileScope.ResourceLimits.<Clone>$() -> DemaConsulting.FileScope.ResourceLimits!
+DemaConsulting.FileScope.ResourceLimits.Deconstruct(out long MaxBytes, out int? MaxCount) -> void
+DemaConsulting.FileScope.ResourceLimits.Equals(DemaConsulting.FileScope.ResourceLimits? other) -> bool
+DemaConsulting.FileScope.ResourceLimits.MaxBytes.get -> long
+DemaConsulting.FileScope.ResourceLimits.MaxBytes.init -> void
+DemaConsulting.FileScope.ResourceLimits.MaxCount.get -> int?
+DemaConsulting.FileScope.ResourceLimits.MaxCount.init -> void
+DemaConsulting.FileScope.ResourceLimits.ResourceLimits(long MaxBytes = 16777216, int? MaxCount = null) -> void
+DemaConsulting.FileScope.ResourceResolverExtensions
+DemaConsulting.FileScope.Scope.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
+override DemaConsulting.FileScope.ContentLocation.Equals(object? obj) -> bool
+override DemaConsulting.FileScope.ContentLocation.GetHashCode() -> int
+override DemaConsulting.FileScope.ContentLocation.ToString() -> string!
+override DemaConsulting.FileScope.ResourceAccess.Equals(object? obj) -> bool
+override DemaConsulting.FileScope.ResourceAccess.GetHashCode() -> int
+override DemaConsulting.FileScope.ResourceAccess.ToString() -> string!
+override DemaConsulting.FileScope.ResourceInfo.Equals(object? obj) -> bool
+override DemaConsulting.FileScope.ResourceInfo.GetHashCode() -> int
+override DemaConsulting.FileScope.ResourceInfo.ToString() -> string!
+override DemaConsulting.FileScope.ResourceLimits.Equals(object? obj) -> bool
+override DemaConsulting.FileScope.ResourceLimits.GetHashCode() -> int
+override DemaConsulting.FileScope.ResourceLimits.ToString() -> string!
+static DemaConsulting.FileScope.ContentLocation.operator !=(DemaConsulting.FileScope.ContentLocation left, DemaConsulting.FileScope.ContentLocation right) -> bool
+static DemaConsulting.FileScope.ContentLocation.operator ==(DemaConsulting.FileScope.ContentLocation left, DemaConsulting.FileScope.ContentLocation right) -> bool
+static DemaConsulting.FileScope.ContentLocation.Parse(string! path) -> DemaConsulting.FileScope.ContentLocation
+static DemaConsulting.FileScope.ContentLocation.Root.get -> DemaConsulting.FileScope.ContentLocation
+static DemaConsulting.FileScope.ContentLocation.TryParse(string! path, out DemaConsulting.FileScope.ContentLocation location, out DemaConsulting.FileScope.PathDecision decision) -> bool
+static DemaConsulting.FileScope.ResourceAccess.operator !=(DemaConsulting.FileScope.ResourceAccess? left, DemaConsulting.FileScope.ResourceAccess? right) -> bool
+static DemaConsulting.FileScope.ResourceAccess.operator ==(DemaConsulting.FileScope.ResourceAccess? left, DemaConsulting.FileScope.ResourceAccess? right) -> bool
+static DemaConsulting.FileScope.ResourceInfo.operator !=(DemaConsulting.FileScope.ResourceInfo? left, DemaConsulting.FileScope.ResourceInfo? right) -> bool
+static DemaConsulting.FileScope.ResourceInfo.operator ==(DemaConsulting.FileScope.ResourceInfo? left, DemaConsulting.FileScope.ResourceInfo? right) -> bool
+static DemaConsulting.FileScope.ResourceLimits.operator !=(DemaConsulting.FileScope.ResourceLimits? left, DemaConsulting.FileScope.ResourceLimits? right) -> bool
+static DemaConsulting.FileScope.ResourceLimits.operator ==(DemaConsulting.FileScope.ResourceLimits? left, DemaConsulting.FileScope.ResourceLimits? right) -> bool
+static DemaConsulting.FileScope.ResourceResolverExtensions.Filter(this DemaConsulting.FileScope.IResourceResolver! inner, System.Func<DemaConsulting.FileScope.ResourceInfo!, string?>! deny) -> DemaConsulting.FileScope.IResourceResolver!
+static DemaConsulting.FileScope.ResourceResolverExtensions.IsMissing(this DemaConsulting.FileScope.PathDecision decision) -> bool
+static DemaConsulting.FileScope.ResourceResolverExtensions.Open(this DemaConsulting.FileScope.IResourceResolver! resolver, string! reference, DemaConsulting.FileScope.ContentLocation referrer = default(DemaConsulting.FileScope.ContentLocation)) -> DemaConsulting.FileScope.Resource!
+static DemaConsulting.FileScope.ResourceResolverExtensions.Overlay(this DemaConsulting.FileScope.IResourceResolver! top, DemaConsulting.FileScope.IResourceResolver! below) -> DemaConsulting.FileScope.IResourceResolver!
+static DemaConsulting.FileScope.ResourceResolverExtensions.Recording(this DemaConsulting.FileScope.IResourceResolver! inner) -> DemaConsulting.FileScope.RecordingResources!
+static DemaConsulting.FileScope.ResourceResolverExtensions.TryOpen(this DemaConsulting.FileScope.IResourceResolver! resolver, string! reference, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
+static DemaConsulting.FileScope.ResourceResolverExtensions.TryReadAllBytes(this DemaConsulting.FileScope.IResourceResolver! resolver, string! reference, DemaConsulting.FileScope.ContentLocation referrer, long maxBytes, out byte[]? content, out DemaConsulting.FileScope.PathDecision decision) -> bool
+static DemaConsulting.FileScope.ResourceResolverExtensions.WithCancellation(this DemaConsulting.FileScope.IResourceResolver! inner, System.Threading.CancellationToken token) -> DemaConsulting.FileScope.IResourceResolver!
+static DemaConsulting.FileScope.ResourceResolverExtensions.WithLimits(this DemaConsulting.FileScope.IResourceResolver! inner, DemaConsulting.FileScope.ResourceLimits! limits) -> DemaConsulting.FileScope.IResourceResolver!
+static DemaConsulting.FileScope.ResourceResolverExtensions.WithSearchFolders(this DemaConsulting.FileScope.IResourceResolver! inner, System.Collections.Generic.IEnumerable<DemaConsulting.FileScope.ContentLocation>! folders) -> DemaConsulting.FileScope.IResourceResolver!
