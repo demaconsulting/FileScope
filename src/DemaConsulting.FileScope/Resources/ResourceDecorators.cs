@@ -185,41 +185,37 @@ internal sealed class LimitedResolver(IResourceResolver inner, ResourceLimits li
             return false;
         }
 
-        // From here the opened resource is held in a local that the finally block disposes on every path (a refusal, a
-        // stream that throws while it is buffered, a throwing dispose) except the one that hands it to the caller
+        // From here the caller's resource is held in a local. The count and the length are plain reads of immutable
+        // members, so nothing below can throw before the ownership decision; once it is made, either the caller owns the
+        // resource (returned at once) or a using statement disposes it on every path, including a stream that throws while
+        // it is buffered and a throwing dispose
         var opened = resource;
         resource = null;
-        try
+        var counted = TryCount(opened.Identity, out var max);
+        if (counted && opened.Length is { } known && known <= limits.MaxBytes)
         {
-            // Count the distinct resources; a repeat of a counted one is free
-            lock (_gate)
-            {
-                if (!_counted.Contains(opened.Identity) && limits.MaxCount is { } max && _counted.Count >= max)
-                {
-                    decision = PathDecision.Refuse(PathFault.TooMany, reference, $"read at most {max} distinct resources");
-                    return false;
-                }
+            // Allowed without reading: the caller owns the resource now
+            resource = opened;
+            return true;
+        }
 
-                _counted.Add(opened.Identity);
+        using (opened)
+        {
+            if (!counted)
+            {
+                decision = PathDecision.Refuse(PathFault.TooMany, reference, $"read at most {max} distinct resources");
+                return false;
             }
 
             if (opened.Length is { } length)
             {
                 // A known length is judged before any byte is read
-                if (length > limits.MaxBytes)
-                {
-                    decision = BoundedReader.TooLarge(reference, $"the resource is {length} bytes and the limit is {limits.MaxBytes}");
-                    return false;
-                }
-
-                // The caller owns the resource now, so the finally block must not dispose it
-                resource = opened;
-                opened = null;
-                return true;
+                decision = BoundedReader.TooLarge(reference, $"the resource is {length} bytes and the limit is {limits.MaxBytes}");
+                return false;
             }
 
-            // An unknown length is buffered up to the limit and then served from memory; the original is disposed by the
-            // finally block once it was read, or when reading it threw
+            // An unknown length is buffered up to the limit and then served from memory; the original is disposed when the
+            // block ends, once it was read or when reading it threw
             if (!BoundedReader.TryRead(opened, reference, limits.MaxBytes, out var bytes, out decision))
             {
                 return false;
@@ -228,9 +224,28 @@ internal sealed class LimitedResolver(IResourceResolver inner, ResourceLimits li
             resource = new Resource(new MemoryStream(bytes, writable: false), opened.Location, opened.Identity, bytes.Length, opened.ReducedGuarantees);
             return true;
         }
-        finally
+    }
+
+    /// <summary>
+    ///     Counts a resource by identity: a repeat of a counted identity is free, and a new one beyond the count limit is
+    ///     refused.
+    /// </summary>
+    /// <param name="identity">The identity of the opened resource.</param>
+    /// <param name="max">The count limit when it was reached; otherwise zero.</param>
+    /// <returns>True when the resource is within the count limit (and is now counted).</returns>
+    private bool TryCount(string identity, out int max)
+    {
+        max = 0;
+        lock (_gate)
         {
-            opened?.Dispose();
+            if (!_counted.Contains(identity) && limits.MaxCount is { } limit && _counted.Count >= limit)
+            {
+                max = limit;
+                return false;
+            }
+
+            _counted.Add(identity);
+            return true;
         }
     }
 }

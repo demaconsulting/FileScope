@@ -78,13 +78,10 @@ public sealed class Resource : IDisposable
             return;
         }
 
-        try
+        // The owner is disposed when the block ends, even when disposing the stream throws
+        using (_owner)
         {
             Stream.Dispose();
-        }
-        finally
-        {
-            _owner?.Dispose();
         }
     }
 }

@@ -58,9 +58,10 @@ and the search ends (refusal is final), so a host policy that refuses an absolut
 bypassed by a layer below. A never-local reference is refused by the first layer, so no layer below is called.
 
 **`WithLimits(inner, limits)`** - validates the limits (a negative limit throws `ArgumentOutOfRangeException`) and
-returns a `LimitedResolver`. After the inner resolver opens a resource, the decorator holds it in a local that a
-`finally` block disposes on every path except the one that hands it to the caller, so a refusal, a stream that throws
-while it is buffered, and a throwing disposal all release the stream and the owner. It counts the identity: a new
+returns a `LimitedResolver`. After the inner resolver opens a resource, the decorator counts its identity and judges a
+known length first (plain reads that cannot throw); if the resource is allowed without reading, it is returned to the
+caller at once, and in every other case a `using` statement disposes it, so a refusal, a stream that throws
+while it is buffered, and a throwing disposal all release the stream and the owner. A new
 identity beyond `MaxCount` is `TooMany`, a repeat of a counted identity is free, and a miss
 is never counted. A known length over `MaxBytes` is `TooLarge` before any byte is read; an unknown length is buffered
 through `BoundedReader` and served as an in-memory resource with the same location, identity, and marker.

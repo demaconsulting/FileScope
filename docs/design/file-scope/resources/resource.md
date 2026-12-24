@@ -28,8 +28,9 @@ the handle. The members are immutable; the stream is not thread-safe, so a resou
 the members; the length is `length` when given, the stream's length when the stream can seek, and unknown otherwise.
 
 **`Dispose()`** - disposes the stream and then the owner, once: the first call sets a flag with an interlocked exchange
-and a second call does nothing. The owner is disposed in a `finally` block, so it is released even when disposing the
-stream throws; the exception of the stream (or, when only the owner fails, of the owner) then propagates.
+and a second call does nothing. The owner is disposed by a `using` statement around the stream's disposal, so it is
+released even when disposing the stream throws; the exception of the stream (or, when only the owner fails, of the
+owner) then propagates.
 
 #### Error Handling
 

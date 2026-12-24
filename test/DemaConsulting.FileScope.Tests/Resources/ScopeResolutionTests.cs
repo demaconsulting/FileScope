@@ -892,7 +892,7 @@ public class ScopeResolutionTests
     /// <returns>The hook points.</returns>
     private static IEnumerable<(PrimitiveOperation Operation, string? Argument)> Hooks(params string[] names) =>
         new (PrimitiveOperation, string?)[] { (PrimitiveOperation.KernelResolve, null) }
-            .Concat(names.Select(n => (PrimitiveOperation.OpenChild, (string?)n)))
+            .Concat(names.Select<string, (PrimitiveOperation, string?)>(n => (PrimitiveOperation.OpenChild, n)))
             .Concat([(PrimitiveOperation.GetInfo, null), (PrimitiveOperation.GetRealPath, null)]);
 
     /// <summary>
