@@ -62,22 +62,16 @@ public class ResourceRobustnessTests
             var text = RandomReference(random);
             var parsed = ContentLocation.TryParse(text, out var location, out var decision);
             var resolved = referrer.TryResolve(text, out var target, out var resolveDecision);
-            foreach (var d in new[] { decision, resolveDecision })
+            foreach (var d in new[] { decision, resolveDecision }.Where(d => !d.IsAllowed))
             {
-                if (!d.IsAllowed)
-                {
-                    Assert.DoesNotContain('\n', d.Message);
-                    Assert.DoesNotContain('\r', d.Message);
-                    Assert.NotEqual(PathFault.None, d.Fault);
-                }
+                Assert.DoesNotContain('\n', d.Message);
+                Assert.DoesNotContain('\r', d.Message);
+                Assert.NotEqual(PathFault.None, d.Fault);
             }
 
-            foreach (var accepted in new[] { parsed ? location : (ContentLocation?)null, resolved ? target : (ContentLocation?)null })
+            foreach (var accepted in new[] { parsed ? location : (ContentLocation?)null, resolved ? target : (ContentLocation?)null }.Where(a => a.HasValue))
             {
-                if (accepted is { } value)
-                {
-                    AssertNormalized(value, text);
-                }
+                AssertNormalized(accepted!.Value, text);
             }
         }
     }
@@ -183,7 +177,8 @@ public class ResourceRobustnessTests
                 {
                     // Assert: whatever opened is a file under the root
                     Assert.StartsWith(rootPrefix, resource.Identity, StringComparison.OrdinalIgnoreCase);
-                    Assert.NotEqual(TestTree.Secret, new StreamReader(resource.Stream).ReadToEnd());
+                    using var reader = new StreamReader(resource.Stream);
+                    Assert.NotEqual(TestTree.Secret, reader.ReadToEnd());
                 }
             }
             else

@@ -59,8 +59,10 @@ public class ContentLocationTests
         Assert.True(lower == same);
         Assert.Equal(lower.GetHashCode(), same.GetHashCode());
         Assert.True(lower.Equals((object)same));
-        Assert.False(lower.Equals("docs/a.md"));
-        Assert.False(lower.Equals(null));
+        foreach (var other in new object?[] { "docs/a.md", null, 5 })
+        {
+            Assert.False(lower.Equals(other));
+        }
     }
 
     /// <summary>

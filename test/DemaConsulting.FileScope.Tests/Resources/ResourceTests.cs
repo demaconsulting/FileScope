@@ -19,8 +19,8 @@ public class ResourceTests
         using var stream = new MemoryStream("hello"u8.ToArray());
 
         // Act
-        var inferred = new Resource(stream, location, "id:1");
-        var explicitLength = new Resource(stream, location, "id:2", length: 99, reducedGuarantees: true);
+        using var inferred = new Resource(stream, location, "id:1");
+        using var explicitLength = new Resource(stream, location, "id:2", length: 99, reducedGuarantees: true);
 
         // Assert
         Assert.Same(stream, inferred.Stream);
@@ -42,8 +42,8 @@ public class ResourceTests
         using var stream = new ProbeStream("abc"u8.ToArray());
 
         // Act
-        var unknown = new Resource(stream, ContentLocation.Root, "id");
-        var known = new Resource(stream, ContentLocation.Root, "id", length: 3);
+        using var unknown = new Resource(stream, ContentLocation.Root, "id");
+        using var known = new Resource(stream, ContentLocation.Root, "id", length: 3);
 
         // Assert
         Assert.Null(unknown.Length);
@@ -59,7 +59,7 @@ public class ResourceTests
         // Arrange
         var stream = new ProbeStream([1]);
         var owner = new OwnerProbe();
-        var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
+        using var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
 
         // Act
         resource.Dispose();
@@ -80,7 +80,7 @@ public class ResourceTests
         // Arrange
         var stream = new ProbeStream([1]) { ThrowOnDispose = true };
         var owner = new OwnerProbe();
-        var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
+        using var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
 
         // Act
         var error = Assert.Throws<IOException>(resource.Dispose);
@@ -101,7 +101,7 @@ public class ResourceTests
         // Arrange
         var stream = new ProbeStream([1]);
         var owner = new OwnerProbe { ThrowOnDispose = true };
-        var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
+        using var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
 
         // Act
         var error = Assert.Throws<IOException>(resource.Dispose);
@@ -121,7 +121,7 @@ public class ResourceTests
     {
         // Arrange
         var owner = new OwnerProbe();
-        var resource = new Resource(new MemoryStream(), ContentLocation.Root, "id", owner: owner);
+        using var resource = new Resource(new MemoryStream(), ContentLocation.Root, "id", owner: owner);
 
         // Act
         resource.Dispose();

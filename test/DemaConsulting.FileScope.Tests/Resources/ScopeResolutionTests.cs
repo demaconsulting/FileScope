@@ -406,10 +406,13 @@ public class ScopeResolutionTests
         // Arrange
         using var tree = new TestTree();
         tree.Write("a.txt");
-        var scope = tree.OpenScope(LinkMode.Within);
+        using var scope = tree.OpenScope(LinkMode.Within);
         IResourceResolver resolver = scope;
-        Assert.True(resolver.TryOpen("a.txt", ContentLocation.Root, out var resource, out _));
-        resource.Dispose();
+        var opened = resolver.TryOpen("a.txt", ContentLocation.Root, out var resource, out _);
+        using (resource)
+        {
+            Assert.True(opened);
+        }
 
         // Act
         Assert.Throws<ArgumentNullException>(() => scope.TryOpen(null!, ContentLocation.Root, out _, out _));
@@ -642,7 +645,8 @@ public class ScopeResolutionTests
                 using (resource)
                 {
                     Assert.StartsWith(tree.Root + Path.DirectorySeparatorChar, resource!.Identity, StringComparison.OrdinalIgnoreCase);
-                    Assert.NotEqual(TestTree.Secret, new StreamReader(resource.Stream).ReadToEnd());
+                    using var reader = new StreamReader(resource.Stream);
+                    Assert.NotEqual(TestTree.Secret, reader.ReadToEnd());
                 }
             }
             else
