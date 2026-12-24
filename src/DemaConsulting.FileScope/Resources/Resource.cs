@@ -12,6 +12,9 @@ public sealed class Resource : IDisposable
     /// <summary>Something else to release with the stream, such as the file handle's owner; may be null.</summary>
     private readonly IDisposable? _owner;
 
+    /// <summary>Set to 1 by the first <see cref="Dispose"/>.</summary>
+    private int _disposed;
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="Resource"/> class.
     /// </summary>
@@ -61,11 +64,27 @@ public sealed class Resource : IDisposable
     public bool ReducedGuarantees { get; }
 
     /// <summary>
-    ///     Disposes the stream and the owner.
+    ///     Disposes the stream and the owner, once.
     /// </summary>
+    /// <remarks>
+    ///     The owner (often the file handle behind the stream) is disposed even when disposing the stream throws, so a
+    ///     failing host stream cannot leak it; the exception of the stream then propagates. A second call does nothing.
+    /// </remarks>
     public void Dispose()
     {
-        Stream.Dispose();
-        _owner?.Dispose();
+        // Idempotent: only the first call releases anything
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Stream.Dispose();
+        }
+        finally
+        {
+            _owner?.Dispose();
+        }
     }
 }

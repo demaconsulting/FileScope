@@ -103,8 +103,9 @@ reference in the package's `api/` folder documents the members.
 - **FS-FEAT-040**: Reading referenced content from memory (0.2.1): `MemoryResources` holds named content at logical
   locations with no file system, compared case-sensitively unless created to ignore case, with `Add`, `Remove`, `Hide`,
   `Contains`, and `Locations`
-- **FS-FEAT-041**: Resolver decorators (0.2.1): `Overlay` (memory over a scope: the top layer wins, `NotFound`,
-  `Rooted`, and `Escapes` fall through, any other refusal is final, and `Hide` masks), `WithLimits` (`TooLarge` and
+- **FS-FEAT-041**: Resolver decorators (0.2.1): `Overlay` (memory over a scope: the top layer wins, `NotFound` falls
+  through, and so do `Rooted` and `Escapes` from memory, which has no such namespace, while any other refusal is final,
+  and `Hide` masks), `WithLimits` (`TooLarge` and
   `TooMany`), `Recording` (an audit of every resolution), `Filter`, `WithSearchFolders`, and `WithCancellation`; no
   decorator weakens the resolver it wraps
 

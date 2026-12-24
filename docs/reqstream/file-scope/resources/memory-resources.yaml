@@ -77,7 +77,8 @@ sections:
                 justification: |
                   Decomposes FileScope-Resources-NeverLocal and FileScope-Resources-Overlay. A memory namespace has no
                   absolute paths and nothing above its root; it must say so in a way that an overlay can recognize as
-                  "not mine to judge" and pass to the layer below, which decides.
+                  "not mine to judge" and pass to the layer below, which decides. The declaration is internal to the
+                  package: only memory makes it, so no other resolver's refusal can be bypassed.
                 tests:
                   - MemoryResources_TryOpen_RootedAndEscaping_Refused
                   - MemoryResources_TryOpen_NeverLocalForms_RefusedBeforeLookup

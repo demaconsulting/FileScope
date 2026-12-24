@@ -8,7 +8,8 @@ The `ResourceResolvers` unit is verified by the unit tests in
 extension methods. Memory (`MemoryResources`) is the usual real resolver, a real scope over a temporary tree is the
 resolver where containment matters, and two local test doubles from `Support/DelegateResolver.cs` stand in where a real
 resolver cannot do what the scenario needs: a delegate resolver that counts its calls and serves a stream the test
-supplies, and a probe stream that hides its length, supplies endless bytes, or records its disposal. Nothing in the unit
+supplies, a resource that the test builds with its own stream and owner, and a probe stream and owner that hide the
+length, supply endless bytes, record their disposal, or fail in `Read` or `Dispose`. Nothing in the unit
 is mocked.
 
 #### Test Environment
@@ -38,11 +39,21 @@ disposed, a refusal in any layer is never bypassed, and the concurrent recording
   layer below supplies what it lacks, including a confined scope.
 - `ResourceResolverExtensions_Overlay_RootedAndEscaping_FallThroughToTheScope` - a rooted reference and a reference
   above the root fall through memory to the scope: a trusted scope allows them and a contained scope refuses them.
+- `ResourceResolverExtensions_Overlay_MemoryLayerOnTop_AbsoluteAndParentJudgedByTheLowerScope` - the same holds when
+  memory is wrapped by any decorator or is itself an overlay of memory layers, and the scope below is called exactly
+  once for each reference, so it alone judges it.
 
 **FileScope-Resources-ResourceResolvers-OverlayRefusals**:
 
 - `ResourceResolverExtensions_Overlay_RefusalInTopLayer_IsFinal` - a refusal other than a miss in the top layer is
   returned and the layer below is not asked.
+- `ResourceResolverExtensions_Overlay_TopResolverRefusesRootedOrEscapes_IsFinalAndBelowNotCalled` - a top resolver that
+  refuses with `Rooted`, and one that refuses with `Escapes`, is final however it is wrapped (recording, limits, filter,
+  search folders, cancellation, or beneath memory in an overlay), and the layer below is never called.
+- `ResourceResolverExtensions_Overlay_MiddleResolverRefuses_IsFinalAndBottomNotCalled` - memory on top passes the form
+  on, a middle host resolver refuses it, and the bottom layer is not called.
+- `ResourceResolverExtensions_Overlay_DeclarationOfAnOverlay_AllLayersMustDecline` - an overlay of memory and a refusing
+  resolver does not pass its `Rooted` on, while an overlay of memory layers alone does.
 - `ResourceResolverExtensions_Overlay_Hidden_MasksEveryLayerBelowAndReadsAsNotFound` - a hidden entry masks the layers
   below and reads as `NotFound`, `Remove` uncovers the layer below, and chained overlays behave as one overlay.
 - `ResourceResolverExtensions_Overlay_DoesNotWeakenTheScope` - a path outside the roots is still `OutsideRoots`, and a
@@ -65,6 +76,12 @@ disposed, a refusal in any layer is never bypassed, and the concurrent recording
 - `ResourceResolverExtensions_WithLimits_EdgeValues` - a count limit of zero refuses the first resource, a negative
   limit is refused when the decorator is created, a refusal of the resolver below is passed on untouched, and the
   defaults are 16 MiB and no count limit.
+- `ResourceResolverExtensions_WithLimits_ThrowingStreamOrOwner_DisposesTheOriginal` - a stream that throws while it is
+  buffered, a stream or an owner that throws while it is disposed after buffering, and a stream or owner that throws
+  while it is disposed after a count or size refusal all let the exception reach the caller and have disposed both the
+  stream and the owner.
+- `ResourceResolverExtensions_WithLimits_RefusedAndAllowed_OwnerReleasedExactlyWhenNotHandedOut` - the owner of a
+  refused resource is disposed once, and the owner of an allowed resource is not disposed until the caller disposes it.
 
 **FileScope-Resources-ResourceResolvers-Recording**:
 

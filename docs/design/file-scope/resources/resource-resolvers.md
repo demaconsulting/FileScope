@@ -50,13 +50,18 @@ and at most the limit plus one chunk is read; an endless stream cannot exhaust m
 
 **`Overlay(top, below)`** - flattens the layers of both arguments into one `OverlayResolver`. `TryOpen` asks each layer
 in order and returns the first success. A `Hidden` refusal ends the search and is reported as `NotFound`, so no layer
-below supplies it; a refusal that is not `NotFound`, `Rooted`, or `Escapes` is returned as it is and ends the search
-(refusal is final); those three mean that the layer has no such namespace or no such entry and the next layer decides.
-A never-local reference is refused by the first layer, so no layer below is called.
+below supplies it. A `NotFound` is the miss that the next layer decides. `Rooted` and `Escapes` pass on only from a
+layer that declares that it has no such namespace through the internal interface `IDeclinesForeignForms`
+(`MemoryResources` implements it, the decorators forward the declaration of the resolver they wrap, and an overlay
+declares it when every layer does); from any other layer they are refusals like every other one, returned as they are,
+and the search ends (refusal is final), so a host policy that refuses an absolute or escaping reference cannot be
+bypassed by a layer below. A never-local reference is refused by the first layer, so no layer below is called.
 
 **`WithLimits(inner, limits)`** - validates the limits (a negative limit throws `ArgumentOutOfRangeException`) and
-returns a `LimitedResolver`. After the inner resolver opens a resource, the decorator counts its identity: a new
-identity beyond `MaxCount` is `TooMany` (the resource is disposed), a repeat of a counted identity is free, and a miss
+returns a `LimitedResolver`. After the inner resolver opens a resource, the decorator holds it in a local that a
+`finally` block disposes on every path except the one that hands it to the caller, so a refusal, a stream that throws
+while it is buffered, and a throwing disposal all release the stream and the owner. It counts the identity: a new
+identity beyond `MaxCount` is `TooMany`, a repeat of a counted identity is free, and a miss
 is never counted. A known length over `MaxBytes` is `TooLarge` before any byte is read; an unknown length is buffered
 through `BoundedReader` and served as an in-memory resource with the same location, identity, and marker.
 

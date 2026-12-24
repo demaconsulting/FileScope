@@ -63,6 +63,47 @@ sections:
                 tests:
                   - ScopeResolution_TryOpen_NeverLocalReferences_RefusedInEveryMode
                   - ScopeResolution_TryOpen_CharactersWindowsCannotName_RefusedWithoutException
+                  - ScopeResolution_TryOpen_PercentEncodedStreamAndDeviceForms_RefusedInEveryMode
+
+              - id: FileScope-Resources-ScopeResolution-PlatformNames
+                title: >-
+                  The ScopeResolution unit shall follow the naming rules of the file system for case, Unicode
+                  normalization, trailing dots and spaces, and short (8.3) names without ever opening a file outside
+                  the roots: a case variant opens the file exactly where the folder ignores case; the composed and the
+                  decomposed spelling of a name are two files on Windows and Linux and, on macOS, a miss or the same
+                  file under the root; a name with a trailing dot or space is an ordinary name on Linux and macOS and,
+                  on Windows, is refused or opens a file under the root; and a real short-name alias is refused with
+                  ShortName in the block mode.
+                justification: |
+                  Decomposes FileScope-Resources-Containment. The classifier and the lexical location are the same on
+                  every platform, but what a name means is the file system's; the decision on the opened handle must
+                  hold wherever the operating system maps one spelling to another file.
+                tests:
+                  - ScopeResolution_TryOpen_CaseVariants_FollowTheFileSystemAndNeverLeaveTheRoots
+                  - "windows@ScopeResolution_TryOpen_UnicodeNormalizationVariants_DistinctFilesOnWindowsAndLinux"
+                  - "ubuntu@ScopeResolution_TryOpen_UnicodeNormalizationVariants_DistinctFilesOnWindowsAndLinux"
+                  - "macos@ScopeResolution_TryOpen_UnicodeNormalizationVariant_MacOS_MissOrTheSameFileUnderTheRoot"
+                  - "windows@ScopeResolution_TryOpen_TrailingDotsAndSpaces_Windows_NeverReadOutside"
+                  - "ubuntu@ScopeResolution_TryOpen_TrailingDotsAndSpaces_LinuxAndMacOS_AreOrdinaryNames"
+                  - "macos@ScopeResolution_TryOpen_TrailingDotsAndSpaces_LinuxAndMacOS_AreOrdinaryNames"
+                  - "windows@ScopeResolution_TryOpen_RealShortNameAlias_Windows_RefusedOrUnderTheRoot"
+                  - "ubuntu@ScopeResolution_TryOpen_ShortNameShape_LinuxAndMacOS_NeverAnAliasOutsideTheRoot"
+                  - "macos@ScopeResolution_TryOpen_ShortNameShape_LinuxAndMacOS_NeverAnAliasOutsideTheRoot"
+
+              - id: FileScope-Resources-ScopeResolution-Races
+                title: >-
+                  The ScopeResolution unit shall never read a file outside the roots of a contained scope when a final
+                  name or a parent folder is swapped for a link to the outside, or a hard-linked name is removed, at
+                  each point of a resolution, and while an attacker keeps swapping a folder with a link, a junction, or
+                  a hard link, and shall release every handle.
+                justification: |
+                  Decomposes FileScope-Resources-ScopeReferences. The decision is made on the opened handle, so a link
+                  swapped between a check and the open cannot redirect the read; the evidence must be produced on
+                  every platform, because the swap mechanisms differ.
+                tests:
+                  - ScopeResolution_TryOpen_SwapAtEachHook_RefusedOrOriginalAndNoLeak
+                  - ScopeResolution_TryOpen_ConcurrentSwapAndHardLinkFlip_NeverReadsOutside
+                  - "windows@ScopeResolution_TryOpen_JunctionToggle_Windows_NeverReadsOutside"
 
               - id: FileScope-Resources-ScopeResolution-RegularFiles
                 title: >-

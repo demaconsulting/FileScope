@@ -4,7 +4,8 @@
 
 `Resource` is verified by the unit tests in `test/DemaConsulting.FileScope.Tests/Resources/ResourceTests.cs` (prefix
 `Resource`). The members and the disposal are tested with in-memory streams and two local probes (a stream that cannot
-seek and records its disposal, and an owner that records its disposal); the identity scenario opens a file through a
+seek and records its disposal, optionally failing in `Read` or `Dispose`, and an owner that records its disposal,
+optionally failing in `Dispose`); the identity scenario opens a file through a
 real scope over a temporary tree and an entry of `MemoryResources`.
 
 #### Test Environment
@@ -31,6 +32,11 @@ effect, and the identity of a file and of an in-memory resource differ.
 
 - `Resource_Dispose_DisposesStreamAndOwner` - disposing the resource disposes the stream and the owner, and a second
   disposal is harmless.
+- `Resource_Dispose_StreamThrows_OwnerStillDisposed` - a stream whose disposal throws still lets the owner be disposed,
+  and the stream's exception propagates.
+- `Resource_Dispose_OwnerThrows_PropagatesAfterStreamDisposedAndOnlyOnce` - an owner whose disposal throws propagates
+  its exception after the stream was disposed, and a second disposal does nothing.
+- `Resource_Dispose_Twice_ReleasesOwnerOnce` - two disposals release the owner once.
 
 **FileScope-Resources-Resource-Identity**:
 

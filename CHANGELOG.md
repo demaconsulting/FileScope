@@ -41,8 +41,9 @@ the 0.2.1 additions, with 39 public types, under the same policy.
   before any input or output.
 - `MemoryResources`: named content at logical locations with no file system: `Add`, `Remove`, `Hide`, `Contains`,
   `Locations`, and an `ignoreCase` option. Content is copied when it is added.
-- `ResourceResolverExtensions`: the decorators `Overlay` (memory over a scope: the top layer wins, `NotFound`,
-  `Rooted`, and `Escapes` fall through to the layer below, any other refusal is final, and `Hide` masks a lower entry),
+- `ResourceResolverExtensions`: the decorators `Overlay` (memory over a scope: the top layer wins, `NotFound` falls
+  through to the layer below, and so do `Rooted` and `Escapes` from memory, which has no such namespace, any other
+  refusal is final, and `Hide` masks a lower entry),
   `WithLimits(ResourceLimits)`, `Recording()` (`RecordingResources` and `ResourceAccess`), `Filter`,
   `WithSearchFolders`, and `WithCancellation`, and the conveniences `IsMissing`, `TryOpen` (with the root as referrer),
   `TryReadAllBytes`, and `Open`. No decorator weakens the resolver it wraps. `ResourceLimits` and `ResourceInfo` are
@@ -62,8 +63,8 @@ workaround: pass a `Scope` (or a `MemoryResources`, or an overlay of both) inste
 
 ### 0.2.1 known limitations
 
-- FileScope does not enumerate content through a resolver (there is no `IResourceLister`) and the resolver has no
-  asynchronous form.
+- FileScope does not enumerate content through a resolver (there is no `IResourceLister`; the owner decided not to
+  ship one in 0.2.1) and the resolver has no asynchronous form.
 - Fragments (`#page=2`), queries, and percent escapes in a reference are not decoded or stripped; they belong to the
   consumer, which knows its own link syntax.
 - The threat model's residual risks are unchanged: FileScope still cannot exclude a subtree inside a root (R21) and

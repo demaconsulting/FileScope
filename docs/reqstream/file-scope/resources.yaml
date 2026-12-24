@@ -98,6 +98,7 @@ sections:
             children:
               - FileScope-Resources-ScopeResolution-AboveBase
               - FileScope-Resources-ScopeResolution-Rooted
+              - FileScope-Resources-ScopeResolution-PlatformNames
             tests:
               - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
 
@@ -115,6 +116,7 @@ sections:
               - FileScope-Resources-ScopeResolution-Links
               - FileScope-Resources-ScopeResolution-HardLinks
               - FileScope-Resources-ScopeResolution-Ownership
+              - FileScope-Resources-ScopeResolution-Races
               - FileScope-Policy-Scope-ResolveReference
             tests:
               - ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound

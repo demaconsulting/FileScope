@@ -11,7 +11,7 @@ namespace DemaConsulting.FileScope;
 ///     invalidate caches, or tell which overlay layer supplied a resource (an identity starting with <c>memory:</c> came
 ///     from memory). Safe to use from several threads.
 /// </remarks>
-public sealed class RecordingResources : IResourceResolver
+public sealed class RecordingResources : IResourceResolver, IDeclinesForeignForms
 {
     /// <summary>The wrapped resolver.</summary>
     private readonly IResourceResolver _inner;
@@ -45,6 +45,12 @@ public sealed class RecordingResources : IResourceResolver
             }
         }
     }
+
+    /// <summary>
+    ///     Gets a value indicating whether the wrapped resolver declines rooted and above-the-root references; explicit,
+    ///     because the declaration is internal and not part of the public surface.
+    /// </summary>
+    bool IDeclinesForeignForms.DeclinesRootedAndEscaping => ForeignForms.Declines(_inner);
 
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)

@@ -71,6 +71,67 @@ public class ResourceTests
     }
 
     /// <summary>
+    ///     Validates that the owner is disposed even when disposing the stream throws, and that the stream's exception is
+    ///     the one that propagates.
+    /// </summary>
+    [Fact]
+    public void Resource_Dispose_StreamThrows_OwnerStillDisposed()
+    {
+        // Arrange
+        var stream = new ProbeStream([1]) { ThrowOnDispose = true };
+        var owner = new OwnerProbe();
+        var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
+
+        // Act
+        var error = Assert.Throws<IOException>(resource.Dispose);
+
+        // Assert
+        Assert.Contains("stream", error.Message, StringComparison.Ordinal);
+        Assert.True(stream.Disposed);
+        Assert.True(owner.Disposed);
+    }
+
+    /// <summary>
+    ///     Validates that a throwing owner propagates its exception after the stream was disposed, and that the resource
+    ///     is not disposed a second time.
+    /// </summary>
+    [Fact]
+    public void Resource_Dispose_OwnerThrows_PropagatesAfterStreamDisposedAndOnlyOnce()
+    {
+        // Arrange
+        var stream = new ProbeStream([1]);
+        var owner = new OwnerProbe { ThrowOnDispose = true };
+        var resource = new Resource(stream, ContentLocation.Root, "id", owner: owner);
+
+        // Act
+        var error = Assert.Throws<IOException>(resource.Dispose);
+        resource.Dispose();
+
+        // Assert
+        Assert.Contains("owner", error.Message, StringComparison.Ordinal);
+        Assert.True(stream.Disposed);
+        Assert.Equal(1, owner.Disposals);
+    }
+
+    /// <summary>
+    ///     Validates that disposing a resource twice releases the owner once.
+    /// </summary>
+    [Fact]
+    public void Resource_Dispose_Twice_ReleasesOwnerOnce()
+    {
+        // Arrange
+        var owner = new OwnerProbe();
+        var resource = new Resource(new MemoryStream(), ContentLocation.Root, "id", owner: owner);
+
+        // Act
+        resource.Dispose();
+        resource.Dispose();
+
+        // Assert
+        Assert.Equal(1, owner.Disposals);
+    }
+
+    /// <summary>
     ///     Validates that a missing stream or identity is refused.
     /// </summary>
     [Fact]
@@ -105,19 +166,5 @@ public class ResourceTests
         Assert.NotEqual(fromFile.Identity, fromMemory.Identity);
         using var reader = new StreamReader(fromFile.Stream, Encoding.UTF8);
         Assert.Equal("file", reader.ReadToEnd());
-    }
-
-    /// <summary>
-    ///     An owner that records its disposal.
-    /// </summary>
-    private sealed class OwnerProbe : IDisposable
-    {
-        /// <summary>
-        ///     Gets a value indicating whether the owner was disposed.
-        /// </summary>
-        public bool Disposed { get; private set; }
-
-        /// <inheritdoc/>
-        public void Dispose() => Disposed = true;
     }
 }

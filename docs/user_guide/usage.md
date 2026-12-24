@@ -401,10 +401,11 @@ https://example.com/a.png: RemoteRefused
 
 The unsaved `docs/doc.md` wins over the file on disk, `img/logo.png` is found only on disk and is still reached through
 the scope, and `old.md` is masked by `Hide` although it exists on disk (an unsaved delete; `Remove` uncovers the file
-again). A `NotFound` of the top layer falls through to the layer below, and so do `Rooted` and `Escapes`, which mean
-that memory has no such namespace: a trusted scope below still reaches an absolute path or a parent folder, and a
-contained scope below still refuses it. Any other refusal is final, so a denial in one layer can never be bypassed
-through another. A hidden entry stops the search and is reported as `NotFound`. Chained overlays are one overlay with
+again). A `NotFound` of the top layer falls through to the layer below, and so do `Rooted` and `Escapes` from memory,
+which has no such namespace: a trusted scope below still reaches an absolute path or a parent folder, and a
+contained scope below still refuses it. Any other refusal is final, including `Rooted` and `Escapes` from a scope or
+from your own resolver, so a denial in one layer can never be bypassed through another. A hidden entry stops the search
+and is reported as `NotFound`. Chained overlays are one overlay with
 several layers.
 
 The other decorators of `ResourceResolverExtensions` are:

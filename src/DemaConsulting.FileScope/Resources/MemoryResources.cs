@@ -11,7 +11,9 @@ namespace DemaConsulting.FileScope;
 ///         Content is held by location below the root. A relative reference resolves against the referrer's folder, so a
 ///         document held in memory as <c>docs/doc.md</c> reaches <c>docs/img/a.png</c> as <c>img/a.png</c>. A rooted
 ///         reference is refused with <see cref="PathFault.Rooted"/> and a reference that leaves the root with
-///         <see cref="PathFault.Escapes"/>; in an overlay both fall through to the layer below, which judges them.
+///         <see cref="PathFault.Escapes"/>; in an overlay both fall through to the layer below, which judges them. Memory
+///         is the only resolver that declares this (internally), so an overlay never lets another layer's refusal fall
+///         through.
 ///     </para>
 ///     <para>
 ///         <see cref="Hide"/> masks a location: used as the top layer of an overlay it makes an entry of a lower layer read
@@ -26,7 +28,7 @@ namespace DemaConsulting.FileScope;
 ///         spelling that was added first, so all spellings are one resource. Safe to use from several threads.
 ///     </para>
 /// </remarks>
-public sealed class MemoryResources : IResourceResolver
+public sealed class MemoryResources : IResourceResolver, IDeclinesForeignForms
 {
     /// <summary>Guards both collections.</summary>
     private readonly object _gate = new();
@@ -50,6 +52,13 @@ public sealed class MemoryResources : IResourceResolver
         _files = new Dictionary<string, Entry>(comparer);
         _hidden = new HashSet<string>(comparer);
     }
+
+    /// <summary>
+    ///     Gets a value indicating whether <see cref="PathFault.Rooted"/> and <see cref="PathFault.Escapes"/> mean that memory
+    ///     has no namespace for the form; always true, so an overlay passes both to the layer below. Explicit, because the
+    ///     declaration is internal and not part of the public surface.
+    /// </summary>
+    bool IDeclinesForeignForms.DeclinesRootedAndEscaping => true;
 
     /// <summary>
     ///     Gets the locations that hold content, in ordinal order; hidden locations are not included.

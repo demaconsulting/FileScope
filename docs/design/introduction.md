@@ -293,7 +293,8 @@ The implementation is planned in seven right-sized steps, each one pull request 
 6. **Resource resolver** (done, 0.2.1, issue 47) - the Resources subsystem: the reference classifier, logical
    locations, `IResourceResolver` implemented by `Scope.TryOpen`, `MemoryResources`, and the overlay, limit, filter,
    search, cancellation, and recording decorators, with four faults appended to `PathFault`. The change is additive and
-   a patch release; a lister of resources and asynchronous forms are not part of it.
+   a patch release; a lister of resources (`IResourceLister`) and asynchronous forms are not part of it, by decision of
+   the owner.
 7. **Testing package** (dropped by the owner in 0.1.0-beta.3) - no `DemaConsulting.FileScope.Testing` package will be
    published. A temporary workspace is a production need (the self-validation of a tool extracts files to temporary
    folders), so it lives in the core package as `ScratchDirectory`. Link creation for tests followed (issue #13, item

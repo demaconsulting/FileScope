@@ -32,6 +32,17 @@ public class ReferenceSyntaxTests
     [InlineData("//./pipe/x", PathFault.DeviceNamespace)]
     [InlineData("//?/C:/a.png", PathFault.DeviceNamespace)]
     [InlineData("a.csv:stream", PathFault.AlternateStream)]
+    [InlineData("x://host/file", PathFault.RemoteRefused)]
+    [InlineData("X://host/file", PathFault.RemoteRefused)]
+    [InlineData("Z://a.png", PathFault.RemoteRefused)]
+    [InlineData(@"C:\a.txt:stream", PathFault.AlternateStream)]
+    [InlineData("C:/a.txt:stream:$DATA", PathFault.AlternateStream)]
+    [InlineData("C:/dir/a.txt::$DATA", PathFault.AlternateStream)]
+    [InlineData("/a.txt:stream", PathFault.AlternateStream)]
+    [InlineData(@"\a.txt:stream", PathFault.AlternateStream)]
+    [InlineData("/dir/a.txt:stream", PathFault.AlternateStream)]
+    [InlineData("file:///a.txt:stream", PathFault.AlternateStream)]
+    [InlineData("file:///C:/a.txt:stream", PathFault.AlternateStream)]
     [InlineData("dir/a.csv:stream:$DATA", PathFault.AlternateStream)]
     [InlineData("data.csv:stream", PathFault.AlternateStream)]
     [InlineData("C:a.png", PathFault.DriveRelative)]
@@ -160,6 +171,10 @@ public class ReferenceSyntaxTests
     [InlineData("\na.png", PathFault.InvalidName)]
     [InlineData("\u0000a.png", PathFault.InvalidName)]
     [InlineData(@"\\.\COM1", PathFault.DeviceNamespace)]
+    [InlineData("a.txt:stream", PathFault.AlternateStream)]
+    [InlineData("C:/a.txt:stream", PathFault.AlternateStream)]
+    [InlineData("a.txt::$DATA", PathFault.AlternateStream)]
+    [InlineData(@"\\?\C:\a.png", PathFault.DeviceNamespace)]
     public void ReferenceSyntax_TryClassify_FileUri_EscapedFormsRefused(string decoded, PathFault fault)
     {
         // Arrange: escape every character that is special, so the plain text of the path never appears in the URI

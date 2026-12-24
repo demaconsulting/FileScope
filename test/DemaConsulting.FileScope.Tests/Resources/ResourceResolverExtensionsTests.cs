@@ -106,6 +106,146 @@ public class ResourceResolverExtensionsTests
     }
 
     /// <summary>
+    ///     Validates that a Rooted or Escapes refusal of a resolver that owns those forms (a host policy, a scope) is final:
+    ///     the layer below is never called, however the refusing resolver is wrapped or placed.
+    /// </summary>
+    /// <param name="fault">The refusal of the top resolver.</param>
+    [Theory]
+    [InlineData(PathFault.Rooted)]
+    [InlineData(PathFault.Escapes)]
+    public void ResourceResolverExtensions_Overlay_TopResolverRefusesRootedOrEscapes_IsFinalAndBelowNotCalled(PathFault fault)
+    {
+        // Arrange: every shape that a refusing resolver can take in an overlay, each with its own counted layer below
+        var shapes = new (string Name, Func<IResourceResolver, IResourceResolver> Build)[]
+        {
+            ("direct", refusing => refusing),
+            ("recording", refusing => refusing.Recording()),
+            ("limits", refusing => refusing.WithLimits(new ResourceLimits())),
+            ("filter", refusing => refusing.Filter(_ => null)),
+            ("search folders", refusing => refusing.WithSearchFolders([ContentLocation.Parse("docs")])),
+            ("cancellation", refusing => refusing.WithCancellation(CancellationToken.None)),
+            ("beneath memory", refusing => new MemoryResources().Overlay(refusing)),
+            ("memory and refusing, recorded", refusing => new MemoryResources().Overlay(refusing).Recording()),
+        };
+
+        foreach (var (name, build) in shapes)
+        {
+            var refusing = DelegateResolver.Refusing(fault);
+            var below = DelegateResolver.Serving(() => new MemoryStream([1]));
+            var layered = build(refusing).Overlay(below);
+
+            // Act
+            var opened = layered.TryOpen("/abs/a.txt", ContentLocation.Parse("docs/doc.md"), out var resource, out var decision);
+
+            // Assert
+            Assert.False(opened, name);
+            Assert.Null(resource);
+            Assert.Equal(fault, decision.Fault);
+            Assert.Equal(0, below.Calls);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a refusing resolver in the middle of an overlay ends the search too: memory on top passes the form
+    ///     on, the host resolver refuses it, and the scope at the bottom is not called.
+    /// </summary>
+    /// <param name="fault">The refusal of the middle resolver.</param>
+    [Theory]
+    [InlineData(PathFault.Rooted)]
+    [InlineData(PathFault.Escapes)]
+    public void ResourceResolverExtensions_Overlay_MiddleResolverRefuses_IsFinalAndBottomNotCalled(PathFault fault)
+    {
+        // Arrange
+        var middle = DelegateResolver.Refusing(fault);
+        var bottom = DelegateResolver.Serving(() => new MemoryStream([1]));
+        var layered = new MemoryResources().Add("a.txt", "a").Overlay(middle).Overlay(bottom);
+
+        // Act
+        var opened = layered.TryOpen("/abs/a.txt", ContentLocation.Root, out _, out var decision);
+
+        // Assert: memory is asked first and passes the form on; the middle resolver's refusal is final
+        Assert.False(opened);
+        Assert.Equal(fault, decision.Fault);
+        Assert.Equal(1, middle.Calls);
+        Assert.Equal(0, bottom.Calls);
+    }
+
+    /// <summary>
+    ///     Validates that an overlay of resolvers that all own their forms is itself a refusing layer, so an outer overlay
+    ///     cannot pass its Rooted refusal on, while an overlay of memory layers alone still passes it on.
+    /// </summary>
+    [Fact]
+    public void ResourceResolverExtensions_Overlay_DeclarationOfAnOverlay_AllLayersMustDecline()
+    {
+        // Arrange
+        var refusing = DelegateResolver.Refusing(PathFault.Rooted);
+        var belowOfRefusing = DelegateResolver.Serving(() => new MemoryStream([1]));
+        var belowOfMemory = DelegateResolver.Serving(() => new MemoryStream([1]));
+        var mixed = new MemoryResources().Overlay(refusing).Recording();
+        var memoryOnly = new MemoryResources().Overlay(new MemoryResources()).Recording();
+
+        // Act
+        var mixedOpened = mixed.Overlay(belowOfRefusing).TryOpen("/abs/a.txt", default, out _, out var mixedDecision);
+        var memoryOpened = memoryOnly.Overlay(belowOfMemory).TryOpen("/abs/a.txt", default, out var served, out _);
+        served?.Dispose();
+
+        // Assert
+        Assert.False(mixedOpened);
+        Assert.Equal(PathFault.Rooted, mixedDecision.Fault);
+        Assert.Equal(0, belowOfRefusing.Calls);
+        Assert.True(memoryOpened);
+        Assert.Equal(1, belowOfMemory.Calls);
+    }
+
+    /// <summary>
+    ///     Validates that memory, alone or wrapped by any decorator, still passes an absolute path and a path above its root
+    ///     to the scope below, which alone judges them: a trusted scope opens them, a contained scope refuses them with
+    ///     OutsideRoots, and the scope is called exactly once for each.
+    /// </summary>
+    [Fact]
+    public void ResourceResolverExtensions_Overlay_MemoryLayerOnTop_AbsoluteAndParentJudgedByTheLowerScope()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("docs/a.txt");
+        using var trusted = tree.OpenScope(LinkMode.Follow);
+        using var contained = tree.OpenScope(LinkMode.Within);
+        var shapes = new (string Name, Func<MemoryResources, IResourceResolver> Build)[]
+        {
+            ("memory", memory => memory),
+            ("recording", memory => memory.Recording()),
+            ("limits", memory => memory.WithLimits(new ResourceLimits())),
+            ("filter", memory => memory.Filter(_ => null)),
+            ("search folders", memory => memory.WithSearchFolders([ContentLocation.Parse("docs")])),
+            ("cancellation", memory => memory.WithCancellation(CancellationToken.None)),
+            ("memory overlay", memory => memory.Overlay(new MemoryResources())),
+        };
+        var referrer = ContentLocation.Parse("docs/doc.md");
+
+        foreach (var (name, build) in shapes)
+        {
+            var trustedBelow = new DelegateResolver(trusted.TryOpen);
+            var containedBelow = new DelegateResolver(contained.TryOpen);
+
+            // Act
+            var trustedAbsolute = build(new MemoryResources()).Overlay(trustedBelow).TryOpen(tree.R("docs/a.txt"), referrer, out var absolute, out _);
+            var trustedParent = build(new MemoryResources()).Overlay(trustedBelow).TryOpen("../../outside/f.txt", referrer, out var parent, out _);
+            var containedAbsolute = build(new MemoryResources()).Overlay(containedBelow).TryOpen(tree.O("f.txt"), referrer, out _, out var absoluteDecision);
+            var containedParent = build(new MemoryResources()).Overlay(containedBelow).TryOpen("../../outside/f.txt", referrer, out _, out var parentDecision);
+
+            // Assert
+            Assert.True(trustedAbsolute && trustedParent, name);
+            absolute!.Dispose();
+            parent!.Dispose();
+            Assert.Equal(2, trustedBelow.Calls);
+            Assert.False(containedAbsolute || containedParent, name);
+            Assert.Equal(PathFault.OutsideRoots, absoluteDecision.Fault);
+            Assert.Equal(PathFault.OutsideRoots, parentDecision.Fault);
+            Assert.Equal(2, containedBelow.Calls);
+        }
+    }
+
+    /// <summary>
     ///     Validates that any other refusal in a layer is final: the layer below is not asked, so a denial can never be
     ///     bypassed through another layer.
     /// </summary>
@@ -242,6 +382,69 @@ public class ResourceResolverExtensionsTests
         using var reader = new StreamReader(served.Stream);
         Assert.Equal("abc", reader.ReadToEnd());
         served.Dispose();
+    }
+
+    /// <summary>
+    ///     Validates that the limit decorator disposes the opened resource on every exceptional path: a stream that throws
+    ///     while it is buffered, and a stream or owner that throws while it is disposed, all release the owner and let the
+    ///     exception reach the caller.
+    /// </summary>
+    [Fact]
+    public void ResourceResolverExtensions_WithLimits_ThrowingStreamOrOwner_DisposesTheOriginal()
+    {
+        // Arrange: each case is a resource, its limits, and what the caller sees
+        var limits = new ResourceLimits(MaxBytes: 100);
+        var cases = new (string Name, Func<(ProbeStream Stream, OwnerProbe Owner)> Make, ResourceLimits Limits)[]
+        {
+            ("read throws while buffering", () => (new ProbeStream([1, 2, 3]) { ThrowOnRead = true }, new OwnerProbe()), limits),
+            ("stream dispose throws after buffering", () => (new ProbeStream([1, 2, 3]) { ThrowOnDispose = true }, new OwnerProbe()), limits),
+            ("owner dispose throws after buffering", () => (new ProbeStream([1, 2, 3]), new OwnerProbe { ThrowOnDispose = true }), limits),
+            ("stream dispose throws after the count refusal", () => (new ProbeStream([1]) { ThrowOnDispose = true }, new OwnerProbe()), new ResourceLimits(MaxCount: 0)),
+            ("owner dispose throws after the size refusal", () => (new ProbeStream(null), new OwnerProbe { ThrowOnDispose = true }), new ResourceLimits(MaxBytes: 5)),
+        };
+
+        foreach (var (name, make, caseLimits) in cases)
+        {
+            var (stream, owner) = make();
+            var resolver = DelegateResolver.ServingResource(() => new Resource(stream, ContentLocation.Root, "id", owner: owner)).WithLimits(caseLimits);
+
+            // Act
+            var error = Record.Exception(() => resolver.TryOpen("x", default, out _, out _));
+
+            // Assert
+            Assert.IsType<IOException>(error);
+            Assert.True(stream.Disposed, name);
+            Assert.True(owner.Disposed, name);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the limit decorator releases the stream and the owner of a resource that it refuses, and hands
+    ///     the caller a resource that owns them when it allows one.
+    /// </summary>
+    [Fact]
+    public void ResourceResolverExtensions_WithLimits_RefusedAndAllowed_OwnerReleasedExactlyWhenNotHandedOut()
+    {
+        // Arrange
+        var refusedOwner = new OwnerProbe();
+        var allowedOwner = new OwnerProbe();
+        var refused = DelegateResolver.ServingResource(() => new Resource(new MemoryStream(new byte[10]), ContentLocation.Root, "a", owner: refusedOwner))
+            .WithLimits(new ResourceLimits(MaxBytes: 5));
+        var allowed = DelegateResolver.ServingResource(() => new Resource(new MemoryStream(new byte[3]), ContentLocation.Root, "b", owner: allowedOwner))
+            .WithLimits(new ResourceLimits(MaxBytes: 5));
+
+        // Act
+        var refusedOpened = refused.TryOpen("x", default, out _, out var decision);
+        var allowedOpened = allowed.TryOpen("x", default, out var resource, out _);
+
+        // Assert
+        Assert.False(refusedOpened);
+        Assert.Equal(PathFault.TooLarge, decision.Fault);
+        Assert.Equal(1, refusedOwner.Disposals);
+        Assert.True(allowedOpened);
+        Assert.Equal(0, allowedOwner.Disposals);
+        resource!.Dispose();
+        Assert.Equal(1, allowedOwner.Disposals);
     }
 
     /// <summary>

@@ -288,8 +288,9 @@ is hostile input. One classifier refuses, before any lookup and in every mode, w
 control character, and a `file:` URI is decoded and classified again so that an escaped form cannot smuggle one in. A
 reference that passes is read through `Scope.TryOpenRead`, so it gets every handle-based decision of a path (roots, link
 mode, hard links, locality) and adds no new route around them. A layer or decorator above a scope never turns a refusal
-into an allowance: only a miss, and the forms that memory has no namespace for, fall through an overlay, and any other
-refusal is final. A host's own resolver is outside this model: it is as safe as the host makes it.
+into an allowance: only a miss, and `Rooted` or `Escapes` from the one resolver that declares it has no such namespace
+(memory), fall through an overlay, and any other refusal, including `Rooted` and `Escapes` from a resolver that owns
+those forms, is final. A host's own resolver is outside this model: it is as safe as the host makes it.
 
 ### Scratch Link Fixtures
 

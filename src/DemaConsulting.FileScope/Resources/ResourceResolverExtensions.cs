@@ -41,8 +41,9 @@ public static class ResourceResolverExtensions
     /// </summary>
     /// <remarks>
     ///     A resource whose known length exceeds <paramref name="maxBytes"/> is refused before any byte is read; a stream
-    ///     of unknown length is read to at most <paramref name="maxBytes"/> plus one byte, so an endless stream cannot
-    ///     exhaust memory.
+    ///     of unknown length is read in chunks of 8 KiB and refused as soon as a chunk would pass the limit, so at most
+    ///     <paramref name="maxBytes"/> plus one chunk (8,192 bytes) is read from it and at most <paramref name="maxBytes"/>
+    ///     is held in memory, and an endless stream cannot exhaust memory.
     /// </remarks>
     /// <param name="resolver">The resolver. Must not be null.</param>
     /// <param name="reference">The reference as written. Must not be null.</param>
@@ -98,11 +99,13 @@ public static class ResourceResolverExtensions
     /// <remarks>
     ///     <para>
     ///         A <see cref="PathFault.NotFound"/> falls through to the layer below. So do <see cref="PathFault.Rooted"/> and
-    ///         <see cref="PathFault.Escapes"/> from a layer that has no absolute or higher namespace (memory): they mean
-    ///         "not mine to judge", and the layer below decides, so a trusted scope still reaches an absolute path or a
-    ///         parent folder while a contained scope still refuses it. Any other refusal is final, so a denial in one layer
-    ///         can never be bypassed through another. A <see cref="PathFault.Hidden"/> entry stops the search and is
-    ///         reported as <see cref="PathFault.NotFound"/>.
+    ///         <see cref="PathFault.Escapes"/>, but only from a layer that declares it has no absolute or higher namespace,
+    ///         which only <see cref="MemoryResources"/> (and a decorator over it) does: they then mean "not mine to judge",
+    ///         and the layer below decides, so a trusted scope still reaches an absolute path or a parent folder while a
+    ///         contained scope still refuses it. Every other refusal is final, including <c>Rooted</c> and <c>Escapes</c>
+    ///         from a <see cref="Scope"/> or a host's own resolver, which are refusals and not a declaration, so a denial in
+    ///         one layer can never be bypassed through another. A <see cref="PathFault.Hidden"/> entry stops the search and
+    ///         is reported as <see cref="PathFault.NotFound"/>.
     ///     </para>
     ///     <para>
     ///         Remote, network, device, and stream references are refused by the first layer before either layer reads
@@ -127,7 +130,8 @@ public static class ResourceResolverExtensions
     /// <remarks>
     ///     The result is stateful: it counts the distinct resources it has opened, so use one for each build or operation.
     ///     A resource longer than <see cref="ResourceLimits.MaxBytes"/> is refused with <see cref="PathFault.TooLarge"/>
-    ///     before any byte is read; one of unknown length is buffered to at most the limit plus one byte. The next distinct
+    ///     before any byte is read; one of unknown length is buffered in chunks of 8 KiB up to the limit (at most the limit
+    ///     plus one chunk is read from its stream, and at most the limit is held). The next distinct
     ///     <see cref="Resource.Identity"/> beyond <see cref="ResourceLimits.MaxCount"/> is refused with
     ///     <see cref="PathFault.TooMany"/>; a repeat of a counted resource and a miss do not count.
     /// </remarks>

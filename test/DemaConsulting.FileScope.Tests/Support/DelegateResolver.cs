@@ -51,6 +51,20 @@ internal sealed class DelegateResolver(DelegateResolver.OpenFunc open) : IResour
             return true;
         });
 
+    /// <summary>
+    ///     Creates a resolver that opens every reference as a resource the test builds, so that the test controls the stream,
+    ///     the owner, and the length.
+    /// </summary>
+    /// <param name="create">Creates the resource for each open.</param>
+    /// <returns>The resolver.</returns>
+    public static DelegateResolver ServingResource(Func<Resource> create) => new(
+        (string reference, ContentLocation referrer, out Resource? resource, out PathDecision decision) =>
+        {
+            resource = create();
+            decision = new PathDecision(true, PathFault.None, reference, string.Empty, null);
+            return true;
+        });
+
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Resource? resource, out PathDecision decision)
     {
@@ -77,6 +91,16 @@ internal sealed class ProbeStream : Stream
     ///     Gets a value indicating whether the stream was disposed.
     /// </summary>
     public bool Disposed { get; private set; }
+
+    /// <summary>
+    ///     Gets or sets a value indicating whether reading throws an <see cref="IOException"/>.
+    /// </summary>
+    public bool ThrowOnRead { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a value indicating whether disposing throws an <see cref="IOException"/> (after it is recorded).
+    /// </summary>
+    public bool ThrowOnDispose { get; set; }
 
     /// <summary>
     ///     Gets the number of bytes read so far.
@@ -110,6 +134,11 @@ internal sealed class ProbeStream : Stream
     /// <inheritdoc/>
     public override int Read(byte[] buffer, int offset, int count)
     {
+        if (ThrowOnRead)
+        {
+            throw new IOException("the stream failed while reading");
+        }
+
         var read = 0;
         if (_inner is null)
         {
@@ -135,9 +164,53 @@ internal sealed class ProbeStream : Stream
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     /// <inheritdoc/>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Blocker Code Smell",
+        "S3877:Exceptions should not be thrown from unexpected methods",
+        Justification = "A test double: the failure of a host stream's Dispose is the behavior under test.")]
     protected override void Dispose(bool disposing)
     {
         Disposed = true;
         base.Dispose(disposing);
+        if (ThrowOnDispose)
+        {
+            throw new IOException("the stream failed while disposing");
+        }
+    }
+}
+
+/// <summary>
+///     An owner that records its disposal and, optionally, throws from it.
+/// </summary>
+internal sealed class OwnerProbe : IDisposable
+{
+    /// <summary>
+    ///     Gets a value indicating whether the owner was disposed.
+    /// </summary>
+    public bool Disposed { get; private set; }
+
+    /// <summary>
+    ///     Gets the number of times the owner was disposed.
+    /// </summary>
+    public int Disposals { get; private set; }
+
+    /// <summary>
+    ///     Gets or sets a value indicating whether disposing throws an <see cref="IOException"/> (after it is recorded).
+    /// </summary>
+    public bool ThrowOnDispose { get; set; }
+
+    /// <inheritdoc/>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Blocker Code Smell",
+        "S3877:Exceptions should not be thrown from unexpected methods",
+        Justification = "A test double: the failure of a host owner's Dispose is the behavior under test.")]
+    public void Dispose()
+    {
+        Disposed = true;
+        Disposals++;
+        if (ThrowOnDispose)
+        {
+            throw new IOException("the owner failed while disposing");
+        }
     }
 }

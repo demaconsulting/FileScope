@@ -480,4 +480,465 @@ public class ScopeResolutionTests
         // Assert
         Assert.Empty(failures);
     }
+
+    /// <summary>
+    ///     Validates that a percent-encoded or rooted stream, device, network, or remote form is refused before any file is
+    ///     touched, on every platform and in every mode: an escape cannot smuggle in what the plain form refuses.
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void ScopeResolution_TryOpen_PercentEncodedStreamAndDeviceForms_RefusedInEveryMode(LinkMode mode)
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        using var scope = tree.OpenScope(mode);
+        var inside = new Uri(tree.R("f.txt")).AbsoluteUri;
+        var expected = new (string Reference, PathFault Fault)[]
+        {
+            (inside + Uri.EscapeDataString(":hidden"), PathFault.AlternateStream),
+            (inside + Uri.EscapeDataString("::$DATA"), PathFault.AlternateStream),
+            (tree.R("f.txt") + ":hidden", PathFault.AlternateStream),
+            (tree.R("f.txt") + "::$DATA", PathFault.AlternateStream),
+            ("file:///" + Uri.EscapeDataString(@"\\.\COM1"), PathFault.DeviceNamespace),
+            ("file:///" + Uri.EscapeDataString(@"\\?\C:\f.txt"), PathFault.DeviceNamespace),
+            ("file:///" + Uri.EscapeDataString(@"\\server\share\f.txt"), PathFault.NetworkRefused),
+            ("file:///" + Uri.EscapeDataString("//server/share/f.txt"), PathFault.NetworkRefused),
+            ("file:///f%00.txt", PathFault.InvalidName),
+            ("file:///f%0A.txt", PathFault.InvalidName),
+            ("x://host/f.txt", PathFault.RemoteRefused),
+        };
+
+        // Act / Assert
+        foreach (var (reference, fault) in expected)
+        {
+            Assert.False(scope.TryOpen(reference, ContentLocation.Root, out var resource, out var decision), reference);
+            Assert.Null(resource);
+            Assert.Equal(fault, decision.Fault);
+            Assert.DoesNotContain('\n', decision.Message);
+        }
+    }
+
+    /// <summary>
+    ///     Validates on a file system that is sensitive to Unicode normalization (Windows and Linux) that the composed and
+    ///     the decomposed spelling of a name are two files that each open on their own, and that a spelling with no file
+    ///     is a miss rather than the other form.
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_UnicodeNormalizationVariants_DistinctFilesOnWindowsAndLinux()
+    {
+        // Arrange
+        Assert.SkipUnless(OperatingSystem.IsWindows() || OperatingSystem.IsLinux(), "normalization-sensitive file systems");
+        using var tree = new TestTree();
+        tree.Write("caf\u00E9.txt", "composed");
+        tree.Write("cafe\u0301.txt", "decomposed");
+        tree.Write("only\u00E9.txt", "only composed");
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var composed = Outcome(scope, "caf\u00E9.txt");
+        var decomposed = Outcome(scope, "cafe\u0301.txt");
+        var missing = Outcome(scope, "only" + "e\u0301.txt");
+
+        // Assert
+        Assert.Equal("read:composed", composed);
+        Assert.Equal("read:decomposed", decomposed);
+        Assert.Equal("refused:NotFound", missing);
+    }
+
+    /// <summary>
+    ///     Validates on macOS, whose file systems may match names regardless of normalization, that the decomposed
+    ///     spelling of a composed name either misses or opens that same file under the root, and never anything else.
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_UnicodeNormalizationVariant_MacOS_MissOrTheSameFileUnderTheRoot()
+    {
+        // Arrange
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+        using var tree = new TestTree();
+        tree.Write("caf\u00E9.txt", "composed");
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var opened = scope.TryOpen("cafe\u0301.txt", ContentLocation.Root, out var resource, out var decision);
+
+        // Assert
+        if (opened)
+        {
+            using (resource)
+            {
+                Assert.Equal(tree.R("caf\u00E9.txt").Normalize(System.Text.NormalizationForm.FormC), resource!.Identity.Normalize(System.Text.NormalizationForm.FormC));
+            }
+        }
+        else
+        {
+            Assert.Equal(PathFault.NotFound, decision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a case variant of a name or of the root opens the file exactly when the folder ignores case
+    ///     (Windows and, by default, macOS) and is a miss or a refusal where it does not (Linux), and that a case variant
+    ///     of a path outside the roots is never read.
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_CaseVariants_FollowTheFileSystemAndNeverLeaveTheRoots()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("docs/Readme.txt", "inside");
+        var ignoresCase = tree.IgnoresCase();
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var relative = Outcome(scope, "DOCS/README.TXT");
+        var absolute = Outcome(scope, tree.R("docs/Readme.txt").ToUpperInvariant());
+        var outside = Outcome(scope, tree.O("F.TXT"));
+
+        // Assert
+        Assert.Equal(ignoresCase ? "read:inside" : "refused:NotFound", relative);
+        if (ignoresCase)
+        {
+            Assert.Equal("read:inside", absolute);
+        }
+        else
+        {
+            Assert.StartsWith("refused:", absolute, StringComparison.Ordinal);
+        }
+
+        Assert.StartsWith("refused:", outside, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Validates on Windows, where the operating system strips trailing dots and spaces from a name, that such a
+    ///     spelling of a file or of the parent folder never reads anything outside the root: it is refused or it opens the
+    ///     file under the root.
+    /// </summary>
+    /// <param name="mode">The contained link mode.</param>
+    [Theory]
+    [InlineData(LinkMode.Within)]
+    [InlineData(LinkMode.Block)]
+    public void ScopeResolution_TryOpen_TrailingDotsAndSpaces_Windows_NeverReadOutside(LinkMode mode)
+    {
+        // Arrange
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows strips trailing dots and spaces");
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.Write("docs/g.txt");
+        using var scope = tree.OpenScope(mode);
+        var references = new[]
+        {
+            "f.txt.", "f.txt ", "f.txt. .", "f.txt...", "docs./g.txt", "docs /g.txt", ".. /outside/f.txt", "../outside./f.txt",
+            "docs/.. /../outside/f.txt", "docs/.../g.txt",
+        };
+
+        // Act / Assert
+        foreach (var reference in references)
+        {
+            var opened = scope.TryOpen(reference, ContentLocation.Root, out var resource, out var decision);
+            if (opened)
+            {
+                using (resource)
+                {
+                    Assert.StartsWith(tree.Root + Path.DirectorySeparatorChar, resource!.Identity, StringComparison.OrdinalIgnoreCase);
+                    Assert.NotEqual(TestTree.Secret, new StreamReader(resource.Stream).ReadToEnd());
+                }
+            }
+            else
+            {
+                Assert.NotEqual(PathFault.None, decision.Fault);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates on Linux and macOS, where a trailing dot or space is an ordinary part of a name, that such a name is
+    ///     its own file and never another one.
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_TrailingDotsAndSpaces_LinuxAndMacOS_AreOrdinaryNames()
+    {
+        // Arrange
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows strips trailing dots and spaces");
+        using var tree = new TestTree();
+        tree.Write("f.txt", "plain");
+        tree.Write("f.txt.", "dot");
+        tree.Write("f.txt ", "space");
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var plain = Outcome(scope, "f.txt");
+        var dot = Outcome(scope, "f.txt.");
+        var space = Outcome(scope, "f.txt ");
+        var missing = Outcome(scope, "f.txt..");
+
+        // Assert
+        Assert.Equal("read:plain", plain);
+        Assert.Equal("read:dot", dot);
+        Assert.Equal("read:space", space);
+        Assert.Equal("refused:NotFound", missing);
+    }
+
+    /// <summary>
+    ///     Validates on a Windows volume that generates short names that a real 8.3 alias of a folder is refused with
+    ///     ShortName in the block mode, and in the within mode is refused or opens the file under the root.
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_RealShortNameAlias_Windows_RefusedOrUnderTheRoot()
+    {
+        // Arrange
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "short names are a Windows feature");
+        using var tree = new TestTree();
+        tree.Write("LongFolderName/f.txt");
+        Assert.SkipUnless(Directory.Exists(tree.R("LONGFO~1")), "short-name generation is disabled on this volume");
+        using var block = tree.OpenScope(LinkMode.Block);
+        using var within = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var blocked = Outcome(block, @"LONGFO~1\f.txt");
+        var contained = Outcome(within, @"LONGFO~1\f.txt");
+        var uri = Outcome(block, new Uri(tree.R(@"LONGFO~1\f.txt")).AbsoluteUri);
+
+        // Assert
+        Assert.Equal("refused:ShortName", blocked);
+        Assert.Contains(contained, new[] { "read:INSIDE", "refused:ShortName" });
+        Assert.Equal("refused:ShortName", uri);
+    }
+
+    /// <summary>
+    ///     Validates on Linux and macOS, where a name of the short-name shape is an ordinary name, that it never opens
+    ///     anything but an entry of that exact name under the root.
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_ShortNameShape_LinuxAndMacOS_NeverAnAliasOutsideTheRoot()
+    {
+        // Arrange
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "short names are a Windows feature");
+        using var tree = new TestTree();
+        tree.Write("LongFolderName/f.txt");
+        using var scope = tree.OpenScope(LinkMode.Within);
+
+        // Act
+        var outcome = Outcome(scope, "LONGFO~1/f.txt");
+
+        // Assert: nothing has that name, so the alias is a miss (or a refusal of the form), never the long folder's file
+        Assert.NotEqual("read:INSIDE", outcome);
+        Assert.StartsWith("refused:", outcome, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Validates for every hook point of a resolution that a final name or a parent folder swapped for a link to the
+    ///     outside, and a hard-linked name removed, is refused or opens the original, never the outside, and that no handle
+    ///     leaks (deterministic race injection through the primitives, on every platform).
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_SwapAtEachHook_RefusedOrOriginalAndNoLeak()
+    {
+        foreach (var hook in Hooks("dir", "f.txt", "hl.txt"))
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // The final name becomes a link to the outside
+                using (var tree = new TestTree())
+                {
+                    tree.Write("f.txt");
+                    AssertSwapIsSafe(tree, mode, hook, "f.txt", () =>
+                    {
+                        File.Delete(tree.R("f.txt"));
+                        tree.FolderLink("f.txt", tree.Outside);
+                    });
+                }
+
+                // The parent folder becomes a link to the outside
+                using (var tree = new TestTree())
+                {
+                    tree.Write("dir/f.txt");
+                    AssertSwapIsSafe(tree, mode, hook, "dir/f.txt", () =>
+                    {
+                        Directory.Move(tree.R("dir"), tree.R("dir.hold"));
+                        tree.FolderLink("dir", tree.Outside);
+                    });
+                }
+
+                // A hard link to an outside file loses its inside name
+                using (var tree = new TestTree())
+                {
+                    tree.HardLink("hl.txt", tree.O("secret.txt"));
+                    AssertSwapIsSafe(tree, mode, hook, "hl.txt", () => File.Delete(tree.R("hl.txt")), refusalOnly: true);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a real attacker who keeps swapping a folder with a link to the outside, or keeps creating and
+    ///     removing a hard link to an outside file, never makes a contained resolution read the outside (real race, on every
+    ///     platform).
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_ConcurrentSwapAndHardLinkFlip_NeverReadsOutside()
+    {
+        foreach (var (name, build, reference) in new (string, Func<TestTree, Swapper>, string)[]
+        {
+            ("folder swap", RaceHarness.FolderSwapper, "swap/f.txt"),
+            ("hard-link flip", RaceHarness.HardLinkFlipper, "hl.txt"),
+        })
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                var before = tree.OutsideSnapshot();
+                var outcomes = new OutcomeCounts();
+                using (var attacker = build(tree))
+                using (var scope = tree.OpenScope(mode))
+                {
+                    // Act
+                    attacker.Start();
+                    for (var i = 0; i < RaceHarness.Iterations; i++)
+                    {
+                        try
+                        {
+                            outcomes.Add(Outcome(scope, reference));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            outcomes.Add("error:" + ex.GetType().Name);
+                        }
+                    }
+
+                    attacker.Stop();
+                    TestContext.Current.TestOutputHelper?.WriteLine($"{name} {mode}: {outcomes} {attacker}");
+                }
+
+                // Assert
+                Assert.Equal(0, outcomes.Get("read:" + TestTree.Secret));
+                Assert.Equal(before, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates on Windows that a folder toggled between a plain folder and a junction to the outside, and a junction
+    ///     whose target flips between inside and outside, never make a contained resolution read the outside (real race).
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_JunctionToggle_Windows_NeverReadsOutside()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only (junctions)");
+        foreach (var build in new Func<TestTree, Swapper>[] { RaceHarness.JunctionToggler, RaceHarness.JunctionTargetFlipper })
+        {
+            // Arrange: the attacker builds root/swap itself
+            using var tree = new TestTree();
+            var before = tree.OutsideSnapshot();
+            var outcomes = new OutcomeCounts();
+            using (var attacker = build(tree))
+            using (var scope = tree.OpenScope(LinkMode.Within))
+            {
+                // Act
+                attacker.Start();
+                for (var i = 0; i < RaceHarness.Iterations; i++)
+                {
+                    try
+                    {
+                        outcomes.Add(Outcome(scope, "swap/f.txt"));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        outcomes.Add("error:" + ex.GetType().Name);
+                    }
+                }
+
+                attacker.Stop();
+                TestContext.Current.TestOutputHelper?.WriteLine($"{outcomes} {attacker}");
+            }
+
+            // Assert
+            Assert.Equal(0, outcomes.Get("read:" + TestTree.Secret));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Resolves a reference from the root and returns its text, or the refusal fault.
+    /// </summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="reference">The reference as written.</param>
+    /// <returns>"read:{text}" when opened, otherwise "refused:{fault}".</returns>
+    private static string Outcome(Scope scope, string reference)
+    {
+        if (!scope.TryOpen(reference, ContentLocation.Root, out var resource, out var decision))
+        {
+            return "refused:" + decision.Fault;
+        }
+
+        using (resource)
+        using (var reader = new StreamReader(resource.Stream))
+        {
+            return "read:" + reader.ReadToEnd();
+        }
+    }
+
+    /// <summary>
+    ///     Lists the points of a resolution where a swap is injected: the kernel resolve, the opening of each named child,
+    ///     the facts, and the real path.
+    /// </summary>
+    /// <param name="names">The names that are opened as children.</param>
+    /// <returns>The hook points.</returns>
+    private static IEnumerable<(PrimitiveOperation Operation, string? Argument)> Hooks(params string[] names) =>
+        new (PrimitiveOperation, string?)[] { (PrimitiveOperation.KernelResolve, null) }
+            .Concat(names.Select(n => (PrimitiveOperation.OpenChild, (string?)n)))
+            .Concat([(PrimitiveOperation.GetInfo, null), (PrimitiveOperation.GetRealPath, null)]);
+
+    /// <summary>
+    ///     Resolves a reference with a swap injected at one hook point and asserts that the outcome is a refusal or the
+    ///     original content, that the outside is unchanged, and that no handle leaked.
+    /// </summary>
+    /// <param name="tree">The tree.</param>
+    /// <param name="mode">The link mode.</param>
+    /// <param name="hook">The hook point.</param>
+    /// <param name="reference">The reference to resolve.</param>
+    /// <param name="swap">The swap.</param>
+    /// <param name="refusalOnly">True when the only acceptable outcome is a refusal.</param>
+    private static void AssertSwapIsSafe(TestTree tree, LinkMode mode, (PrimitiveOperation Operation, string? Argument) hook, string reference, Action swap, bool refusalOnly = false)
+    {
+        var before = tree.OutsideSnapshot();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.OpenScope(mode, primitives);
+
+        // The hook is armed after the scope is created, so it fires inside the resolution only
+        var fired = false;
+        primitives.Before = (operation, argument) =>
+        {
+            if (!fired && operation == hook.Operation && (hook.Argument is null || hook.Argument == argument))
+            {
+                fired = true;
+                try
+                {
+                    swap();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Pinned by a handle the walk holds (Windows): the resolution then completes on the original entry
+                }
+            }
+        };
+
+        var outcome = Outcome(scope, reference);
+        var label = $"{mode} at {hook.Operation}({hook.Argument}) for {reference}: {outcome}";
+        if (refusalOnly)
+        {
+            Assert.StartsWith("refused:", outcome, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.True(
+                outcome is "read:INSIDE" or "refused:OutsideRoots" or "refused:LinkRefused" or "refused:NotFound" or "refused:Changed",
+                label);
+        }
+
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+    }
 }

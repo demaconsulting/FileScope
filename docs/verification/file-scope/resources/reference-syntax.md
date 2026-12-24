@@ -25,7 +25,10 @@ and no input throws except null.
   `mailto`, `javascript`, `urn`, `tel`) are `RemoteRefused`; `data:` in either case is `Unsupported`; `\\server\share`,
   `//server/share`, and a `file:` URI with a host are `NetworkRefused`; `\\.\COM1`, `\\?\C:\a`, `//./pipe/x`, and
   `//?/C:/a` are `DeviceNamespace`; `a.csv:stream`, `dir/a.csv:stream:$DATA`, and `data.csv:stream` are
-  `AlternateStream`; `C:a.png` and `z:` are `DriveRelative`.
+  `AlternateStream`, and so is a stream selector in a rooted path (`C:\a.txt:stream`, `C:/a.txt::$DATA`,
+  `/a.txt:stream`, `\a.txt:stream`) and in a decoded `file:` URI (`file:///C:/a.txt:stream`);
+  `x://host/file`, `X://host/file`, and `Z://a.png` (a URI with a one-character scheme, which is not a drive path)
+  are `RemoteRefused`; `C:a.png` and `z:` are `DriveRelative`.
 
 **FileScope-Resources-ReferenceSyntax-InvalidText**:
 
@@ -49,8 +52,9 @@ and no input throws except null.
 - `ReferenceSyntax_TryClassify_LocalFileUri_RootedAndDecoded` - `file:///my%20docs/a.png`, a `localhost` authority, and
   `FILE:` in upper case are rooted, and the first is decoded to `/my docs/a.png` (`C:/my docs/a.png` on Windows).
 - `ReferenceSyntax_TryClassify_FileUri_EscapedFormsRefused` - an escaped network share (with escaped backslashes or
-  slashes), an escaped control character (`%0A`, `%00`), and an escaped device path are refused with the fault of the
-  plain form; the input is the reference as written.
+  slashes), an escaped control character (`%0A`, `%00`), an escaped device path, and an escaped colon in a stream
+  selector, with or without an escaped drive, are refused with the fault of the plain form; the input is the reference
+  as written.
 - `ReferenceSyntax_TryClassify_FileUri_NotAbsolute_Unsupported` - `file:relative.png` is `Unsupported`.
 
 **FileScope-Resources-ReferenceSyntax-NullReference**:

@@ -28,13 +28,16 @@ with `refusal` the allowed decision, and false with the refusal otherwise. The c
    input shown through the message catalog's one-line form (controls replaced), so a reference cannot forge a line.
 3. Two leading separators (any mix of `/` and `\`) are a device path (`DeviceNamespace`) when the text after the
    separators starts with `.` or `?` and one more separator, and a network path (`NetworkRefused`) otherwise.
-4. A colon at index two or later after a valid scheme name (a letter, then letters, digits, `+`, `-`, `.`) makes a URI
-   when the colon is followed by `//` or the scheme is `file`, `data`, `mailto`, `javascript`, `urn`, or `tel`. `file`
-   goes to the file URI rule; `data` is `Unsupported`; every other scheme is `RemoteRefused`. A name such as
-   `data.csv:stream` is also a syntactically valid scheme, but is none of these forms, so it is reported by step 6.
-5. A colon at index one after an ASCII letter is a drive designator: rooted when a separator follows, otherwise
-   `DriveRelative`.
-6. A leading `/` or `\` is rooted. Any colon left in a relative reference is `AlternateStream`.
+4. A colon at index one or later after a valid scheme name (a letter, then letters, digits, `+`, `-`, `.`) makes a URI
+   when the colon is followed by `//` or the scheme is `file`, `data`, `mailto`, `javascript`, `urn`, or `tel`. A scheme
+   may be one character (`x://host/file` is `RemoteRefused`); a drive path such as `C:/a` has a single separator after
+   its colon, so it is not a URI. `file` goes to the file URI rule; `data` is `Unsupported`; every other scheme is
+   `RemoteRefused`. A name such as `data.csv:stream` is also a syntactically valid scheme, but is none of these forms,
+   so it is reported by step 6.
+5. A colon at index one after an ASCII letter is a drive designator: rooted when a separator follows (and no further
+   colon follows it, which would select an alternate stream: `AlternateStream`), otherwise `DriveRelative`.
+6. A leading `/` or `\` is rooted, unless the text holds a colon (`/a.txt:stream`), which is `AlternateStream` on every
+   platform, as in a relative reference. Any colon left in a relative reference is `AlternateStream`.
 7. Otherwise the reference is relative.
 
 **File URIs (private `TryFileUri`)** - the authority must be empty or `localhost` (otherwise `NetworkRefused`), the path

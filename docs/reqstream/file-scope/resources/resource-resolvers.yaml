@@ -32,9 +32,10 @@ sections:
               - id: FileScope-Resources-ResourceResolvers-Overlay
                 title: >-
                   The ResourceResolvers unit shall layer two resolvers so that the top one answers first and the one
-                  below supplies what the top one does not have, treating NotFound, Rooted, and Escapes from a layer
-                  as not that layer's to judge, so that a trusted scope below still reaches an absolute path or a
-                  parent folder and a contained scope below still refuses it.
+                  below supplies what the top one does not have, treating NotFound, and Rooted and Escapes from a layer
+                  that declares it has no such namespace (memory, and a decorator over it), as not that layer's to
+                  judge, so that a trusted scope below still reaches an absolute path or a parent folder and a
+                  contained scope below still refuses it.
                 justification: |
                   Decomposes FileScope-Resources-Overlay. An editor shows unsaved content over the saved files, and
                   memory has no absolute paths and no namespace above its root, so those forms belong to the layer that
@@ -42,19 +43,26 @@ sections:
                 tests:
                   - ResourceResolverExtensions_Overlay_MemoryOverScope_TopWinsAndBelowSupplies
                   - ResourceResolverExtensions_Overlay_RootedAndEscaping_FallThroughToTheScope
+                  - ResourceResolverExtensions_Overlay_MemoryLayerOnTop_AbsoluteAndParentJudgedByTheLowerScope
 
               - id: FileScope-Resources-ResourceResolvers-OverlayRefusals
                 title: >-
-                  The ResourceResolvers unit shall return a refusal other than a miss, Rooted, or Escapes from a layer
-                  of an overlay as the final answer, shall stop at a hidden entry and report it as NotFound so that no
-                  layer below can supply it, shall treat chained overlays as one overlay with several layers, and shall
-                  refuse a reference that is never local in the first layer before any layer below is called.
+                  The ResourceResolvers unit shall return a refusal other than a miss from a layer of an overlay as
+                  the final answer, including Rooted and Escapes from any layer that does not declare that it has no
+                  such namespace, so that no layer below can bypass it; shall stop at a hidden entry and report it as
+                  NotFound so that no layer below can supply it, shall treat chained overlays as one overlay with
+                  several layers, and shall refuse a reference that is never local in the first layer before any layer
+                  below is called.
                 justification: |
                   Decomposes FileScope-Resources-Overlay. A denial in one layer must never be bypassed through another,
                   and layering must never weaken the scope below: a contained scope refuses the same references with
-                  or without a layer above it.
+                  or without a layer above it. A host policy that refuses with Rooted or Escapes is a refusal, not a
+                  statement that it has no namespace.
                 tests:
                   - ResourceResolverExtensions_Overlay_RefusalInTopLayer_IsFinal
+                  - ResourceResolverExtensions_Overlay_TopResolverRefusesRootedOrEscapes_IsFinalAndBelowNotCalled
+                  - ResourceResolverExtensions_Overlay_MiddleResolverRefuses_IsFinalAndBottomNotCalled
+                  - ResourceResolverExtensions_Overlay_DeclarationOfAnOverlay_AllLayersMustDecline
                   - ResourceResolverExtensions_Overlay_Hidden_MasksEveryLayerBelowAndReadsAsNotFound
                   - ResourceResolverExtensions_Overlay_DoesNotWeakenTheScope
 
@@ -75,16 +83,21 @@ sections:
                   of known length over the limit with the TooLarge fault before any byte is read and buffering one of
                   unknown length up to the limit; shall refuse the next distinct resource beyond an optional count limit
                   with the TooMany fault, counting by identity so that a repeat of a counted resource and a miss are
-                  free; and shall refuse a negative limit with ArgumentOutOfRangeException.
+                  free; and shall refuse a negative limit with ArgumentOutOfRangeException; and shall dispose the
+                  resource it opened on every refusal and every exception, including a stream that throws while it is
+                  buffered, so that a failing host stream or owner cannot leak a handle.
                 justification: |
                   Decomposes FileScope-Resources-Limits. A document set can refer to a thousand files or to one that is
                   too large to hold; a host sets one limit for memory, file, and host resolvers alike, and counting
-                  distinct resources lets a document refer to one image twice.
+                  distinct resources lets a document refer to one image twice. The limit is the common guard, so it
+                  must not be the place where a failing resource leaks.
                 tests:
                   - ResourceResolverExtensions_WithLimits_KnownLength_TooLargeBeforeReading
                   - ResourceResolverExtensions_WithLimits_UnknownLength_BoundedAndBuffered
                   - ResourceResolverExtensions_WithLimits_Count_DistinctIdentitiesOnly
                   - ResourceResolverExtensions_WithLimits_EdgeValues
+                  - ResourceResolverExtensions_WithLimits_ThrowingStreamOrOwner_DisposesTheOriginal
+                  - ResourceResolverExtensions_WithLimits_RefusedAndAllowed_OwnerReleasedExactlyWhenNotHandedOut
 
               - id: FileScope-Resources-ResourceResolvers-Recording
                 title: >-

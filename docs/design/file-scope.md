@@ -418,7 +418,8 @@ public sealed record ResourceAccess(string Reference, ContentLocation Referrer, 
 ```
 
 The Resources API is additive (0.2.1, issue 47): no existing type, member, or fault number changed. A lister of
-resources, asynchronous forms, and any `[Obsolete]` marking are not part of the release. Reference text that is never
+resources (`IResourceLister`), asynchronous forms, and any `[Obsolete]` marking are not part of the release, by
+decision of the owner (see the *Resources Subsystem Design*). Reference text that is never
 a local file is refused with its own fault before any file-system access (see the *Resources Subsystem Design*).
 
 ### Errors
@@ -562,7 +563,8 @@ scope):
 4. **Open**: a scope opens the path relative to its base folder with `Scope.TryOpenRead`, so the decision on the opened
    handle (roots, link mode, hard links, locality) is the Policy subsystem's; memory looks the location up under its
    lock and reports `Rooted` and `Escapes` for forms it has no namespace for.
-5. **Layer**: an overlay passes a miss, `Rooted`, and `Escapes` to the next layer and returns any other refusal at once;
+5. **Layer**: an overlay passes a miss to the next layer, and `Rooted` or `Escapes` too when the layer declares that it
+   has no such namespace (memory), and returns any other refusal at once;
    the limit, filter, search-folder, cancellation, and recording decorators apply to what the layer below opened or
    refused.
 6. **Output**: a `Resource` (stream, location as written, identity, length, reduced marker) the caller disposes, or the

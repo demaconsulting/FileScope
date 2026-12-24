@@ -18,7 +18,11 @@ junctions on Windows and symbolic links elsewhere; hard links need no privilege.
 link to a file (`ScopeResolution_TryOpen_SymbolicFileLinkToOutside_ContainedRefused`) is gated by the link capability:
 it is skipped on a machine that cannot create symbolic links (a Windows developer machine without Developer Mode) and
 fails in CI, where it can; the requirement it belongs to has folder-link scenarios that run everywhere. The test of the
-characters Windows cannot name expects `InvalidName` on Windows and `NotFound` elsewhere.
+characters Windows cannot name expects `InvalidName` on Windows and `NotFound` elsewhere. The platform-name and race
+scenarios gate themselves with `Assert.SkipUnless` or `Assert.SkipWhen` on the operating system, and ReqStream links
+each platform-specific scenario with a source filter (`windows@`, `ubuntu@`, `macos@`), so a platform that skips its
+scenario has no evidence for it and the requirement is not satisfied there. Case sensitivity is probed on the test
+folder (`TestTree.IgnoresCase`) instead of assumed from the operating system.
 
 #### Acceptance Criteria
 
@@ -54,8 +58,45 @@ reference, and disposing a resource releases its file.
   `file:` URI with a host, device paths, stream selectors, a drive-relative path, a control character, empty text, and a
   `data:` URI are refused with `RemoteRefused`, `NetworkRefused`, `DeviceNamespace`, `AlternateStream`, `DriveRelative`,
   `InvalidName`, and `Unsupported`, with no resource and a one-line message.
+- `ScopeResolution_TryOpen_PercentEncodedStreamAndDeviceForms_RefusedInEveryMode` - a percent-encoded stream selector,
+  device path, network path, and control character in a `file:` URI, a rooted path with a stream selector, and a URI
+  with a one-character scheme are refused with their faults in every mode on every platform.
 - `ScopeResolution_TryOpen_CharactersWindowsCannotName_RefusedWithoutException` - names with `|`, `?`, `*`, `<`, `>`,
   and `"`, and a query-like name, are `InvalidName` on Windows and a miss elsewhere, never an exception.
+
+**FileScope-Resources-ScopeResolution-PlatformNames** (each scenario runs on the platforms it names and is skipped on
+the others; the requirement links them with platform source filters, so the evidence is per platform):
+
+- `ScopeResolution_TryOpen_CaseVariants_FollowTheFileSystemAndNeverLeaveTheRoots` - a case variant of a name, and of the
+  whole root path, opens the file exactly where the folder ignores case (probed, not assumed) and is a miss or a refusal
+  where it does not; a case variant of a path outside the roots is never read.
+- `ScopeResolution_TryOpen_UnicodeNormalizationVariants_DistinctFilesOnWindowsAndLinux` - the composed and the
+  decomposed spelling of a name are two files that each open on their own, and a spelling with no file is `NotFound`
+  (Windows and Linux).
+- `ScopeResolution_TryOpen_UnicodeNormalizationVariant_MacOS_MissOrTheSameFileUnderTheRoot` - the decomposed spelling
+  of a composed name is `NotFound` or opens the same file under the root (macOS, whose volumes differ).
+- `ScopeResolution_TryOpen_TrailingDotsAndSpaces_Windows_NeverReadOutside` - names and parent folders with trailing
+  dots and spaces, and `..` followed by a space, are refused or open a file under the root, never one outside
+  (Windows, which strips them).
+- `ScopeResolution_TryOpen_TrailingDotsAndSpaces_LinuxAndMacOS_AreOrdinaryNames` - `f.txt.` and `f.txt ` are their own
+  files and `f.txt..` is a miss (Linux and macOS).
+- `ScopeResolution_TryOpen_RealShortNameAlias_Windows_RefusedOrUnderTheRoot` - a real `LONGFO~1` alias, found by probing
+  the volume, is `ShortName` in the block mode and refused or inside the root in the within mode; skipped on a volume
+  that does not generate short names (that is a volume setting, not a library decision).
+- `ScopeResolution_TryOpen_ShortNameShape_LinuxAndMacOS_NeverAnAliasOutsideTheRoot` - a short-name-shaped reference
+  never opens the long folder's file (Linux and macOS).
+
+**FileScope-Resources-ScopeResolution-Races**:
+
+- `ScopeResolution_TryOpen_SwapAtEachHook_RefusedOrOriginalAndNoLeak` - for every hook point of the resolution (the
+  kernel resolve, the opening of each name, the facts, the real path), a final name or a parent folder swapped for a
+  link to the outside, and a hard-linked name removed, is refused or opens the original, never the outside; the outside
+  is unchanged and no handle leaks (deterministic injection through the primitives, on every platform).
+- `ScopeResolution_TryOpen_ConcurrentSwapAndHardLinkFlip_NeverReadsOutside` - a real attacker that swaps a folder with a
+  link (an atomic exchange on Linux and macOS, a rename cycle on Windows) or creates and removes a hard link never makes
+  a contained resolution read the outside.
+- `ScopeResolution_TryOpen_JunctionToggle_Windows_NeverReadsOutside` - a folder toggled between a plain folder and a
+  junction, and a junction whose target flips, never make a contained resolution read the outside (Windows).
 
 **FileScope-Resources-ScopeResolution-RegularFiles**:
 

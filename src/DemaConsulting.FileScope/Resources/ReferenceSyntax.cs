@@ -68,9 +68,10 @@ internal static class ReferenceSyntax
             return false;
         }
 
-        // A URI: only 'file:' can name a local file, and 'data:' is inline content that the consumer decodes
+        // A URI: only 'file:' can name a local file, and 'data:' is inline content that the consumer decodes. A scheme may be
+        // one character ('x://host/a'); a drive path ('C:/a') is not a URI because its colon is not followed by '//'
         var colon = reference.IndexOf(':');
-        if (colon >= 2 && IsSchemeName(reference.AsSpan(0, colon)) && LooksLikeUri(reference, colon))
+        if (colon >= 1 && IsSchemeName(reference.AsSpan(0, colon)) && LooksLikeUri(reference, colon))
         {
             var scheme = reference[..colon];
             if (scheme.Equals("file", StringComparison.OrdinalIgnoreCase))
@@ -89,6 +90,13 @@ internal static class ReferenceSyntax
         {
             if (reference.Length > 2 && reference[2] is '/' or '\\')
             {
+                // Any further ':' selects an NTFS alternate data stream ('C:\a.txt:stream'), which no rooted path may name
+                if (reference.IndexOf(':', 2) >= 0)
+                {
+                    refusal = PathDecision.Refuse(PathFault.AlternateStream, reference);
+                    return false;
+                }
+
                 kind = ReferenceKind.Rooted;
                 path = reference;
                 refusal = PathDecision.Allow(reference);
@@ -101,6 +109,14 @@ internal static class ReferenceSyntax
 
         if (reference[0] is '/' or '\\')
         {
+            // The same rule for a root-relative path ('/a.txt:stream'): a colon is refused on every platform, as it is in a
+            // relative path
+            if (colon >= 0)
+            {
+                refusal = PathDecision.Refuse(PathFault.AlternateStream, reference);
+                return false;
+            }
+
             kind = ReferenceKind.Rooted;
             path = reference;
             refusal = PathDecision.Allow(reference);
@@ -140,7 +156,8 @@ internal static class ReferenceSyntax
     ///     A name such as 'data.csv:stream' is a syntactically valid URI scheme ('.' is allowed in schemes) and also an
     ///     NTFS alternate data stream selector. Both are refused; only the reason differs. The reference is a URI when the
     ///     colon is followed by '//' or when the scheme is one of the well-known schemes without an authority; every other
-    ///     colon is reported as an alternate stream.
+    ///     colon is reported as an alternate stream. A one-character scheme is a URI only with '//' ('x://host/a'); a drive
+    ///     path ('C:/a') has a single separator, so it is not.
     /// </remarks>
     /// <param name="reference">The reference as written.</param>
     /// <param name="colon">The index of the first colon.</param>
@@ -161,7 +178,7 @@ internal static class ReferenceSyntax
     /// <summary>
     ///     Decides whether text is a URI scheme name: a letter followed by letters, digits, '+', '-' or '.'.
     /// </summary>
-    /// <param name="text">The text before the colon; at least two characters.</param>
+    /// <param name="text">The text before the colon; at least one character.</param>
     /// <returns>True when the text is a valid scheme name.</returns>
     private static bool IsSchemeName(ReadOnlySpan<char> text)
     {

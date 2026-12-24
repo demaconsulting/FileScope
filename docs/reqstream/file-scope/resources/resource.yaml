@@ -30,13 +30,17 @@ sections:
               - id: FileScope-Resources-Resource-Dispose
                 title: >-
                   The Resource unit shall dispose its stream and the object that owns the handle behind it when it is
-                  disposed, and shall tolerate a second disposal.
+                  disposed, shall dispose that object even when disposing the stream throws, and shall tolerate a
+                  second disposal without releasing anything twice.
                 justification: |
                   Decomposes FileScope-Resources-Identity. A resource that is read from disk holds a file handle that
                   pins the file on Windows; the caller of a resolver has one object to dispose and must not leak the
-                  handle behind it.
+                  handle behind it, even when a host's own stream fails while it is disposed.
                 tests:
                   - Resource_Dispose_DisposesStreamAndOwner
+                  - Resource_Dispose_StreamThrows_OwnerStillDisposed
+                  - Resource_Dispose_OwnerThrows_PropagatesAfterStreamDisposedAndOnlyOnce
+                  - Resource_Dispose_Twice_ReleasesOwnerOnce
 
               - id: FileScope-Resources-Resource-Identity
                 title: >-

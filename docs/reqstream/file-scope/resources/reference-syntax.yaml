@@ -17,7 +17,10 @@ sections:
                   The ReferenceSyntax unit shall refuse a reference that is never a local file, before any file-system
                   access, with the fault that names it: RemoteRefused for a URI with a remote scheme, Unsupported for a
                   'data:' URI, NetworkRefused for a network path or a 'file:' URI with a host, DeviceNamespace for a
-                  device path, AlternateStream for a stream selector, and DriveRelative for a drive-relative path.
+                  device path, AlternateStream for a stream selector (in a relative path, in a rooted path and after the
+                  drive designator, and in a decoded 'file:' URI), and DriveRelative for a drive-relative path, and
+                  shall recognize a URI scheme of one character ('x://host/file') as a remote reference rather than a
+                  drive path.
                 justification: |
                   Decomposes FileScope-Resources-NeverLocal. A document can name a remote file, a network share, a
                   device, or a stream; a library that reads what a document refers to must never fetch or open any of

@@ -32,13 +32,15 @@ an overlay reports as `NotFound` after it stops the search.
 
 **`Contains(location)`** - true when content is held (a hidden location holds none).
 
-**`TryOpen(reference, referrer, out resource, out decision)`** - resolves the reference with
-`referrer.TryResolve` (so the classifier refuses every never-local form before any lookup, and a rooted reference is
-`Rooted`); refuses a target above the root with `Escapes`; then looks the target up under the lock. No content is
-`NotFound`, or `Hidden` when the location is masked. An entry opens as a `Resource` over a read-only, seekable
-`MemoryStream` of the stored bytes, with the stored location, the length, and the identity `memory:` and the
-location path. The stream is over the stored array, which is never changed after `Add`, so a reader never sees a torn
-update.
+**`TryOpen(reference, referrer, out resource, out decision)`** - resolves the reference with `referrer.TryResolve` (so
+the classifier refuses every never-local form before any lookup, and a rooted reference is `Rooted`); refuses a target
+above the root with `Escapes`; then looks the target up under the lock. `Rooted` and `Escapes` here mean that memory has
+no such namespace, and memory declares that to an overlay through the internal interface `IDeclinesForeignForms` (an
+explicit implementation, so the public surface does not change); no other resolver does, so no other resolver's refusal
+falls through an overlay. No content is `NotFound`, or `Hidden` when the location is masked. An entry opens as a
+`Resource` over a read-only, seekable `MemoryStream` of the stored bytes, with the stored location, the length, and the
+identity `memory:` and the location path. The stream is over the stored array, which is never changed after `Add`, so a
+reader never sees a torn update.
 
 #### Error Handling
 

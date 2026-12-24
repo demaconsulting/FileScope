@@ -63,14 +63,20 @@ caller wrote it (never a link target), so nested references keep resolving again
 the `Resource.Identity` is the real path on disk (or `memory:` and the location), so two spellings of one file are one
 resource for cycle detection.
 
-**Layering.** `Overlay` stacks resolvers: the top one answers first, a miss falls through, and so do `Rooted` and
-`Escapes` from a layer that has no such namespace (memory), which means "not mine to judge", so a trusted scope below
-still reaches an absolute path or a parent folder and a contained scope below still refuses it. Any other refusal is
-final, which is the security property of the layering: a denial in one layer can never be bypassed through another. A
-hidden entry (`MemoryResources.Hide`, an unsaved delete) stops the search and reads as `NotFound`; chained overlays are
-one overlay with several layers, so a hidden entry masks every layer below it. The other decorators wrap any resolver
-and open resources only through it: `WithLimits`, `Filter`, `WithSearchFolders`, `WithCancellation`, and `Recording`
-(see *ResourceResolvers*).
+**Layering.** `Overlay` stacks resolvers: the top one answers first and a miss falls through. `Rooted` and `Escapes`
+fall through too, but only from a resolver that explicitly declares that it has no such namespace (memory, and a
+decorator over memory): that means "not mine to judge", so a trusted scope below still reaches an absolute path or a
+parent folder and a contained scope below still refuses it. Every other refusal is final, including `Rooted` and
+`Escapes` from a `Scope` or from a host's own resolver, where they are refusals and not a declaration. That is the
+security property of the layering: a denial in one layer can never be bypassed through another. The declaration is an
+internal interface (`IDeclinesForeignForms`) that only `MemoryResources` implements and the decorators forward, and an
+overlay declares it only when every one of its layers does. It is internal and not a public marker on purpose: a public
+marker would let any resolver opt out of refusal finality, an internal one cannot be applied by accident or from outside
+the package, and a public form can be added later without breaking anyone. A hidden entry
+(`MemoryResources.Hide`, an unsaved delete) stops the search and reads as `NotFound`; chained overlays are one overlay
+with several layers, so a hidden entry masks every layer below it. The other decorators wrap any resolver and open
+resources only through it: `WithLimits`, `Filter`, `WithSearchFolders`, `WithCancellation`, and `Recording` (see
+*ResourceResolvers*).
 
 **Security properties.**
 
@@ -79,10 +85,15 @@ and open resources only through it: `WithLimits`, `Filter`, `WithSearchFolders`,
   decided on the opened handle exactly as for a path, and a link swapped after a check cannot redirect the read.
 - *The classifier refuses before any I/O.* A remote, network, device, or stream reference never reaches a file API,
   an overlay refuses it in its first layer, and no layer below is called.
-- *Refusal is final across layers.* Only a miss, `Rooted`, and `Escapes` fall through an overlay; a decorator never
-  turns a refusal into an allowance.
+- *Refusal is final across layers.* Only a miss, and `Rooted` or `Escapes` from a resolver that declares it has no such
+  namespace (memory), fall through an overlay; every other refusal, including `Rooted` and `Escapes` from a resolver
+  that owns those forms, is final, and a decorator never turns a refusal into an allowance.
 - *Bounded reading.* A size limit is checked on the known length before any byte is read and an unknown length is
-  read in chunks and refused as soon as the limit would be passed, so an endless stream cannot exhaust memory.
+  read in 8 KiB chunks and refused as soon as a chunk would pass the limit, so at most the limit plus one chunk is read
+  and at most the limit is held, and an endless stream cannot exhaust memory.
+- *Release on every path.* `Resource.Dispose` releases its owner even when disposing the stream throws and is
+  idempotent; the limit decorator disposes the resource it opened on every refusal and every exception, so a failing
+  host stream or owner cannot leak a handle.
 - *Hostile text cannot forge a message.* A control character is refused and replaced in the refusal, so a reference
   cannot add a line to an error message that a tool prints or a language model reads.
 
@@ -94,4 +105,10 @@ behavior changed (release 0.2.1, issue 47).
 **Concurrency.** `Scope`, `MemoryResources`, and every decorator are safe to use from several threads; a `Resource` and
 its stream are not shared between threads.
 
-**Not part of this release.** A lister of resources, asynchronous forms, and any `[Obsolete]` marking are not shipped.
+**Not part of this release.** A lister of resources (`IResourceLister` and `TryGlob`), asynchronous forms, and any
+`[Obsolete]` marking are not shipped. This is a decision of the owner and the orchestrator for 0.2.1, not an omission:
+the release delivers what a reader needs to open the content that a reference names (issue 47), enumerating content
+through a resolver can be added later without breaking anything because the resolver contract is a single method, and
+shipping an enumeration API now would commit the library to its semantics (ordering, hidden entries, links, limits)
+before a consumer needs it. The approved resource-resolver design that described the lister is superseded by this
+decision for this release.

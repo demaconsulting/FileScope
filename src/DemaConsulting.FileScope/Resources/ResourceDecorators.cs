@@ -27,7 +27,8 @@ internal static class BoundedReader
             return false;
         }
 
-        // An unknown length is read in chunks and stopped one byte past the limit, so an endless stream cannot exhaust memory
+        // An unknown length is read in 8 KiB chunks and refused once a chunk would pass the limit, so an endless stream cannot
+        // exhaust memory: at most the limit plus one chunk is read, and at most the limit is held
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
         int count;
@@ -57,9 +58,49 @@ internal static class BoundedReader
 }
 
 /// <summary>
+///     An internal declaration by a resolver that it has no namespace for rooted and above-the-root references, so that
+///     its <see cref="PathFault.Rooted"/> and <see cref="PathFault.Escapes"/> mean "not mine to judge" rather than "refused".
+/// </summary>
+/// <remarks>
+///     <para>
+///         Only <see cref="MemoryResources"/> (which holds logical locations below a root) declares it, and the decorators
+///         pass the declaration of the resolver they wrap. A resolver that does not implement it (a <see cref="Scope"/>, a
+///         host's own resolver) owns every form, so each refusal it returns is final in an overlay: a host policy that
+///         refuses with <see cref="PathFault.Rooted"/> or <see cref="PathFault.Escapes"/> can never be bypassed by a layer
+///         below it.
+///     </para>
+///     <para>
+///         The declaration is internal on purpose. A public marker would let any resolver opt out of refusal finality,
+///         which is the security property of layering; an internal one cannot be applied by accident or from outside the
+///         package, and a public form can still be added later without breaking anyone.
+///     </para>
+/// </remarks>
+internal interface IDeclinesForeignForms
+{
+    /// <summary>
+    ///     Gets a value indicating whether <see cref="PathFault.Rooted"/> and <see cref="PathFault.Escapes"/> from this
+    ///     resolver mean that it has no namespace for the form (the layer below decides) instead of a refusal.
+    /// </summary>
+    bool DeclinesRootedAndEscaping { get; }
+}
+
+/// <summary>
+///     Reads the declaration of <see cref="IDeclinesForeignForms"/> of a resolver.
+/// </summary>
+internal static class ForeignForms
+{
+    /// <summary>
+    ///     Decides whether a resolver declares that it has no namespace for rooted and above-the-root references.
+    /// </summary>
+    /// <param name="resolver">The resolver.</param>
+    /// <returns>True only for a resolver that declares it, or a decorator over one; false for every other resolver.</returns>
+    public static bool Declines(IResourceResolver resolver) => resolver is IDeclinesForeignForms { DeclinesRootedAndEscaping: true };
+}
+
+/// <summary>
 ///     The layered resolver that <see cref="ResourceResolverExtensions.Overlay"/> creates.
 /// </summary>
-internal sealed class OverlayResolver : IResourceResolver
+internal sealed class OverlayResolver : IResourceResolver, IDeclinesForeignForms
 {
     /// <summary>The layers, top first; at least two.</summary>
     private readonly IResourceResolver[] _layers;
@@ -77,6 +118,12 @@ internal sealed class OverlayResolver : IResourceResolver
     /// <returns>The layers, top first.</returns>
     public static IEnumerable<IResourceResolver> LayersOf(IResourceResolver resolver) =>
         resolver is OverlayResolver overlay ? overlay._layers : [resolver];
+
+    /// <summary>
+    ///     Gets a value indicating whether every layer declines rooted and above-the-root references, so that an outer
+    ///     overlay may pass them on; a single layer that owns them makes the refusal final.
+    /// </summary>
+    public bool DeclinesRootedAndEscaping => _layers.All(ForeignForms.Declines);
 
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)
@@ -97,8 +144,12 @@ internal sealed class OverlayResolver : IResourceResolver
                 return false;
             }
 
-            // A miss, or a form that this layer has no namespace for, is the next layer's to judge; any other refusal is final
-            if (decision.Fault is not (PathFault.NotFound or PathFault.Rooted or PathFault.Escapes))
+            // A miss is the next layer's to judge, and so is a form that this layer explicitly declares it has no namespace
+            // for (memory, for an absolute path); every other refusal is final, including a Rooted or Escapes refusal from a
+            // layer that owns those forms, so no layer below can bypass it
+            var passesOn = decision.Fault == PathFault.NotFound
+                || (decision.Fault is PathFault.Rooted or PathFault.Escapes && ForeignForms.Declines(_layers[index]));
+            if (!passesOn)
             {
                 return false;
             }
@@ -113,13 +164,18 @@ internal sealed class OverlayResolver : IResourceResolver
 /// </summary>
 /// <param name="inner">The wrapped resolver.</param>
 /// <param name="limits">The limits.</param>
-internal sealed class LimitedResolver(IResourceResolver inner, ResourceLimits limits) : IResourceResolver
+internal sealed class LimitedResolver(IResourceResolver inner, ResourceLimits limits) : IResourceResolver, IDeclinesForeignForms
 {
     /// <summary>The identities counted so far.</summary>
     private readonly HashSet<string> _counted = new(StringComparer.Ordinal);
 
     /// <summary>Guards <see cref="_counted"/>.</summary>
     private readonly object _gate = new();
+
+    /// <summary>
+    ///     Gets a value indicating whether the wrapped resolver declines rooted and above-the-root references.
+    /// </summary>
+    public bool DeclinesRootedAndEscaping => ForeignForms.Declines(inner);
 
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)
@@ -129,47 +185,53 @@ internal sealed class LimitedResolver(IResourceResolver inner, ResourceLimits li
             return false;
         }
 
-        // Count the distinct resources; a repeat of a counted one is free
-        lock (_gate)
+        // From here the opened resource is held in a local that the finally block disposes on every path (a refusal, a
+        // stream that throws while it is buffered, a throwing dispose) except the one that hands it to the caller
+        var opened = resource;
+        resource = null;
+        try
         {
-            if (!_counted.Contains(resource.Identity) && limits.MaxCount is { } max && _counted.Count >= max)
+            // Count the distinct resources; a repeat of a counted one is free
+            lock (_gate)
             {
-                resource.Dispose();
-                resource = null;
-                decision = PathDecision.Refuse(PathFault.TooMany, reference, $"read at most {max} distinct resources");
+                if (!_counted.Contains(opened.Identity) && limits.MaxCount is { } max && _counted.Count >= max)
+                {
+                    decision = PathDecision.Refuse(PathFault.TooMany, reference, $"read at most {max} distinct resources");
+                    return false;
+                }
+
+                _counted.Add(opened.Identity);
+            }
+
+            if (opened.Length is { } length)
+            {
+                // A known length is judged before any byte is read
+                if (length > limits.MaxBytes)
+                {
+                    decision = BoundedReader.TooLarge(reference, $"the resource is {length} bytes and the limit is {limits.MaxBytes}");
+                    return false;
+                }
+
+                // The caller owns the resource now, so the finally block must not dispose it
+                resource = opened;
+                opened = null;
+                return true;
+            }
+
+            // An unknown length is buffered up to the limit and then served from memory; the original is disposed by the
+            // finally block once it was read, or when reading it threw
+            if (!BoundedReader.TryRead(opened, reference, limits.MaxBytes, out var bytes, out decision))
+            {
                 return false;
             }
 
-            _counted.Add(resource.Identity);
-        }
-
-        if (resource.Length is not null)
-        {
-            // A known length is judged before any byte is read
-            if (resource.Length > limits.MaxBytes)
-            {
-                var length = resource.Length;
-                resource.Dispose();
-                resource = null;
-                decision = BoundedReader.TooLarge(reference, $"the resource is {length} bytes and the limit is {limits.MaxBytes}");
-                return false;
-            }
-
+            resource = new Resource(new MemoryStream(bytes, writable: false), opened.Location, opened.Identity, bytes.Length, opened.ReducedGuarantees);
             return true;
         }
-
-        // An unknown length is buffered up to the limit and then served from memory
-        var original = resource;
-        if (!BoundedReader.TryRead(original, reference, limits.MaxBytes, out var bytes, out decision))
+        finally
         {
-            original.Dispose();
-            resource = null;
-            return false;
+            opened?.Dispose();
         }
-
-        original.Dispose();
-        resource = new Resource(new MemoryStream(bytes, writable: false), original.Location, original.Identity, bytes.Length, original.ReducedGuarantees);
-        return true;
     }
 }
 
@@ -178,8 +240,13 @@ internal sealed class LimitedResolver(IResourceResolver inner, ResourceLimits li
 /// </summary>
 /// <param name="inner">The wrapped resolver.</param>
 /// <param name="deny">The predicate: null to allow, otherwise the reason to refuse.</param>
-internal sealed class FilterResolver(IResourceResolver inner, Func<ResourceInfo, string?> deny) : IResourceResolver
+internal sealed class FilterResolver(IResourceResolver inner, Func<ResourceInfo, string?> deny) : IResourceResolver, IDeclinesForeignForms
 {
+    /// <summary>
+    ///     Gets a value indicating whether the wrapped resolver declines rooted and above-the-root references.
+    /// </summary>
+    public bool DeclinesRootedAndEscaping => ForeignForms.Declines(inner);
+
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)
     {
@@ -218,8 +285,13 @@ internal sealed class FilterResolver(IResourceResolver inner, Func<ResourceInfo,
 /// </summary>
 /// <param name="inner">The wrapped resolver.</param>
 /// <param name="folders">The folders to try, in order.</param>
-internal sealed class SearchFolderResolver(IResourceResolver inner, ContentLocation[] folders) : IResourceResolver
+internal sealed class SearchFolderResolver(IResourceResolver inner, ContentLocation[] folders) : IResourceResolver, IDeclinesForeignForms
 {
+    /// <summary>
+    ///     Gets a value indicating whether the wrapped resolver declines rooted and above-the-root references.
+    /// </summary>
+    public bool DeclinesRootedAndEscaping => ForeignForms.Declines(inner);
+
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)
     {
@@ -265,8 +337,13 @@ internal sealed class SearchFolderResolver(IResourceResolver inner, ContentLocat
 /// </summary>
 /// <param name="inner">The wrapped resolver.</param>
 /// <param name="token">The token to observe.</param>
-internal sealed class CancellationResolver(IResourceResolver inner, CancellationToken token) : IResourceResolver
+internal sealed class CancellationResolver(IResourceResolver inner, CancellationToken token) : IResourceResolver, IDeclinesForeignForms
 {
+    /// <summary>
+    ///     Gets a value indicating whether the wrapped resolver declines rooted and above-the-root references.
+    /// </summary>
+    public bool DeclinesRootedAndEscaping => ForeignForms.Declines(inner);
+
     /// <inheritdoc/>
     public bool TryOpen(string reference, ContentLocation referrer, [NotNullWhen(true)] out Resource? resource, out PathDecision decision)
     {
