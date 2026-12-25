@@ -97,6 +97,13 @@
         "printmark"
       ],
       "rollForward": false
+    },
+    "demaconsulting.docdown.tool": {
+      "version": "0.4.1",
+      "commands": [
+        "docdown"
+      ],
+      "rollForward": false
     }
   }
 }
