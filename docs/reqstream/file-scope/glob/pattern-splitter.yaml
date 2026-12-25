@@ -13,8 +13,8 @@ sections:
             requirements:
               - id: FileScope-Glob-PatternSplitter-Split
                 title: >-
-                  The PatternSplitter unit shall split a pattern at the first segment that contains '*', '?', '[', or,
-                  when braces expand, '{', into a literal base and a tail, under explicit Windows or POSIX rules.
+                  The PatternSplitter unit shall split a pattern at the first segment that contains `*`, `?`, `[`, or,
+                  when braces expand, `{`, into a literal base and a tail, under explicit Windows or POSIX rules.
                 justification: |
                   The literal base is the folder a walk starts from; explicit rules let both forms be tested on every
                   operating system.

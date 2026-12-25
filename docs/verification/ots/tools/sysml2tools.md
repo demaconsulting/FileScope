@@ -21,9 +21,9 @@ Second, `lint.ps1` runs `dotnet sysml2tools lint --strict-unresolved 'docs/sysml
 FileScope model and fails the build on any syntax or reference error. The build-docs job runs
 `dotnet sysml2tools render` to produce one SVG file per declared view under `docs/design/generated/`. FileAssert then
 directly asserts that each declared view's SVG file exists and is well-formed XML with an `<svg>` root element
-(`SysML2Tools_SoftwareStructureViewSvg`, `SysML2Tools_FileScopeViewSvg`, `SysML2Tools_ToolchainViewSvg`),
-before Pandoc compiles `docs/design/*.md`, which embed those SVG files by filename. A CI build failure at any of these
-steps is evidence that SysML2Tools did not produce the required model validation or diagrams against the real model.
+(`SysML2Tools_SoftwareStructureViewSvg`, `SysML2Tools_FileScopeViewSvg`, `SysML2Tools_ToolchainViewSvg`), before
+PrintMark compiles `docs/design/*.md`, which embed those SVG files by filename. A CI build failure at any of these steps
+is evidence that SysML2Tools did not produce the required model validation or diagrams against the real model.
 
 ### Test Scenarios
 
