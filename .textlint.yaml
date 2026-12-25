@@ -187,6 +187,7 @@ words:
   - thirdparty
   - TOCTOU
   - unidirectionality
+  - newpage
   - venv
   - Werror
   - Wextra
