@@ -379,8 +379,8 @@ also embed that subsystem's focused dependency view(s) alongside the query outpu
   step in the CI design-document job — `lint.ps1` gates every later job (including document
   generation) transitively, so linting the model there is both earlier and non-duplicated.
   Run `dotnet sysml2tools lint --strict-unresolved 'docs/sysml2/**/*.sysml'`.
-- The CI design-document job renders the views (see the render command above) before running Pandoc, so generated SVGs
-  exist before HTML generation.
+- The CI design-document job renders the views (see the render command above) before running PrintMark, so generated
+  SVGs exist before the PDF is compiled.
 - `sysml2tools` is pinned in `.config/dotnet-tools.json` (`demaconsulting.sysml2tools.tool`, minimum
   version 0.3.0-beta.7) and listed in `.versionmark.yaml`'s captured tool list.
 
