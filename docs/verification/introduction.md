@@ -30,10 +30,9 @@ This document covers the verification design for:
 - **FileScope (System)** and its **Paths**, **Policy**, **Primitives**, **Glob**, **Traversal**, **Writing**, and
   **Resources** subsystems
 
-The OTS tools (ApiMark, BuildMark, CanvasNet, FileAssert, LintMark, Pandoc, ReqStream, ReviewMark, SarifMark, SbomMark,
-SonarMark,
-SonarScanner, SysML2Tools, TextLint, VersionMark, WeasyPrint, xUnit, and YamlLint) are verified by the evidence they
-produce in CI, described in *OTS Verification Evidence*.
+The OTS tools (ApiMark, BuildMark, CanvasNet, FileAssert, LintMark, PrintMark, ReqStream, ReviewMark, SarifMark,
+SbomMark, SonarMark, SonarScanner, SysML2Tools, TextLint, VersionMark, xUnit, and YamlLint) are verified by the evidence
+they produce in CI, described in *OTS Verification Evidence*.
 
 The following topics are explicitly excluded from this verification documentation:
 

@@ -489,7 +489,7 @@ sections:
         tags: [system]
         justification: |
           Seven engines with different wildcard alphabets exist today; Microsoft.Extensions.FileSystemGlobbing
-          treats '?' and '[' as literals while the tools' own splitters treat them as wildcards.
+          treats `?` and `[` as literals while the tools' own splitters treat them as wildcards.
         children:
           - FileScope-Glob-Syntax
           - FileScope-Glob-Braces
