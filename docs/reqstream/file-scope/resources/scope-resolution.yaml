@@ -54,8 +54,8 @@ sections:
                 title: >-
                   The ScopeResolution unit shall refuse a reference that is never a local file in every mode before
                   any file is touched, with the fault that names it, and on Windows shall refuse a name that contains
-                  one of the characters '<', '>', '"', '|', '?', and '*' with the InvalidName fault, so that the
-                  operating system never reports such a reference as an error that is not a decision.
+                  one of the characters '<', '>', '"', '?', and '*', or a vertical bar, with the InvalidName fault, so
+                  that the operating system never reports such a reference as an error that is not a decision.
                 justification: |
                   Decomposes FileScope-Resources-NeverLocal. A document with a remote URL, a network share, a device, a
                   stream, or a query-like name must be refused with a reason, never crash its reader; the platform

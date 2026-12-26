@@ -16,7 +16,9 @@ documentation collection is delivered as a final PDF artifact by one tool.
 - Metadata overrides from the command line (`--meta version` and `--meta date`)
 - PDF/A-3u output with a tagged PDF/UA structure
 - Native drawing of SVG pictures, including the SVG views that SysML2Tools renders for the design document
-- Strict mode (`--strict`), which fails the build on any warning such as a broken link or an unreadable picture
+- Strict mode (`--strict`), which fails the build on errors and on the warnings that strict mode turns into errors,
+  such as a broken link, a missing or unreadable picture, or a project or theme warning; some layout and content
+  warnings (for example PM0004, PM0007, and PM0011) remain non-fatal warnings under `--strict` and still exit 0
 
 ### Integration Pattern
 

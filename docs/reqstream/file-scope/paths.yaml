@@ -155,8 +155,8 @@ sections:
 
           - id: FileScope-Paths-PortableName
             title: >-
-              The Paths subsystem shall refuse a name segment that is empty, '.', '..', contains '/ \ : * ? " < > |'
-              or a control character, ends with a dot or space, is a reserved device name with or without an
+              The Paths subsystem shall refuse a name segment that is empty, '.', '..', contains '/ \ : * ? " < >',
+              a vertical bar, or a control character, ends with a dot or space, is a reserved device name with or without an
               extension, or is longer than 255 UTF-16 code units, on every operating system.
             justification: |
               Decomposes FileScope-System-PortableNames (ApiMark FileNameRules, DocDown ScratchFolder).
