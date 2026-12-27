@@ -169,6 +169,44 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that a file root is refused with NetworkRefused when either the file or the folder held for it is not
+    ///     on a known local file system, as for a folder root, unless reduced guarantees are accepted, when the scope
+    ///     reports no race safety and reads the file with the operation marked as reduced.
+    /// </summary>
+    [Fact]
+    public void Scope_Create_FileRootFileOrFolderNotLocal_NetworkRefusedUnlessAccepted()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        foreach (var fileNotLocal in new[] { true, false })
+        {
+            // Arrange: the file's own file system, or the one of its folder, is reported as unknown
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            var unknown = fileNotLocal ? tree.R("README.md") : tree.Root;
+            var primitives = new FaultInjectingPrimitives(platform)
+            {
+                MapLocality = (real, locality) => string.Equals(real, unknown, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Unknown : locality,
+            };
+            var options = new ScopeOptions { BaseDirectory = tree.Base, LinkMode = LinkMode.Block, Roots = ["root/README.md"] };
+
+            // Act
+            var error = Assert.Throws<PathAccessException>(() => Scope.Create(options, primitives));
+            var leaked = primitives.Leaked();
+            using var accepted = Scope.Create(options with { AcceptReducedGuarantees = true }, primitives);
+            var read = accepted.TryReadAllText("root/README.md", out var text, out var decision);
+
+            // Assert
+            Assert.Equal(PathFault.NetworkRefused, error.Fault);
+            Assert.Equal("root/README.md", error.Input);
+            Assert.Empty(leaked);
+            Assert.False(accepted.HasRaceSafety);
+            Assert.True(read && decision.IsAllowed, $"{fileNotLocal}: {decision}");
+            Assert.Equal("ROOT-FILE", text);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a regular file is read as text, as bytes, and through an opened file in every link mode, with its
     ///     requested and final paths and length, and not marked reduced.
     /// </summary>
@@ -2434,6 +2472,45 @@ public class ScopeTests
         Assert.False(file);
         Assert.Null(fileListing);
         Assert.Equal(PathFault.NotFound, fileDecision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a folder that replaces a file root after the scope was created is never opened through it: a read,
+    ///     a listing, and a glob of its name are refused and none of its entries is disclosed, in both contained modes, as
+    ///     a file root only ever yields a regular file.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_ReplacedByFolderAfterCreation_ListGlobReadRefused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: a file root whose name later holds a folder with entries
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            using var scope = tree.OpenScopeRoots(mode, ["README.md"]);
+            File.Delete(tree.R("README.md"));
+            tree.Write("README.md/secret.txt", "CANARY");
+
+            // Act
+            var read = scope.TryReadAllText("README.md", out var text, out var readDecision);
+            var listed = scope.TryList("README.md", out var listing, out var listDecision);
+            var literal = scope.Glob(PatternList.Of("README.md"));
+            var below = scope.Glob(PatternList.Of("README.md/**"));
+            var belowRead = scope.TryReadAllText("README.md/secret.txt", out var belowText, out var belowDecision);
+
+            // Assert
+            Assert.False(read);
+            Assert.Null(text);
+            Assert.Equal(PathFault.NotRegularFile, readDecision.Fault);
+            Assert.False(listed);
+            Assert.Null(listing);
+            Assert.Equal(PathFault.NotRegularFile, listDecision.Fault);
+            Assert.Empty(literal.Matches);
+            Assert.Empty(below.Matches);
+            Assert.False(belowRead);
+            Assert.Null(belowText);
+            Assert.Equal(PathFault.OutsideRoots, belowDecision.Fault);
+        }
     }
 
     /// <summary>

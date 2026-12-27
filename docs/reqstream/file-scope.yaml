@@ -208,8 +208,9 @@ sections:
       - id: FileScope-System-SecurityLevels
         title: >-
           Every operation, and every kind of root (a folder or a single file), shall obey the security level the caller
-          selected - Scope.Trusted / LinkMode.Follow; Contained with LinkMode.Within, where hard links are allowed only
-          when AllowHardLinks is set; or Contained with LinkMode.Block, the default - with no per-feature exception.
+          selected - Scope.Trusted / LinkMode.Follow; Contained with LinkMode.Within; or Contained with LinkMode.Block,
+          the default - where, in both contained levels, hard links are refused unless AllowHardLinks is set, with no
+          per-feature exception.
         tags: [system, security]
         justification: |
           FileScope is a security library: a caller chooses one of three levels and must be able to rely on it. A

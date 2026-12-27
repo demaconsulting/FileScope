@@ -52,6 +52,11 @@ like a folder root that contains only that file:
 - `RootSet_Open_FileRootGivenAsLink_KeepsTheLinkNameAsTheLeaf` (needs symbolic links, skipped where the machine cannot
   create them) - a root written as a link to a file is not followed at its name: the leaf name is the link's, the
   folder is held, and the link's name, not the target's, is matched by the root.
+- `RootSet_Open_FileRootWithShortName_RefusedOnlyForFileRootsUnderWindowsRules` - under the Windows rules a file root
+  written `LONGFI~1.TXT` throws `ShortName` (scripted primitives, so it runs on every platform), a folder root written
+  with a short name is accepted, and under the POSIX rules a file called `LONGFI~1.TXT` is an ordinary file root.
+- `RootSet_Open_FileRootFailsMidway_ClosesEveryHandle` - when the second `OpenRoot` or the second `GetInfo` of a file
+  root (the call for the folder that holds the file) throws, every handle the wrapper returned is closed.
 
 **FileScope-Policy-RootSet-FileRootExact** - a file root matches exactly its own path:
 
@@ -91,6 +96,9 @@ like a folder root that contains only that file:
   are opened and classified as local, not local, and not local, which makes the set report no race safety with the
   given primitives kept; a set of local roots reports race safety; and under Windows rules a root written as a UNC
   path whose server reports a local file system is classified as not local.
+- `RootSet_Open_FileRootFileOrFolderNotLocal_ClassifiedNotLocal` - a file root is local only when both the file and the
+  folder held for it are local: a file on an unknown or a network file system in a local folder, and a local file in a
+  folder on an unknown file system, are all not local, and the set then reports no race safety.
 
 **FileScope-Policy-RootSet-Identity** - each held root keeps its identity, and an entry is recognized as a root by it:
 

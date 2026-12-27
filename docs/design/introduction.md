@@ -117,11 +117,12 @@ fixed (the threat model's *Design Invariants* section states the same):
 | Level | Setting | Links | Hard links |
 | --- | --- | --- | --- |
 | 1. Anything goes | `Scope.Trusted` / `Follow` | Followed | Allowed |
-| 2. I have links but stay under my roots | `Contained` + `Within` | Under a root only | `AllowHardLinks` only |
-| 3. Trust nothing (default) | `Contained` + `Block` | None | None |
+| 2. I have links but stay under my roots | `Contained` + `Within` | Under a root only | Refused by default |
+| 3. Trust nothing (default) | `Contained` + `Block` | None | Refused by default |
 
 At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
-default.
+default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
+either contained level.
 
 Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
 redirect an operation. Every feature maps onto these levels; no feature adds its own exception. For a contributor or an

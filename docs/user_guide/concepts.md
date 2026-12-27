@@ -82,13 +82,17 @@ it is read-only. It works in the `within` and `block` modes:
   A root written as a link is therefore refused in `block` when it is used (a link written as a *folder* root is
   followed once, as always). Another name of the same file (`copy.md` hard-linked to `README.md`) is just another path
   and is `OutsideRoots`.
-- **A replaced file is read.** As in a folder root, whatever regular file now has the name is the granted file. Renaming
-  the file away makes its old name `NotFound` and its new name `OutsideRoots`.
+- **A replaced file is read, a replaced folder is not.** As in a folder root, whatever regular file now has the name is
+  the granted file. A folder (or anything that is not a regular file) that replaces it is `NotRegularFile` for every
+  operation, so its entries are never listed or read through the file root. Renaming the file away makes its old name
+  `NotFound` and its new name `OutsideRoots`.
 - **Not a file or folder.** A root that does not exist, or that is neither a regular file nor a folder (a device, a
   pipe, a socket), is refused when the scope is created with `NotFound` (*pass an existing regular file or folder as a
-  root*).
-- **Names.** Case and Windows name rules are the platform's own (see *Platform Notes*). `Scope.Roots` lists the path of
-  the file.
+  root*). A file root on a file system that is not known to be local (the file or its folder) needs
+  `AcceptReducedGuarantees`, as a folder root there does (`NetworkRefused` otherwise).
+- **Names.** Case and Windows name rules are the platform's own (see *Platform Notes*). On Windows a file root written
+  with an 8.3 short name (`LONGFI~1.TXT`) is refused with `ShortName` when the scope is created; write the full name.
+  `Scope.Roots` lists the path of the file.
 
 ## Link Modes
 

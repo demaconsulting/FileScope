@@ -453,8 +453,10 @@ sections:
                   existence queries, metadata queries, real-path queries, and a literal glob for exactly that file,
                   list the file's real path in its roots, refuse everything else in the file's folder as outside the
                   roots, refuse to list or glob its folder, report the file as no folder, and refuse a root that is
-                  neither a regular file nor a folder with the NotFound fault, and release the held folder handle when
-                  disposed.
+                  neither a regular file nor a folder with the NotFound fault, refuse a file root whose file or held folder
+                  is not on a known local file system with the NetworkRefused fault unless reduced guarantees are
+                  accepted, refuse a folder that replaces the file after creation without disclosing its entries, and
+                  release the held folder handle when disposed.
                 justification: |
                   Decomposes FileScope-Policy-FileRoots (FileScope issue 51) for the public operations of a scope.
                 tests:
@@ -462,6 +464,8 @@ sections:
                   - Scope_Contained_FileRoot_SiblingsParentAndPrefixRefused
                   - Scope_Contained_FileRoot_ExistenceAndMetadata_Allowed
                   - Scope_Contained_FileRoot_ListParentAndFileRefused
+                  - Scope_Contained_FileRoot_ReplacedByFolderAfterCreation_ListGlobReadRefused
+                  - Scope_Create_FileRootFileOrFolderNotLocal_NetworkRefusedUnlessAccepted
                   - Scope_Contained_FileRoot_GlobLiteralSelectsWildcardInParentRefused
                   - Scope_Create_NeitherFileNorFolderRoot_ThrowsNotFound
                   - Scope_Create_FileRoot_DisposeReleasesHandles

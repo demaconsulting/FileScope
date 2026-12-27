@@ -312,7 +312,9 @@ internal sealed class AccessEvaluator
     ///     Decides on the facts of an opened entry.
     /// </summary>
     /// <remarks>
-    ///     In order: the entry's kind must match the intent; in the contained modes, the entry must be on a known local
+    ///     In order: the entry's kind must match the intent, and an entry reached through a file root must be a regular
+    ///     file (<see cref="PathFault.NotRegularFile"/>: a folder that replaced the file after the scope was created is
+    ///     never opened through it); in the contained modes, the entry must be on a known local
     ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
     ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
     ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
@@ -364,6 +366,13 @@ internal sealed class AccessEvaluator
         if (kindFault != PathFault.None)
         {
             return PathDecision.Refuse(kindFault, input);
+        }
+
+        // A file root admits one name, and what the root yields is a regular file: a folder (or any other entry) that now
+        // has the name would put its entries into the grant, which a folder root that contains only the file never held
+        if (walkRoot is { IsFile: true } && facts.Kind != EntryKind.File)
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, input);
         }
 
         if (!Roots.IsContained)

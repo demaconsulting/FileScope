@@ -54,11 +54,12 @@ fixed:
 | Level | Setting | Links | Hard links |
 | --- | --- | --- | --- |
 | 1. Anything goes | `Scope.Trusted` / `Follow` | Followed | Allowed |
-| 2. I have links but stay under my roots | `Contained` + `Within` | Under a root only | `AllowHardLinks` only |
-| 3. Trust nothing (default) | `Contained` + `Block` | None | None |
+| 2. I have links but stay under my roots | `Contained` + `Within` | Under a root only | Refused by default |
+| 3. Trust nothing (default) | `Contained` + `Block` | None | Refused by default |
 
 At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
-default.
+default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
+either contained level.
 
 Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
 redirect an operation. Every feature maps onto these levels; no feature adds its own exception. For a contributor or an
@@ -184,14 +185,19 @@ its own (see *Design Invariants*):
 - **Representation.** The scope holds the handle of the folder that holds the file (the folders above it are followed
   once and trusted at creation, exactly as the folders above a folder root are) and the file's name. Only that name is
   admitted below the folder, so every walk, link rule, and check (`PathWalker`, `AccessEvaluator.CheckOpened`, the
-  settled name confirmation, the mount check) is the folder-root code, unchanged, and decides on the opened handle.
+  settled name confirmation, the mount check) is the folder-root code, unchanged, and decides on the opened handle. The
+  root is local only when both the file and the folder held for it are on a known local file system, so a file on a
+  network or unknown file system needs `AcceptReducedGuarantees` exactly as a folder root there does.
 - **Exact matching (T7, T8).** A file root contains exactly its own path, by its requested or real spelling, under the
   platform's identity rule. A path below the file, a longer name that starts with its name (`README.md.bak`), a
   sibling, the folder that holds the file, and any `..` form that collapses onto one of these are `OutsideRoots`; a
   relative link target at the file's name that reaches another name is `OutsideRoots` too, and the kernel fast path
   is not used, so no other name is ever opened. Case follows the platform: Windows and macOS compare ignoring case,
   Linux compares exactly. 8.3 short names, alternate data streams, and trailing dots or spaces are refused before any
-  I/O by the contained-mode name rules (T5, T6).
+  I/O by the contained-mode name rules (T5, T6); a file root itself written with an 8.3 name is refused with
+  `ShortName` when the scope is created, because every later access spells the long name.
+- **Only a regular file.** A file root yields a regular file or nothing: a folder (or any other entry) that replaces
+  the file after the scope was created is `NotRegularFile` for every operation, so its entries are never disclosed.
 - **Links (T2) and hard links (T4).** The file's own name is an entry inside the virtual folder, so the link mode
   decides it on every access, as it decides a link inside a folder root: a symbolic link there is `LinkRefused` in the
   block mode, and in the within mode it is followed only when its absolute target maps onto an allowed root. A

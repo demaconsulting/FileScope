@@ -285,7 +285,8 @@ sections:
                   mode applies to the file's own name (LinkRefused in the block mode, and in the within mode a link is
                   followed only through a target under an allowed root, never to another name in the file's folder),
                   a hard-linked file is refused unless hard links are allowed, a name that holds nothing or is opened as
-                  a folder is NotFound, and the reduced-guarantee rules apply unchanged.
+                  a folder is NotFound, a folder (or any other entry) that replaces the file is NotRegularFile and is
+                  never opened, and the reduced-guarantee rules apply unchanged.
                 justification: |
                   A file root has no policy of its own: the walk, the link mode, and the checks on the opened handle are
                   the folder-root ones, with the one name admitted below the folder.
@@ -293,6 +294,7 @@ sections:
                   - PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed
                   - PathWalker_TryOpen_FileRoot_FolderIntent_NotFound
                   - PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName
+                  - PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent
                   - PathWalker_TryOpen_FileRootReplacedBySymlink_LinkRefused
                   - PathWalker_TryOpen_FileRootReplacedByLinkToItsFolder_Refused
                   - PathWalker_TryOpen_FileRootRemovedOrRenamedAway_NotFound

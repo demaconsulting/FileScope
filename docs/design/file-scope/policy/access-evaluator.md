@@ -94,7 +94,9 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
 1. Kind against intent, in every mode: `ReadFile`, `WriteFile`, and `DeleteFile` need a regular file (`NotRegularFile`
    otherwise, since reading a device or pipe can block a tool forever, and a conditional deletion removes only a regular
    file it inspected); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
-   accepts any kind.
+   accepts any kind. An entry reached through a file root (`walkRoot` is a file root) must be a regular file whatever
+   the intent (`NotRegularFile`): a folder that replaced the file after the scope was created is never opened through
+   it, so its entries are not disclosed, while a link at the file's name keeps the link-mode result decided by the walk.
 2. In the follow mode, allow.
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
    unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never

@@ -1690,6 +1690,37 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a file root whose name later holds a folder never opens it, for any intent: a file root only
+    ///     yields a regular file, so the folder's entries cannot be reached through it, in both contained modes.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("README.md", "ROOT-FILE");
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                File.Delete(tree.R("README.md"));
+                tree.Write("README.md/secret.txt", "CANARY");
+
+                foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.ReadFolder, OpenIntent.Facts })
+                {
+                    // Act
+                    var result = scope.Walker.TryOpen("README.md", intent);
+                    result.Handle?.Dispose();
+
+                    // Assert
+                    Assert.True(result.Decision.Fault == PathFault.NotRegularFile && result.Handle is null, $"{name}/{mode}/{intent}: {result.Decision}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a file root whose name later holds a link to an outside file is refused as a link exactly as in
     ///     a folder root: LinkRefused in the block mode, and never the target in the within mode.
     /// </summary>
@@ -2104,9 +2135,10 @@ public class PathWalkerTests
         string[] separators = ["/", "//", "/./", "\\", "\\\\", "/../"];
         string[] prefixes = [string.Empty, string.Empty, tree.Root + Path.DirectorySeparatorChar, tree.Base + Path.DirectorySeparatorChar, "./", "../root/"];
         var paths = new List<string>();
+        var builder = new System.Text.StringBuilder();
         for (var index = 0; index < 1500; index++)
         {
-            var builder = new System.Text.StringBuilder(prefixes[random.Next(prefixes.Length)]);
+            builder.Clear().Append(prefixes[random.Next(prefixes.Length)]);
             var count = random.Next(1, 6);
             for (var token = 0; token < count; token++)
             {

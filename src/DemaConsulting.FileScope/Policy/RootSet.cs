@@ -104,7 +104,8 @@ internal sealed class RootSet : IDisposable
     ///     the file's name (as written, never followed) is the one name admitted below it. Duplicate and
     ///     nested roots are kept. In the contained modes the root handles stay open until <see cref="Dispose"/>. A root is
     ///     classified as local (<see cref="HeldRoot.IsLocal"/>) only when its file system is positively identified as
-    ///     local and it is not written as a network path, because the policy's hard-link and removed-name refusals rely
+    ///     local (for a file root, both the file's and its folder's) and it is not written as a network path, because the
+    ///     policy's hard-link and removed-name refusals rely
     ///     on the local kernel serializing name changes. Nothing is refused for that classification or for the
     ///     primitives' capabilities here: <see cref="Scope"/> refuses them when it creates a contained scope, unless the
     ///     caller accepted reduced guarantees, and <see cref="HasRaceSafety"/> reports them.
@@ -123,7 +124,8 @@ internal sealed class RootSet : IDisposable
     ///     Thrown with <see cref="PathFault.Unsupported"/> when the base is not fully qualified; with
     ///     <see cref="PathFault.InvalidOption"/> when roots are given in the follow mode or missing in a contained mode;
     ///     with <see cref="PathFault.NotFound"/> when a root does not exist or is neither a regular file nor a folder (a
-    ///     device, pipe, or socket); and with a form fault for a root that cannot be resolved.
+    ///     device, pipe, or socket); with <see cref="PathFault.ShortName"/> when a file root is written with a short (8.3)
+    ///     name on Windows; and with a form fault for a root that cannot be resolved.
     /// </exception>
     public static RootSet Open(
         IFileSystemPrimitives primitives,
@@ -287,7 +289,10 @@ internal sealed class RootSet : IDisposable
     ///     becomes a file root, which is held exactly as a folder root that contains only that file: the folder that
     ///     holds it is opened the same way (the folders above it are followed once and trusted, as above a folder root)
     ///     and the file's name is the one name admitted below it. The name is the one written, so a link at it is not
-    ///     followed here: the link mode decides it on every access, as for a link inside a folder root.
+    ///     followed here: the link mode decides it on every access, as for a link inside a folder root. The root is local
+    ///     only when both the file and the folder held for it are on a known local file system, and a file given by a
+    ///     short (8.3) alias is refused (every later access spells the long name, which the alias would not admit).
+    ///     Every handle opened here is closed on every failure.
     /// </remarks>
     /// <param name="primitives">The primitives.</param>
     /// <param name="baseDirectory">The normalized base folder.</param>
@@ -296,27 +301,43 @@ internal sealed class RootSet : IDisposable
     /// <returns>The held root.</returns>
     /// <exception cref="PathException">
     ///     Thrown with <see cref="PathFault.NotFound"/> for a missing root or one that is neither a regular file nor a
-    ///     folder.
+    ///     folder, and with <see cref="PathFault.ShortName"/> for a file written with a short (8.3) name on Windows.
     /// </exception>
     private static HeldRoot OpenRoot(IFileSystemPrimitives primitives, string baseDirectory, string root, PathRules rules)
     {
         ArgumentNullException.ThrowIfNull(root);
         var requested = FsPath.Resolve(baseDirectory, root, rules);
 
-        // Open the root following links (folders above and at a root are trusted)
-        var handle = OpenOrNotFound(primitives, requested.Text, root);
+        // Open the root following links (folders above and at a root are trusted). Every handle opened below is closed
+        // unless it is handed to the held root: 'folder' is the handle to keep, 'file' only the probe of a file root
+        FsHandle? file = null;
+        var folder = OpenOrNotFound(primitives, requested.Text, root);
+        var handedOver = false;
         try
         {
             // A root must be a folder or a regular file; a file root is held as its folder
-            var facts = primitives.GetInfo(handle);
+            var facts = primitives.GetInfo(folder);
             string? leaf = null;
+            var fileIsLocal = true;
             if (facts.Kind == EntryKind.File && requested.Segments.Count > 0)
             {
+                // The file's own locality is kept: the folder that holds it describes only itself, and the file can be on
+                // another file system than its folder (a mounted single file)
                 leaf = requested.Segments[^1];
+                fileIsLocal = facts.Locality == FileSystemLocality.Local;
+
+                // A short (8.3) alias would be held as the leaf, but every later access spells the long name (an alias is
+                // refused as ShortName) and is then not admitted, so the file would be unreadable; refuse it up front
+                if (rules.IsWindows && PathSyntax.IsShortNameShape(leaf))
+                {
+                    throw new PathException(PathFault.ShortName, root);
+                }
+
                 requested = new ResolvedPath(requested.Root, requested.Segments.Take(requested.Segments.Count - 1).ToList(), rules);
-                handle.Dispose();
-                handle = OpenOrNotFound(primitives, requested.Text, root);
-                facts = primitives.GetInfo(handle);
+                var holder = OpenOrNotFound(primitives, requested.Text, root);
+                file = folder;
+                folder = holder;
+                facts = primitives.GetInfo(folder);
             }
 
             if (facts.Kind != EntryKind.Folder)
@@ -324,20 +345,30 @@ internal sealed class RootSet : IDisposable
                 throw new PathException(PathFault.NotFound, root, NotARootHint);
             }
 
-            var realText = primitives.GetRealPath(handle) ?? requested.Text;
+            var realText = primitives.GetRealPath(folder) ?? requested.Text;
             var real = FsPath.Resolve(baseDirectory, realText, rules);
-            // A root written as a network path is never local, whatever its server reports
-            var local = facts.Locality == FileSystemLocality.Local && !requested.Root.StartsWith(@"\\", StringComparison.Ordinal);
-            return new HeldRoot(requested, real, handle, local, leaf)
+
+            // A root written as a network path is never local, whatever its server reports; a file root is local only
+            // when both the file and the folder held for it are
+            var local = fileIsLocal && facts.Locality == FileSystemLocality.Local &&
+                        !requested.Root.StartsWith(@"\\", StringComparison.Ordinal);
+            var held = new HeldRoot(requested, real, folder, local, leaf)
             {
                 Identity = leaf is null ? facts.Identity : null,
                 AllowedPath = leaf is null ? real.Text : FsPath.Join(real.Text, [leaf], rules),
             };
+
+            // The held root owns the folder handle from here on
+            handedOver = true;
+            return held;
         }
-        catch
+        finally
         {
-            handle.Dispose();
-            throw;
+            file?.Dispose();
+            if (!handedOver)
+            {
+                folder.Dispose();
+            }
         }
     }
 
@@ -425,7 +456,8 @@ internal sealed class HeldRoot : IDisposable
     public bool IsFile => LeafName is not null;
 
     /// <summary>
-    ///     Gets a value indicating whether the root is on a known local file system and not written as a network path;
+    ///     Gets a value indicating whether the root is on a known local file system (for a file root, the file and its
+    ///     folder both) and not written as a network path;
     ///     a scope keeps a root that is not local only when it accepted reduced guarantees.
     /// </summary>
     public bool IsLocal { get; }

@@ -76,7 +76,10 @@ the 0.2.0 API plus the 0.2.1 additions, with 39 public types, under the same pol
   Every write here is an atomic replace or an exclusive create in the folder that holds the
   target, which would put the other files of that folder into the grant. A root that does not exist, or that is neither
   a regular file nor a folder (a device, pipe, or socket), is refused when the scope is created with `NotFound` and the
-  hint *pass an existing regular file or folder as a root*. The rules for case and Windows names are in *Platform
+  hint *pass an existing regular file or folder as a root*. A folder that replaces the file after the scope was created
+  is `NotRegularFile` and never opened through the file root; a file root on a file system that is not known to be local
+  needs `AcceptReducedGuarantees` as a folder root does; and, on Windows, a file root written with an 8.3 short name is
+  refused with `ShortName` when the scope is created. The rules for case and Windows names are in *Platform
   Notes*.
 
 ### 0.2.1 superseded workarounds

@@ -46,9 +46,12 @@ the set is immutable after `Open`; every held handle names a folder; duplicate a
    file with `NotFound`, and capture the real path from `GetRealPath` (the requested spelling when the platform reports
    none). A regular file becomes a file root: its folder is opened the same way and held instead, and the file's name
    as written is the one admitted name; the name is not followed, so a link at it is decided by the link mode on every
-   access, as for a link inside a folder root. A root is local when its facts
-   report `FileSystemLocality.Local` and its requested spelling is not a UNC path: a file server may report any
-   file-system name, so a root written as a network path is never local.
+   access, as for a link inside a folder root. A file root written with a short (8.3) name on Windows is refused with
+   `ShortName` (every later access spells the long name, so the alias would never be admitted). A root is local when
+   its facts (for a file root, both the file's and its folder's) report `FileSystemLocality.Local` and its requested
+   spelling is not a UNC path: a file server may report any
+   file-system name, so a root written as a network path is never local. The handles opened for a root are closed on
+   every failure.
 5. Record `HasRaceSafety` as true only when the primitives report every `RaceSafe` operation and every root is local.
    `HasRaceSafety` describes the platform and the roots at creation; with the opt-in, a folder or entry on a file
    system that is not local met later during a walk is allowed, and the operation that met it is marked
@@ -78,7 +81,7 @@ is allowed when it is itself a held root, because the caller allowed that folder
 All refusals are `PathException` values thrown from `Open`: `Unsupported` for a base that is not fully qualified,
 `InvalidOption` for roots in the follow mode or none in a contained mode, `NotFound` for a root that does not exist,
 cannot be opened (`IOException` or `UnauthorizedAccessException`, kept as the inner exception), or is neither a regular
-file nor a folder, and
+file nor a folder, and a `ShortName` fault for a file root written with a short (8.3) name on Windows, and
 a form fault from the Paths subsystem for a root or base that cannot be resolved. Null arguments throw
 `ArgumentNullException`. The lookups do not throw for unmatched paths; they return `null`.
 

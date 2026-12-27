@@ -392,6 +392,12 @@ tests of the Resources subsystem's *ScopeResolution* unit, which reach it throug
   file as `./README.md`, and its metadata and real path are the file's.
 - `Scope_Contained_FileRoot_ListParentAndFileRefused` - listing the folder is `OutsideRoots`, and listing the file is
   `NotFound`.
+- `Scope_Contained_FileRoot_ReplacedByFolderAfterCreation_ListGlobReadRefused` - after the file is replaced by a folder
+  with an entry, a read and a listing of its name are `NotRegularFile`, a literal glob and a glob below it select
+  nothing, and a read of the entry is `OutsideRoots`, in both contained modes.
+- `Scope_Create_FileRootFileOrFolderNotLocal_NetworkRefusedUnlessAccepted` - when the file, or the folder that holds it,
+  is reported on a file system that is not local, creating the scope throws `NetworkRefused` and closes every handle;
+  with reduced guarantees accepted the scope is created without race safety and reads the file.
 - `Scope_Contained_FileRoot_GlobLiteralSelectsWildcardInParentRefused` - a literal glob selects the file; a wildcard
   glob that needs the folder, a pattern below the file, and a literal sibling select nothing, and the wildcard and the
   sibling report an `OutsideRoots` refusal.

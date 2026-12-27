@@ -122,6 +122,102 @@ public class RootSetTests
     }
 
     /// <summary>
+    ///     Validates that a file root is classified as local only when both the file and the folder held for it are on a
+    ///     known local file system: a file on an unknown or network file system is not local even when its folder is, and
+    ///     a folder that is not local makes it not local too.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FileRootFileOrFolderNotLocal_ClassifiedNotLocal()
+    {
+        // Arrange: /ok/f.txt is local in a local folder; the others differ in the file's or the folder's file system
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        var file = ScriptedPrimitives.Folder with { Kind = EntryKind.File };
+        primitives.Facts["/ok"] = ScriptedPrimitives.Folder;
+        primitives.Facts["/ok/f.txt"] = file;
+        primitives.Facts["/fileUnknown"] = ScriptedPrimitives.Folder;
+        primitives.Facts["/fileUnknown/f.txt"] = file with { Locality = FileSystemLocality.Unknown };
+        primitives.Facts["/fileNetwork"] = ScriptedPrimitives.Folder;
+        primitives.Facts["/fileNetwork/f.txt"] = file with { Locality = FileSystemLocality.Network };
+        primitives.Facts["/folderUnknown"] = ScriptedPrimitives.Folder with { Locality = FileSystemLocality.Unknown };
+        primitives.Facts["/folderUnknown/f.txt"] = file;
+
+        // Act
+        using var roots = RootSet.Open(
+            primitives,
+            "/",
+            ["/ok/f.txt", "/fileUnknown/f.txt", "/fileNetwork/f.txt", "/folderUnknown/f.txt"],
+            LinkMode.Within,
+            acceptReducedGuarantees: true);
+        using var local = RootSet.Open(primitives, "/", ["/ok/f.txt"], LinkMode.Block, false);
+
+        // Assert
+        Assert.All(roots.Roots, root => Assert.True(root.IsFile));
+        Assert.Equal([true, false, false, false], roots.Roots.Select(root => root.IsLocal));
+        Assert.False(roots.HasRaceSafety);
+        Assert.True(local.HasRaceSafety);
+    }
+
+    /// <summary>
+    ///     Validates that, under the Windows rules, a file root written with a short (8.3) name is refused with ShortName
+    ///     when the scope is created (every later access spells the long name, which the alias would not admit), while a
+    ///     folder root written the same way and a short-name-shaped file name under the POSIX rules are accepted.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FileRootWithShortName_RefusedOnlyForFileRootsUnderWindowsRules()
+    {
+        // Arrange
+        var windows = new ScriptedPrimitives { Rules = PathRules.Windows };
+        windows.Existing.Add(@"C:\root");
+        windows.Existing.Add(@"C:\root\LONGFO~1");
+        windows.Facts[@"C:\root\LONGFI~1.TXT"] = ScriptedPrimitives.Folder with { Kind = EntryKind.File };
+        var posix = new ScriptedPrimitives { Rules = PathRules.Posix };
+        posix.Existing.Add("/root");
+        posix.Facts["/root/LONGFI~1.TXT"] = ScriptedPrimitives.Folder with { Kind = EntryKind.File };
+
+        // Act
+        var refused = Assert.Throws<PathException>(() => RootSet.Open(windows, @"C:\root", ["LONGFI~1.TXT"], LinkMode.Block, false));
+        using var folder = RootSet.Open(windows, @"C:\root", ["LONGFO~1"], LinkMode.Block, false);
+        using var tilde = RootSet.Open(posix, "/root", ["LONGFI~1.TXT"], LinkMode.Block, false);
+
+        // Assert
+        Assert.Equal(PathFault.ShortName, refused.Fault);
+        Assert.Equal("LONGFI~1.TXT", refused.Input);
+        Assert.False(folder.Roots[0].IsFile);
+        Assert.Equal("LONGFI~1.TXT", tilde.Roots[0].LeafName);
+    }
+
+    /// <summary>
+    ///     Validates that opening a file root closes every handle it opened when it fails after opening the file or after
+    ///     opening the folder that holds it, whatever the failure.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FileRootFailsMidway_ClosesEveryHandle()
+    {
+        foreach (var failAt in new[] { PrimitiveOperation.OpenRoot, PrimitiveOperation.GetInfo })
+        {
+            // Arrange: fail on the second call, which is the one for the folder that holds the file
+            using var tree = new TestTree();
+            tree.Write("README.md");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var calls = 0;
+            primitives.Before = (operation, _) =>
+            {
+                if (operation == failAt && ++calls == 2)
+                {
+                    throw new InvalidOperationException("injected");
+                }
+            };
+
+            // Act
+            var error = Assert.Throws<InvalidOperationException>(() => RootSet.Open(primitives, tree.Root, ["README.md"], LinkMode.Block, false));
+
+            // Assert
+            Assert.Equal("injected", error.Message);
+            Assert.Empty(primitives.Leaked());
+        }
+    }
+
+    /// <summary>
     ///     Validates that a file root matches exactly its own path: the file itself, and by its requested spelling, but
     ///     never a path below it, a longer name that starts with its name, a sibling, its folder, or the folder above;
     ///     a case variant matches only where the platform ignores case.

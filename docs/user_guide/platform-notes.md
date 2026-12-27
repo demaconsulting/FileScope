@@ -52,7 +52,8 @@ tested on Windows.
 **Names of a file root.** On Windows a file as the root of a contained scope (see *Concepts*, *File Roots*) has one
 name: the 8.3 short name (`README~1.MD`), an alternate data stream (`README.md:stream`), and a trailing dot or space are
 refused before any I/O (`ShortName`, `AlternateStream`, `InvalidName`), as in a folder root, and names are compared
-ignoring case, so `readme.md` names the same file as `README.md` and is allowed.
+ignoring case, so `readme.md` names the same file as `README.md` and is allowed. A file root written with a short name
+is itself refused with `ShortName` when the scope is created.
 
 **A file root holds its folder open.** On Windows the scope keeps the folder that holds a file root open until it is
 disposed, so that folder cannot be renamed or deleted meanwhile, as for a folder root. A file root is read-only on every

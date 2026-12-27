@@ -402,6 +402,9 @@ link, hard-link, and reduced-guarantee rules:
 - `PathWalker_TryOpen_FileRoot_FolderIntent_NotFound` - the file root opened as a folder is `NotFound` with no handle.
 - `PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName` - after the file is deleted and another file is
   created at its name, the read returns the new content, as through a folder root (native rows).
+- `PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent` - after the file is deleted and a folder
+  with an entry is created at its name, a read, a folder open, and a facts open are all `NotRegularFile` with no handle
+  in both contained modes (native rows).
 - `PathWalker_TryOpen_FileRootReplacedBySymlink_LinkRefused` (needs symbolic links) - after the name is replaced by a
   link to an outside file, the read is `LinkRefused` in the block mode and `OutsideRoots` in the within mode, and the
   message does not name the target.
