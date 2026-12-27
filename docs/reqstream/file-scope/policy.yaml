@@ -76,22 +76,25 @@ sections:
           - id: FileScope-Policy-FileRoots
             title: >-
               In the within and block modes the Policy subsystem shall accept an existing regular file as a root and
-              allow exactly that file under it: a sibling, a name that starts with the file's name, the folder that
-              holds the file, and a path below the file shall be refused with the OutsideRoots fault, a trailing
-              separator after the file's name with the NotFound fault, and a hard link at the file's own name shall be
-              accepted whether or not hard links are allowed.
+              treat it exactly as a folder root that contains only that file: a sibling, a name that starts with the
+              file's name, the folder that holds the file, and a path below the file shall be refused with the
+              OutsideRoots fault, and the link mode, the hard-link rule, and the reduced-guarantee rules shall apply to
+              the file's own name as they apply to a file in a folder root.
             justification: |
-              Decomposes FileScope-System-FileRoots. A file root is exact: the matching of a path to a root, the walk
-              that opens it, and the folder that holds it are where a one-file grant could widen, so none of them may
-              treat the root as a folder.
+              Decomposes FileScope-System-FileRoots. A file root is a folder root that contains only that file and has
+              no policy of its own: the matching of a path to a root and the folder that holds the file are where a
+              one-file grant could widen, so nothing may treat the root as a folder, and nothing may treat the file's
+              name as an exception to the link rules.
             children:
               - FileScope-Policy-RootSet-FileRoot
               - FileScope-Policy-RootSet-FileRootExact
               - FileScope-Policy-AccessEvaluator-FileRoot
+              - FileScope-Policy-PathWalker-FileRoot
               - FileScope-Policy-PathWalker-FileRootNoSiblings
               - FileScope-Policy-Scope-FileRoots
             tests:
               - PolicySubsystem_FileRoots_ExactFileReadableSiblingsRefused
+              - PolicySubsystem_FileRoots_LinkAndHardLinkFollowTheSelectedLevel
 
           - id: FileScope-Policy-FileRootReadOnly
             title: >-
@@ -107,21 +110,6 @@ sections:
               - FileScope-Writing-ParentWalker-FileRoot
             tests:
               - PolicySubsystem_FileRoots_FileRootReadOnly
-
-          - id: FileScope-Policy-FileRootIdentity
-            title: >-
-              In the within and block modes the Policy subsystem shall open a file root by its own name relative to the
-              folder that holds it, never following a link, and refuse with the Changed fault a name that holds another
-              file, with the LinkRefused fault a name that holds a link, and with the NotFound fault a name that holds
-              nothing, so a replacement is never read.
-            justification: |
-              Decomposes FileScope-System-FileRootIdentity. The file named at creation is pinned by identity; the
-              opened file must be that file, whatever happened to its name afterwards.
-            children:
-              - FileScope-Policy-PathWalker-FileRoot
-              - FileScope-Policy-AccessEvaluator-FileRootIdentity
-            tests:
-              - PolicySubsystem_FileRoots_FileRootIdentity_ReplacedNeverRead
 
           - id: FileScope-Policy-LocalFileSystems
             title: >-
@@ -205,9 +193,9 @@ sections:
           - id: FileScope-Policy-HardLinks
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
-              existing file under a folder root with more than one hard link when it is opened for reading, for its
-              facts (metadata and existence), or for a conditional deletion, and with the Changed fault a file whose
-              opened name was removed after it was opened.
+              existing file with more than one hard link when it is opened for reading, for its facts (metadata and
+              existence), or for a conditional deletion, and with the Changed fault a file whose opened name was removed
+              after it was opened.
             justification: |
               Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
               after the open drops its link count to one, so a removed name is refused as well. The facts of a

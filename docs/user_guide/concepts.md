@@ -56,44 +56,39 @@ folder of the tool's configuration file.
 ### File Roots
 
 A root may also be one existing regular file, for a program that may read a single file (a configuration file, a
-license, one document) and must not see the rest of its folder. A file root works in the `within` and `block` modes
-and follows these rules:
+license, one document) and must not see the rest of its folder. **A file root behaves exactly like a folder root that
+contains only that file**, under every setting (link mode, `AllowHardLinks`, reduced guarantees); the one limit is that
+it is read-only. It works in the `within` and `block` modes:
 
 - **One file only.** The root allows exactly that file. Its siblings, a name that only starts with its name
   (`README.md.bak`, `README.mdx`), the folder that holds it, the folder above, and a path below it (`README.md/child`)
-  are outside the roots (`OutsideRoots`). A trailing separator after its name (`README.md/`) is `NotFound`. A `.` or
-  `..` segment is collapsed first, so `sub/../README.md` is the file.
+  are outside the roots (`OutsideRoots`). A `.` or `..` segment is collapsed first, so `sub/../README.md` is the file.
 - **Its folder cannot be listed.** `List(".")` is `OutsideRoots`, and `List` and `FolderExists` on the file itself find
   no folder (`NotFound`, `false`). A literal glob such as `Glob("README.md")` selects the file; a wildcard glob that
   needs the folder (`*.md`) selects nothing and reports an `OutsideRoots` refusal diagnostic. `FileExists`, `Exists`,
   `GetInfo`, `GetRealPath`, and `IsSameFile` on the file itself work.
-- **Always read-only.** Every write, create, replace, delete, delete-tree, delete-empty-folder, conditional delete, and
+- **Read-only.** Every write, create, replace, delete, delete-tree, delete-empty-folder, conditional delete, and
   stale-temporary cleanup through a file root is refused with `Denied` (*a file root is read-only; add a folder root to
-  write*), whether or not `ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Every write is an atomic
-  replace or an exclusive create in the folder that holds the target, which would put the other files of that folder
-  into the grant. Writes under the folder roots of the same scope still work.
-- **Links.** A root written as a link to a file (or a folder) is followed once, when the scope is created, and the real
-  path of the target is kept: the link's spelling and the target's real spelling then name that one file, and
-  retargeting the link later changes nothing. After that nothing is followed at the file root's name: if the name later
-  holds a link, a read is refused with `LinkRefused` (in the `within` and `block` modes) naming the caller's text, never
-  the target. A link inside a folder root that names the file root by absolute path is followed in the `within` mode
-  (the target is a root) and refused in the `block` mode, as every link is; a relative link that climbs out of its
-  folder to the file root stays `OutsideRoots`.
-- **Hard links.** A hard link at the file root's own name is accepted whatever `AllowHardLinks` says, because the
-  caller named that very file and it is pinned by identity. Another name of the same file (`copy.md` hard-linked to
-  `README.md`) is just another path and is `OutsideRoots`. Names under folder roots keep the hard-link refusal.
-- **Pinned by identity.** The scope holds the file and its folder open and opens the file by name relative to the held
-  folder, never following a link. If the name later holds another file (an editor's atomic save, a `git checkout`), a
-  link, or nothing, the operation is refused (`Changed`, `LinkRefused`, or `NotFound`) and the replacement is never
-  read. Renaming the file away makes its old name `NotFound` and its new name `OutsideRoots`. This is intended: it
-  fails closed. A tool that saves by replacing the file invalidates the root until a new scope is created, so use a
-  folder root when the content is edited while the scope lives.
+  write*), whether or not `ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Writes under the folder roots
+  of the same scope still work.
+- **Links and hard links follow the level you chose**, as for a file in a folder root:
+
+  | | `block` | `within` |
+  | --- | --- | --- |
+  | The file's name is a symbolic link | `LinkRefused` | Allowed only if it resolves to a file in an allowed root |
+  | The file has several hard links | `HardLinkRefused` | `HardLinkRefused` |
+  | The file has several hard links and `AllowHardLinks` is set | Allowed | Allowed |
+
+  A root written as a link is therefore refused in `block` when it is used (a link written as a *folder* root is
+  followed once, as always). Another name of the same file (`copy.md` hard-linked to `README.md`) is just another path
+  and is `OutsideRoots`.
+- **A replaced file is read.** As in a folder root, whatever regular file now has the name is the granted file. Renaming
+  the file away makes its old name `NotFound` and its new name `OutsideRoots`.
 - **Not a file or folder.** A root that does not exist, or that is neither a regular file nor a folder (a device, a
   pipe, a socket), is refused when the scope is created with `NotFound` (*pass an existing regular file or folder as a
   root*).
-- **Names.** Case and Windows name rules are the platform's own (see *Platform Notes*). `Scope.Roots` lists the real
-  path of the file. With a managed or reduced-guarantee fallback the identity is weak, which is already reported as
-  reduced guarantees.
+- **Names.** Case and Windows name rules are the platform's own (see *Platform Notes*). `Scope.Roots` lists the path of
+  the file.
 
 ## Link Modes
 

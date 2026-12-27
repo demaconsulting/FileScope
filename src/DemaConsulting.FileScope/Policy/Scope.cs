@@ -29,13 +29,12 @@ namespace DemaConsulting.FileScope;
 ///         system) are thrown by both forms with their usual .NET types.
 ///     </para>
 ///     <para>
-///         A root is a folder or a single regular file. A file root allows exactly that file (a sibling, a name that only
-///         starts with its name, its folder, and a path below it are outside the roots), is always read-only (every write,
-///         creation, and deletion through it is refused with <see cref="PathFault.Denied"/>, <see cref="Check"/>
-///         included), and is pinned by identity: if its name later holds another file, a link, or nothing, the operation is
-///         refused (<see cref="PathFault.Changed"/>, <see cref="PathFault.LinkRefused"/>, or
-///         <see cref="PathFault.NotFound"/>) and the replacement is never read. The folder that holds a file root cannot be
-///         listed or globbed through it.
+///         A root is a folder or a single regular file. A file root behaves exactly like a folder root that contains
+///         only that file, under every setting (link mode, <see cref="ScopeOptions.AllowHardLinks"/>, reduced
+///         guarantees): a sibling, a name that only starts with its name, its folder, and a path below it are outside the
+///         roots, and the folder that holds it cannot be listed or globbed through it. A file root is read-only: every
+///         write, creation, and deletion through it is refused with <see cref="PathFault.Denied"/>, <see cref="Check"/>
+///         included.
 ///     </para>
 ///     <para>
 ///         A contained scope fails closed when it is created: on a platform without race-safe operations, or with a root
@@ -91,7 +90,7 @@ public sealed class Scope : IDisposable, IResourceResolver
         var parents = new ParentWalker(walker, durability);
         _writer = new OutputWriter(parents);
         _deleter = new TreeDeleter(parents);
-        Roots = roots.Roots.Select(root => root.RealPath).ToList().AsReadOnly();
+        Roots = roots.Roots.Select(root => root.AllowedPath).ToList().AsReadOnly();
     }
 
     /// <summary>
@@ -134,8 +133,8 @@ public sealed class Scope : IDisposable, IResourceResolver
     public bool HasRaceSafety => _roots.HasRaceSafety;
 
     /// <summary>
-    ///     Gets the real paths of the roots captured when the scope was created (the file's real path for a file root);
-    ///     empty in the follow mode.
+    ///     Gets the real paths of the roots captured when the scope was created (the real path of the file's folder plus
+    ///     the file's name for a file root); empty in the follow mode.
     /// </summary>
     public IReadOnlyList<string> Roots { get; }
 
@@ -296,7 +295,7 @@ public sealed class Scope : IDisposable, IResourceResolver
 
     /// <summary>
     ///     Makes the decisions that need no file-system access: the path form, the roots of a contained scope, and the
-    ///     read-only rule for a write, including the rule that a file root is always read-only.
+    ///     read-only rule for a write, including the rule that a file root is read-only.
     /// </summary>
     /// <remarks>
     ///     An allowed check is not a promise: the entry is decided again on its handle when it is used. Never marked

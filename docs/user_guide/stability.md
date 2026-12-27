@@ -163,7 +163,8 @@ additions, with 39 public types. Nothing is removed, changed, or marked `[Obsole
 now be an existing regular file as well as a folder (issue 51). The public API does not change: no signature, type, or
 declaration is added, and `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` stay as they are. A path that named a
 file used to fail when the scope was created, with `PathFault.NotFound`; it now creates a scope confined to that one
-file, which is narrower than any folder grant, so the addition fails closed. A file root is always read-only.
+file, which is narrower than any folder grant, so the addition fails closed. A file root behaves exactly like a folder
+root that contains only that file, and is read-only.
 
 **Compatibility note for 0.2.1: exhaustive switches over `PathFault`.** The new `PathFault` values are additive, but a
 consumer that switches *exhaustively* over `PathFault` (a `switch` expression with an arm for every value and no
@@ -240,8 +241,8 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   `WithCancellation`), with the `PathFault` values `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`. A consumer that
   switches exhaustively over `PathFault` needs a default arm (CS8509 under warnings as errors). Enumeration and an
   asynchronous form are not provided. A file as a root of a contained scope (issue 51), a behavior addition with no API
-  change: a root that used to fail with `NotFound` because it was a file now confines the scope to that read-only
-  file. The release moves the 0.2.1 declarations to the shipped files.
+  change: a root that used to fail with `NotFound` because it was a file now behaves as a folder root that contains only
+  that file, read-only. The release moves the 0.2.1 declarations to the shipped files.
 
 `CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, and 0.2.1 content; the
 generated build notes of each release list its changes in detail.

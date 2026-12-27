@@ -142,18 +142,15 @@ Each requirement is followed by the test that verifies it.
   the link itself, and a fully qualified path, and never by its target.
 
 - **FileScope-Policy-FileRoots** - `PolicySubsystem_FileRoots_ExactFileReadableSiblingsRefused`: a scope whose root is
-  one file reads exactly that file in the within and block modes, refuses a sibling, a longer name that starts with the
-  file's name, the folder, a path below the file, and `..` forms that leave it with `OutsideRoots` (the `Try` forms
-  and `Check` agree), and a trailing separator after the file's name with `NotFound`.
+  one file reads exactly that file in the within and block modes and refuses a sibling, a longer name that starts with
+  the file's name, the folder, a path below the file, and `..` forms that leave it with `OutsideRoots` (the `Try` forms
+  and `Check` agree); `PolicySubsystem_FileRoots_LinkAndHardLinkFollowTheSelectedLevel`: a symbolic link at the file's
+  name is refused in the block mode and read in the within mode only through a target under an allowed root, a
+  hard-linked file is refused unless hard links are allowed, and a file moved away is `NotFound`, exactly as in a folder
+  root.
 
 - **FileScope-Policy-FileRootReadOnly** - `PolicySubsystem_FileRoots_FileRootReadOnly`: a write, a deletion, and a
   tree deletion through a file root are refused with `Denied`, `Check` for a write agrees, the file is unchanged, and a
   write under a folder root of the same scope works.
-
-- **FileScope-Policy-FileRootIdentity** - `PolicySubsystem_FileRoots_FileRootIdentity_ReplacedNeverRead`: a file root
-  whose name later holds another file is refused with `Changed` and the replacement is never read; one whose file was
-  renamed away is `NotFound` at its old name and `OutsideRoots` at the new one. The link and race variants are
-  verified at the unit level (*PathWalker*).
-
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

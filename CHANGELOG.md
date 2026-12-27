@@ -26,8 +26,7 @@ the 0.2.0 API plus the 0.2.1 additions, with 39 public types, under the same pol
   `PathFault.NotFound`; it now creates a scope confined to that one file. The change is narrower than any folder grant,
   so it fails closed: no path that was refused before is allowed, except that file itself. No API changes
   (`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` are unchanged); the signatures of `ScopeOptions.Roots` and
-  `Scope.Contained` are the same. When a file root lies under a folder root of the same scope, the file root wins for
-  its own path, which is read-only.
+  `Scope.Contained` are the same.
 
 ### 0.2.1 additions
 
@@ -62,26 +61,23 @@ the 0.2.0 API plus the 0.2.1 additions, with 39 public types, under the same pol
   overlay of memory over a scope), the concepts of a resolver, the features FS-FEAT-038 to FS-FEAT-041, and the
   compatibility note above.
 - A file as a root of a contained scope (issue 51): a root in `ScopeOptions.Roots` or `Scope.Contained` may be an
-  existing regular file as well as a folder. A file root allows exactly that file and nothing else in its folder, in
-  the `within` and `block` modes: its siblings, a name that only starts with its name (`README.md.bak`), the folder
-  that holds it, and a path below it (`README.md/child`) are `OutsideRoots`, and a trailing separator after its name
-  is `NotFound`. The folder that holds the file cannot be listed or globbed through it: `List(".")` is `OutsideRoots`,
-  a literal glob (`Glob("README.md")`) selects the file, and a wildcard glob that needs the folder (`*.md`) selects
-  nothing and reports an `OutsideRoots` refusal diagnostic.
-- A file root is always read-only: every write, create, replace, delete, and cleanup through it is refused with
+  existing regular file as well as a folder. A file root behaves exactly like a folder root that contains only that
+  file, under every setting (the link mode, `AllowHardLinks`, and reduced guarantees): its siblings, a name that only
+  starts with its name (`README.md.bak`), the folder that holds it, and a path below it (`README.md/child`) are
+  `OutsideRoots`, a symbolic link at its name is refused in the `block` mode and followed in the `within` mode only
+  through a target under an allowed root, and a hard-linked file is refused unless `AllowHardLinks` is set. The folder
+  that holds the file cannot be listed or globbed through it: `List(".")` is `OutsideRoots`, a literal glob
+  (`Glob("README.md")`) selects the file, and a wildcard glob that needs the folder (`*.md`) selects nothing and reports
+  an `OutsideRoots` refusal diagnostic.
+- A file root is read-only: every write, create, replace, delete, and cleanup through it is refused with
   `PathFault.Denied` (hint: *a file root is read-only; add a folder root to write*), whether or not
   `ScopeOptions.ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Writes under the folder roots of the
-  same scope still work. Every write here is an atomic replace or an exclusive create in the folder that holds the
-  target, which would put the other files of that folder into the grant.
-- A file root is pinned by identity when the scope is created: the scope holds the file and its folder open and opens
-  the file by name relative to the held folder, never following a link. If the name later holds another file (an
-  editor's atomic save, a `git checkout`), a link, or nothing, the operation is refused (`Changed`, `LinkRefused`, or
-  `NotFound`) and the replacement is never read. A root written as a link is followed once, when the scope is created,
-  and the real path of its target is captured. A hard link at the file root's own name is accepted whatever
-  `AllowHardLinks` says; another name of the same file is only another path and is `OutsideRoots`. A root that does
-  not exist, or that is neither a regular file nor a folder (a device, pipe, or socket), is refused when the scope is
-  created with `NotFound` and the hint *pass an existing regular file or folder as a root*. The rules for case and
-  Windows names are in *Platform Notes*.
+  same scope still work, and a folder root that contains the file wins, so a file root never narrows a folder root.
+  Every write here is an atomic replace or an exclusive create in the folder that holds the
+  target, which would put the other files of that folder into the grant. A root that does not exist, or that is neither
+  a regular file nor a folder (a device, pipe, or socket), is refused when the scope is created with `NotFound` and the
+  hint *pass an existing regular file or folder as a root*. The rules for case and Windows names are in *Platform
+  Notes*.
 
 ### 0.2.1 superseded workarounds
 
@@ -93,8 +89,7 @@ workaround: pass a `Scope` (or a `MemoryResources`, or an overlay of both) inste
 
 - FileScope does not enumerate content through a resolver (there is no `IResourceLister`; the owner decided not to
   ship one in 0.2.1) and the resolver has no asynchronous form.
-- A file root is read-only, and a tool or editor that saves the file by replacing it invalidates the root until a new
-  scope is created; use a folder root when the content is edited while the scope lives.
+- A file root is read-only; use a folder root when the content is written while the scope lives.
 - Fragments (`#page=2`), queries, and percent escapes in a reference are not decoded or stripped; they belong to the
   consumer, which knows its own link syntax.
 - The threat model's residual risks are unchanged: FileScope still cannot exclude a subtree inside a root (R21) and

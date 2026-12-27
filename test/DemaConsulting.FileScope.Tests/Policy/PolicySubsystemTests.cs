@@ -780,6 +780,7 @@ public class PolicySubsystemTests
             }
         }
     }
+
     /// <summary>
     ///     Validates that a scope whose root is one file reads exactly that file and refuses its siblings, a name that starts
     ///     with its name, its folder, a path below it, and traversal back out of it, as outside the roots, in both
@@ -802,13 +803,10 @@ public class PolicySubsystemTests
             var refused = new[] { "other.txt", "README.md.bak", ".", "README.md/child", "README.md/../other.txt", "../root/other.txt" }
                 .Select(path => (path, scope.TryReadAllText(path, out _, out var decision), decision.Fault))
                 .ToList();
-            var trailing = scope.TryReadAllText("README.md/", out _, out var trailingDecision);
 
             // Assert
             Assert.Equal("ROOT-FILE", exact);
             Assert.All(refused, r => Assert.True(!r.Item2 && r.Fault == PathFault.OutsideRoots, $"{mode} '{r.path}': {r.Fault}"));
-            Assert.False(trailing);
-            Assert.Equal(PathFault.NotFound, trailingDecision.Fault);
             Assert.Equal(PathFault.OutsideRoots, scope.Check("other.txt", ScopeAccess.Read).Fault);
             Assert.Equal(PathFault.None, scope.Check("README.md", ScopeAccess.Read).Fault);
         }
@@ -845,38 +843,54 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
-    ///     Validates that a file root is pinned to the file named when the scope was created: a replacement of that name
-    ///     (another file, or a link to an outside file) is never read, and the original's name moved away is not found.
+    ///     Validates that a file root follows the selected security level through the whole subsystem, like a folder root:
+    ///     a symbolic link at its name is refused in the block mode and allowed in the within mode only when it resolves
+    ///     under an allowed root, a hard-linked file is refused unless hard links are allowed, and the name moved away is
+    ///     not found.
     /// </summary>
     [Fact]
-    public void PolicySubsystem_FileRoots_FileRootIdentity_ReplacedNeverRead()
+    public void PolicySubsystem_FileRoots_LinkAndHardLinkFollowTheSelectedLevel()
     {
-        // Arrange: three scopes over three trees, each replaced in another way after the scope is created
-        using var replacedTree = new TestTree();
-        replacedTree.Write("README.md", "ROOT-FILE");
-        using var replaced = replacedTree.OpenScopeRoots(LinkMode.Within, ["README.md"]);
-        File.Delete(replacedTree.R("README.md"));
-        File.WriteAllText(replacedTree.R("README.md"), TestTree.Secret);
-
-        using var movedTree = new TestTree();
-        movedTree.Write("README.md", "ROOT-FILE");
-        using var moved = movedTree.OpenScopeRoots(LinkMode.Block, ["README.md"]);
-        File.Move(movedTree.R("README.md"), movedTree.R("moved.md"));
+        // Arrange: a file root named by a link into the folder root 'sub' and one named by a link to the outside, and a
+        // hard-linked file root
+        using var tree = new TestTree();
+        tree.Write("sub/real.txt", "REAL");
+        tree.SymbolicLink("inside.txt", tree.R("sub/real.txt"));
+        tree.SymbolicLink("outside.txt", tree.O("secret.txt"));
+        tree.Write("README.md", "ROOT-FILE");
+        tree.HardLink("copy.md", tree.R("README.md"));
+        tree.Write("moved.md", "MOVED");
+        var roots = new[] { "inside.txt", "outside.txt", "README.md", "moved.md", "sub" };
+        using var block = tree.OpenScopeRoots(LinkMode.Block, roots);
+        using var within = tree.OpenScopeRoots(LinkMode.Within, roots);
+        using var allowing = tree.OpenScopeRoots(LinkMode.Within, roots, allowHardLinks: true);
+        File.Move(tree.R("moved.md"), tree.R("gone.md"));
 
         // Act
-        var replacedRead = replaced.TryReadAllText("README.md", out var replacedText, out var replacedDecision);
-        var movedRead = moved.TryReadAllText("README.md", out var movedText, out var movedDecision);
-        var movedNew = moved.TryReadAllText("moved.md", out _, out var movedNewDecision);
+        var blockInside = block.TryReadAllText("inside.txt", out _, out var blockInsideDecision);
+        var withinInside = within.TryReadAllText("inside.txt", out var insideText, out _);
+        var withinOutside = within.TryReadAllText("outside.txt", out var outsideText, out var outsideDecision);
+        var blockHard = block.TryReadAllText("README.md", out _, out var blockHardDecision);
+        var withinHard = within.TryReadAllText("README.md", out _, out var withinHardDecision);
+        var allowedHard = allowing.TryReadAllText("README.md", out var hardText, out _);
+        var movedRead = within.TryReadAllText("moved.md", out _, out var movedDecision);
 
         // Assert
-        Assert.False(replacedRead);
-        Assert.Null(replacedText);
-        Assert.Equal(PathFault.Changed, replacedDecision.Fault);
+        Assert.False(blockInside);
+        Assert.Equal(PathFault.LinkRefused, blockInsideDecision.Fault);
+        Assert.True(withinInside);
+        Assert.Equal("REAL", insideText);
+        Assert.False(withinOutside);
+        Assert.Null(outsideText);
+        Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+        Assert.False(blockHard);
+        Assert.Equal(PathFault.HardLinkRefused, blockHardDecision.Fault);
+        Assert.False(withinHard);
+        Assert.Equal(PathFault.HardLinkRefused, withinHardDecision.Fault);
+        Assert.True(allowedHard);
+        Assert.Equal("ROOT-FILE", hardText);
         Assert.False(movedRead);
-        Assert.Null(movedText);
         Assert.Equal(PathFault.NotFound, movedDecision.Fault);
-        Assert.False(movedNew);
-        Assert.Equal(PathFault.OutsideRoots, movedNewDecision.Fault);
     }
 
     /// <summary>

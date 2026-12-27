@@ -31,8 +31,8 @@ unit holds no other state and is thread-safe while the walker's root set is open
    `OutsideRoots` in the contained modes, before any I/O).
 2. Find the segments the folder is opened from: below the held root (`RootSet.RootFor`) in the contained modes, below
    the volume root in the follow mode. A file root is refused with `Denied` here, through
-   `AccessEvaluator.CheckChange(input, resolved)`, before anything is opened or created: every change is made in the
-   folder that holds the target, which a file root does not grant. No segment means the target is a folder root itself:
+   `AccessEvaluator.CheckChange(input, resolved)`, before anything is opened or created (a file root is read-only: every
+   change is made in the folder that holds the target). No segment means the target is the root itself:
    `NotRegularFile`.
 3. Check the final name under Windows rules: a trailing dot or space is `InvalidName` and a reserved device name
    (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip the dot or open a device.
@@ -62,8 +62,7 @@ reaches a folder that is itself the target, for an operation on its entries (the
 
 1. The lexical decision of `PathWalker.CheckPath`, as for `Reach`.
 2. The folder's own segments below the held root (`RootSet.RootFor`) in the contained modes, or below the volume root
-   in the follow mode; no segment means a folder root itself, which is allowed because only its entries are touched. A
-   file root is refused with `Denied` (as in step 2 of `Reach`): it is no folder and nothing in its folder is granted.
+   in the follow mode; no segment means the root itself, which is allowed because only its entries are touched.
 3. Open the folder with the folder intent through the same `OpenFolder` as step 4 of `Reach` (`PathWalker.Resolve` from
    the held root, or `PathWalker.OpenFollowing`), so the link mode applies to every segment; a file or a missing folder
    is `NotFound`. Nothing is created.

@@ -10,7 +10,7 @@ package FileScope_PathWalker {
     private import SoftwareItemMetadata::*;
 
     part def PathWalker {
-        doc /* The shared handle-based resolution walk that applies the link mode on every operating system, using kernel fast paths only to refuse or defer, and keeping every opened entry on the mount of the folder it was opened from unless it is a held root; names a refused link by the caller's text through it, walking again when the kernel fast path refused without saying which link; opens the entry of a file root by name from its held parent without following a link and never lists or walks from the parent. */
+        doc /* The shared handle-based resolution walk that applies the link mode on every operating system, using kernel fast paths only to refuse or defer, and keeping every opened entry on the mount of the folder it was opened from unless it is a held root; names a refused link by the caller's text through it, walking again when the kernel fast path refused without saying which link; walks a file root as a folder root that contains only that file and never lists or opens another name in its folder. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/PathWalker.cs");

@@ -452,8 +452,9 @@ sections:
                   The Scope unit shall accept an existing regular file as a root and, for a file root, answer reads,
                   existence queries, metadata queries, real-path queries, and a literal glob for exactly that file,
                   list the file's real path in its roots, refuse everything else in the file's folder as outside the
-                  roots, refuse to list or glob its folder, report the file as no folder, refuse a root that is neither
-                  a regular file nor a folder with the NotFound fault, and release both held handles when disposed.
+                  roots, refuse to list or glob its folder, report the file as no folder, and refuse a root that is
+                  neither a regular file nor a folder with the NotFound fault, and release the held folder handle when
+                  disposed.
                 justification: |
                   Decomposes FileScope-Policy-FileRoots (FileScope issue 51) for the public operations of a scope.
                 tests:

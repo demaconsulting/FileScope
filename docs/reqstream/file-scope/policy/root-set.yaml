@@ -60,32 +60,29 @@ sections:
 
               - id: FileScope-Policy-RootSet-FileRoot
                 title: >-
-                  The RootSet unit shall accept a root that is an existing regular file, hold the file and the folder
-                  that holds it until the root set is disposed, capture the file's real path and identity (following a
-                  link written as the root once, at creation), and refuse with the Changed fault a file whose name in
-                  its folder is not that file when it is opened.
+                  The RootSet unit shall accept a root that is an existing regular file and hold it as a folder root that
+                  contains only that file: it holds the folder that holds the file until the root set is disposed (the
+                  folders above it are followed once, as above a folder root), keeps the file's name as written without
+                  following it, and lists the file's path as the allowed path.
                 justification: |
-                  A file root is pinned to the file named at creation, whatever happens to its name afterwards.
+                  A file root has no representation or policy of its own beyond the one admitted name.
                 tests:
-                  - RootSet_Open_FileRoot_HoldsFileAndParentUntilDispose
+                  - RootSet_Open_FileRoot_HoldsParentFolderAndLeafUntilDispose
                   - RootSet_Open_FolderRoot_IsNotAFileRoot
-                  - RootSet_Open_FileRootThroughLink_CapturesTargetAsRealPath
-                  - RootSet_Open_FileRootLeafIdentityMismatch_ThrowsChanged
+                  - RootSet_Open_FileRootGivenAsLink_KeepsTheLinkNameAsTheLeaf
 
               - id: FileScope-Policy-RootSet-FileRootExact
                 title: >-
                   The RootSet unit shall match a file root only to exactly the file's path, by its requested or real
                   spelling and under the platform's identity rule, and never to a path below it, a name that starts with
-                  its name, a sibling, or its folder; a folder root nested around a file root shall keep every other path,
-                  and a file root shall not count as a mount to cross into.
+                  its name, a sibling, or its folder; a folder root that contains the file shall be preferred, so a file
+                  root never narrows it.
                 justification: |
                   The matching is where a one-file grant could widen into its folder.
                 tests:
                   - RootSet_RootFor_FileRoot_MatchesExactPathOnly
-                  - RootSet_RootFor_FileRootInsideFolderRoot_DeepestWins
+                  - RootSet_RootFor_FileRootInsideFolderRoot_FolderRootPreferred
                   - RootSet_RootForRealPath_FileRoot_ExactOnly
-                  - RootSet_FolderRootForRealPath_IgnoresFileRoots
-                  - RootSet_IsRoot_FileRoot_NotCountedForMountCrossing
 
               - id: FileScope-Policy-RootSet-Locality
                 title: >-

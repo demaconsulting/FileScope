@@ -188,26 +188,14 @@ sections:
                 title: >-
                   In the contained modes the AccessEvaluator unit shall allow a written path that is exactly a file root
                   and refuse with OutsideRoots a sibling, a name that starts with its name, its folder, and a path below
-                  it, refuse with NotFound a trailing separator after its name, and accept a file with more than one
-                  link at the file root's own name whether or not hard links are allowed, while a folder root keeps the
-                  hard-link refusal.
+                  it, and shall refuse with HardLinkRefused a file with more than one link opened at the file root's own
+                  name unless hard links are allowed, exactly as under a folder root.
                 justification: |
-                  The caller named that very file and it is pinned by identity, so none of its names is an inside name
-                  that an untrusted party could aim outside; every other path stays as strict as before.
+                  A file root is a folder root that contains only that file: the hard-link rule applies to its name
+                  unchanged, and every other path stays outside the roots.
                 tests:
                   - AccessEvaluator_CheckWritten_FileRoot_SiblingPrefixParentAndChild_OutsideRoots
-                  - AccessEvaluator_CheckOpened_FileRootHardLinked_AllowedWithoutOption
-                  - AccessEvaluator_CheckOpened_FolderRootHardLinked_StillRefused
-                  - AccessEvaluator_ReliesOnSingleLink_FileRoot_False
-
-              - id: FileScope-Policy-AccessEvaluator-FileRootIdentity
-                title: >-
-                  In the contained modes the AccessEvaluator unit shall refuse with the Changed fault an entry opened
-                  under a file root whose identity is not the identity of the file held when the scope was created.
-                justification: |
-                  The identity comparison replaces the name confirmation for a file root and is stronger than it.
-                tests:
-                  - AccessEvaluator_CheckOpened_FileRootIdentityMismatch_Changed
+                  - AccessEvaluator_CheckOpened_FileRootHardLinked_RefusedUnlessAllowed
 
               - id: FileScope-Policy-AccessEvaluator-FileRootChange
                 title: >-
@@ -215,6 +203,7 @@ sections:
                   and a hint to add a folder root, in every contained mode and whether or not the scope is read-only, and
                   decide a change under a folder root by the read-only rule alone.
                 justification: |
-                  Every change is made in the folder that holds the target, which a file root does not grant.
+                  Every change is made in the folder that holds the target, which a file root does not grant. The limit
+                  narrows a file root and relaxes no rule.
                 tests:
                   - AccessEvaluator_CheckChange_FileRoot_Denied

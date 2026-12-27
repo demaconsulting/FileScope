@@ -397,8 +397,8 @@ tests of the Resources subsystem's *ScopeResolution* unit, which reach it throug
   sibling report an `OutsideRoots` refusal.
 - `Scope_Create_NeitherFileNorFolderRoot_ThrowsNotFound` - a missing root (also next to a valid file root) and, on Linux
   and macOS, a device throw `NotFound` with the hint naming both accepted kinds.
-- `Scope_Create_FileRoot_DisposeReleasesHandles` - disposing the scope closes the file's and its folder's handles, so
-  the folder can be deleted afterwards, and the disposed scope throws `ObjectDisposedException`.
+- `Scope_Create_FileRoot_DisposeReleasesHandles` - disposing the scope closes the handle of the folder that holds the
+  file, so the folder can be deleted afterwards, and the disposed scope throws `ObjectDisposedException`.
 - `Scope_Contained_FolderRoots_BehaveAsBefore` - regression guard: reads, listing, writing, refusal of outside paths,
   `Roots`, and `Check` for a folder-root scope are as before.
 

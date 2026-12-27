@@ -914,8 +914,8 @@ public class PathWalkerRaceTests
 
     /// <summary>
     ///     Validates that a file root whose name is swapped for a link to an outside file at every hook of a walk is never
-    ///     read through the link: the walk either reads the original file or refuses (deterministic race injection at each
-    ///     primitive call, in both contained modes).
+    ///     read through the link: the walk either reads the original file or refuses, with LinkRefused in the block mode
+    ///     and OutsideRoots in the within mode (deterministic race injection at each primitive call).
     /// </summary>
     [Fact]
     public void PathWalkerRace_FileRootLeafSwappedForLinkAtEachHook_RefusedOrOriginal()
@@ -923,21 +923,7 @@ public class PathWalkerRaceTests
         RunFileRootSwapAtEachHook(
             "link",
             tree => tree.SymbolicLink("README.md", tree.O("secret.txt")),
-            "refused:LinkRefused");
-    }
-
-    /// <summary>
-    ///     Validates that a file root whose name is swapped for another file at every hook of a walk is never read: the
-    ///     walk either reads the original file or refuses (deterministic race injection at each primitive call, in both
-    ///     contained modes).
-    /// </summary>
-    [Fact]
-    public void PathWalkerRace_FileRootLeafSwappedForOtherFileAtEachHook_RefusedOrOriginal()
-    {
-        RunFileRootSwapAtEachHook(
-            "file",
-            tree => File.WriteAllText(tree.R("README.md"), TestTree.Secret),
-            "refused:Changed");
+            mode => mode == LinkMode.Block ? "refused:LinkRefused" : "refused:OutsideRoots");
     }
 
     /// <summary>
@@ -947,8 +933,8 @@ public class PathWalkerRaceTests
     /// </summary>
     /// <param name="label">The row label.</param>
     /// <param name="replace">Puts the replacement in place of the deleted root file.</param>
-    /// <param name="expectedFault">The outcome a swap before the name is opened must produce.</param>
-    private void RunFileRootSwapAtEachHook(string label, Action<TestTree> replace, string expectedFault)
+    /// <param name="expectedFault">The outcome a swap before the name is opened must produce, per link mode.</param>
+    private void RunFileRootSwapAtEachHook(string label, Action<TestTree> replace, Func<LinkMode, string> expectedFault)
     {
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
@@ -992,7 +978,7 @@ public class PathWalkerRaceTests
                 }
 
                 _output.WriteLine($"{label}/{name}/{mode}: {string.Join(",", outcomes.Order())}");
-                Assert.Contains(expectedFault, outcomes);
+                Assert.Contains(expectedFault(mode), outcomes);
             }
         }
     }

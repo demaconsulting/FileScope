@@ -281,40 +281,41 @@ sections:
 
               - id: FileScope-Policy-PathWalker-FileRoot
                 title: >-
-                  The PathWalker unit shall open the entry of a file root by its own name relative to the held folder
-                  that holds it, never following a link, and refuse with the Changed fault an entry that is not the file
-                  held, with the LinkRefused fault, in both contained modes, a name that holds a link, naming the caller's
-                  text and never the target, and with the NotFound fault a name that holds nothing or is opened as a
-                  folder; it shall follow a link target inside another root that names the file root by its absolute
-                  path in the within mode only.
+                  The PathWalker unit shall walk a file root as a folder root that contains only that file: the link
+                  mode applies to the file's own name (LinkRefused in the block mode, and in the within mode a link is
+                  followed only through a target under an allowed root, never to another name in the file's folder),
+                  a hard-linked file is refused unless hard links are allowed, a name that holds nothing or is opened as
+                  a folder is NotFound, and the reduced-guarantee rules apply unchanged.
                 justification: |
-                  The allowed set is exactly the file named when the scope was created, and a replacement can be a
-                  link to anything; the file's identity, not its name, is the grant.
+                  A file root has no policy of its own: the walk, the link mode, and the checks on the opened handle are
+                  the folder-root ones, with the one name admitted below the folder.
                 tests:
                   - PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed
                   - PathWalker_TryOpen_FileRoot_FolderIntent_NotFound
-                  - PathWalker_TryOpen_FileRootReplacedByOtherFile_Changed
+                  - PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName
                   - PathWalker_TryOpen_FileRootReplacedBySymlink_LinkRefused
+                  - PathWalker_TryOpen_FileRootReplacedByLinkToItsFolder_Refused
                   - PathWalker_TryOpen_FileRootRemovedOrRenamedAway_NotFound
-                  - PathWalker_TryOpen_FileRootGivenAsLink_ReadableBySpellingAndRealPath
-                  - PathWalker_TryOpen_FileRootHardLink_AllowedAtItsOwnName
+                  - PathWalker_TryOpen_FileRootGivenAsLink_Block_LinkRefused
+                  - PathWalker_TryOpen_FileRootGivenAsLink_Within_TargetInsideAnotherRoot_Allowed
+                  - PathWalker_TryOpen_FileRootGivenAsLink_Within_TargetOutsideRoots_Refused
+                  - PathWalker_TryOpen_FileRootHardLink_RefusedUnlessAllowHardLinks
+                  - PathWalker_TryOpen_FileRootAcceptReducedGuarantees_BehavesAsFolderRoot
                   - PathWalker_TryOpen_LinkInFolderRootToFileRoot_WithinAllowedBlockRefused
                   - PathWalker_TryOpen_MixedRoots_FolderRootBehaviorUnchanged
                   - PathWalkerRace_FileRootLeafSwappedForLinkAtEachHook_RefusedOrOriginal
-                  - PathWalkerRace_FileRootLeafSwappedForOtherFileAtEachHook_RefusedOrOriginal
 
               - id: FileScope-Policy-PathWalker-FileRootNoSiblings
                 title: >-
                   The PathWalker unit shall never open, list, or walk from the folder that holds a file root: no walk
-                  through a file root opens a name other than the file's own, a path other than the file itself
+                  through a file root opens a name other than the file's own, and a path other than the file itself
                   (siblings, names that start with its name, traversal, case variants that name another file, a path
-                  below it, a trailing separator, and on Windows short names, streams, and trailing dots) is refused, and
-                  a walk with segments below a file root is refused without opening anything.
+                  below it, and on Windows short names, streams, and trailing dots) is refused.
                 justification: |
-                  A file root is held as the file's own handle, which cannot list or open a name, so a code path that
-                  wrongly treats it as a folder fails instead of exposing the siblings.
+                  The folder that holds a file root is not part of its grant, so a code path that wrongly treats the
+                  root as a folder would expose the siblings.
                 tests:
-                  - PathWalker_TryOpen_FileRoot_SiblingPrefixParentTraversalChildAndTrailingSeparator_Refused
+                  - PathWalker_TryOpen_FileRoot_SiblingPrefixParentTraversalAndChild_Refused
                   - PathWalker_TryOpen_FileRootCaseVariant_FollowsPlatformRule
                   - "windows@PathWalker_TryOpen_FileRootShortNameAlternateStreamTrailingDot_RefusedOnWindows"
                   - PathWalker_TryOpen_FileRoot_NeverExposesParentFolder

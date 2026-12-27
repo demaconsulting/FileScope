@@ -12,8 +12,6 @@ namespace DemaConsulting.FileScope;
 ///     file-system locality, so a network or userspace file system mounted inside a root is refused unless the scope
 ///     accepted reduced guarantees, in which case the opened entry's decision is marked
 ///     <see cref="PathDecision.ReducedGuarantees"/> so the caller learns that this operation crossed such a file system.
-///     A root that is a single file is never walked from: its one entry is opened by name relative to the held parent
-///     folder, never following a link, and must have the identity held at creation (<see cref="OpenRootEntry"/>).
 ///     Every entry it opens (each folder passed, the final entry, a listed child, and each folder of the settled chain)
 ///     must also be on the mount of the folder it was opened from, unless it is itself a held root, so a bind mount or
 ///     another local volume mounted inside a root is refused with <see cref="PathFault.MountCrossing"/> (threat model
@@ -189,27 +187,21 @@ internal sealed class PathWalker
         // it opens
         var reduced = StartsReduced(root);
 
-        // Nothing lies below a file root: the root matches only its own exact path, so a path below it never gets here
-        if (root.IsFile && relative.Count > 0)
-        {
-            return WalkResult.Refused(PathDecision.Refuse(PathFault.NotFound, input));
-        }
-
-        // The root itself is opened again (a folder root) or by name from its held parent (a file root), so the caller
-        // always owns the returned handle
+        // The root itself is reopened, so the caller always owns the returned handle; the folder that holds a file root is
+        // not part of its grant
         if (relative.Count == 0)
         {
-            var (entry, refusal) = OpenRootEntry(root, intent, input);
-            return entry is null
-                ? WalkResult.Refused(refusal)
-                : Decide(entry, root, relative, intent, input, reduced, crossed: false, requestedFromListing: false);
+            return root.IsFile
+                ? WalkResult.Refused(PathDecision.Refuse(PathFault.OutsideRoots, input))
+                : Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced, crossed: false, requestedFromListing: false);
         }
 
         // The kernel fast path may open, refuse, or defer; it never widens access, and it never crosses a mount (Linux
         // RESOLVE_NO_XDEV fails on any mount crossing, including a bind mount, and macOS defers when the opened entry is
         // on another device than the root), so what it opens is on the root's mount; that is checked again against the
-        // root's mount as defense in depth
-        if (UseKernelFastPath && (Primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0)
+        // root's mount as defense in depth. A file root skips it: one name gains nothing, and a kernel that follows a
+        // relative link beneath the folder would reach a sibling
+        if (UseKernelFastPath && !root.IsFile && (Primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0)
         {
             var fast = Primitives.TryKernelResolve(root.Handle, string.Join('/', relative), Roots.Mode, intent);
             switch (fast.Status)
@@ -230,41 +222,6 @@ internal sealed class PathWalker
         return walk.Handle is null
             ? WalkResult.Refused(walk.Decision)
             : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees, walk.Crossed, requestedFromListing: false);
-    }
-
-    /// <summary>
-    ///     Opens the entry of a root itself: a folder root is opened again from its held handle; a file root is opened by
-    ///     its name relative to its held parent folder, without following a link.
-    /// </summary>
-    /// <remarks>
-    ///     The only place a walk opens a file root, so the folder that holds the file is never walked, listed, or
-    ///     opened by any other name. A name that has become a link (the file was replaced after the scope was created)
-    ///     is refused with <see cref="PathFault.LinkRefused"/> in both contained modes, naming the caller's text and never
-    ///     the target, because the allowed set is exactly the file that was named when the scope was created; a name
-    ///     that is gone or is not openable as the intent requires is <see cref="PathFault.NotFound"/>. The opened entry is
-    ///     decided by the caller, which checks its identity against the file held at creation.
-    /// </remarks>
-    /// <param name="root">The root to open.</param>
-    /// <param name="intent">What the caller will do with the entry.</param>
-    /// <param name="input">The path as the caller wrote it.</param>
-    /// <returns>The opened handle, or the refusal when the file root's name cannot be opened.</returns>
-    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies opening the name.</exception>
-    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
-    private (FsHandle? Handle, PathDecision Refusal) OpenRootEntry(HeldRoot root, OpenIntent intent, string input)
-    {
-        if (!root.IsFile)
-        {
-            return (Primitives.ReopenDirectory(root.Handle), PathDecision.Allow(input));
-        }
-
-        var child = Primitives.OpenChild(root.ParentHandle!, root.LeafName!, intent);
-        return child.Status switch
-        {
-            ChildStatus.Opened => (child.Handle, PathDecision.Allow(input)),
-            ChildStatus.Link => (null, PathDecision.RefuseLink(input, input)),
-            ChildStatus.AccessDenied => throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system."),
-            _ => (null, PathDecision.Refuse(PathFault.NotFound, input)),
-        };
     }
 
     /// <summary>
@@ -517,7 +474,7 @@ internal sealed class PathWalker
 
                 if (decision.IsAllowed)
                 {
-                    (decision, facts, realPath) = Confirm(handle, facts, realPath, root, intent, input);
+                    (decision, facts, realPath) = Confirm(handle, facts, realPath, intent, input);
                     reduced |= decision.ReducedGuarantees;
                 }
             }
@@ -550,28 +507,25 @@ internal sealed class PathWalker
     /// <param name="handle">The opened handle.</param>
     /// <param name="facts">The facts read first.</param>
     /// <param name="realPath">The real path read first, or <see langword="null"/>.</param>
-    /// <param name="root">The root the walk ended under, or <see langword="null"/> in the follow mode.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Refused with <see cref="PathFault.NetworkRefused"/> when, for a decision that relies on one link, a folder of
     ///     the settled chain is not on a known local file system; with <see cref="PathFault.Changed"/> when the facts
     ///     disagree or, for such a decision, the folder cannot be settled, the name in it is not the held file, or the
-    ///     real paths disagree; and the last observations. A file root's entry never relies on one link (its identity
-    ///     is compared with the file held), so it is neither settled nor confirmed by name.
+    ///     real paths disagree; and the last observations.
     /// </returns>
     private (PathDecision Decision, EntryFacts Facts, string? RealPath) Confirm(
         FsHandle handle,
         EntryFacts facts,
         string? realPath,
-        HeldRoot? root,
         OpenIntent intent,
         string input)
     {
         // A link count of one observed while a removal of the opened name is still in progress would hide the other
         // link: wait for removals in the folder that holds the name, then confirm in that folder that the name is
         // still the held file, before observing again
-        var relies = realPath is not null && Evaluator.ReliesOnSingleLink(facts, intent, root);
+        var relies = realPath is not null && Evaluator.ReliesOnSingleLink(facts, intent);
         var settled = !relies || Primitives.PinsOpenedName(intent)
             ? PathDecision.Allow(input)
             : SettleAndConfirmName(realPath!, facts.Identity, input);
@@ -623,7 +577,7 @@ internal sealed class PathWalker
     /// </returns>
     private PathDecision SettleAndConfirmName(string realPath, FileIdentity identity, string input)
     {
-        var root = Roots.FolderRootForRealPath(realPath);
+        var root = Roots.RootForRealPath(realPath);
         if (root is null)
         {
             return PathDecision.Allow(input);
@@ -774,13 +728,13 @@ internal sealed class PathWalker
                     continue;
                 }
 
-                // Open the single name relative to the folder held last, without following it; a file root held as the
-                // walk's root has no folder to open from (a link target mapped onto it must end there)
-                if (stack.Count == 0 && root.IsFile)
+                // A file root admits only its one name: a relative link target at that name must not reach a sibling
+                if (stack.Count == 0 && !root.Admits([name]))
                 {
-                    return (null, null, PathDecision.Refuse(PathFault.NotFound, input), false);
+                    return (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input), false);
                 }
 
+                // Open the single name relative to the folder held last, without following it
                 var folder = stack.Count == 0 ? root.Handle : stack[^1];
                 var last = queue.Count == 0;
                 var child = Primitives.OpenChild(folder, name, last ? intent : OpenIntent.ReadFolder);
@@ -876,13 +830,12 @@ internal sealed class PathWalker
             }
 
             // The walk ended on a folder reached through '.' or '..' segments of a link target, which was checked when
-            // it was passed (or is the root, or the file a link target was mapped onto)
+            // it was passed (or is the root); the folder that holds a file root is not part of its grant
             if (stack.Count == 0)
             {
-                var (entry, refusal) = OpenRootEntry(root, intent, input);
-                return entry is null
-                    ? (null, null, refusal, false)
-                    : (entry, root, PathDecision.Allow(input).WithReducedGuarantees(reduced), false);
+                return root.IsFile
+                    ? (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input), false)
+                    : (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input).WithReducedGuarantees(reduced), false);
             }
 
             var final = stack[^1];

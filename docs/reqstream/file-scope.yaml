@@ -197,9 +197,7 @@ sections:
         tags: [system]
         justification: |
           A boundary that checks only the written path is escaped by a link inside a grant (AgentKit #45);
-          roots captured as real paths at creation cannot be moved by a later link change above them. A tool that
-          needs to read one file (a configuration file, a document) should not have to grant its whole folder
-          (FileScope issue 51).
+          roots captured as real paths at creation cannot be moved by a later link change above them.
         children:
           - FileScope-Policy-Roots
           - FileScope-Policy-ContainmentCheck
@@ -207,12 +205,30 @@ sections:
           - FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots
           - FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged
 
+      - id: FileScope-System-SecurityLevels
+        title: >-
+          Every operation, and every kind of root (a folder or a single file), shall obey the security level the caller
+          selected - Scope.Trusted / LinkMode.Follow; Contained with LinkMode.Within, where hard links are allowed only
+          when AllowHardLinks is set; or Contained with LinkMode.Block, the default - with no per-feature exception.
+        tags: [system, security]
+        justification: |
+          FileScope is a security library: a caller chooses one of three levels and must be able to rely on it. A
+          feature that adds its own exception (a root kind that is exempt from the link mode or from the hard-link
+          rule) makes the choice unreliable, so every feature maps onto these levels (see the design's *Design
+          Invariants*; FileScope issue 51).
+        tests:
+          - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
+          - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
+          - FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile
+          - FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode
+          - FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed
+
       - id: FileScope-System-FileRoots
         title: >-
-          In the contained link modes the library shall accept an existing regular file as a root and then allow exactly
-          that file and nothing else in its folder: a sibling, a name that only starts with the file's name, the folder
-          that holds the file, and a path below the file shall be refused, and the folder shall not be listed or
-          globbed through the file.
+          In the contained link modes the library shall accept an existing regular file as a root and treat it exactly
+          as a folder root that contains only that file (the same link mode, hard-link, locality, and reduced-guarantee
+          rules apply): a sibling, a name that only starts with the file's name, the folder that holds the file, and a
+          path below the file shall be refused, and the folder shall not be listed or globbed through the file.
         tags: [system, security]
         justification: |
           An agent host that must let a tool read one file should not have to grant the file's whole folder, which
@@ -223,7 +239,8 @@ sections:
         tests:
           - FileScope_Contained_FileRoot_ReadsOnlyThatFile
           - FileScope_Contained_FileRoot_SiblingsParentAndPrefixRefused
-          - FileScope_Contained_FileRoot_HardLinkedRoot_Readable
+          - FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile
+          - FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed
 
       - id: FileScope-System-FileRootReadOnly
         title: >-
@@ -233,24 +250,12 @@ sections:
         justification: |
           Every write of the library is an atomic replacement through a temporary sibling or an exclusive creation in
           the folder that holds the target, which would put files other than the granted one into the grant. A caller
-          that needs to write adds a folder root (FileScope issue 51).
+          that needs to write adds a folder root (FileScope issue 51). This narrows what a file root can do; it
+          relaxes no rule.
         children:
           - FileScope-Policy-FileRootReadOnly
         tests:
           - FileScope_Contained_FileRoot_WritesDenied
-
-      - id: FileScope-System-FileRootIdentity
-        title: >-
-          In the contained link modes the library shall never read a file other than the one named as a file root when
-          the scope was created: a name that later holds another file, a link, or nothing shall be refused.
-        tags: [system, security]
-        justification: |
-          Tools and editors replace files by renaming (atomic saves, checkouts), and a link can be swapped in at the
-          name. The grant is the file, not the name, so a replacement must never be read (FileScope issue 51).
-        children:
-          - FileScope-Policy-FileRootIdentity
-        tests:
-          - FileScope_Contained_FileRoot_ReplacedAfterCreation_NeverReadsReplacement
 
       - id: FileScope-System-RaceSafeReads
         title: >-
@@ -296,9 +301,8 @@ sections:
       - id: FileScope-System-HardLinks
         title: >-
           In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
-          refuse to read, or report the metadata or existence of, an existing file under a folder root that has more
-          than one hard link (the name of a file root itself excepted, see FileScope-System-FileRoots), or whose name
-          inside the roots was removed after it was opened.
+          refuse to read, or report the metadata or existence of, an existing file that has more than one hard link, or
+          whose name inside the roots was removed after it was opened.
         tags: [system, security]
         justification: |
           A hard link inside a root can name a file outside every root, and no path check can see it;

@@ -16,6 +16,22 @@ FileScope is a dependency-free .NET library that gives tools, agent hosts, and t
 work with the file system: paths resolved against an explicit base, a user-chosen policy for symbolic links and
 junctions, and reads and writes that are decided on the files actually opened.
 
+## What FileScope guarantees
+
+You choose one of three security levels, and each level is fixed:
+
+| Level | Setting | Links | Hard links |
+| --- | --- | --- | --- |
+| 1. Anything goes | `Scope.Trusted` / `Follow` | Followed | Allowed |
+| 2. I have links but stay under my roots | `Contained` + `Within` | Under a root only | `AllowHardLinks` only |
+| 3. Trust nothing (default) | `Contained` + `Block` | None | None |
+
+At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
+default.
+
+Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
+redirect an operation. Every feature maps onto these levels; no feature adds its own exception.
+
 ## Features
 
 - 🧭 **Path Model**: Join, normalize, and resolve against an explicit base, never the working directory
@@ -29,8 +45,7 @@ junctions, and reads and writes that are decided on the files actually opened.
 - ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
   folders
 - 🪢 **Hard-Link Refusal**: Contained scopes won't read or report on a hard-linked file unless allowed
-- 🎯 **Folder or File Roots**: a root of a contained scope may be a folder or a single file; a file root allows that
-  one file and nothing else in its folder, and it is always read-only
+- 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file; it is read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault

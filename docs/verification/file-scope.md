@@ -80,19 +80,28 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged` - after the scope is created, the
   ancestor of the root is moved away (Windows refuses: the held root pins it) and an impostor with outside content is
   planted at the old path; the read returns the original content or is refused, never the impostor's.
+- **SecurityLevels**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses` - a link to an outside
+  file is read in the follow mode and refused in the within and block modes;
+  `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`
+  - a file with two links is refused in the contained modes;
+    `FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile`
+  - the same file read through a file root and through the folder that holds it gives the same outcome in both
+  contained modes, with and without hard links allowed, for every way the file is named or changed (the file, a case
+  variant, `..`, a trailing separator, removed, replaced, hard-linked, and where links can be created, linked to an
+  allowed root or to the outside); `FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode` - a file root written as a
+  link is refused in the block mode and read in the within mode only when it resolves inside an allowed root;
+  `FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed` - a hard-linked file root is refused unless hard
+  links are allowed.
 - **FileRoots**: `FileScope_Contained_FileRoot_ReadsOnlyThatFile` - a scope whose root is one file reads exactly that
   file in the within and block modes, lists its real path as its root, and reports its metadata;
   `FileScope_Contained_FileRoot_SiblingsParentAndPrefixRefused` - a sibling, a name that starts with the file's name,
   the folder, the folder above, `..` and below-the-file forms are refused with `OutsideRoots` without reading anything,
   the folder cannot be listed, and a wildcard glob selects nothing where a literal glob selects the file;
-  `FileScope_Contained_FileRoot_HardLinkedRoot_Readable` - the file with a second hard link is read at its own name
-  without the hard-link option, and the other name is `OutsideRoots`.
+  `FileScope_Contained_FileRoot_ReplacedAfterCreation_ReadsWhatHasTheName` - as in a folder root, whatever regular file
+  now has the name is read.
 - **FileRootReadOnly**: `FileScope_Contained_FileRoot_WritesDenied` - a write, an exclusive creation, and a deletion of
   the file root are refused with `Denied`, the check for a write agrees, a sibling is `OutsideRoots`, and the file and
   its folder are unchanged.
-- **FileRootIdentity**: `FileScope_Contained_FileRoot_ReplacedAfterCreation_NeverReadsReplacement` - after the scope is
-  created the file's name is given to another file; the read is refused with `Changed` and the replacement's content is
-  never returned.
 - **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal` and
   `FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal` swap the final name or its parent folder
   for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name

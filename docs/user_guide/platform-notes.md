@@ -49,14 +49,13 @@ Covered: the file flush and the folder no-op are tested; a real power loss is no
 the same way, or one the process may not delete, is skipped too. Covered: a cleanup during a running atomic write is
 tested on Windows.
 
-**Names of a file root.** On Windows a file as the root of a contained scope (see *Concepts*, *File Roots*) is named
-once: the 8.3 short name (`README~1.MD`), an alternate data stream (`README.md:stream`), and a trailing dot or space
-are refused before any I/O (`ShortName`, `AlternateStream`, `InvalidName`), so the file never has a second name, and
-names are compared ignoring case, so `readme.md` names the same file as `README.md` and is allowed.
+**Names of a file root.** On Windows a file as the root of a contained scope (see *Concepts*, *File Roots*) has one
+name: the 8.3 short name (`README~1.MD`), an alternate data stream (`README.md:stream`), and a trailing dot or space are
+refused before any I/O (`ShortName`, `AlternateStream`, `InvalidName`), as in a folder root, and names are compared
+ignoring case, so `readme.md` names the same file as `README.md` and is allowed.
 
 **A file root holds its folder open.** On Windows the scope keeps the folder that holds a file root open until it is
-disposed, so that folder cannot be renamed or deleted meanwhile; the file itself can still be renamed, deleted, or
-replaced, and the scope then refuses it (`Changed`, `LinkRefused`, or `NotFound`). A file root is read-only on every
+disposed, so that folder cannot be renamed or deleted meanwhile, as for a folder root. A file root is read-only on every
 platform.
 
 ## Cost of Existence and Metadata Checks

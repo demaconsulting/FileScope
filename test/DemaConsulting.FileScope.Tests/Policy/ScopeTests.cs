@@ -2578,8 +2578,8 @@ public class ScopeTests
     }
 
     /// <summary>
-    ///     Validates that disposing a scope with a file root releases the file's handle and its folder's handle, so the
-    ///     folder can be deleted afterwards (a held parent folder pins it on Windows).
+    ///     Validates that disposing a scope with a file root releases the handle of the folder that holds the file, so the
+    ///     folder can be deleted afterwards (a held folder pins it on Windows).
     /// </summary>
     [Fact]
     public void Scope_Create_FileRoot_DisposeReleasesHandles()
@@ -2596,7 +2596,6 @@ public class ScopeTests
 
         // Assert
         Assert.True(root.Handle.IsDisposed);
-        Assert.True(root.ParentHandle!.IsDisposed);
         Assert.False(Directory.Exists(tree.R("sub")));
         Assert.Throws<ObjectDisposedException>(() => scope.ReadAllText("sub/README.md"));
     }

@@ -641,8 +641,10 @@ risk R21).
 ## Granting a Single File
 
 A root may be one existing regular file, so a host can let a tool read a single file (here a configuration file) and
-nothing else in its folder. A file root is always read-only, and a write through it is refused with `Denied`; add a
-folder root to write (see *Concepts*, *File Roots*):
+nothing else in its folder. A file root behaves like a folder root that contains only that file, so the link mode and
+`AllowHardLinks` apply to it unchanged (for example, a symbolic link at its name is refused in `block`); it is
+read-only, and a write through it is refused with `Denied`; add a folder root to write (a folder root of the same scope
+that contains the file wins, so a file root never narrows it; see *Concepts*, *File Roots*):
 
 ```csharp
 using var scope = Scope.Contained(workspace, ["settings/app.yaml"], LinkMode.Block);
@@ -656,13 +658,6 @@ var write = scope.Check("settings/app.yaml", ScopeAccess.Write);    // Denied: a
 var literal = scope.Glob(PatternList.Of("settings/app.yaml"));   // one match
 var wildcard = scope.Glob(PatternList.Of("settings/*.yaml"));    // no match, and a refusal diagnostic
 ```
-
-When a file root lies under a folder root of the same scope, the file root still wins for its own path: that file is
-read-only and pinned by identity even though the folder root would allow writing it.
-
-The scope pins the file by identity when it is created. If an editor or `git checkout` later replaces the file, the
-read is refused with `Changed` instead of reading the replacement, so create a new scope after the file is replaced, or
-use a folder root when the content is edited while the scope lives.
 
 ## Accepting Reduced Guarantees
 

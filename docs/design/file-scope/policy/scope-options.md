@@ -13,14 +13,13 @@ command-line tool (decision C12) with durable writes.
 | --- | --- | --- | --- |
 | `BaseDirectory` | `string` | required | The fully qualified base folder. |
 | `LinkMode` | `LinkMode` | `Follow` | `Follow`, `Within`, or `Block`. |
-| `Roots` | `IReadOnlyList<string>` | empty | Allowed roots, folders or files, relative to the base or absolute. |
-| `ReadOnly` | `bool` | false | Refuse every change with `Denied`; a file root is always read-only. |
-| `AllowHardLinks` | `bool` | false | Read hard-linked files in the contained modes (D2); a file root is exempt. |
+| `Roots` | `IReadOnlyList<string>` | empty | Allowed roots (folders or files), relative to the base or absolute. |
+| `ReadOnly` | `bool` | false | Refuse every change with `Denied` (a file root is read-only anyway). |
+| `AllowHardLinks` | `bool` | false | Read files with more than one hard link in the contained modes (D2). |
 | `AcceptReducedGuarantees` | `bool` | false | Opt in to reduced guarantees (D5; threat model R11, R15). |
 | `Durability` | `Durability` | `Durable` | `Relaxed` skips every flush of an atomic write (threat model R25). |
 
-`ScopeAccess` is `Read` or `Write`. A root is an existing folder or an existing regular file, and `Roots` is copied when
-set (see below). `Durability` (declared in `ScopeOptions.cs` beside `ScopeAccess`) is `Durable` (0,
+`ScopeAccess` is `Read` or `Write`. `Durability` (declared in `ScopeOptions.cs` beside `ScopeAccess`) is `Durable` (0,
 the default: the content is flushed before the replacement and, on Linux and macOS, the folder after it, also after a
 replacement at open or an exclusive creation, whose content the caller flushes) or `Relaxed` (nothing is flushed; the
 replacement stays atomic). The values name what the caller gets, not which call is skipped, as
@@ -40,9 +39,7 @@ None: the options are validated by `Scope.Create`.
 #### Error Handling
 
 A null `Roots` throws `ArgumentNullException` when it is set; `Scope.Create` refuses every other invalid value (a root
-that is neither a regular file nor a folder, or does not exist, with `NotFound`). Roots are plain path text: whether a
-root is a folder or a file is decided from what it is when the scope is created, so the options carry no flag for it and
-the public surface is unchanged.
+that is neither a regular file nor a folder, or does not exist, with `NotFound`).
 
 #### Dependencies
 
