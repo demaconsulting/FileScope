@@ -32,7 +32,9 @@ resource releases the file.
 4. A rooted reference ignores the referrer (`TryLocateRooted`): it is resolved with `Scope.Resolve`, expressed relative
    to the base folder with `Path.GetRelativePath`, and parsed as a location. A path on another volume than the base
    folder has no location relative to it and is `Unsupported`; a `PathException` of the resolution is returned as a
-   refusal. The scope's roots decide whether the rooted reference is allowed at all.
+   refusal. The scope's roots decide whether the rooted reference is allowed at all. A scope whose root is a single file
+   (a file root) therefore resolves only the one reference that names that file; every other reference is
+   `OutsideRoots`.
 5. Hand the scope path to `Scope.TryOpenRead`. A refusal (including `NotFound` and `NotRegularFile` for a folder) is
    the decision. An allowed read becomes the `Resource` described above.
 

@@ -885,6 +885,45 @@ public class ScopeResolutionTests
     }
 
     /// <summary>
+    ///     Validates that a scope whose root is one file resolves only the reference that names that file (relative to the
+    ///     base folder or a referrer, or absolute), and refuses a sibling reference as outside the roots.
+    /// </summary>
+    [Fact]
+    public void ScopeResolution_TryOpen_FileRoot_ResolvesOnlyThatReference()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("docs/a.txt", "ROOT-FILE");
+        tree.Write("docs/b.txt", "CANARY");
+        using var scope = tree.OpenScopeRoots(LinkMode.Block, ["docs/a.txt"]);
+
+        // Act
+        var exact = scope.TryOpen("docs/a.txt", ContentLocation.Root, out var resource, out var exactDecision);
+        var relative = scope.TryOpen("a.txt", ContentLocation.Parse("docs/doc.md"), out var viaReferrer, out _);
+        var sibling = scope.TryOpen("b.txt", ContentLocation.Parse("docs/doc.md"), out var none, out var siblingDecision);
+        var prefix = scope.TryOpen("docs/a.txt.bak", ContentLocation.Root, out var prefixNone, out var prefixDecision);
+
+        // Assert
+        Assert.True(exact);
+        Assert.True(relative);
+        using (resource)
+        using (viaReferrer)
+        {
+            using var reader = new StreamReader(resource!.Stream, Encoding.UTF8);
+            Assert.Equal("ROOT-FILE", reader.ReadToEnd());
+            Assert.True(exactDecision.IsAllowed);
+            Assert.Equal(tree.R("docs/a.txt"), viaReferrer!.Identity);
+        }
+
+        Assert.False(sibling);
+        Assert.Null(none);
+        Assert.Equal(PathFault.OutsideRoots, siblingDecision.Fault);
+        Assert.False(prefix);
+        Assert.Null(prefixNone);
+        Assert.Equal(PathFault.OutsideRoots, prefixDecision.Fault);
+    }
+
+    /// <summary>
     ///     Lists the points of a resolution where a swap is injected: the kernel resolve, the opening of each named child,
     ///     the facts, and the real path.
     /// </summary>

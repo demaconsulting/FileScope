@@ -378,3 +378,35 @@ tests of the Resources subsystem's *ScopeResolution* unit, which reach it throug
 - `ScopeRace_CreateOrReplace_FolderSwappedForLinkToOutside_NothingOutsideChanged` - the destination folder of a
   replacement stream replaced by a link to the outside before it is opened, before the temporary file is created, and
   before the replacement is refused or opened in the verified folder, never outside (deterministic race injection).
+
+**FileScope-Policy-Scope-FileRoots** - a scope over a file root answers for exactly that file
+(`TestTree.OpenScopeRoots`):
+
+- `Scope_Contained_FileRoot_ReadsOnlyThatFile` - `ReadAllText`, `ReadAllBytes`, `OpenRead`, and `TryOpenRead` read the
+  file (also written with `.` and `..` segments or absolutely) in both contained modes, `Roots` lists its real path,
+  and the scope is not read-only.
+- `Scope_Contained_FileRoot_SiblingsParentAndPrefixRefused` - every read, existence, metadata, real-path, and same-file
+  form on a sibling, a longer name, the folder, the folder above, and a path below the file throws a
+  `PathAccessException` with `OutsideRoots`, and the `Try` form returns the same fault.
+- `Scope_Contained_FileRoot_ExistenceAndMetadata_Allowed` - the file exists as a file and not as a folder, is the same
+  file as `./README.md`, and its metadata and real path are the file's.
+- `Scope_Contained_FileRoot_ListParentAndFileRefused` - listing the folder is `OutsideRoots`, and listing the file is
+  `NotFound`.
+- `Scope_Contained_FileRoot_GlobLiteralSelectsWildcardInParentRefused` - a literal glob selects the file; a wildcard
+  glob that needs the folder, a pattern below the file, and a literal sibling select nothing, and the wildcard and the
+  sibling report an `OutsideRoots` refusal.
+- `Scope_Create_NeitherFileNorFolderRoot_ThrowsNotFound` - a missing root (also next to a valid file root) and, on Linux
+  and macOS, a device throw `NotFound` with the hint naming both accepted kinds.
+- `Scope_Create_FileRoot_DisposeReleasesHandles` - disposing the scope closes the file's and its folder's handles, so
+  the folder can be deleted afterwards, and the disposed scope throws `ObjectDisposedException`.
+- `Scope_Contained_FolderRoots_BehaveAsBefore` - regression guard: reads, listing, writing, refusal of outside paths,
+  `Roots`, and `Check` for a folder-root scope are as before.
+
+**FileScope-Policy-Scope-FileRootReadOnly** - a file root is read-only, whatever the scope's option says:
+
+- `Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged` - for a writable and for a read-only scope, every
+  write, create, replace, delete, delete-empty-folder, conditional delete, delete-tree, and stale-temporary form on the
+  file returns `Denied` (also the check for a write), every other path is `OutsideRoots`, the throwing forms throw
+  `PathAccessException` with `Denied`, and the file, the canary, and the folder listing are unchanged.
+- `Scope_Contained_FileRootAndFolderRoot_WritesUnderFolderRootStillWork` - with a file root and a folder root, writes
+  and deletions under the folder root work and the file root stays `Denied`, also for `Check`.

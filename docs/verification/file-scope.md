@@ -15,8 +15,9 @@ in the fault-injecting test seam described in the introduction, and in the fail-
 primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
 local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` and, for the glob and resource scenarios, its partials
-`FileScopeTests.Glob.cs` and `FileScopeTests.Resources.cs` in the `DemaConsulting.FileScope.Tests` project; test names
+System tests reside in `FileScopeTests.cs` and, for the glob, resource, and file-root scenarios, its partials
+`FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`, and `FileScopeTests.FileRoots.cs` in the
+`DemaConsulting.FileScope.Tests` project; test names
 use the prefix `FileScope`.
 
 ## Test Environment
@@ -79,6 +80,19 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged` - after the scope is created, the
   ancestor of the root is moved away (Windows refuses: the held root pins it) and an impostor with outside content is
   planted at the old path; the read returns the original content or is refused, never the impostor's.
+- **FileRoots**: `FileScope_Contained_FileRoot_ReadsOnlyThatFile` - a scope whose root is one file reads exactly that
+  file in the within and block modes, lists its real path as its root, and reports its metadata;
+  `FileScope_Contained_FileRoot_SiblingsParentAndPrefixRefused` - a sibling, a name that starts with the file's name,
+  the folder, the folder above, `..` and below-the-file forms are refused with `OutsideRoots` without reading anything,
+  the folder cannot be listed, and a wildcard glob selects nothing where a literal glob selects the file;
+  `FileScope_Contained_FileRoot_HardLinkedRoot_Readable` - the file with a second hard link is read at its own name
+  without the hard-link option, and the other name is `OutsideRoots`.
+- **FileRootReadOnly**: `FileScope_Contained_FileRoot_WritesDenied` - a write, an exclusive creation, and a deletion of
+  the file root are refused with `Denied`, the check for a write agrees, a sibling is `OutsideRoots`, and the file and
+  its folder are unchanged.
+- **FileRootIdentity**: `FileScope_Contained_FileRoot_ReplacedAfterCreation_NeverReadsReplacement` - after the scope is
+  created the file's name is given to another file; the read is refused with `Changed` and the replacement's content is
+  never returned.
 - **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal` and
   `FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal` swap the final name or its parent folder
   for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name

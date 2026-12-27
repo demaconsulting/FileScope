@@ -12,7 +12,7 @@ FileScope runs through a scope. A scope has four parts:
 | Part | Meaning |
 | --- | --- |
 | Base folder | The folder that relative paths are resolved against. It is always explicit. |
-| Roots | The folders that the program may use. Roots are enforced only in the contained link modes. |
+| Roots | The folders or single files that the program may use. Roots are enforced only in the contained link modes. |
 | Link mode | How symbolic links and junctions are treated: `follow`, `within`, or `block`. |
 | Access rules | Whether writing is allowed (`ReadOnly`); deny patterns are planned and **not available** (see below). |
 
@@ -42,16 +42,58 @@ that reason can run in parallel.
 
 ## Roots
 
-Roots are the folders a program may use. In the `follow` link mode roots are not enforced: the program acts with the
-permissions of the person who runs it, as command-line tools do today. In the `within` and `block` link modes, every
-path that FileScope opens, lists, creates, or writes must lie under a root, judged both on the path as written and on
-the file that was actually opened.
+Roots are the folders or single files a program may use. In the `follow` link mode roots are not enforced: the
+program acts with the permissions of the person who runs it, as command-line tools do today. In the `within` and
+`block` link modes, every path that FileScope opens, lists, creates, or writes must lie under a root, judged both on
+the path as written and on the file that was actually opened.
 
 The folders *above* a root are trusted. A repository checked out under a symbolic link, or a temporary folder that the
 operating system reaches through a link (as `/tmp` is on macOS), still works as a root.
 
 When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
 folder of the tool's configuration file.
+
+### File Roots
+
+A root may also be one existing regular file, for a program that may read a single file (a configuration file, a
+license, one document) and must not see the rest of its folder. A file root works in the `within` and `block` modes
+and follows these rules:
+
+- **One file only.** The root allows exactly that file. Its siblings, a name that only starts with its name
+  (`README.md.bak`, `README.mdx`), the folder that holds it, the folder above, and a path below it (`README.md/child`)
+  are outside the roots (`OutsideRoots`). A trailing separator after its name (`README.md/`) is `NotFound`. A `.` or
+  `..` segment is collapsed first, so `sub/../README.md` is the file.
+- **Its folder cannot be listed.** `List(".")` is `OutsideRoots`, and `List` and `FolderExists` on the file itself find
+  no folder (`NotFound`, `false`). A literal glob such as `Glob("README.md")` selects the file; a wildcard glob that
+  needs the folder (`*.md`) selects nothing and reports an `OutsideRoots` refusal diagnostic. `FileExists`, `Exists`,
+  `GetInfo`, `GetRealPath`, and `IsSameFile` on the file itself work.
+- **Always read-only.** Every write, create, replace, delete, delete-tree, delete-empty-folder, conditional delete, and
+  stale-temporary cleanup through a file root is refused with `Denied` (*a file root is read-only; add a folder root to
+  write*), whether or not `ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Every write is an atomic
+  replace or an exclusive create in the folder that holds the target, which would put the other files of that folder
+  into the grant. Writes under the folder roots of the same scope still work.
+- **Links.** A root written as a link to a file (or a folder) is followed once, when the scope is created, and the real
+  path of the target is kept: the link's spelling and the target's real spelling then name that one file, and
+  retargeting the link later changes nothing. After that nothing is followed at the file root's name: if the name later
+  holds a link, a read is refused with `LinkRefused` (in the `within` and `block` modes) naming the caller's text, never
+  the target. A link inside a folder root that names the file root by absolute path is followed in the `within` mode
+  (the target is a root) and refused in the `block` mode, as every link is; a relative link that climbs out of its
+  folder to the file root stays `OutsideRoots`.
+- **Hard links.** A hard link at the file root's own name is accepted whatever `AllowHardLinks` says, because the
+  caller named that very file and it is pinned by identity. Another name of the same file (`copy.md` hard-linked to
+  `README.md`) is just another path and is `OutsideRoots`. Names under folder roots keep the hard-link refusal.
+- **Pinned by identity.** The scope holds the file and its folder open and opens the file by name relative to the held
+  folder, never following a link. If the name later holds another file (an editor's atomic save, a `git checkout`), a
+  link, or nothing, the operation is refused (`Changed`, `LinkRefused`, or `NotFound`) and the replacement is never
+  read. Renaming the file away makes its old name `NotFound` and its new name `OutsideRoots`. This is intended: it
+  fails closed. A tool that saves by replacing the file invalidates the root until a new scope is created, so use a
+  folder root when the content is edited while the scope lives.
+- **Not a file or folder.** A root that does not exist, or that is neither a regular file nor a folder (a device, a
+  pipe, a socket), is refused when the scope is created with `NotFound` (*pass an existing regular file or folder as a
+  root*).
+- **Names.** Case and Windows name rules are the platform's own (see *Platform Notes*). `Scope.Roots` lists the real
+  path of the file. With a managed or reduced-guarantee fallback the identity is weak, which is already reported as
+  reduced guarantees.
 
 ## Link Modes
 

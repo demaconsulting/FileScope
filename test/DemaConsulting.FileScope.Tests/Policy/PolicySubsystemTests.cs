@@ -781,6 +781,105 @@ public class PolicySubsystemTests
         }
     }
     /// <summary>
+    ///     Validates that a scope whose root is one file reads exactly that file and refuses its siblings, a name that starts
+    ///     with its name, its folder, a path below it, and traversal back out of it, as outside the roots, in both
+    ///     contained modes through the scope, the walker, and the decisions together.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_ExactFileReadableSiblingsRefused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            tree.Write("README.md.bak", "CANARY");
+            tree.Write("other.txt", "CANARY");
+            using var scope = tree.OpenScopeRoots(mode, ["README.md"]);
+
+            // Act
+            var exact = scope.ReadAllText("README.md");
+            var refused = new[] { "other.txt", "README.md.bak", ".", "README.md/child", "README.md/../other.txt", "../root/other.txt" }
+                .Select(path => (path, scope.TryReadAllText(path, out _, out var decision), decision.Fault))
+                .ToList();
+            var trailing = scope.TryReadAllText("README.md/", out _, out var trailingDecision);
+
+            // Assert
+            Assert.Equal("ROOT-FILE", exact);
+            Assert.All(refused, r => Assert.True(!r.Item2 && r.Fault == PathFault.OutsideRoots, $"{mode} '{r.path}': {r.Fault}"));
+            Assert.False(trailing);
+            Assert.Equal(PathFault.NotFound, trailingDecision.Fault);
+            Assert.Equal(PathFault.OutsideRoots, scope.Check("other.txt", ScopeAccess.Read).Fault);
+            Assert.Equal(PathFault.None, scope.Check("README.md", ScopeAccess.Read).Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root is read-only through the whole subsystem: every change of the file is refused with
+    ///     Denied (the no-I/O check as well), nothing is changed, and a folder root next to it is still writable.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_FileRootReadOnly()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        tree.Folder("out");
+        using var scope = tree.OpenScopeRoots(LinkMode.Block, ["README.md", "out"]);
+
+        // Act
+        var write = scope.TryWriteAllText("README.md", "X", out var writeDecision);
+        var delete = scope.TryDelete("README.md", out var deleteDecision);
+        var tree1 = scope.TryDeleteTree("README.md", out var treeDecision);
+        scope.TryWriteAllText("out/ok.txt", "OK", out var folderDecision);
+
+        // Assert
+        Assert.False(write);
+        Assert.False(delete);
+        Assert.False(tree1);
+        Assert.Equal([PathFault.Denied, PathFault.Denied, PathFault.Denied], [writeDecision.Fault, deleteDecision.Fault, treeDecision.Fault]);
+        Assert.Equal(PathFault.Denied, scope.Check("README.md", ScopeAccess.Write).Fault);
+        Assert.Equal("ROOT-FILE", File.ReadAllText(tree.R("README.md")));
+        Assert.True(folderDecision.IsAllowed);
+        Assert.Equal("OK", File.ReadAllText(tree.R("out/ok.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a file root is pinned to the file named when the scope was created: a replacement of that name
+    ///     (another file, or a link to an outside file) is never read, and the original's name moved away is not found.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_FileRootIdentity_ReplacedNeverRead()
+    {
+        // Arrange: three scopes over three trees, each replaced in another way after the scope is created
+        using var replacedTree = new TestTree();
+        replacedTree.Write("README.md", "ROOT-FILE");
+        using var replaced = replacedTree.OpenScopeRoots(LinkMode.Within, ["README.md"]);
+        File.Delete(replacedTree.R("README.md"));
+        File.WriteAllText(replacedTree.R("README.md"), TestTree.Secret);
+
+        using var movedTree = new TestTree();
+        movedTree.Write("README.md", "ROOT-FILE");
+        using var moved = movedTree.OpenScopeRoots(LinkMode.Block, ["README.md"]);
+        File.Move(movedTree.R("README.md"), movedTree.R("moved.md"));
+
+        // Act
+        var replacedRead = replaced.TryReadAllText("README.md", out var replacedText, out var replacedDecision);
+        var movedRead = moved.TryReadAllText("README.md", out var movedText, out var movedDecision);
+        var movedNew = moved.TryReadAllText("moved.md", out _, out var movedNewDecision);
+
+        // Assert
+        Assert.False(replacedRead);
+        Assert.Null(replacedText);
+        Assert.Equal(PathFault.Changed, replacedDecision.Fault);
+        Assert.False(movedRead);
+        Assert.Null(movedText);
+        Assert.Equal(PathFault.NotFound, movedDecision.Fault);
+        Assert.False(movedNew);
+        Assert.Equal(PathFault.OutsideRoots, movedNewDecision.Fault);
+    }
+
+    /// <summary>
     ///     Checks a written path as the walker does.
     /// </summary>
     /// <param name="evaluator">The evaluator.</param>

@@ -29,6 +29,8 @@ junctions, and reads and writes that are decided on the files actually opened.
 - ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
   folders
 - 🪢 **Hard-Link Refusal**: Contained scopes won't read or report on a hard-linked file unless allowed
+- 🎯 **Folder or File Roots**: a root of a contained scope may be a folder or a single file; a file root allows that
+  one file and nothing else in its folder, and it is always read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
@@ -88,7 +90,7 @@ dotnet add package DemaConsulting.FileScope
 FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, and the current
 release is `0.2.0` (2026-12-19), whose additions joined the shipped baseline, so the frozen API is the 0.2.0 API
 (the 0.1.0 surface plus the 0.2.0 additions). The next release, `0.2.1`, is a patch release that adds the resource
-resolver and nothing else (see the [Changelog](CHANGELOG.md)). Because FileScope is stable, a tool or
+resolver and lets a root be a single file (see the [Changelog](CHANGELOG.md)). Because FileScope is stable, a tool or
 library that depends on it can ship stable versions too (NuGet refuses to pack a stable package that depends on a
 prerelease package, `NU5104`). See [Release Status][link-guide-stability] for the stability criteria and the
 [Changelog](CHANGELOG.md) for what each release contains.

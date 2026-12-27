@@ -183,3 +183,38 @@ sections:
                   The read-only rule is a decision like every other, so it is made in the single decision unit.
                 tests:
                   - AccessEvaluator_CheckChange_ReadOnly_Denied
+
+              - id: FileScope-Policy-AccessEvaluator-FileRoot
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall allow a written path that is exactly a file root
+                  and refuse with OutsideRoots a sibling, a name that starts with its name, its folder, and a path below
+                  it, refuse with NotFound a trailing separator after its name, and accept a file with more than one
+                  link at the file root's own name whether or not hard links are allowed, while a folder root keeps the
+                  hard-link refusal.
+                justification: |
+                  The caller named that very file and it is pinned by identity, so none of its names is an inside name
+                  that an untrusted party could aim outside; every other path stays as strict as before.
+                tests:
+                  - AccessEvaluator_CheckWritten_FileRoot_SiblingPrefixParentAndChild_OutsideRoots
+                  - AccessEvaluator_CheckOpened_FileRootHardLinked_AllowedWithoutOption
+                  - AccessEvaluator_CheckOpened_FolderRootHardLinked_StillRefused
+                  - AccessEvaluator_ReliesOnSingleLink_FileRoot_False
+
+              - id: FileScope-Policy-AccessEvaluator-FileRootIdentity
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with the Changed fault an entry opened
+                  under a file root whose identity is not the identity of the file held when the scope was created.
+                justification: |
+                  The identity comparison replaces the name confirmation for a file root and is stronger than it.
+                tests:
+                  - AccessEvaluator_CheckOpened_FileRootIdentityMismatch_Changed
+
+              - id: FileScope-Policy-AccessEvaluator-FileRootChange
+                title: >-
+                  The AccessEvaluator unit shall refuse every change of a path that is a file root with the Denied fault
+                  and a hint to add a folder root, in every contained mode and whether or not the scope is read-only, and
+                  decide a change under a folder root by the read-only rule alone.
+                justification: |
+                  Every change is made in the folder that holds the target, which a file root does not grant.
+                tests:
+                  - AccessEvaluator_CheckChange_FileRoot_Denied

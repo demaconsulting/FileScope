@@ -13,7 +13,8 @@ It contains these units; all but the command-line options are implemented:
 
 - **ScopeOptions** (implemented) - the caller's description of a scope, with the `LinkMode` and `ScopeAccess`
   enumerations
-- **RootSet** (implemented) - the roots captured as real paths, with their held handles in the contained modes
+- **RootSet** (implemented) - the roots (folders or single files) captured as real paths, with their held handles in
+  the contained modes
 - **AccessEvaluator** (implemented) - the decision logic for written paths, met links, opened entries, and the
   read-only rule
 - **PathWalker** (implemented) - the shared, handle-based resolution walk that applies the link mode on every operating
@@ -32,13 +33,14 @@ omitted.
   `ScopedEntryInfo`; `Scope` is also an `IResourceResolver` of the Resources subsystem (`Scope.TryOpen`, 0.2.1);
   `FileAccessCommandLine` is planned (see *External Interfaces* in the system design).
 - **Exposes internally** `Scope.Create(options, primitives, useKernelFastPath)` (the substitution point for tests),
-  `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
-  `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
-  an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
+  `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`, `RootSet.RootFor(ResolvedPath)`,
+  `RootSet.RootForRealPath(string)`, and `RootSet.FolderRootForRealPath(string)`, which find the held root a walk starts
+  from or an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
   `AccessEvaluator.CheckLink(string, string?)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
   `AccessEvaluator.CheckMount(bool, FileSystemLocality, string)`, `RootSet.IsRoot(FileIdentity)`,
-  `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)`,
-  `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
+  `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)` and
+  `AccessEvaluator.CheckChange(string, ResolvedPath?)`,
+  `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent, HeldRoot?)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, `PathWalker.CheckPath(path)`,
   `PathWalker.OpenFollowing(resolved, intent, input)`, `PathWalker.Resolve(root, relative, intent, input)`, and
@@ -77,6 +79,37 @@ fail-closed decisions. `Scope.Trusted(base)` is `Create` with only the base; `Sc
 `RootSet` opens each root through the primitives, captures its real path, holds its handle in the contained modes, and
 classifies whether every root is on a known local file system; the fail-closed decisions on these facts belong to
 `Scope.Create`. See *RootSet* below.
+
+#### File Roots
+
+A root may be a folder (everything below it is allowed) or a single regular file (FileScope issue 51: exactly that file
+and nothing else in its folder). Which one it is, is decided from what it is when the scope is created, so the public
+surface is unchanged and a file path that used to fail with `NotFound` now creates a scope confined to that file, which
+is narrower than any folder grant and so fails closed. The design decisions, shared by `RootSet`, `PathWalker`,
+`AccessEvaluator`, `ParentWalker`, and `Scope`, and the threat model's *File Roots* section, are:
+
+- **Representation**: a file root is held as the file's own handle (which can neither list a folder nor open a name, so
+  a code path that wrongly treats the root as a folder fails instead of exposing the folder), the handle of the folder
+  that holds it, and the file's real name; the file's identity is read at creation and the name in the folder is
+  confirmed to be that file. No new primitive is needed.
+- **Exact matching**: a file root matches only its own path under the platform's identity rule (`HeldRoot.Contains`), so
+  siblings, names that only start with the file's name, the folder, and paths below the file are outside the roots, and
+  a trailing separator after the file's name is `NotFound`. Case follows the platform (Windows and macOS ignore it, so
+  `readme.md` names the same file; Linux does not), and a different file that differs only by case is never read,
+  because the file is opened by its real name and must have the held identity.
+- **Every open of the root entry** is `OpenChild(parent, name)` without following a link, then decided by
+  `AccessEvaluator.CheckOpened`, which also requires the held identity (`Changed`). A name that became a link is
+  `LinkRefused` in both contained modes; a name that is gone is `NotFound`.
+- **Links**: a link written as a root is followed once, at creation, and its target's real path is captured (both
+  spellings name that file). After creation nothing is followed at the file's name. A link inside a folder root that
+  names the file root by absolute path is followed in the within mode (the target is a root) and refused in the block
+  mode.
+- **Hard links**: a hard link at the file root's own name is accepted whatever `AllowHardLinks` is (the caller named
+  that file and it is pinned by identity); another name of the file is another path, outside the roots.
+- **Read-only**: every change is an atomic replacement or an exclusive creation in the folder that holds the target,
+  which would put other files into the grant, so a file root is always read-only (`Denied`, also from `Check(path,
+  Write)`); a caller that must write adds a folder root.
+- **No enumeration**: the folder that holds a file root is never listed, globbed, or opened by any other name.
 
 #### AccessEvaluator
 

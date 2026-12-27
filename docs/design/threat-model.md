@@ -39,7 +39,9 @@ untrusted content should select a contained mode (see *Residual Risks*).
 An agent host lets a language model call file tools on folders the host grants. The host and its configuration are
 trusted. The model's tool arguments are **untrusted**, and so is everything inside the roots: the model, a repository,
 or another process may create links, hard links, and folders there at any moment, including while a FileScope operation
-is running. The roots themselves and the folders above them are trusted at the moment the scope is created.
+is running. The roots themselves and the folders above them are trusted at the moment the scope is created. A root is a
+folder (everything below it is granted) or a single regular file (exactly that file is granted); the folder above a
+file root is trusted only to hold that file, and nothing else in it is granted.
 
 The boundary is the scope: no operation through it may read, list, create, change, or delete anything that is not under
 a root, whatever the content of the roots and whatever happens concurrently.
@@ -147,7 +149,57 @@ actually opened, never on path text alone.
   facts and decided like a metadata query, so a hard link to an outside file is refused rather than listed as a match
   (T4).
 - **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder
-  above a root later cannot move the boundary.
+  above a root later cannot move the boundary. *File Roots*, below, describes the roots that are a single file.
+
+### File Roots
+
+A root may be an existing regular file (FileScope issue 51), for a host that must let a tool read one file without
+granting its folder. The grant is exactly that file. The design keeps the boundary where the folder-root design keeps it
+(handles, decided on the opened entry) and makes the one-file case fail closed:
+
+- **Representation.** The scope holds the file's own handle (a file handle cannot list a folder or open a name, so a
+  code path that wrongly treats the root as a folder fails instead of exposing the siblings), the handle of the folder
+  that holds the file, the file's real name, and its identity. At creation the name is opened in the held folder
+  without following a link and must have the same identity as the file opened first (and the file opened for its
+  facts, which on Windows asks for attribute access only), or the scope is refused as `Changed`. Every later open of
+  the root entry is `OpenChild(held parent, name)` and is decided by `AccessEvaluator.CheckOpened`, which also compares
+  the identity (T1: a rename away, a replacement by another file, a removal, or a link swapped in at the name is
+  refused as `NotFound`, `Changed`, or `LinkRefused`, and never read; the held file's inode cannot be reused on Linux
+  and macOS while the handle is open). On the name-based fallback the identity is derived from the path, so a
+  replacement is not detected; that scope is already reported as reduced (R11).
+- **Exact matching (T7, T8).** A file root contains exactly its own path, by its requested or real spelling, under the
+  platform's identity rule. A path below the file, a longer name that starts with its name (`README.md.bak`), a
+  sibling, the folder that holds the file, and any `..` form that collapses onto one of these are `OutsideRoots` before
+  any I/O; `.` and `..` segments that collapse onto the file itself name the file; a trailing separator after the
+  file's name is refused as `NotFound`. Case follows the platform: Windows and macOS compare ignoring case, so
+  `readme.md` names the same file there; Linux compares exactly, and a different file whose name differs only by case
+  is never read, on any platform, because the file is opened by its real name and must have the held identity (a
+  case-sensitive volume on macOS and a case-folded folder on Linux are covered by the same check). 8.3 short names,
+  alternate data streams, and trailing dots or spaces are refused before any I/O by the contained-mode name rules
+  (T5, T6), and the leaf that is opened is the real, long name from the handle, so the file never has a second name.
+- **Links (T2).** A link written as a root is followed once, when the scope is created, as folder roots are (the roots
+  are chosen by the trusted host); the real path of the target is captured, and both spellings then name that file,
+  so retargeting the link later changes nothing. After creation nothing is ever followed at the file's name: a link
+  there is refused with `LinkRefused` in both contained modes, naming the caller's text and never the target. A link
+  inside a folder root that names the file root by absolute path is followed in the within mode (the target is a root)
+  and refused in the block mode, and a relative link that climbs out of its folder to the file stays refused.
+- **Hard links (T4).** A hard link at the file root's own name is accepted whatever `AllowHardLinks` says: the refusal
+  exists for names *inside* a root that an untrusted party could aim outside, and a file root contains no such name; the
+  caller named that file, which is pinned by identity. Another name of the same file is another path, outside the roots.
+  A hard-linked file reached through a folder root keeps that root's refusal even where a file root names it.
+- **Writes.** A file root is always read-only (`Denied`, for every change operation, also from `Scope.Check`). Every
+  write of the library is an atomic replacement through a temporary sibling or an exclusive creation in the folder that
+  holds the target, which would put files other than the granted one into the grant and need a writable handle to the
+  folder; an in-place overwrite through the file's handle is the unoffered rewrite of R22. A caller that must write adds
+  a folder root; nothing outside the file is ever created or changed through a file root.
+- **No enumeration.** The folder that holds a file root is never listed, globbed, or opened by any other name:
+  `List(".")` and wildcard globs that need the folder are `OutsideRoots`, a literal glob selects the file, and a walk
+  with segments below a file root is refused without opening anything.
+- **Windows (R9).** The held folder handle keeps the folder that holds the file from being renamed or deleted while the
+  scope lives; the file itself is opened with attribute access only and can still be renamed, deleted, or replaced,
+  which the scope then refuses as above.
+
+The residual risks of file roots are listed in R26.
 
 ### Between the Open and the Decision
 
@@ -238,7 +290,8 @@ Per platform:
 A hard link cannot be told apart from the original name, and it may name a file outside the roots. In the contained
 modes FileScope refuses to read a file whose link count is greater than one, and to report its metadata or existence
 (the planned in-place rewrite will refuse it too), because the size, times, and link count of the linked file would
-leak through the inside name.
+leak through the inside name. A file root is the one exception: a hard link at the root file's own name is accepted,
+because the caller named that very file and it is pinned by identity (see *File Roots* and R26).
 A listing reports only the names and kinds the folder records, so a hard link is listed as a file and nothing of the
 linked file is read. Outputs are never
 written through: an output is written to a new file and renamed over the destination name, which replaces the name and
@@ -368,7 +421,10 @@ there is no command line to inject into.
   is a deliberate trade of availability for safety. The same applies to an output's destination: a write fails with a
   sharing violation (`IOException`, error 32) and leaves the destination unchanged when another process holds it
   without sharing deletion; a holder that shares deletion keeps reading the replaced file, as on Linux and macOS. On a
-  file system without the POSIX-semantics rename, any holder makes the write fail with an access denial instead.
+  file system without the POSIX-semantics rename, any holder makes the write fail with an access denial instead. A file
+  root pins only the folder that holds the file (it is opened with attribute access, which no sharing mode refuses), so
+  other processes cannot rename or delete that folder while the scope lives, but can rename, replace, or delete the
+  file, which the scope then refuses (R26).
 - **R10 - Absolute links with another spelling.** A within-mode link whose absolute target names a root by a different
   spelling is refused. Use relative links inside workspaces.
 - **R11 - Reduced guarantees.** A platform without native primitives (any operating system other than Windows, Linux,
@@ -610,6 +666,21 @@ there is no command line to inject into.
   failure of the folder flush after the rename or the creation is reported as an `IOException`: the destination was
   replaced or created, but its durability could not be confirmed. None of this affects containment: flushes never
   resolve a name.
+- **R26 - File roots (FileScope issue 51).** A root that is a single file grants exactly that file; the controls are
+  listed in *File Roots*. The residuals are deliberate. **Read-only by design:** every change through a file root is
+  `Denied`, and there is no option to allow writing; a host that needs to write adds a folder root, which grants the
+  whole folder. **Replacement invalidates the root:** tools that save by replacing the file (atomic-save editors,
+  `git checkout`, a rename over the name) give its name to another file, so the root is refused (`Changed`,
+  `NotFound`, or `LinkRefused`) until a new scope is created; this fails closed. **Case:** the platform's identity
+  rule decides whether a case variant names the file (it does on Windows and macOS, not on Linux), and the held
+  identity keeps a different file that differs only by case from ever being read. **A hard link at the root's own name
+  is accepted** (the file is the one the caller named), while another name of the same file is outside the roots.
+  **The folder above the file is trusted only to hold it:** the scope pins it on Windows (R9), and on Linux and macOS
+  a rename of the folder does not move the boundary because the opened file and its folder are held by handle, but the
+  captured real path then no longer matches and the root is refused. **The name-based fallback** derives its identity
+  from the path, so a replaced file is not detected there (R11, reported as reduced). **No write opt-in** and **no
+  enumeration of the folder** are limits, not weaknesses: the folder's other files cannot be listed, read, or changed
+  through the root.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

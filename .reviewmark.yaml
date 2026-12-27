@@ -74,6 +74,7 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.cs"  # integration tests
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Glob.cs"  # integration tests (glob patterns)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Resources.cs"  # integration tests (referenced content)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.FileRoots.cs"  # integration tests (file roots)
 
   # FileScope-Design Review (one per system)
   - id: FileScope-Design

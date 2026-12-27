@@ -17,19 +17,23 @@ same names, values, defaults, and messages:
 | Option | Values | Default | Meaning |
 | --- | --- | --- | --- |
 | `--file-access <mode>` | `follow`, `within`, `block` | `follow` | The link mode of the run (see *Link Modes*) |
-| `--allow-root <folder>` | A folder; repeatable | Working folder and configuration folder | A root of the run |
+| `--allow-root <folder or file>` | Folder or file; repeatable | Working and configuration folder | A root of the run |
 
 The help text of every tool uses these lines:
 
 ```text
-  --file-access <mode>   How links are treated: follow (default), within, or block
-  --allow-root <folder>  A folder files may be in (repeatable; implies within)
+  --file-access <mode>           How links are treated: follow (default), within, or block
+  --allow-root <folder or file>  A folder or file that files may be in (repeatable; implies within)
 ```
 
 The options behave as follows:
 
 - `follow` is the default and keeps today's behavior: the tool acts with the permissions of the person who runs it.
 - `--allow-root` alone implies `within`. A relative `--allow-root` is resolved against the working directory.
+- A file named by `--allow-root` allows exactly that file and is always read-only: a write through it is refused with
+  `Denied` (*a file root is read-only; add a folder root to write*), so an output needs a folder root. A value that does
+  not exist, or that is neither a regular file nor a folder, is refused before any input is read with `NotFound` (*pass
+  an existing regular file or folder as a root*; see *Concepts*, *File Roots*).
 - With `within` or `block` and no `--allow-root`, the roots are the working directory and the folder of the
   configuration file.
 - A `root:` key in a configuration file, or a `--dir`/`--root` option, moves the base of relative paths but never adds a
@@ -45,6 +49,7 @@ Option mistakes produce messages in the shared form (see *Messages and Exit Code
 Error: Option value 'everything' is not valid; --file-access takes follow, within, or block.
 Error: Option value '--allow-root' is not valid; it cannot be used with --file-access follow.
 Error: Path 'build/out' does not exist; check the folder named by --allow-root.
+Error: Path 'build/dev' does not exist; pass an existing regular file or folder as a root.
 ```
 
 ## Relative Paths

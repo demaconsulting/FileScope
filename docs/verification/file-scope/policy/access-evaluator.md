@@ -3,11 +3,13 @@
 #### Verification Approach
 
 `AccessEvaluator` is verified by the unit tests in `test/DemaConsulting.FileScope.Tests/Policy/AccessEvaluatorTests.cs`.
-Every test builds its `RootSet` over `Support/ScriptedPrimitives.cs`, a pure fake of the primitive layer, and passes
-scripted `EntryFacts` (kind, link count, identity, network flag) and real paths directly to the evaluator. This isolates
-each decision rule and its order from the file system: devices, pipes, network shares, hard-link counts, and the
-ambiguous hard-link real paths of macOS are all exercised on any operating system, and Windows path forms are exercised
-under `PathRules.Windows` on Linux and macOS too. Written paths are parsed and resolved exactly as `PathWalker` does
+Almost every test builds its `RootSet` over `Support/ScriptedPrimitives.cs`, a pure fake of the primitive layer, and
+passes scripted `EntryFacts` (kind, link count, identity, network flag) and real paths directly to the evaluator. This
+isolates each decision rule and its order from the file system: devices, pipes, network shares, hard-link counts, and
+the ambiguous hard-link real paths of macOS are all exercised on any operating system, and Windows path forms are
+exercised under `PathRules.Windows` on Linux and macOS too. The file-root tests are the exception: a file root holds
+real handles and an identity, so they open the platform primitives over a temporary tree (`Support/TestTree.cs`) and
+pass facts built from the held root's own identity. Written paths are parsed and resolved exactly as `PathWalker` does
 before they are checked. The evaluator's behavior over real links and races is verified through `PathWalker` (see
 *PathWalker Unit Verification Design*).
 
@@ -146,3 +148,28 @@ as local:
 
 - `AccessEvaluator_CheckChange_ReadOnly_Denied` - a read-only evaluator refuses a change with `Denied` and a message
   quoting the path as written, in the follow and the block mode, and a writable evaluator allows it.
+
+**FileScope-Policy-AccessEvaluator-FileRoot** - a file root allows exactly its path and its own hard-linked name:
+
+- `AccessEvaluator_CheckWritten_FileRoot_SiblingPrefixParentAndChild_OutsideRoots` - over a file root in the within and
+  block modes, the file (also written with `.` and `..` that collapse onto it) is allowed; a sibling, `README.md.bak`,
+  `README.mdx`, a shorter prefix, the folder, the folder above, a path below the file, and `..` forms are
+  `OutsideRoots`; a trailing separator after the file's name is `NotFound`.
+- `AccessEvaluator_CheckOpened_FileRootHardLinked_AllowedWithoutOption` - a file with three links opened under a file
+  root, for reading and for its facts, is allowed without the hard-link option in both modes.
+- `AccessEvaluator_CheckOpened_FolderRootHardLinked_StillRefused` - the same file reached through a folder root that
+  contains the file root is refused with `HardLinkRefused`, and allowed with the option.
+- `AccessEvaluator_ReliesOnSingleLink_FileRoot_False` - a walk that ended under a file root never relies on a link
+  count of one, while one that ended under a folder root (or names no root) still does.
+
+**FileScope-Policy-AccessEvaluator-FileRootIdentity** - the held identity decides:
+
+- `AccessEvaluator_CheckOpened_FileRootIdentityMismatch_Changed` - an entry whose identity differs from the held file's
+  is refused with `Changed`; the held identity with another real path is `OutsideRoots`; the held identity at the
+  root's real path is allowed.
+
+**FileScope-Policy-AccessEvaluator-FileRootChange** - a file root is read-only:
+
+- `AccessEvaluator_CheckChange_FileRoot_Denied` - the change of a file root is refused with `Denied` and the hint to add
+  a folder root, with a writable and a read-only evaluator; a path under a folder root is allowed when writable and
+  `Denied` when read-only; an unresolved path is decided by the read-only rule alone.

@@ -27,19 +27,250 @@ public class RootSetTests
     }
 
     /// <summary>
-    ///     Validates that a missing root and a root that is a file are refused with NotFound.
+    ///     Validates that a missing root and a root that is neither a regular file nor a folder (a device) are refused with
+    ///     NotFound and the hint that names both accepted kinds.
     /// </summary>
     [Fact]
-    public void RootSet_Open_MissingOrFileRoot_ThrowsNotFound()
+    public void RootSet_Open_MissingOrNonRegularRoot_ThrowsNotFound()
     {
         // Arrange
         using var tree = new TestTree();
-        tree.Write("file.txt");
         var primitives = FileSystemPrimitives.ForCurrentPlatform();
 
+        // Act
+        var missing = Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Root, ["missing"], LinkMode.Within, false));
+        Assert.Equal(PathFault.NotFound, missing.Fault);
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "no device file that a root can name without a drive");
+        var device = Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Root, ["/dev/null"], LinkMode.Within, false));
+
+        // Assert
+        Assert.Equal(PathFault.NotFound, device.Fault);
+        Assert.Equal("pass an existing regular file or folder as a root", device.Hint);
+    }
+
+    /// <summary>
+    ///     Validates that a root that is a regular file is held as the file's handle plus its parent folder's handle and
+    ///     name, with the real path and identity captured, and that both handles are closed on disposal.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FileRoot_HoldsFileAndParentUntilDispose()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+
+        // Act
+        var roots = RootSet.Open(primitives, tree.Root, ["README.md"], LinkMode.Block, false);
+        var root = roots.Roots[0];
+        var file = root.Handle;
+        var parent = root.ParentHandle!;
+        var heldBefore = !file.IsDisposed && !parent.IsDisposed;
+        roots.Dispose();
+
+        // Assert
+        Assert.True(heldBefore);
+        Assert.True(root.IsFile);
+        Assert.Equal("README.md", root.LeafName);
+        Assert.Equal(tree.R("README.md"), root.RealPath);
+        Assert.Equal(tree.R("README.md"), root.RequestedPath);
+        Assert.NotNull(root.Identity);
+        Assert.True(root.IsLocal);
+        Assert.True(roots.HasRaceSafety);
+        Assert.True(file.IsDisposed);
+        Assert.True(parent.IsDisposed);
+    }
+
+    /// <summary>
+    ///     Validates that a folder root still holds only its folder handle (no parent, no leaf, not a file root).
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FolderRoot_IsNotAFileRoot()
+    {
+        // Arrange
+        using var tree = new TestTree();
+
+        // Act
+        using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Base, ["root"], LinkMode.Within, false);
+
+        // Assert
+        Assert.False(roots.Roots[0].IsFile);
+        Assert.Null(roots.Roots[0].ParentHandle);
+        Assert.Null(roots.Roots[0].LeafName);
+    }
+
+    /// <summary>
+    ///     Validates that a file root written as a link is followed once, at creation, and the target's real path and
+    ///     name are captured; both spellings keep naming that one file.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FileRootThroughLink_CapturesTargetAsRealPath()
+    {
+        // Arrange: alias.txt is a symbolic link to real.txt
+        using var tree = new TestTree();
+        tree.Write("real.txt");
+        tree.SymbolicLink("alias.txt", tree.R("real.txt"));
+
+        // Act
+        using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, ["alias.txt"], LinkMode.Within, false);
+        var root = roots.Roots[0];
+
+        // Assert
+        Assert.True(root.IsFile);
+        Assert.Equal("real.txt", root.LeafName);
+        Assert.Equal(tree.R("alias.txt"), root.RequestedPath);
+        Assert.Equal(tree.R("real.txt"), root.RealPath);
+        Assert.NotNull(roots.RootFor(FsPath.Resolve(tree.Root, "alias.txt", roots.Rules)));
+        Assert.NotNull(roots.RootFor(FsPath.Resolve(tree.Root, "real.txt", roots.Rules)));
+    }
+
+    /// <summary>
+    ///     Validates that a file root whose name in its folder turns out to be another file while the root is opened is
+    ///     refused with Changed and leaves no handle open.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FileRootLeafIdentityMismatch_ThrowsChanged()
+    {
+        // Arrange: the confirmation of the name in the parent sees another file
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("other.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapOpenChild = (name, result) =>
+            {
+                if (name != "README.md")
+                {
+                    return result;
+                }
+
+                result.Handle?.Dispose();
+                return new ChildResult(platform.OpenRoot(tree.R("other.txt")), ChildStatus.Opened);
+            },
+        };
+
+        // Act
+        var thrown = Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Root, ["README.md"], LinkMode.Block, false));
+
+        // Assert
+        Assert.Equal(PathFault.Changed, thrown.Fault);
+        Assert.Empty(primitives.Leaked());
+    }
+
+    /// <summary>
+    ///     Validates that a file root matches exactly its own path: the file itself, and by its requested spelling, but
+    ///     never a path below it, a longer name that starts with its name, a sibling, its folder, or the folder above;
+    ///     a case variant matches only where the platform ignores case.
+    /// </summary>
+    [Fact]
+    public void RootSet_RootFor_FileRoot_MatchesExactPathOnly()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("README.md.bak");
+        tree.Write("other.txt");
+        using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, ["README.md"], LinkMode.Block, false);
+        var forms = new[]
+        {
+            "README.md/x", "README.md.bak", "README.mdx", "README.m", "README", "other.txt", ".", "README.md/..", "..", "../README.md", "sub/README.md",
+        };
+
+        // Act
+        var exact = roots.RootFor(FsPath.Resolve(tree.Root, "README.md", roots.Rules));
+        var dotted = roots.RootFor(FsPath.Resolve(tree.Root, "./sub/../README.md", roots.Rules));
+        var variant = roots.RootFor(FsPath.Resolve(tree.Root, "readme.md", roots.Rules));
+
+        // Assert
+        Assert.Equal("README.md", exact!.Value.Root.LeafName);
+        Assert.Empty(exact.Value.Relative);
+        Assert.NotNull(dotted);
+        Assert.Equal(tree.IgnoresCase(), variant is not null);
+        Assert.Multiple(forms.Select(form => (Action)(() =>
+            Assert.Null(roots.RootFor(FsPath.Resolve(tree.Root, form, roots.Rules))))).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that a file root nested in a folder root is chosen for its own path (the deepest root), while every
+    ///     other path of the folder keeps the folder root.
+    /// </summary>
+    [Fact]
+    public void RootSet_RootFor_FileRootInsideFolderRoot_DeepestWins()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("other.txt");
+        using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [".", "README.md"], LinkMode.Block, false);
+
+        // Act
+        var file = roots.RootFor(FsPath.Resolve(tree.Root, "README.md", roots.Rules));
+        var other = roots.RootFor(FsPath.Resolve(tree.Root, "other.txt", roots.Rules));
+
+        // Assert
+        Assert.True(file!.Value.Root.IsFile);
+        Assert.Empty(file.Value.Relative);
+        Assert.False(other!.Value.Root.IsFile);
+        Assert.Equal(["other.txt"], other.Value.Relative);
+    }
+
+    /// <summary>
+    ///     Validates that the real-path lookup matches a file root only by the exact real path of the file, and that the
+    ///     folder-only lookup ignores file roots.
+    /// </summary>
+    [Fact]
+    public void RootSet_RootForRealPath_FileRoot_ExactOnly()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, ["README.md"], LinkMode.Block, false);
+
         // Act / Assert
-        Assert.Equal(PathFault.NotFound, Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Root, ["missing"], LinkMode.Within, false)).Fault);
-        Assert.Equal(PathFault.NotFound, Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Root, ["file.txt"], LinkMode.Within, false)).Fault);
+        Assert.True(roots.RootForRealPath(tree.R("README.md"))!.IsFile);
+        Assert.Null(roots.RootForRealPath(tree.R("README.md.bak")));
+        Assert.Null(roots.RootForRealPath(tree.R("README.md") + Path.DirectorySeparatorChar + "x"));
+        Assert.Null(roots.RootForRealPath(tree.Root));
+        Assert.Null(roots.FolderRootForRealPath(tree.R("README.md")));
+    }
+
+    /// <summary>
+    ///     Validates that the folder-only lookup returns the folder root even where a file root names the same path.
+    /// </summary>
+    [Fact]
+    public void RootSet_FolderRootForRealPath_IgnoresFileRoots()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [".", "README.md"], LinkMode.Block, false);
+
+        // Act
+        var any = roots.RootForRealPath(tree.R("README.md"));
+        var folder = roots.FolderRootForRealPath(tree.R("README.md"));
+
+        // Assert
+        Assert.True(any!.IsFile);
+        Assert.False(folder!.IsFile);
+    }
+
+    /// <summary>
+    ///     Validates that a file root is never counted as a held root that a contained walk may cross a mount into, while
+    ///     a folder root still is.
+    /// </summary>
+    [Fact]
+    public void RootSet_IsRoot_FileRoot_NotCountedForMountCrossing()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var fileOnly = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, ["README.md"], LinkMode.Block, false);
+        using var folder = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, ["."], LinkMode.Block, false);
+
+        // Act / Assert
+        Assert.False(fileOnly.IsRoot(fileOnly.Roots[0].Identity!.Value));
+        Assert.True(folder.IsRoot(folder.Roots[0].Identity!.Value));
     }
 
     /// <summary>

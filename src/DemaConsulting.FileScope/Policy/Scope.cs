@@ -29,6 +29,15 @@ namespace DemaConsulting.FileScope;
 ///         system) are thrown by both forms with their usual .NET types.
 ///     </para>
 ///     <para>
+///         A root is a folder or a single regular file. A file root allows exactly that file (a sibling, a name that only
+///         starts with its name, its folder, and a path below it are outside the roots), is always read-only (every write,
+///         creation, and deletion through it is refused with <see cref="PathFault.Denied"/>, <see cref="Check"/>
+///         included), and is pinned by identity: if its name later holds another file, a link, or nothing, the operation is
+///         refused (<see cref="PathFault.Changed"/>, <see cref="PathFault.LinkRefused"/>, or
+///         <see cref="PathFault.NotFound"/>) and the replacement is never read. The folder that holds a file root cannot be
+///         listed or globbed through it.
+///     </para>
+///     <para>
 ///         A contained scope fails closed when it is created: on a platform without race-safe operations, or with a root
 ///         that is not on a known local file system, it is refused unless <see cref="ScopeOptions.AcceptReducedGuarantees"/>
 ///         is set. With that opt-in, no operation runs with reduced guarantees without a report. A scope that reports no
@@ -125,7 +134,8 @@ public sealed class Scope : IDisposable, IResourceResolver
     public bool HasRaceSafety => _roots.HasRaceSafety;
 
     /// <summary>
-    ///     Gets the real paths of the roots captured when the scope was created; empty in the follow mode.
+    ///     Gets the real paths of the roots captured when the scope was created (the file's real path for a file root);
+    ///     empty in the follow mode.
     /// </summary>
     public IReadOnlyList<string> Roots { get; }
 
@@ -170,7 +180,10 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     Creates a contained scope over allowed roots, in the block mode unless another link mode is given.
     /// </summary>
     /// <param name="baseDirectory">The fully qualified base folder.</param>
-    /// <param name="roots">The allowed roots, relative to the base or fully qualified; at least one.</param>
+    /// <param name="roots">
+    ///     The allowed roots, relative to the base or fully qualified; at least one. A root is a folder (everything below
+    ///     it is allowed) or an existing regular file (exactly that file, read-only; see <see cref="ScopeOptions.Roots"/>).
+    /// </param>
     /// <param name="linkMode">The link mode; <see cref="LinkMode.Block"/> by default.</param>
     /// <returns>The scope; dispose it to release the held root handles.</returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument or a root is null.</exception>
@@ -193,7 +206,8 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     Thrown with <see cref="PathFault.Unsupported"/> for a base that is not fully qualified, or for a contained scope
     ///     on a platform without race-safe operations unless reduced guarantees are accepted; with
     ///     <see cref="PathFault.InvalidOption"/> for an undefined link mode or durability, roots in the follow mode, or no roots in a
-    ///     contained mode; and with <see cref="PathFault.NotFound"/> for a root that does not exist or is not a folder.
+    ///     contained mode; and with <see cref="PathFault.NotFound"/> for a root that does not exist or is neither a regular
+    ///     file nor a folder.
     /// </exception>
     /// <exception cref="PathAccessException">
     ///     Thrown with <see cref="PathFault.NetworkRefused"/> in a contained mode for a root that is not on a known local
@@ -282,7 +296,7 @@ public sealed class Scope : IDisposable, IResourceResolver
 
     /// <summary>
     ///     Makes the decisions that need no file-system access: the path form, the roots of a contained scope, and the
-    ///     read-only rule for a write.
+    ///     read-only rule for a write, including the rule that a file root is always read-only.
     /// </summary>
     /// <remarks>
     ///     An allowed check is not a promise: the entry is decided again on its handle when it is used. Never marked
@@ -306,8 +320,8 @@ public sealed class Scope : IDisposable, IResourceResolver
         }
 
         ThrowIfDisposed();
-        var (_, decision) = _walker.CheckPath(path);
-        return decision.IsAllowed && access == ScopeAccess.Write ? _evaluator.CheckChange(path) : decision;
+        var (resolved, decision) = _walker.CheckPath(path);
+        return decision.IsAllowed && access == ScopeAccess.Write ? _evaluator.CheckChange(path, resolved) : decision;
     }
 
     /// <summary>

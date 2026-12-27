@@ -81,8 +81,18 @@ public sealed record ScopeOptions
     /// </summary>
     /// <remarks>
     ///     Required (at least one) in the within and block modes and refused in the follow mode
-    ///     (<see cref="PathFault.InvalidOption"/>). Each root must be an existing folder; it is captured as the real path
-    ///     of its open handle when the scope is created. The options keep a copy of the given collection, made when it is
+    ///     (<see cref="PathFault.InvalidOption"/>). Each root must be an existing folder, which allows everything below
+    ///     it, or an existing regular file, which allows exactly that file and nothing else in its folder (a file root is
+    ///     always read-only: every write, creation, and deletion through it is refused with
+    ///     <see cref="PathFault.Denied"/>, so add a folder root to write; a hard link at the file root's own name is
+    ///     accepted whatever <see cref="AllowHardLinks"/> is, because the caller named that file; when a file root lies
+    ///     under a folder root of the same scope, the file root still wins for its own path, which stays read-only).
+    ///     A root that is a
+    ///     symbolic link or junction is followed once, when the scope is created, and the real path of what it names is
+    ///     captured; a link met at a file root's name afterwards is refused with <see cref="PathFault.LinkRefused"/>.
+    ///     A path that is neither a regular file nor a folder (a device, pipe, or socket) or does not exist is refused
+    ///     with <see cref="PathFault.NotFound"/>. Each root is captured as the real path of its open handle when the scope
+    ///     is created. The options keep a copy of the given collection, made when it is
     ///     set (also through <c>with</c>), so changing that collection later does not change the options; the copy is
     ///     read-only, compares by value (in order, ordinal), and cannot be cast back to a mutable list.
     /// </remarks>
@@ -95,7 +105,7 @@ public sealed record ScopeOptions
 
     /// <summary>
     ///     Gets a value indicating whether the scope allows only reading; every write, creation, and deletion is then
-    ///     refused with <see cref="PathFault.Denied"/>.
+    ///     refused with <see cref="PathFault.Denied"/>. A path that is a file root is read-only whatever this value is.
     /// </summary>
     public bool ReadOnly { get; init; }
 
@@ -104,6 +114,10 @@ public sealed record ScopeOptions
     ///     and existence) in the contained modes (decision D2 refuses them by default, because a hard link inside a root
     ///     can name a file outside every root; the planned in-place rewrite will follow the same rule).
     /// </summary>
+    /// <remarks>
+    ///     The refusal applies to names inside a folder root. A file root's own name is exempt: the caller named that very
+    ///     file and it is pinned by identity, so no inside name can be aimed elsewhere.
+    /// </remarks>
     public bool AllowHardLinks { get; init; }
 
     /// <summary>

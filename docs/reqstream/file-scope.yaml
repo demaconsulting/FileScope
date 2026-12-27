@@ -192,17 +192,65 @@ sections:
       - id: FileScope-System-Roots
         title: >-
           In the contained link modes the library shall refuse any path, as written or as actually opened, that is not
-          under one of the allowed roots captured when the scope was created.
+          under one of the allowed roots captured when the scope was created, where a root is an existing folder
+          (everything below it) or an existing regular file (exactly that file).
         tags: [system]
         justification: |
           A boundary that checks only the written path is escaped by a link inside a grant (AgentKit #45);
-          roots captured as real paths at creation cannot be moved by a later link change above them.
+          roots captured as real paths at creation cannot be moved by a later link change above them. A tool that
+          needs to read one file (a configuration file, a document) should not have to grant its whole folder
+          (FileScope issue 51).
         children:
           - FileScope-Policy-Roots
           - FileScope-Policy-ContainmentCheck
         tests:
           - FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots
           - FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged
+
+      - id: FileScope-System-FileRoots
+        title: >-
+          In the contained link modes the library shall accept an existing regular file as a root and then allow exactly
+          that file and nothing else in its folder: a sibling, a name that only starts with the file's name, the folder
+          that holds the file, and a path below the file shall be refused, and the folder shall not be listed or
+          globbed through the file.
+        tags: [system, security]
+        justification: |
+          An agent host that must let a tool read one file should not have to grant the file's whole folder, which
+          would expose its siblings (FileScope issue 51). A file root is narrower than any folder grant, so it fails
+          closed; the sibling, prefix, parent, and traversal forms are where a one-file grant would otherwise widen.
+        children:
+          - FileScope-Policy-FileRoots
+        tests:
+          - FileScope_Contained_FileRoot_ReadsOnlyThatFile
+          - FileScope_Contained_FileRoot_SiblingsParentAndPrefixRefused
+          - FileScope_Contained_FileRoot_HardLinkedRoot_Readable
+
+      - id: FileScope-System-FileRootReadOnly
+        title: >-
+          In the contained link modes the library shall refuse every write, creation, replacement, and deletion through
+          a file root with the Denied fault, whether or not the scope is read-only.
+        tags: [system, security]
+        justification: |
+          Every write of the library is an atomic replacement through a temporary sibling or an exclusive creation in
+          the folder that holds the target, which would put files other than the granted one into the grant. A caller
+          that needs to write adds a folder root (FileScope issue 51).
+        children:
+          - FileScope-Policy-FileRootReadOnly
+        tests:
+          - FileScope_Contained_FileRoot_WritesDenied
+
+      - id: FileScope-System-FileRootIdentity
+        title: >-
+          In the contained link modes the library shall never read a file other than the one named as a file root when
+          the scope was created: a name that later holds another file, a link, or nothing shall be refused.
+        tags: [system, security]
+        justification: |
+          Tools and editors replace files by renaming (atomic saves, checkouts), and a link can be swapped in at the
+          name. The grant is the file, not the name, so a replacement must never be read (FileScope issue 51).
+        children:
+          - FileScope-Policy-FileRootIdentity
+        tests:
+          - FileScope_Contained_FileRoot_ReplacedAfterCreation_NeverReadsReplacement
 
       - id: FileScope-System-RaceSafeReads
         title: >-
@@ -248,8 +296,9 @@ sections:
       - id: FileScope-System-HardLinks
         title: >-
           In the contained link modes, unless the caller explicitly accepted reduced guarantees, the library shall
-          refuse to read, or report the metadata or existence of, an existing file that has more than one hard link, or
-          whose name inside the roots was removed after it was opened.
+          refuse to read, or report the metadata or existence of, an existing file under a folder root that has more
+          than one hard link (the name of a file root itself excepted, see FileScope-System-FileRoots), or whose name
+          inside the roots was removed after it was opened.
         tags: [system, security]
         justification: |
           A hard link inside a root can name a file outside every root, and no path check can see it;

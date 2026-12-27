@@ -446,3 +446,33 @@ sections:
                   - ScopeResolution_TryOpen_RelativeToLogicalReferrer_Opens
                   - ScopeResolution_TryOpen_NeverLocalReferences_RefusedInEveryMode
                   - ScopeResolution_TryOpen_DisposedAndNull_Throw
+
+              - id: FileScope-Policy-Scope-FileRoots
+                title: >-
+                  The Scope unit shall accept an existing regular file as a root and, for a file root, answer reads,
+                  existence queries, metadata queries, real-path queries, and a literal glob for exactly that file,
+                  list the file's real path in its roots, refuse everything else in the file's folder as outside the
+                  roots, refuse to list or glob its folder, report the file as no folder, refuse a root that is neither
+                  a regular file nor a folder with the NotFound fault, and release both held handles when disposed.
+                justification: |
+                  Decomposes FileScope-Policy-FileRoots (FileScope issue 51) for the public operations of a scope.
+                tests:
+                  - Scope_Contained_FileRoot_ReadsOnlyThatFile
+                  - Scope_Contained_FileRoot_SiblingsParentAndPrefixRefused
+                  - Scope_Contained_FileRoot_ExistenceAndMetadata_Allowed
+                  - Scope_Contained_FileRoot_ListParentAndFileRefused
+                  - Scope_Contained_FileRoot_GlobLiteralSelectsWildcardInParentRefused
+                  - Scope_Create_NeitherFileNorFolderRoot_ThrowsNotFound
+                  - Scope_Create_FileRoot_DisposeReleasesHandles
+                  - Scope_Contained_FolderRoots_BehaveAsBefore
+
+              - id: FileScope-Policy-Scope-FileRootReadOnly
+                title: >-
+                  The Scope unit shall refuse every write, creation, replacement, and deletion through a file root, in
+                  every throwing and decision-returning form, with the Denied fault whether or not the scope is read-only,
+                  change nothing, make the access check for a write agree, and keep writes under a folder root working.
+                justification: |
+                  A file root is read-only by design; the check that accesses nothing and the operations must agree.
+                tests:
+                  - Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged
+                  - Scope_Contained_FileRootAndFolderRoot_WritesUnderFolderRootStillWork

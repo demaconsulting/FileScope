@@ -50,7 +50,13 @@ contained scope, which never opens by path.
 (`inputTrailing` is the number of written segments of `input` after the walked ones: 0 for a whole path, 1 for the
 parent of a change's target, see *ParentWalker*):
 
-1. With no segments, reopen the root handle so the caller owns what is returned.
+1. With no segments, open the root entry (`OpenRootEntry`) so the caller owns what is returned: a folder root is
+   reopened from its held handle; a file root is opened by its own name relative to its held parent folder, with
+   `OpenChild` and the caller's intent, never following a link. A name that has become a link is refused with
+   `LinkRefused` in both contained modes (the link path is the caller's text, never the target), because the allowed set
+   is exactly the file named when the scope was created; a name that is gone, or not openable as the intent requires, is
+   `NotFound`. A file root has nothing below it, so a call with segments for a file root is refused with `NotFound`
+   without opening anything; `RootSet.RootFor` never produces one.
 2. When `UseKernelFastPath` is set and the primitives report `KernelResolve`, call `TryKernelResolve`: `Opened` is
    decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path reports
    only that some component is a link, so `RefusedByKernel` walks the path again component by component (refusals are
@@ -89,10 +95,13 @@ parent of a change's target, see *ParentWalker*):
    times, then refused with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the
    link path of the first link met, which is always a written component.
 5. Splicing: a relative target continues from the link's folder; an absolute target is mapped by text onto a root's
-   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so
-   a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
+   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so a
+   mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
    UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
-   refused with `OutsideRoots`: false refusals, never escapes.
+   refused with `OutsideRoots`: false refusals, never escapes. An absolute target that maps onto a file root restarts
+   the walk with nothing left to walk and ends in `OpenRootEntry`, so a link inside a folder root that names the file
+   root by its absolute path reads the file in the within mode (the target is a root; in the block mode every link is
+   refused); names still queued after such a target are refused with `NotFound`, never opened from the file handle.
 6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
    contained modes the facts' locality is decided first with `CheckLocality` (refused with `NetworkRefused` before any
    settling, so a network entry is never reported as `Changed`), then the mount boundary with `CheckMount` (an entry
@@ -118,7 +127,12 @@ parent of a change's target, see *ParentWalker*):
      `Changed`. Other decisions do not compare the two, because macOS reports whichever name of a hard-linked file its
      name cache last saw, which can move between readings.
    - `CheckOpened` decides on the last facts, the last real path, the root the walk ended under, and the requested
-     segments.
+     segments. For a file root it also compares the entry's identity with the identity held at creation (`Changed`
+     otherwise), accepts a hard link at the root's own name whatever `AllowHardLinks` says, and skips the block-mode
+     spelling check (no segment lies below the root). `ReliesOnSingleLink` is false for a walk that ended under a file
+     root, so no settling and no name confirmation are needed: the identity comparison against the held file replaces
+     them and is stronger. `SettleAndConfirmName` uses `RootSet.FolderRootForRealPath`, so a file root is never the
+     folder it walks from.
 
    A refused handle is closed before the refusal is returned. The follow mode reads the facts and the real path once.
    The folder settling closes the Linux window in which a removal of the opened name has dropped the link count but
@@ -173,7 +187,8 @@ handle. Null arguments throw `ArgumentNullException`.
   conversion of `PathErrors`.
 - **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetLocality`,
   `GetMountId`, `GetRealPath`, `OpenedNamesPinned`, `PinsOpenedName`, and `SynchronizeFolder`. On Windows held folder
-  handles are opened without delete sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the
+  handles are opened without delete sharing, so the folders of an active walk cannot be renamed (this includes the
+  folder that holds a file root); on Linux and macOS the
   `*at` calls never re-resolve a path.
 
 #### Callers

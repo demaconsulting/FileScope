@@ -14,6 +14,9 @@ namespace DemaConsulting.FileScope;
 /// </remarks>
 internal sealed class AccessEvaluator
 {
+    /// <summary>The hint of the refusal of a change through a file root.</summary>
+    private const string FileRootReadOnlyHint = "a file root is read-only; add a folder root to write";
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="AccessEvaluator"/> class.
     /// </summary>
@@ -58,6 +61,34 @@ internal sealed class AccessEvaluator
     {
         ArgumentNullException.ThrowIfNull(input);
         return ReadOnly ? PathDecision.Refuse(PathFault.Denied, input, "use a scope that allows writing") : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether the scope's access rules allow a change to a resolved path, including the rule that a file root
+    ///     is always read-only.
+    /// </summary>
+    /// <remarks>
+    ///     Every change this library makes is an atomic replacement through a temporary sibling or an exclusive creation
+    ///     in the folder that holds the target, which would put files other than the granted one into the grant. A path
+    ///     that is a file root is therefore refused with <see cref="PathFault.Denied"/> in every contained mode, whether
+    ///     or not the scope is read-only, so this no-I/O decision agrees with the change operations. A path under a
+    ///     folder root, and every path in the follow mode, is decided by <see cref="CheckChange(string)"/>.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="resolved">The path resolved against the base folder, or <see langword="null"/> when not resolvable.</param>
+    /// <returns>Refused with <see cref="PathFault.Denied"/> for a read-only scope or a file root; allowed otherwise.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckChange(string input, ResolvedPath? resolved)
+    {
+        var decision = CheckChange(input);
+        if (!decision.IsAllowed || resolved is null || !Roots.IsContained)
+        {
+            return decision;
+        }
+
+        return Roots.RootFor(resolved) is { Root.IsFile: true }
+            ? PathDecision.Refuse(PathFault.Denied, input, FileRootReadOnlyHint)
+            : decision;
     }
 
     /// <summary>
@@ -112,6 +143,13 @@ internal sealed class AccessEvaluator
         if (path.Form == PathForm.Network && match is not { Root.IsLocal: false })
         {
             return PathDecision.Refuse(PathFault.NetworkRefused, input);
+        }
+
+        // A file is not a folder: a trailing separator after a file root's name never names the file (the operating
+        // system answers 'not a directory'), so it is refused as a missing entry rather than read
+        if (match is { Root.IsFile: true } && path.TrailingSeparator)
+        {
+            return PathDecision.Refuse(PathFault.NotFound, input);
         }
 
         return match is null ? PathDecision.Refuse(PathFault.OutsideRoots, input) : PathDecision.Allow(input);
@@ -264,17 +302,20 @@ internal sealed class AccessEvaluator
     ///     deletion in a contained mode is
     ///     refused when it has more than one link, unless hard links are allowed; when it reports exactly one, the
     ///     decision assumes that one link is the name the walk opened. A removal of that name that is still in progress
-    ///     breaks the assumption (see <see cref="IFileSystemPrimitives.SynchronizeFolder"/>).
+    ///     breaks the assumption (see <see cref="IFileSystemPrimitives.SynchronizeFolder"/>). A walk that ended under a
+    ///     file root never relies on it: the root file is pinned by its identity (see <see cref="CheckOpened"/>), which
+    ///     replaces the name confirmation.
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
     /// <param name="intent">What the caller will do with the entry.</param>
+    /// <param name="walkRoot">The root the walk started from or was mapped onto, or <see langword="null"/> when unknown.</param>
     /// <returns>True when the decision relies on the link count of one.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="facts"/> is null.</exception>
-    public bool ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)
+    public bool ReliesOnSingleLink(EntryFacts facts, OpenIntent intent, HeldRoot? walkRoot = null)
     {
         ArgumentNullException.ThrowIfNull(facts);
-        return Roots.IsContained && !AllowHardLinks && facts.Kind == EntryKind.File && facts.LinkCount == 1 &&
-               RefusesHardLinksFor(intent);
+        return Roots.IsContained && !AllowHardLinks && walkRoot is not { IsFile: true } && facts.Kind == EntryKind.File &&
+               facts.LinkCount == 1 && RefusesHardLinksFor(intent);
     }
 
     /// <summary>
@@ -297,7 +338,10 @@ internal sealed class AccessEvaluator
     ///     links, so for such a file the containment check is walk-only: the handle walk is the guarantee. The
     ///     exception applies to hard-linked files only: folders are never hard-linked on the file systems accepted as
     ///     local (a folder's link count counts its entries or subfolders, never other names; HFS+, which supports folder
-    ///     hard links, is not accepted as local), so the real path of a folder is always checked. Every fact
+    ///     hard links, is not accepted as local), so the real path of a folder is always checked. When the walk's root is
+    ///     a file root, the entry must also have the identity held for that root (refused as
+    ///     <see cref="PathFault.Changed"/> otherwise), and the hard-link refusal and the block-mode spelling check do not
+    ///     apply to it: the entry is the root file itself, opened by its own name relative to its held parent. Every fact
     ///     decided on must come from the open handle (see <see cref="CheckUnchanged"/>), never from a path.
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
@@ -348,6 +392,13 @@ internal sealed class AccessEvaluator
             return locality;
         }
 
+        // A file root is exactly the file that was held when the scope was created: whatever now has its name (another
+        // file, an exchanged folder) is refused as changed, and a link was already refused when the name was opened
+        if (walkRoot is { IsFile: true } && facts.Identity != walkRoot.Identity)
+        {
+            return PathDecision.Refuse(PathFault.Changed, input);
+        }
+
         // A removed name cannot prove the entry was reached inside a root (a hard link to an outside file whose inside
         // name was removed after the open reports one link), and without a real path containment cannot be verified
         if (facts.NameRemoved || facts.LinkCount < 1 || realPath is null)
@@ -369,15 +420,18 @@ internal sealed class AccessEvaluator
         }
 
         // A hard link inside a root can name a file outside every root; only the link count reveals it. Its content
-        // and its metadata (size, times, link count) are the outside file's, so both are refused
-        if (hardLinked && facts.Kind == EntryKind.File && RefusesHardLinksFor(intent) && !AllowHardLinks)
+        // and its metadata (size, times, link count) are the outside file's, so both are refused. A file root is the
+        // exception: the caller named that very file and it is pinned by identity, so none of its names is an inside name
+        // that someone else could aim outside
+        if (hardLinked && facts.Kind == EntryKind.File && RefusesHardLinksFor(intent) && !AllowHardLinks && walkRoot is not { IsFile: true })
         {
             return PathDecision.Refuse(PathFault.HardLinkRefused, input);
         }
 
         // In block mode the entry must be spelled as requested (other than case): an alias reached it otherwise
-        // (a short-name-shaped segment that was written is an alias; any other mismatch is a rename or exchange)
-        if (Roots.Mode == LinkMode.Block && realKnown && walkRoot is not null && requested is not null)
+        // (a short-name-shaped segment that was written is an alias; any other mismatch is a rename or exchange). A file
+        // root has no segments below it, and its identity was compared above
+        if (Roots.Mode == LinkMode.Block && realKnown && walkRoot is { IsFile: false } && requested is not null)
         {
             switch (CheckSpelling(realPath, walkRoot, requested, requestedFromListing))
             {

@@ -30,11 +30,22 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
 4. Refuse a network path with `NetworkRefused` unless it is under a root that is not local (`HeldRoot.IsLocal` false),
    which exists only when the scope accepted reduced guarantees.
 5. Refuse a path that resolves under no root (by either spelling, see `RootSet.RootFor`) with `OutsideRoots`; a
-   `null` resolved path is under no root.
+   `null` resolved path is under no root. A file root contains exactly its own path, so a sibling, a name that starts
+   with its name, its folder, and a path below it are outside the roots. A path that resolves to a file root but
+   ends with a separator (`README.md/`) is refused with `NotFound`: a file is not a folder, and the operating system
+   would answer "not a directory".
 
 **`CheckChange(string input)`** - the access rule for a write, a creation, or a deletion: refused with `Denied` (and the
 hint to use a scope that allows writing) when `ReadOnly` is set, in every link mode; allowed otherwise. `Scope` asks it
 before any I/O of a change and for `Check(path, ScopeAccess.Write)`.
+
+**`CheckChange(string input, ResolvedPath? resolved)`** - the same, plus the rule that a file root is always read-only:
+a path that is exactly a file root is refused with `Denied` (hint: "a file root is read-only; add a folder root to
+write") in the contained modes whether or not `ReadOnly` is set, so the check that accesses nothing agrees with the
+change operations. Every change this library makes is an atomic replacement through a temporary sibling or an
+exclusive creation in the folder that holds the target, which would put files other than the granted one into the
+grant; an in-place overwrite through the file's own handle is a different operation that the library does not offer.
+`ParentWalker` asks it where a change would reach the folder of a file root, and `Scope.Check` for a write.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
@@ -74,10 +85,11 @@ The link count can change at any time through any name of the file, so this make
 on; the change stamp (inode change time) advances on every link and unlink, so it also reveals a name removed and
 re-created between the two readings (see the threat model, *Between the Open and the Decision*).
 
-**`ReliesOnSingleLink(EntryFacts facts, OpenIntent intent)`** - true exactly when a decision on these facts relies on a
-link count of one: a contained mode, `AllowHardLinks` not set, a regular file with one link, and `ReadFile`,
-`WriteFile`, `Facts`, or `DeleteFile`. `PathWalker` settles the folder of the opened name only for such a decision,
-because only it would be changed by a second link hidden by a removal in progress.
+**`ReliesOnSingleLink(EntryFacts facts, OpenIntent intent, HeldRoot? walkRoot = null)`** - true exactly when a decision
+on these facts relies on a link count of one: a contained mode, `AllowHardLinks` not set, a walk that did not end under
+a file root, a regular file with one link, and `ReadFile`, `WriteFile`, `Facts`, or `DeleteFile`. `PathWalker` settles
+the folder of the opened name only for such a decision, because only it would be changed by a second link hidden by a
+removal in progress. A file root's entry is pinned by identity (see `CheckOpened`), which replaces the settling.
 
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
 intent, string input, bool requestedFromListing = false)`** - decides on the facts of an open handle, in this order:
@@ -90,6 +102,9 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
    unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never
    reported as changed or hard-linked instead. An allowed decision keeps the reduced marker of this step.
+3a. When the walk's root is a file root, the entry's identity must equal the identity held when the scope was created
+   (`Changed` otherwise): whatever now has the root's name (another file, an exchanged entry) is refused, and a link at
+   the name was already refused when the walker opened it.
 4. A removed name (`EntryFacts.NameRemoved`, or a link count below one) or an unknown real path (`null`) is refused with
    `Changed`: containment can no longer be verified, and a hard link to an outside file whose inside name was removed
    after the open would otherwise pass as a single-link file inside a root.
@@ -102,7 +117,10 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
 6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, `Facts`, or `DeleteFile` is refused
    with `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are
    those of a file that may lie outside every root, and a conditional deletion shows that content to the caller's
-   predicate.
+   predicate. A walk that ended under a file root is exempt: the caller named that very file and it is pinned by
+   identity, so none of its names is an inside name that an untrusted party could aim outside. Another name of the
+   same file is simply another path and is outside the roots, and a hard-linked file reached through a folder root keeps
+   the folder root's rule even where a file root names it.
 7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
    requested segments ignoring case and Unicode normalization; otherwise the entry is refused, and the fault names the
    cause (one rule shared by the path walk and the recursive walk). When the first differing requested segment has the

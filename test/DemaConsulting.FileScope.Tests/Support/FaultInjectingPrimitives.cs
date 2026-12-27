@@ -225,6 +225,11 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Track(PrimitiveOperation.OpenRoot, fullyQualifiedPath, () => _inner.OpenRoot(fullyQualifiedPath));
 
     /// <inheritdoc/>
+    /// <remarks>Forwarded, so that the wrapped platform's attribute-only open (Windows) is what a test observes.</remarks>
+    public FsHandle OpenForFacts(string fullyQualifiedPath) =>
+        Track(PrimitiveOperation.OpenRoot, fullyQualifiedPath, () => _inner.OpenForFacts(fullyQualifiedPath));
+
+    /// <inheritdoc/>
     public FsHandle ReopenDirectory(FsHandle folder) =>
         Track(PrimitiveOperation.ReopenDirectory, null, () => _inner.ReopenDirectory(folder));
 
