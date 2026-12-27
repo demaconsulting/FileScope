@@ -23,6 +23,8 @@
   `{Prefix}_{Functionality}_{Scenario}_{ExpectedBehavior}` with prefix `FileScope` (system), `{Subsystem}Subsystem`
   (subsystem), or the class name (unit, e.g., `FsPath`)
 - **self-hosted-tool**: none
+- **security-posture**: FileScope is a security library: read "What FileScope guarantees" (README) and "Design
+  invariants" (threat model) first; never add or relax policy without the owner's approval.
 
 # Project Structure
 

@@ -2,7 +2,8 @@
 
 #### Purpose
 
-`RootSet` (internal, `src/DemaConsulting.FileScope/Policy/RootSet.cs`) holds the allowed roots of a scope. It captures
+`RootSet` (internal, `src/DemaConsulting.FileScope/Policy/RootSet.cs`) holds the allowed roots of a scope. A root is a
+folder, or a single regular file, which is a folder root that contains only that file (FileScope issue 51). It captures
 each root as the real path of an open folder handle when the scope is created and, in the contained link modes, keeps
 that handle open for the scope's lifetime, so a later rename or replacement of a folder above a root cannot move the
 boundary. It classifies each root's file system; the fail-closed decisions on that classification and on the platform's
@@ -24,7 +25,12 @@ capabilities (decision D5) are made by *Scope* when it creates a contained scope
 Each `HeldRoot` records `RequestedPath` (the root resolved against the base), `RealPath` and `RealSegments` (the real
 path of the opened folder), `Handle` (the held folder handle), `IsLocal` (the root's file system is classified `Local`
 and the root is not written as a network path), `Identity` (the file-system identity read from the root's handle,
-for `IsRoot`), and `Spellings` (both spellings with their segment counts). Invariants:
+for `IsRoot`), and `Spellings` (both spellings with their segment counts). A file root holds the folder that holds the
+file, so these describe that folder, and it also records `LeafName` (the file's name as written; `IsFile` is true
+exactly when it is set), `AllowedPath` (the folder's real path joined with the leaf, which `Scope.Roots` lists), and no
+`Identity`. `Admits(relative)` is the only difference between the two kinds: a folder root admits any segments below
+it, a file root admits exactly its one name (under the platform's identity rule), so a sibling, a name that only
+starts with the file's name, the folder itself, and a path below the file are outside it. Invariants:
 the set is immutable after `Open`; every held handle names a folder; duplicate and nested roots are kept.
 
 #### Key Methods
@@ -36,10 +42,16 @@ the set is immutable after `Open`; every held handle names a folder; duplicate a
 2. In the follow mode, refuse any root with `InvalidOption` and return an empty set with `HasRaceSafety` true.
 3. In the contained modes, refuse an empty root list with `InvalidOption`.
 4. For each root, resolve it against the base with `FsPath.Resolve`, open it with `OpenRoot` (following links, because
-   folders above and at a root are trusted), read its facts, refuse a non-folder with `NotFound`, and capture the real
-   path from `GetRealPath` (the requested spelling when the platform reports none). A root is local when its facts
-   report `FileSystemLocality.Local` and its requested spelling is not a UNC path: a file server may report any
-   file-system name, so a root written as a network path is never local.
+   folders above and at a root are trusted), read its facts, refuse anything that is neither a folder nor a regular
+   file with `NotFound`, and capture the real path from `GetRealPath` (the requested spelling when the platform reports
+   none). A regular file becomes a file root: its folder is opened the same way and held instead, and the file's name
+   as written is the one admitted name; the name is not followed, so a link at it is decided by the link mode on every
+   access, as for a link inside a folder root. A file root written with a short (8.3) name on Windows is refused with
+   `ShortName` (every later access spells the long name, so the alias would never be admitted). A root is local when
+   its facts (for a file root, both the file's and its folder's) report `FileSystemLocality.Local` and its requested
+   spelling is not a UNC path: a file server may report any
+   file-system name, so a root written as a network path is never local. The handles opened for a root are closed on
+   every failure.
 5. Record `HasRaceSafety` as true only when the primitives report every `RaceSafe` operation and every root is local.
    `HasRaceSafety` describes the platform and the roots at creation; with the opt-in, a folder or entry on a file
    system that is not local met later during a walk is allowed, and the operation that met it is marked
@@ -49,12 +61,14 @@ the set is immutable after `Open`; every held handle names a folder; duplicate a
 
 If any root fails, the handles already opened are closed before the exception propagates.
 
-**`RootFor(ResolvedPath)`** - returns the deepest root whose requested or real spelling contains the path (identity
+**`RootFor(ResolvedPath)`** - returns the root that contains the path, the deepest one among folder roots (identity
 rules of the current operating system), with the path's segments below that spelling, or `null`. Matching both
-spellings lets a written path that names a root through a link, or by its real name, start from the same handle.
+spellings lets a written path that names a root through a link, or by its real name, start from the same handle. A
+file root counts only when `Admits` accepts the segments, and a folder root that contains the path is preferred, so a
+file root only adds its file to the grant and never narrows a folder root.
 
-**`RootForRealPath(string)`** - normalizes a real path and returns the deepest root whose real path contains it, or
-`null` (also for a real path that cannot be parsed).
+**`RootForRealPath(string)`** - normalizes a real path and returns the deepest root whose real path contains it (and
+admits the segments below it), or `null` (also for a real path that cannot be parsed).
 
 **`IsRoot(FileIdentity)`** - true when a held root has the identity (`HeldRoot.Identity`, read from the root's facts in
 `Open`). `PathWalker` uses it for the one exception to the mount boundary: an entry on another mount than its folder
@@ -66,13 +80,15 @@ is allowed when it is itself a held root, because the caller allowed that folder
 
 All refusals are `PathException` values thrown from `Open`: `Unsupported` for a base that is not fully qualified,
 `InvalidOption` for roots in the follow mode or none in a contained mode, `NotFound` for a root that does not exist,
-cannot be opened (`IOException` or `UnauthorizedAccessException`, kept as the inner exception), or is not a folder, and
+cannot be opened (`IOException` or `UnauthorizedAccessException`, kept as the inner exception), or is neither a regular
+file nor a folder, and a `ShortName` fault for a file root written with a short (8.3) name on Windows, and
 a form fault from the Paths subsystem for a root or base that cannot be resolved. Null arguments throw
 `ArgumentNullException`. The lookups do not throw for unmatched paths; they return `null`.
 
 #### Dependencies
 
-- **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `IdentityRules`, `ResolvedPath`, and `PathException`.
+- **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `PathIdentity`, `IdentityRules`, `ResolvedPath`, and
+  `PathException`.
 - **Primitives** - `IFileSystemPrimitives` (`OpenRoot`, `GetInfo`, `GetRealPath`, `Capabilities`) and `FsHandle`.
 - `LinkMode` (part of the `ScopeOptions` unit).
 

@@ -67,7 +67,9 @@ public bool TryFolderExists(string path, out bool exists, out PathDecision decis
    `InvalidOption` (hints `use follow, within, or block` and `use durable or relaxed`).
 2. In a contained mode, require every `RaceSafe` operation of the primitives; without them throw `PathException` with
    `Unsupported` unless `AcceptReducedGuarantees` is set, in which case use `ManagedPrimitives`.
-3. Open the `RootSet` (base, roots, and mode rules; real paths; held handles; locality classification).
+3. Open the `RootSet` (base, roots, and mode rules; real paths; held handles; locality classification). A root is an
+   existing folder or an existing regular file (a file root is a folder root that contains only that file: see
+   *RootSet*); a root that does not exist, or is neither, is refused with `NotFound`.
 4. In a contained mode without the opt-in, refuse the first root that is not local with `PathAccessException`
    (`NetworkRefused`, the root as given), closing every root first.
 5. Build the evaluator (hard links, read-only) and the walker, and pass the options' durability to the one
@@ -80,8 +82,16 @@ operating-system handles (it has no roots), so disposing it is optional: a tool 
 
 **Lexical operations** - `Resolve(path)` resolves against the base without I/O; `Check(path, access)` refuses an
 undefined `ScopeAccess` value with `ArgumentOutOfRangeException` (an argument error, not a decision, so it can never be
-decided as a read in a read-only scope), runs `PathWalker.CheckPath` and, for `Write`, `AccessEvaluator.CheckChange`,
+decided as a read in a read-only scope), runs `PathWalker.CheckPath` and, for `Write`, `AccessEvaluator.CheckChange`
+(with the resolved path, so a path under a file root is refused with `Denied` whether or not the scope is read-only),
 never marking a decision reduced.
+
+**File roots** (FileScope issue 51; requirements `FileScope-Policy-Scope-FileRoots` and
+`FileScope-Policy-Scope-FileRootReadOnly`) - no operation adds a decision for a file root: a file root is a folder root
+that contains only that file, so reads, existence, metadata, real-path, and same-file queries on the file go through
+`PathWalker.TryOpen`, a literal glob selects the file, and everything else in the file's folder is outside the roots
+(`List(".")` and a wildcard glob that needs the folder are `OutsideRoots`). `Roots` lists the file's path. Every change
+goes through `ParentWalker`, which refuses a file root with `Denied` before reaching any folder.
 
 **Reads** - `TryOpenRead` runs `PathWalker.TryOpen(path, ReadFile)` and wraps the opened handle's stream in a
 `ScopedFile` (final path: the handle's real path, or the resolved path in the follow mode when none is reported). The

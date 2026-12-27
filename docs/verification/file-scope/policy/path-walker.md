@@ -393,3 +393,67 @@ requested segment is short-name-shaped and written by the caller, and `Changed` 
   path exists) - when opening a folder on the way is denied after the fast path refused the link, the walk that would
   name it fails and the path is still refused with `LinkRefused` and the message without a link path, without an
   exception and with no handle leaked (deterministic fault injection).
+
+**FileScope-Policy-PathWalker-FileRoot** - a file root is a folder root that contains only that file, under the same
+link, hard-link, and reduced-guarantee rules:
+
+- `PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed` - over every row, the file root is read and its facts queried in
+  both contained modes, written relative, absolute, and with `.` and `..` segments that collapse onto it.
+- `PathWalker_TryOpen_FileRoot_FolderIntent_NotFound` - the file root opened as a folder is `NotFound` with no handle.
+- `PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName` - after the file is deleted and another file is
+  created at its name, the read returns the new content, as through a folder root (native rows).
+- `PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent` - after the file is deleted and a folder
+  with an entry is created at its name, a read, a folder open, and a facts open are all `NotRegularFile` with no handle
+  in both contained modes (native rows).
+- `PathWalker_TryOpen_FileRootReplacedBySymlink_LinkRefused` (needs symbolic links) - after the name is replaced by a
+  link to an outside file, the read is `LinkRefused` in the block mode and `OutsideRoots` in the within mode, and the
+  message does not name the target.
+- `PathWalker_TryOpen_FileRootReplacedByLinkToItsFolder_Refused` (needs symbolic links) - after the name is replaced by
+  a link to the file's own folder, the folder is never opened in either mode, nor is a path below it.
+- `PathWalker_TryOpen_FileRootRemovedOrRenamedAway_NotFound` - after a rename away, the old name is `NotFound` and the
+  new name is `OutsideRoots`; after a removal the name is `NotFound`.
+- `PathWalker_TryOpen_FileRootGivenAsLink_Block_LinkRefused` (needs symbolic links) - a root written as a link is
+  `LinkRefused` on every access in the block mode, with the caller's text as the link path, and the target's own name is
+  `OutsideRoots`.
+- `PathWalker_TryOpen_FileRootGivenAsLink_Within_TargetInsideAnotherRoot_Allowed` (needs symbolic links) - in the within
+  mode the link is read when its target is inside another root, and retargeting it to the outside is `OutsideRoots`.
+- `PathWalker_TryOpen_FileRootGivenAsLink_Within_TargetOutsideRoots_Refused` (needs symbolic links) - in the within mode
+  a link to an outside file, a relative link to a sibling, an absolute link to a sibling, a relative link out of the
+  folder, and a link loop are refused and never read.
+- `PathWalker_TryOpen_FileRootHardLink_RefusedUnlessAllowHardLinks` - the file root with a second hard link is
+  `HardLinkRefused` (for a read and for its facts) in both modes unless `AllowHardLinks` is set, as for a file in a
+  folder root, and the other name is `OutsideRoots`.
+- `PathWalker_TryOpen_FileRootAcceptReducedGuarantees_BehavesAsFolderRoot` - a file on a file system not identified as
+  local is `NetworkRefused` unless reduced guarantees are accepted, and then is read and marked reduced, with the same
+  outcomes as through a folder root, in both modes with and without the fast path.
+- `PathWalker_TryOpen_LinkInFolderRootToFileRoot_WithinAllowedBlockRefused` (needs symbolic links) - a link inside a
+  folder root that names the file root by absolute path reads the file in the within mode and is `LinkRefused` in the
+  block mode; a relative link that climbs out of its folder to the file is `OutsideRoots`.
+- `PathWalker_TryOpen_MixedRoots_FolderRootBehaviorUnchanged` - with a file root and a folder root, the folder root's
+  reads, its hard-link refusal, its link refusal (`LinkRefused` in block, `OutsideRoots` in within), and the refusal of
+  a path under neither root are as before.
+- `PathWalkerRace_FileRootLeafSwappedForLinkAtEachHook_RefusedOrOriginal` (needs symbolic links) - with the file root's
+  name replaced by a link to an outside file at every primitive call of one read, the outcome is the original content
+  or a refusal, the outside folder is unchanged, and a swap before the name is opened is `LinkRefused` in the block mode
+  and `OutsideRoots` in the within mode.
+
+**FileScope-Policy-PathWalker-FileRootNoSiblings** - nothing but the file is ever opened:
+
+- `PathWalker_TryOpen_FileRoot_SiblingPrefixParentTraversalAndChild_Refused` - over every row and both modes, siblings,
+  names that start with the file's name, the folders, a path below the file, traversal forms, and absolute spellings of
+  them are `OutsideRoots`, with canary files never read.
+- `PathWalker_TryOpen_FileRootCaseVariant_FollowsPlatformRule` - a case variant is read where the file system ignores
+  case and `OutsideRoots` elsewhere, where a different file named by the variant is never read.
+- `PathWalker_TryOpen_FileRootShortNameAlternateStreamTrailingDot_RefusedOnWindows` (Windows only, linked with the
+  `windows@` source filter) - `README~1.MD`, `README.md:secret`, and a trailing dot or space are refused with
+  `ShortName`, `AlternateStream`, and `InvalidName`.
+- `PathWalker_TryOpen_FileRoot_NeverExposesParentFolder` - with a recording wrapper over the platform primitives, every
+  intent on the file, a sibling, and a `..` form opens only the name `README.md` relative to the held folder (never by
+  the kernel fast path), a walk with other segments below the file root, or none, is `OutsideRoots` without opening
+  anything, and no folder is listed.
+- `PathWalker_TryOpen_FileRoot_SeededHostilePaths_AllowedOnlyWhenExactlyTheFile` - 1,500 pseudo-random paths from a
+  fixed seed (the repository has no fuzz harness), built from `.` and `..` segments, the file's name and its prefix,
+  suffix and case variants, doubled and mixed separators, trailing dots, spaces and separators, stream and short-name
+  forms, and absolute and relative prefixes, run in both modes on the native rows: content is read only when the path
+  resolves lexically to the file itself, a refusal is the only other outcome, and a canary file in the folder is never
+  read.

@@ -187,17 +187,21 @@ internal sealed class PathWalker
         // it opens
         var reduced = StartsReduced(root);
 
-        // The root itself is reopened, so the caller always owns the returned handle
+        // The root itself is reopened, so the caller always owns the returned handle; the folder that holds a file root is
+        // not part of its grant
         if (relative.Count == 0)
         {
-            return Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced, crossed: false, requestedFromListing: false);
+            return root.IsFile
+                ? WalkResult.Refused(PathDecision.Refuse(PathFault.OutsideRoots, input))
+                : Decide(Primitives.ReopenDirectory(root.Handle), root, relative, intent, input, reduced, crossed: false, requestedFromListing: false);
         }
 
         // The kernel fast path may open, refuse, or defer; it never widens access, and it never crosses a mount (Linux
         // RESOLVE_NO_XDEV fails on any mount crossing, including a bind mount, and macOS defers when the opened entry is
         // on another device than the root), so what it opens is on the root's mount; that is checked again against the
-        // root's mount as defense in depth
-        if (UseKernelFastPath && (Primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0)
+        // root's mount as defense in depth. A file root skips it: one name gains nothing, and a kernel that follows a
+        // relative link beneath the folder would reach a sibling
+        if (UseKernelFastPath && !root.IsFile && (Primitives.Capabilities & PrimitiveCapabilities.KernelResolve) != 0)
         {
             var fast = Primitives.TryKernelResolve(root.Handle, string.Join('/', relative), Roots.Mode, intent);
             switch (fast.Status)
@@ -724,6 +728,12 @@ internal sealed class PathWalker
                     continue;
                 }
 
+                // A file root admits only its one name: a relative link target at that name must not reach a sibling
+                if (stack.Count == 0 && !root.Admits([name]))
+                {
+                    return (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input), false);
+                }
+
                 // Open the single name relative to the folder held last, without following it
                 var folder = stack.Count == 0 ? root.Handle : stack[^1];
                 var last = queue.Count == 0;
@@ -820,10 +830,12 @@ internal sealed class PathWalker
             }
 
             // The walk ended on a folder reached through '.' or '..' segments of a link target, which was checked when
-            // it was passed (or is the root)
+            // it was passed (or is the root); the folder that holds a file root is not part of its grant
             if (stack.Count == 0)
             {
-                return (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input).WithReducedGuarantees(reduced), false);
+                return root.IsFile
+                    ? (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input), false)
+                    : (Primitives.ReopenDirectory(root.Handle), root, PathDecision.Allow(input).WithReducedGuarantees(reduced), false);
             }
 
             var final = stack[^1];

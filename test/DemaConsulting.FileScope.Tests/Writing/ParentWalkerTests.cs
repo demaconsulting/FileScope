@@ -409,4 +409,80 @@ public class ParentWalkerTests
         Assert.True(local.Decision.IsAllowed);
         Assert.False(local.Decision.ReducedGuarantees);
     }
+
+    /// <summary>
+    ///     Validates that reaching the parent of a target that is a file root is refused with Denied, before anything is
+    ///     created, and that a sibling of the file root and a path below the file root are refused as outside the roots.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_FileRoot_Denied()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var scope = tree.OpenRoots(LinkMode.Within, ["README.md"]);
+
+        // Act
+        using var file = scope.Parents.Reach("README.md", createMissing: true, refuseReduced: false);
+        using var sibling = scope.Parents.Reach("new.txt", createMissing: true, refuseReduced: false);
+        using var below = scope.Parents.Reach("README.md/x.txt", createMissing: true, refuseReduced: false);
+        using var deep = scope.Parents.Reach("sub/x.txt", createMissing: true, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, file.Decision.Fault);
+        Assert.Null(file.Folder);
+        Assert.Contains("add a folder root to write", file.Decision.Message, StringComparison.Ordinal);
+        Assert.Equal(PathFault.OutsideRoots, sibling.Decision.Fault);
+        Assert.Equal(PathFault.OutsideRoots, below.Decision.Fault);
+        Assert.Equal(PathFault.OutsideRoots, deep.Decision.Fault);
+        Assert.False(File.Exists(tree.R("new.txt")));
+        Assert.False(Directory.Exists(tree.R("sub")));
+    }
+
+    /// <summary>
+    ///     Validates that reaching a file root as a folder (the stale-temporary cleanup's target) is refused with Denied
+    ///     and returns no handle, so no entry of the folder that holds the file is touched.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachFolder_FileRoot_Denied()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var scope = tree.OpenRoots(LinkMode.Block, ["README.md"]);
+
+        // Act
+        using var file = scope.Parents.ReachFolder("README.md", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, file.Decision.Fault);
+        Assert.Null(file.Folder);
+    }
+
+    /// <summary>
+    ///     Validates that the folder that holds a file root is outside the roots, so it cannot be reached as a folder, and
+    ///     that a scope with a folder root next to the file root still reaches its folder.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachFolder_ParentOfFileRoot_OutsideRoots()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("sub/f.txt");
+        using var fileOnly = tree.OpenRoots(LinkMode.Block, ["README.md"]);
+        using var mixed = tree.OpenRoots(LinkMode.Block, ["README.md", "sub"]);
+
+        // Act
+        using var parent = fileOnly.Parents.ReachFolder(".", refuseReduced: false);
+        using var above = fileOnly.Parents.ReachFolder("..", refuseReduced: false);
+        using var folder = mixed.Parents.ReachFolder("sub", refuseReduced: false);
+        using var mixedParent = mixed.Parents.ReachFolder(".", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, parent.Decision.Fault);
+        Assert.Equal(PathFault.OutsideRoots, above.Decision.Fault);
+        Assert.True(folder.Decision.IsAllowed);
+        Assert.Equal(PathFault.OutsideRoots, mixedParent.Decision.Fault);
+    }
 }

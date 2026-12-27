@@ -38,7 +38,8 @@ The subsystems collaborate as follows:
   relative paths.
 - **Primitives** opens entries relative to open folder handles without following links and reports the facts of each
   handle: real path, kind, identity, link count, and file-system locality (local only for an allowlisted file system).
-- **Policy** captures the roots at scope creation, holds root handles in the contained modes, and decides on written
+- **Policy** captures the roots (folders or single files) at scope creation, holds root handles in the contained modes,
+  and decides on written
   paths and on handle facts.
 - **Traversal** walks from the literal base of each pattern, enters folders by handle, prunes, applies the link mode,
   and returns deterministic results with diagnostics.
@@ -77,7 +78,7 @@ public sealed record ScopeOptions
 {
     public required string BaseDirectory { get; init; }
     public LinkMode LinkMode { get; init; } = LinkMode.Follow;
-    public IReadOnlyList<string> Roots { get; init; } = [];       // copied when set; compared by value
+    public IReadOnlyList<string> Roots { get; init; } = [];       // folders or single files; copied when set; compared by value
     public bool ReadOnly { get; init; }
     // planned, not available in 0.2.0 (threat model R21): public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }
@@ -99,7 +100,7 @@ public sealed class Scope : IDisposable, IResourceResolver
     public bool IsContained { get; }
     public bool IsReadOnly { get; }
     public bool HasRaceSafety { get; }                       // false only with AcceptReducedGuarantees (platform or roots)
-    public IReadOnlyList<string> Roots { get; }              // real paths captured at creation
+    public IReadOnlyList<string> Roots { get; }              // real paths captured at creation (a file root: the file's)
     public Durability Durability { get; }                    // 0.2.0: from ScopeOptions.Durability
 
     public string Resolve(string path);                      // lexical; throws PathException

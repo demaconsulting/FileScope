@@ -10,7 +10,7 @@ dependency are used:
   under fixed POSIX path rules, and the locality and race-safety classification (by reporting no capabilities or file
   systems that are not local), which a real platform cannot be made to do.
 - **Real primitives over a temporary tree** (`Support/TestTree.cs`) - the platform primitives on a real temporary
-  folder, for real-path capture through a folder link, missing and file roots, and held handles, because those depend
+  folder, for real-path capture through a folder link, missing roots, file roots, and held handles, because those depend
   on what the operating system reports for an open handle.
 
 #### Test Environment
@@ -36,10 +36,38 @@ Each requirement is followed by the tests that verify it.
 - `RootSet_Open_RootThroughLink_CapturesRealPath` - a root named through a folder link to the tree's root folder keeps
   the link as `RequestedPath`, reports the target folder as `RealPath`, and is contained with race safety.
 
-**FileScope-Policy-RootSet-Missing** - missing roots and non-folders are refused:
+**FileScope-Policy-RootSet-Missing** - missing roots and roots that are neither a regular file nor a folder are refused:
 
-- `RootSet_Open_MissingOrFileRoot_ThrowsNotFound` - a root that does not exist and a root that is a file both throw
-  `PathException` with `NotFound`.
+- `RootSet_Open_MissingOrNonRegularRoot_ThrowsNotFound` - a root that does not exist throws `PathException` with
+  `NotFound`; on Linux and macOS a root that names a device (`/dev/null`) throws `NotFound` with the hint "pass an
+  existing regular file or folder as a root" (skipped on Windows, which has no device file a root can name).
+
+**FileScope-Policy-RootSet-FileRoot** - a root that is a regular file is held as the folder that holds it plus its name,
+like a folder root that contains only that file:
+
+- `RootSet_Open_FileRoot_HoldsParentFolderAndLeafUntilDispose` - a root naming a file is a file root with the leaf name,
+  its folder's real and requested paths, the allowed file path, and local classification, holds its folder's handle
+  until `Dispose`, and closes it after it.
+- `RootSet_Open_FolderRoot_IsNotAFileRoot` - a folder root has no leaf name and allows its own real path.
+- `RootSet_Open_FileRootGivenAsLink_KeepsTheLinkNameAsTheLeaf` (needs symbolic links, skipped where the machine cannot
+  create them) - a root written as a link to a file is not followed at its name: the leaf name is the link's, the
+  folder is held, and the link's name, not the target's, is matched by the root.
+- `RootSet_Open_FileRootWithShortName_RefusedOnlyForFileRootsUnderWindowsRules` - under the Windows rules a file root
+  written `LONGFI~1.TXT` throws `ShortName` (scripted primitives, so it runs on every platform), a folder root written
+  with a short name is accepted, and under the POSIX rules a file called `LONGFI~1.TXT` is an ordinary file root.
+- `RootSet_Open_FileRootFailsMidway_ClosesEveryHandle` - when the second `OpenRoot` or the second `GetInfo` of a file
+  root (the call for the folder that holds the file) throws, every handle the wrapper returned is closed.
+
+**FileScope-Policy-RootSet-FileRootExact** - a file root matches exactly its own path:
+
+- `RootSet_RootFor_FileRoot_MatchesExactPathOnly` - the file itself, also written with `.` and `..` that collapse onto
+  it, matches with its name as the only segment below the folder; a path below it, `README.md.bak`, `README.mdx`, a
+  shorter prefix, a sibling, the folder, the folder above, and `..` forms match nothing; a case variant matches only
+  where the file system ignores case.
+- `RootSet_RootFor_FileRootInsideFolderRoot_FolderRootPreferred` - with a folder root that contains the file root's
+  file, the folder root is selected for the file's path (a file root never narrows a folder root), and a file root
+  alone is selected for its file.
+- `RootSet_RootForRealPath_FileRoot_ExactOnly` - the real-path lookup matches only the file's exact real path.
 
 **FileScope-Policy-RootSet-Arguments** - the base and root arguments are validated:
 
@@ -68,6 +96,9 @@ Each requirement is followed by the tests that verify it.
   are opened and classified as local, not local, and not local, which makes the set report no race safety with the
   given primitives kept; a set of local roots reports race safety; and under Windows rules a root written as a UNC
   path whose server reports a local file system is classified as not local.
+- `RootSet_Open_FileRootFileOrFolderNotLocal_ClassifiedNotLocal` - a file root is local only when both the file and the
+  folder held for it are local: a file on an unknown or a network file system in a local folder, and a local file in a
+  folder on an unknown file system, are all not local, and the set then reports no race safety.
 
 **FileScope-Policy-RootSet-Identity** - each held root keeps its identity, and an entry is recognized as a root by it:
 

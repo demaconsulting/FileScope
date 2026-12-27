@@ -16,6 +16,23 @@ FileScope is a dependency-free .NET library that gives tools, agent hosts, and t
 work with the file system: paths resolved against an explicit base, a user-chosen policy for symbolic links and
 junctions, and reads and writes that are decided on the files actually opened.
 
+## What FileScope guarantees
+
+You choose one of three security levels, and each level is fixed:
+
+| Level | Setting | Links | Hard links |
+| --- | --- | --- | --- |
+| 1. Anything goes | `Scope.Trusted` / `Follow` | Followed | Allowed |
+| 2. I have links but stay under my roots | `Contained` + `Within` | Under a root only | Refused by default |
+| 3. Trust nothing (default) | `Contained` + `Block` | None | Refused by default |
+
+At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
+default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
+either contained level.
+
+Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
+redirect an operation. Every feature maps onto these levels; no feature adds its own exception.
+
 ## Features
 
 - 🧭 **Path Model**: Join, normalize, and resolve against an explicit base, never the working directory
@@ -29,6 +46,7 @@ junctions, and reads and writes that are decided on the files actually opened.
 - ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
   folders
 - 🪢 **Hard-Link Refusal**: Contained scopes won't read or report on a hard-linked file unless allowed
+- 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file; it is read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
@@ -88,7 +106,7 @@ dotnet add package DemaConsulting.FileScope
 FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, and the current
 release is `0.2.0` (2026-12-19), whose additions joined the shipped baseline, so the frozen API is the 0.2.0 API
 (the 0.1.0 surface plus the 0.2.0 additions). The next release, `0.2.1`, is a patch release that adds the resource
-resolver and nothing else (see the [Changelog](CHANGELOG.md)). Because FileScope is stable, a tool or
+resolver and lets a root be a single file (see the [Changelog](CHANGELOG.md)). Because FileScope is stable, a tool or
 library that depends on it can ship stable versions too (NuGet refuses to pack a stable package that depends on a
 prerelease package, `NU5104`). See [Release Status][link-guide-stability] for the stability criteria and the
 [Changelog](CHANGELOG.md) for what each release contains.

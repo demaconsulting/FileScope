@@ -169,6 +169,44 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that a file root is refused with NetworkRefused when either the file or the folder held for it is not
+    ///     on a known local file system, as for a folder root, unless reduced guarantees are accepted, when the scope
+    ///     reports no race safety and reads the file with the operation marked as reduced.
+    /// </summary>
+    [Fact]
+    public void Scope_Create_FileRootFileOrFolderNotLocal_NetworkRefusedUnlessAccepted()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        foreach (var fileNotLocal in new[] { true, false })
+        {
+            // Arrange: the file's own file system, or the one of its folder, is reported as unknown
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            var unknown = fileNotLocal ? tree.R("README.md") : tree.Root;
+            var primitives = new FaultInjectingPrimitives(platform)
+            {
+                MapLocality = (real, locality) => string.Equals(real, unknown, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Unknown : locality,
+            };
+            var options = new ScopeOptions { BaseDirectory = tree.Base, LinkMode = LinkMode.Block, Roots = ["root/README.md"] };
+
+            // Act
+            var error = Assert.Throws<PathAccessException>(() => Scope.Create(options, primitives));
+            var leaked = primitives.Leaked();
+            using var accepted = Scope.Create(options with { AcceptReducedGuarantees = true }, primitives);
+            var read = accepted.TryReadAllText("root/README.md", out var text, out var decision);
+
+            // Assert
+            Assert.Equal(PathFault.NetworkRefused, error.Fault);
+            Assert.Equal("root/README.md", error.Input);
+            Assert.Empty(leaked);
+            Assert.False(accepted.HasRaceSafety);
+            Assert.True(read && decision.IsAllowed, $"{fileNotLocal}: {decision}");
+            Assert.Equal("ROOT-FILE", text);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a regular file is read as text, as bytes, and through an opened file in every link mode, with its
     ///     requested and final paths and length, and not marked reduced.
     /// </summary>
@@ -2299,6 +2337,375 @@ public class ScopeTests
         Assert.Equal("docs/missing.md", decision.Input);
         Assert.Equal(PathFault.OutsideRoots, outside.Fault);
         Assert.Equal("../secret.txt", outside.Input);
+    }
+
+    /// <summary>
+    ///     Validates that a file root reads exactly its file in every form and contained mode, lists its real path in
+    ///     <see cref="Scope.Roots"/>, and is writable-looking (not read-only) while still refusing every change.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_ReadsOnlyThatFile()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            tree.Write("other.txt", "CANARY");
+            using var scope = tree.OpenScopeRoots(mode, ["README.md"]);
+
+            // Act
+            var text = scope.ReadAllText("README.md");
+            var bytes = scope.ReadAllBytes("./sub/../README.md");
+            using var file = scope.OpenRead(tree.R("README.md"));
+            using var reader = new StreamReader(file.Stream);
+            var streamed = reader.ReadToEnd();
+            var opened = scope.TryOpenRead("README.md", out var tried, out var decision);
+            tried?.Dispose();
+
+            // Assert
+            Assert.Equal("ROOT-FILE", text);
+            Assert.Equal("ROOT-FILE"u8.ToArray(), bytes);
+            Assert.Equal("ROOT-FILE", streamed);
+            Assert.Equal(tree.R("README.md"), file.FinalPath);
+            Assert.Equal(9, file.Length);
+            Assert.True(opened && decision.IsAllowed);
+            Assert.Equal([tree.R("README.md")], scope.Roots);
+            Assert.Equal(tree.R("README.md"), scope.Resolve("README.md"));
+            Assert.False(scope.IsReadOnly);
+            Assert.True(scope.IsContained);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root refuses, as outside the roots, every read, existence query, metadata query, real-path
+    ///     query, and same-file query on a sibling, a name that starts with the file's name, and the folder that holds the
+    ///     file.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_SiblingsParentAndPrefixRefused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        tree.Write("README.md.bak", "CANARY");
+        tree.Write("README.mdx", "CANARY");
+        tree.Write("other.txt", "CANARY");
+        using var scope = tree.OpenScopeRoots(LinkMode.Block, ["README.md"]);
+
+        foreach (var path in new[] { "other.txt", "README.md.bak", "README.mdx", ".", "..", "README.md/child" })
+        {
+            // Act
+            var attempts = new (string Name, Action Call)[]
+            {
+                ("ReadAllText", () => scope.ReadAllText(path)),
+                ("ReadAllBytes", () => scope.ReadAllBytes(path)),
+                ("OpenRead", () => scope.OpenRead(path).Dispose()),
+                ("Exists", () => scope.Exists(path)),
+                ("FileExists", () => scope.FileExists(path)),
+                ("FolderExists", () => scope.FolderExists(path)),
+                ("GetInfo", () => scope.GetInfo(path)),
+                ("GetRealPath", () => scope.GetRealPath(path)),
+                ("IsSameFile", () => scope.IsSameFile("README.md", path)),
+            };
+
+            // Assert
+            foreach (var (name, call) in attempts)
+            {
+                var refused = Assert.Throws<PathAccessException>(call);
+                Assert.True(refused.Fault == PathFault.OutsideRoots, $"{name} '{path}': {refused.Fault}");
+            }
+
+            scope.TryReadAllText(path, out var text, out var decision);
+            Assert.Null(text);
+            Assert.Equal(PathFault.OutsideRoots, decision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that existence and metadata queries work on the file root itself: it exists as a file and not as a
+    ///     folder, and its metadata is the file's.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_ExistenceAndMetadata_Allowed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        using var scope = tree.OpenScopeRoots(LinkMode.Within, ["README.md"]);
+
+        // Act
+        var info = scope.GetInfo("README.md");
+
+        // Assert
+        Assert.True(scope.Exists("README.md"));
+        Assert.True(scope.FileExists("README.md"));
+        Assert.False(scope.FolderExists("README.md"));
+        Assert.True(scope.IsSameFile("README.md", "./README.md"));
+        Assert.Equal(EntryKind.File, info.Kind);
+        Assert.Equal(9, info.Length);
+        Assert.Equal(tree.R("README.md"), info.FinalPath);
+        Assert.Equal(tree.R("README.md"), scope.GetRealPath("README.md"));
+    }
+
+    /// <summary>
+    ///     Validates that the folder that holds a file root cannot be listed through it, and that listing the file itself
+    ///     finds no folder.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_ListParentAndFileRefused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("other.txt");
+        using var scope = tree.OpenScopeRoots(LinkMode.Block, ["README.md"]);
+
+        // Act
+        var parent = scope.TryList(".", out var parentListing, out var parentDecision);
+        var file = scope.TryList("README.md", out var fileListing, out var fileDecision);
+
+        // Assert
+        Assert.False(parent);
+        Assert.Null(parentListing);
+        Assert.Equal(PathFault.OutsideRoots, parentDecision.Fault);
+        Assert.False(file);
+        Assert.Null(fileListing);
+        Assert.Equal(PathFault.NotFound, fileDecision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a folder that replaces a file root after the scope was created is never opened through it: a read,
+    ///     a listing, and a glob of its name are refused and none of its entries is disclosed, in both contained modes, as
+    ///     a file root only ever yields a regular file.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_ReplacedByFolderAfterCreation_ListGlobReadRefused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: a file root whose name later holds a folder with entries
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            using var scope = tree.OpenScopeRoots(mode, ["README.md"]);
+            File.Delete(tree.R("README.md"));
+            tree.Write("README.md/secret.txt", "CANARY");
+
+            // Act
+            var read = scope.TryReadAllText("README.md", out var text, out var readDecision);
+            var listed = scope.TryList("README.md", out var listing, out var listDecision);
+            var literal = scope.Glob(PatternList.Of("README.md"));
+            var below = scope.Glob(PatternList.Of("README.md/**"));
+            var belowRead = scope.TryReadAllText("README.md/secret.txt", out var belowText, out var belowDecision);
+
+            // Assert
+            Assert.False(read);
+            Assert.Null(text);
+            Assert.Equal(PathFault.NotRegularFile, readDecision.Fault);
+            Assert.False(listed);
+            Assert.Null(listing);
+            Assert.Equal(PathFault.NotRegularFile, listDecision.Fault);
+            Assert.Empty(literal.Matches);
+            Assert.Empty(below.Matches);
+            Assert.False(belowRead);
+            Assert.Null(belowText);
+            Assert.Equal(PathFault.OutsideRoots, belowDecision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that every change operation, in every form, is refused with Denied on a file root (whether the scope is
+    ///     writable or read-only), that the no-I/O check agrees, and that the file and its folder are left unchanged; a
+    ///     sibling or the folder is refused as outside the roots.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged()
+    {
+        foreach (var readOnly in new[] { false, true })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            tree.Write("other.txt", "CANARY");
+            using var scope = tree.OpenScopeRoots(LinkMode.Within, ["README.md"], readOnly: readOnly);
+            var before = Directory.GetFileSystemEntries(tree.Root).Order().ToList();
+
+            // Act
+            var decisions = new List<(string Name, PathDecision Decision)>();
+            foreach (var path in new[] { "README.md", "other.txt", "new.txt", "." })
+            {
+                scope.TryWriteFile(path, "X"u8, out var d1);
+                scope.TryWriteAllText(path, "X", out var d2);
+                scope.TryOpenWriteAtomic(path, out var atomic, out var d3);
+                atomic?.Dispose();
+                scope.TryWrite(path, stream => stream.WriteByte(1), out var d4);
+                scope.TryCreateNew(path, out var created, out var d5);
+                created?.Dispose();
+                scope.TryCreateOrReplace(path, out var replaced, out var d6);
+                replaced?.Dispose();
+                scope.TryDelete(path, out var d7);
+                scope.TryDeleteEmptyFolder(path, out var d8);
+                scope.TryDeleteIf(path, _ => true, out _, out var d9);
+                scope.TryDeleteTree(path, out var d10);
+                scope.TryDeleteStaleTemporaries(path, TimeSpan.Zero, out _, out var d11);
+                decisions.AddRange(new[] { d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11 }.Select((d, i) => ($"{path}#{i + 1}", d)));
+                var check = scope.Check(path, ScopeAccess.Write);
+                decisions.Add(($"{path}#check", check));
+            }
+
+            // Assert: the file root is Denied everywhere; every other path is outside the roots
+            var denied = decisions.Where(d => d.Name.StartsWith("README.md#", StringComparison.Ordinal)).ToList();
+            Assert.All(denied, d => Assert.True(d.Decision.Fault == PathFault.Denied, $"{d.Name}: {d.Decision.Fault}"));
+            var others = decisions.Where(d => !d.Name.StartsWith("README.md#", StringComparison.Ordinal)).ToList();
+            Assert.All(others, d => Assert.True(d.Decision.Fault == PathFault.OutsideRoots, $"{d.Name}: {d.Decision.Fault}"));
+            Assert.Equal("ROOT-FILE", File.ReadAllText(tree.R("README.md")));
+            Assert.Equal("CANARY", File.ReadAllText(tree.R("other.txt")));
+            Assert.Equal(before, Directory.GetFileSystemEntries(tree.Root).Order().ToList());
+            Assert.Equal(PathFault.None, scope.Check("README.md", ScopeAccess.Read).Fault);
+
+            // The throwing forms agree
+            var thrown = Assert.Throws<PathAccessException>(() => scope.WriteAllText("README.md", "X"));
+            Assert.Equal(PathFault.Denied, thrown.Fault);
+            Assert.Throws<PathAccessException>(() => scope.Delete("README.md"));
+            Assert.Throws<PathAccessException>(() => scope.DeleteTree("README.md"));
+            Assert.Equal("ROOT-FILE", File.ReadAllText(tree.R("README.md")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, with a file root next to a folder root, writes and deletions under the folder root still work
+    ///     while the file root stays read-only.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRootAndFolderRoot_WritesUnderFolderRootStillWork()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        tree.Folder("out");
+        using var scope = tree.OpenScopeRoots(LinkMode.Block, ["README.md", "out"]);
+
+        // Act
+        scope.WriteAllText("out/a/new.txt", "NEW");
+        var created = File.ReadAllText(tree.R("out/a/new.txt"));
+        scope.Delete("out/a/new.txt");
+        scope.DeleteTree("out/a");
+        var denied = scope.TryWriteAllText("README.md", "X", out var decision);
+
+        // Assert
+        Assert.Equal("NEW", created);
+        Assert.False(Directory.Exists(tree.R("out/a")));
+        Assert.False(denied);
+        Assert.Equal(PathFault.Denied, decision.Fault);
+        Assert.Equal("ROOT-FILE", scope.ReadAllText("README.md"));
+        Assert.Equal(PathFault.None, scope.Check("out/x.txt", ScopeAccess.Write).Fault);
+        Assert.Equal(PathFault.Denied, scope.Check("README.md", ScopeAccess.Write).Fault);
+    }
+
+    /// <summary>
+    ///     Validates that a literal glob selects the file root, while a wildcard that needs its folder, a pattern below the
+    ///     file, and a literal sibling select nothing and report the refusal.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FileRoot_GlobLiteralSelectsWildcardInParentRefused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("other.md");
+        using var scope = tree.OpenScopeRoots(LinkMode.Block, ["README.md"]);
+
+        // Act
+        var literal = scope.Glob(PatternList.Of("README.md"));
+        var wildcard = scope.Glob(PatternList.Of("*.md"));
+        var below = scope.Glob(PatternList.Of("README.md/**"));
+        var sibling = scope.Glob(PatternList.Of("other.md"));
+
+        // Assert
+        Assert.Equal(tree.R("README.md"), Assert.Single(literal.Matches).FullPath);
+        Assert.Empty(wildcard.Matches);
+        Assert.Contains(wildcard.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.OutsideRoots);
+        Assert.Empty(below.Matches);
+        Assert.Empty(sibling.Matches);
+        Assert.Contains(sibling.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.OutsideRoots);
+    }
+
+    /// <summary>
+    ///     Validates that a root that does not exist or is neither a regular file nor a folder is refused with NotFound
+    ///     when the scope is created.
+    /// </summary>
+    [Fact]
+    public void Scope_Create_NeitherFileNorFolderRoot_ThrowsNotFound()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+
+        // Act
+        var missing = Assert.Throws<PathException>(() => Scope.Contained(tree.Root, ["README.md.missing"]));
+        var mixed = Assert.Throws<PathException>(() => Scope.Contained(tree.Root, ["README.md", "missing/README.md"]));
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "no device file that a root can name without a drive");
+        var device = Assert.Throws<PathException>(() => Scope.Contained(tree.Root, ["/dev/null"]));
+
+        // Assert
+        Assert.Equal(PathFault.NotFound, missing.Fault);
+        Assert.Equal(PathFault.NotFound, mixed.Fault);
+        Assert.Equal(PathFault.NotFound, device.Fault);
+        Assert.Equal("pass an existing regular file or folder as a root", device.Hint);
+    }
+
+    /// <summary>
+    ///     Validates that disposing a scope with a file root releases the handle of the folder that holds the file, so the
+    ///     folder can be deleted afterwards (a held folder pins it on Windows).
+    /// </summary>
+    [Fact]
+    public void Scope_Create_FileRoot_DisposeReleasesHandles()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("sub/README.md");
+        var scope = tree.OpenScopeRoots(LinkMode.Block, ["sub/README.md"]);
+        var root = scope.RootSet.Roots[0];
+
+        // Act
+        scope.Dispose();
+        Directory.Delete(tree.R("sub"), recursive: true);
+
+        // Assert
+        Assert.True(root.Handle.IsDisposed);
+        Assert.False(Directory.Exists(tree.R("sub")));
+        Assert.Throws<ObjectDisposedException>(() => scope.ReadAllText("sub/README.md"));
+    }
+
+    /// <summary>
+    ///     Validates, as a regression guard, that scopes of folder roots behave as before the file roots were added: reads,
+    ///     listings, writes, refusals of outside paths, and the real paths listed.
+    /// </summary>
+    [Fact]
+    public void Scope_Contained_FolderRoots_BehaveAsBefore()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/f.txt", "CONTENT");
+            using var scope = tree.OpenScopeRoots(mode, ["."]);
+
+            // Act
+            var text = scope.ReadAllText("a/f.txt");
+            var listing = scope.List("a");
+            scope.WriteAllText("a/g.txt", "G");
+            var outside = Assert.Throws<PathAccessException>(() => scope.ReadAllText("../outside/f.txt"));
+
+            // Assert
+            Assert.Equal("CONTENT", text);
+            Assert.Equal(["f.txt"], listing.Select(entry => entry.Name));
+            Assert.Equal("G", File.ReadAllText(tree.R("a/g.txt")));
+            Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+            Assert.Equal([tree.Root], scope.Roots);
+            Assert.Equal(PathFault.None, scope.Check("a/x.txt", ScopeAccess.Write).Fault);
+            Assert.True(scope.FolderExists("a"));
+        }
     }
 
     /// <summary>

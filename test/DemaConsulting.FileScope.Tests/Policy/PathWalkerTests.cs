@@ -1509,6 +1509,693 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a file root reads exactly its file, written relative, absolute, or with '.' and '..' segments
+    ///     that collapse onto it, and that its facts can be queried, in both contained modes over every primitives row.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        var forms = new[] { "README.md", tree.R("README.md"), "./sub/../README.md", "sub/../README.md" };
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.All)
+            {
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                foreach (var form in forms)
+                {
+                    // Act
+                    var read = scope.Outcome(form);
+                    var facts = scope.Walker.TryOpen(form, OpenIntent.Facts);
+                    facts.Handle?.Dispose();
+
+                    // Assert
+                    Assert.True(read == "read:ROOT-FILE", $"{name}/{mode} '{form}': {read}");
+                    Assert.True(facts.Decision.IsAllowed && facts.Facts!.Kind == EntryKind.File, $"{name}/{mode} '{form}': {facts.Decision}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root opened as a folder is refused as not found, never reopening or exposing its folder.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRoot_FolderIntent_NotFound()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.All)
+        {
+            using var scope = tree.OpenRoots(LinkMode.Block, ["README.md"], primitives, fast);
+
+            // Act
+            var result = scope.Walker.TryOpen("README.md", OpenIntent.ReadFolder);
+
+            // Assert
+            Assert.True(result.Decision.Fault == PathFault.NotFound, $"{name}: {result.Decision}");
+            Assert.Null(result.Handle);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that every path other than the file root itself is refused without reading anything: siblings, names
+    ///     that start with the file's name, the file's folder and the folder above it, traversal forms, and a path below the
+    ///     file.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRoot_SiblingPrefixParentTraversalAndChild_Refused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("README.md.bak", "CANARY");
+        tree.Write("README.mdx", "CANARY");
+        tree.Write("other.txt", "CANARY");
+        tree.Write("sub/x.txt", "CANARY");
+        var outside = new[]
+        {
+            "other.txt", "README.md.bak", "README.mdx", "README.m", "README", "sub/x.txt", "sub/README.md", ".", "..", "sub",
+            "README.md/child", "README.md/../other.txt", "README.md/..", "../root/other.txt", "../README.md", "../outside/f.txt",
+            tree.R("other.txt"), tree.Root, tree.Base, tree.O("f.txt"),
+        };
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.All)
+            {
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+
+                // Act / Assert
+                foreach (var form in outside)
+                {
+                    var outcome = scope.Outcome(form);
+                    Assert.True(outcome == "refused:OutsideRoots", $"{name}/{mode} '{form}': {outcome}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a case variant of the file root follows the platform's identity rule (allowed where case is
+    ///     ignored, refused elsewhere), and that a different file whose name differs only by case is never read.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootCaseVariant_FollowsPlatformRule()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        var ignoresCase = tree.IgnoresCase();
+        if (!ignoresCase)
+        {
+            tree.Write("readme.md", "OTHER-FILE");
+        }
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+
+                // Act
+                var variant = scope.Outcome("readme.md");
+                var exact = scope.Outcome("README.md");
+
+                // Assert
+                Assert.True(exact == "read:ROOT-FILE", $"{name}/{mode}: {exact}");
+                var expected = ignoresCase ? "read:ROOT-FILE" : "refused:OutsideRoots";
+                Assert.True(variant == expected, $"{name}/{mode}: {variant}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, on Windows, an 8.3 short name, an alternate data stream, and a trailing dot or space after the
+    ///     file root's name are refused before any I/O, so the file never has a second name.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootShortNameAlternateStreamTrailingDot_RefusedOnWindows()
+    {
+        // Arrange
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows name hazards");
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var scope = tree.OpenRoots(LinkMode.Block, ["README.md"]);
+
+        // Act
+        var shortName = scope.Outcome("README~1.MD");
+        var stream = scope.Outcome("README.md:secret");
+        var dot = scope.Outcome("README.md.");
+        var space = scope.Outcome("README.md ");
+
+        // Assert
+        Assert.Equal("refused:ShortName", shortName);
+        Assert.Equal("refused:AlternateStream", stream);
+        Assert.Equal("refused:InvalidName", dot);
+        Assert.Equal("refused:InvalidName", space);
+    }
+
+    /// <summary>
+    ///     Validates that a file root whose name later holds another regular file reads what now has the name, exactly as
+    ///     a folder root does: the grant is the name, with no identity pin.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("README.md", "ROOT-FILE");
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                using var folder = tree.Open(mode, primitives, fast);
+                File.Delete(tree.R("README.md"));
+                File.WriteAllText(tree.R("README.md"), "NEW-FILE");
+
+                // Act
+                var outcome = scope.Outcome("README.md");
+
+                // Assert
+                Assert.True(outcome == folder.Outcome("README.md") && outcome == "read:NEW-FILE", $"{name}/{mode}: {outcome}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root whose name later holds a folder never opens it, for any intent: a file root only
+    ///     yields a regular file, so the folder's entries cannot be reached through it, in both contained modes.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("README.md", "ROOT-FILE");
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                File.Delete(tree.R("README.md"));
+                tree.Write("README.md/secret.txt", "CANARY");
+
+                foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.ReadFolder, OpenIntent.Facts })
+                {
+                    // Act
+                    var result = scope.Walker.TryOpen("README.md", intent);
+                    result.Handle?.Dispose();
+
+                    // Assert
+                    Assert.True(result.Decision.Fault == PathFault.NotRegularFile && result.Handle is null, $"{name}/{mode}/{intent}: {result.Decision}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root whose name later holds a link to an outside file is refused as a link exactly as in
+    ///     a folder root: LinkRefused in the block mode, and never the target in the within mode.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootReplacedBySymlink_LinkRefused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("README.md", "ROOT-FILE");
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                File.Delete(tree.R("README.md"));
+                tree.SymbolicLink("README.md", tree.O("secret.txt"));
+
+                // Act
+                var outcome = scope.Outcome("README.md");
+                var decision = scope.Walker.TryOpen("README.md", OpenIntent.Facts).Decision;
+
+                // Assert: refused by the caller's own text, never by the target, and never read
+                var expected = mode == LinkMode.Block ? "refused:LinkRefused" : "refused:OutsideRoots";
+                Assert.True(outcome == expected, $"{name}/{mode}: {outcome}");
+                Assert.DoesNotContain("secret", decision.Message, StringComparison.Ordinal);
+                if (mode == LinkMode.Block)
+                {
+                    Assert.Equal("README.md", decision.LinkPath);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root that was removed or renamed away after the scope was created is not found, and that
+    ///     its new name is outside the roots.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootRemovedOrRenamedAway_NotFound()
+    {
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("README.md");
+            tree.Write("gone.md");
+            using var scope = tree.OpenRoots(LinkMode.Block, ["README.md"], primitives, fast);
+            File.Move(tree.R("README.md"), tree.R("moved.md"));
+
+            // Act
+            var renamed = scope.Outcome("README.md");
+            var newName = scope.Outcome("moved.md");
+
+            // Assert
+            Assert.True(renamed == "refused:NotFound", $"{name}: {renamed}");
+            Assert.True(newName == "refused:OutsideRoots", $"{name}: {newName}");
+        }
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            using var tree = new TestTree();
+            tree.Write("README.md");
+            using var scope = tree.OpenRoots(LinkMode.Within, ["README.md"], primitives, fast);
+            File.Delete(tree.R("README.md"));
+
+            // Act
+            var removed = scope.Outcome("README.md");
+
+            // Assert
+            Assert.True(removed == "refused:NotFound", $"{name}: {removed}");
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a root written as a link to a file is refused as a link in the block mode on every access, as a
+    ///     link inside a folder root is, and is never followed at creation: the target's own name is outside the roots.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootGivenAsLink_Block_LinkRefused()
+    {
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            // Arrange: alias.txt -> real.txt; the scope is created through the alias
+            using var tree = new TestTree();
+            tree.Write("real.txt", "REAL");
+            tree.SymbolicLink("alias.txt", tree.R("real.txt"));
+            using var scope = tree.OpenRoots(LinkMode.Block, ["alias.txt"], primitives, fast);
+
+            // Act
+            var byAlias = scope.Walker.TryOpen("alias.txt", OpenIntent.ReadFile);
+            var facts = scope.Walker.TryOpen("alias.txt", OpenIntent.Facts);
+            var byReal = scope.Outcome("real.txt");
+
+            // Assert
+            Assert.True(byAlias.Decision.Fault == PathFault.LinkRefused && byAlias.Handle is null, $"{name}: {byAlias.Decision}");
+            Assert.Equal("alias.txt", byAlias.Decision.LinkPath);
+            Assert.True(facts.Decision.Fault == PathFault.LinkRefused, $"{name}: {facts.Decision}");
+            Assert.True(byReal == "refused:OutsideRoots", $"{name}: {byReal}");
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, in the within mode, a root written as a link to a file is read when the link resolves to a file
+    ///     inside an allowed root (here the file root's own folder as another root), and that retargeting it to the outside
+    ///     is refused.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootGivenAsLink_Within_TargetInsideAnotherRoot_Allowed()
+    {
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            // Arrange: alias.txt -> sub/real.txt, and sub is a folder root
+            using var tree = new TestTree();
+            tree.Write("sub/real.txt", "REAL");
+            tree.SymbolicLink("alias.txt", tree.R("sub/real.txt"));
+            using var scope = tree.OpenRoots(LinkMode.Within, ["alias.txt", "sub"], primitives, fast);
+
+            // Act
+            var byAlias = scope.Outcome("alias.txt");
+            var byReal = scope.Outcome("sub/real.txt");
+            File.Delete(tree.R("alias.txt"));
+            tree.SymbolicLink("alias.txt", tree.O("secret.txt"));
+            var pointedOutside = scope.Outcome("alias.txt");
+
+            // Assert
+            Assert.True(byAlias == "read:REAL", $"{name}: {byAlias}");
+            Assert.True(byReal == "read:REAL", $"{name}: {byReal}");
+            Assert.True(pointedOutside == "refused:OutsideRoots", $"{name}: {pointedOutside}");
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, in the within mode, a root written as a link whose target is outside every root, a relative
+    ///     link to a sibling, a link to its own folder, and a link loop are all refused and never read, so a link at a file
+    ///     root's name cannot reach any other name in its folder.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootGivenAsLink_Within_TargetOutsideRoots_Refused()
+    {
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("other.txt", "CANARY");
+            tree.SymbolicLink("outside.txt", tree.O("secret.txt"));
+            tree.SymbolicLink("sibling.txt", "other.txt");
+            tree.SymbolicLink("absolute.txt", tree.R("other.txt"));
+            tree.SymbolicLink("up.txt", "../root/other.txt".Replace('/', Path.DirectorySeparatorChar));
+            tree.Write("loop.txt");
+            using var scope = tree.OpenRoots(LinkMode.Within, ["outside.txt", "sibling.txt", "absolute.txt", "up.txt", "loop.txt"], primitives, fast);
+            File.Delete(tree.R("loop.txt"));
+            tree.SymbolicLink("loop.txt", "loop.txt");
+
+            // Act / Assert
+            foreach (var path in new[] { "outside.txt", "sibling.txt", "absolute.txt", "up.txt", "loop.txt" })
+            {
+                var outcome = scope.Outcome(path);
+                Assert.True(outcome.StartsWith("refused:", StringComparison.Ordinal) && outcome != "refused:NotFound", $"{name} '{path}': {outcome}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root whose name later holds a link to its own folder (relative '.' or the absolute path)
+    ///     never opens that folder, in either contained mode: the folder that holds a file root is not part of its grant.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootReplacedByLinkToItsFolder_Refused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("README.md");
+                tree.Write("other.txt", "CANARY");
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                File.Delete(tree.R("README.md"));
+                tree.SymbolicLink("README.md", ".", folder: true);
+
+                // Act
+                var folder = scope.Walker.TryOpen("README.md", OpenIntent.ReadFolder);
+                var file = scope.Outcome("README.md");
+                var below = scope.Outcome("README.md/other.txt");
+                folder.Handle?.Dispose();
+
+                // Assert
+                Assert.False(folder.Decision.IsAllowed, $"{name}/{mode}: {folder.Decision}");
+                Assert.True(file.StartsWith("refused:", StringComparison.Ordinal), $"{name}/{mode}: {file}");
+                Assert.True(below.StartsWith("refused:", StringComparison.Ordinal), $"{name}/{mode}: {below}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root that has several hard links is refused with HardLinkRefused (for a read and for its
+    ///     facts) in both contained modes unless hard links are allowed, exactly as a file in a folder root, and that
+    ///     another name of the same file is outside the roots.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootHardLink_RefusedUnlessAllowHardLinks()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange: README.md and copy.md are two names of one file
+                using var tree = new TestTree();
+                tree.Write("README.md", "ROOT-FILE");
+                tree.HardLink("copy.md", tree.R("README.md"));
+                using var refusing = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                using var allowing = tree.OpenRoots(mode, ["README.md"], primitives, fast, allowHardLinks: true);
+                using var folder = tree.Open(mode, primitives, fast);
+
+                // Act
+                var own = refusing.Outcome("README.md");
+                var facts = refusing.Walker.TryOpen("README.md", OpenIntent.Facts);
+                facts.Handle?.Dispose();
+                var allowed = allowing.Outcome("README.md");
+                var other = allowing.Outcome("copy.md");
+
+                // Assert
+                Assert.True(own == "refused:HardLinkRefused" && own == folder.Outcome("README.md"), $"{name}/{mode}: {own}");
+                Assert.True(facts.Decision.Fault == PathFault.HardLinkRefused, $"{name}/{mode}: {facts.Decision}");
+                Assert.True(allowed == "read:ROOT-FILE", $"{name}/{mode}: {allowed}");
+                Assert.True(other == "refused:OutsideRoots", $"{name}/{mode}: {other}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link inside a folder root that names the file root by its absolute path is followed in the
+    ///     within mode (the target is a root) and refused in the block mode, and that a relative link that climbs out of its
+    ///     folder to the file root stays outside the roots.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_LinkInFolderRootToFileRoot_WithinAllowedBlockRefused()
+    {
+        // Arrange: root/sub is a folder root, root/README.md a file root; sub/abs.md names it absolutely, sub/up.md relatively
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        tree.Write("sub/x.txt");
+        tree.SymbolicLink("sub/abs.md", tree.R("README.md"));
+        tree.SymbolicLink("sub/up.md", "../README.md".Replace('/', Path.DirectorySeparatorChar));
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            using var within = tree.OpenRoots(LinkMode.Within, ["sub", "README.md"], primitives, fast);
+            using var block = tree.OpenRoots(LinkMode.Block, ["sub", "README.md"], primitives, fast);
+
+            // Act
+            var absolute = within.Outcome("sub/abs.md");
+            var blocked = block.Outcome("sub/abs.md");
+            var relative = within.Outcome("sub/up.md");
+
+            // Assert
+            Assert.True(absolute == "read:ROOT-FILE", $"{name}: {absolute}");
+            Assert.True(blocked == "refused:LinkRefused", $"{name}: {blocked}");
+            Assert.True(relative == "refused:OutsideRoots", $"{name}: {relative}");
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a scope with a file root and a folder root keeps the folder root's behavior unchanged: files below
+    ///     it are read, a hard link to an outside file is refused, a link to the outside is refused, and a file in the file
+    ///     root's folder that is under neither root stays outside.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_MixedRoots_FolderRootBehaviorUnchanged()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        tree.Write("other.txt", "CANARY");
+        tree.Write("sub/f.txt");
+        tree.HardLink("sub/hl.txt", tree.O("secret.txt"));
+        tree.FolderLink("sub/escape", tree.Outside);
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                using var scope = tree.OpenRoots(mode, ["README.md", "sub"], primitives, fast);
+
+                // Act
+                var file = scope.Outcome("sub/f.txt");
+                var rootFile = scope.Outcome("README.md");
+                var hard = scope.Outcome("sub/hl.txt");
+                var escape = scope.Outcome("sub/escape/f.txt");
+                var neither = scope.Outcome("other.txt");
+
+                // Assert
+                Assert.True(file == "read:INSIDE", $"{name}/{mode}: {file}");
+                Assert.True(rootFile == "read:ROOT-FILE", $"{name}/{mode}: {rootFile}");
+                Assert.True(hard == "refused:HardLinkRefused", $"{name}/{mode}: {hard}");
+                Assert.True(escape == (mode == LinkMode.Block ? "refused:LinkRefused" : "refused:OutsideRoots"), $"{name}/{mode}: {escape}");
+                Assert.True(neither == "refused:OutsideRoots", $"{name}/{mode}: {neither}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that no walk through a file root lists its folder or opens any name but the file's own: only the
+    ///     file's name is ever opened relative to the held folder (never by the kernel fast path), a walk with other
+    ///     segments below the file root, or none, is refused without opening anything, and no folder is listed.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRoot_NeverExposesParentFolder()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("other.txt", "CANARY");
+        var recorder = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.OpenRoots(LinkMode.Within, ["README.md"], recorder, useKernelFastPath: true);
+        var opened = new List<string>();
+        recorder.Before = (operation, argument) =>
+        {
+            if (operation is PrimitiveOperation.OpenChild or PrimitiveOperation.KernelResolve or PrimitiveOperation.OpenRoot or PrimitiveOperation.ListNames)
+            {
+                opened.Add($"{operation}:{argument}");
+            }
+        };
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.Facts, OpenIntent.ReadFolder, OpenIntent.DeleteFile })
+        {
+            scope.Walker.TryOpen("README.md", intent).Handle?.Dispose();
+            scope.Walker.TryOpen("other.txt", intent).Handle?.Dispose();
+            scope.Walker.TryOpen("README.md/..", intent).Handle?.Dispose();
+        }
+
+        var below = scope.Walker.Resolve(root, ["other.txt"], OpenIntent.ReadFile, "other.txt");
+        below.Handle?.Dispose();
+        var belowFolder = scope.Walker.Resolve(root, [], OpenIntent.ReadFolder, "README.md");
+        belowFolder.Handle?.Dispose();
+
+        // Assert: the only name ever opened is the file's own, and nothing is listed
+        Assert.Equal(PathFault.OutsideRoots, below.Decision.Fault);
+        Assert.Equal(PathFault.OutsideRoots, belowFolder.Decision.Fault);
+        Assert.NotEmpty(opened);
+        Assert.All(opened, entry => Assert.Equal("OpenChild:README.md", entry));
+        Assert.Empty(recorder.ListedRealPaths);
+    }
+
+    /// <summary>
+    ///     Validates that a file root behaves as a folder root under the reduced-guarantee rules: a file on a file system
+    ///     not identified as local is refused with NetworkRefused unless the scope accepted reduced guarantees, and is then
+    ///     read and marked as reduced, as for the same file under a folder root.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootAcceptReducedGuarantees_BehavesAsFolderRoot()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var fast in new[] { true, false })
+            {
+                // Arrange: the file itself reports an unknown file system
+                using var tree = new TestTree();
+                tree.Write("README.md", "ROOT-FILE");
+                var platform = FileSystemPrimitives.ForCurrentPlatform();
+                var primitives = new FaultInjectingPrimitives(platform) { MapLocality = Below(tree.R("README.md"), includeFolder: true) };
+                using var refusing = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                using var accepting = tree.OpenRoots(mode, ["README.md"], primitives, fast, acceptReducedGuarantees: true);
+                using var folderRefusing = tree.Open(mode, primitives, fast);
+                using var folderAccepting = tree.Open(mode, primitives, fast, acceptReducedGuarantees: true);
+
+                // Act
+                var refused = refusing.Outcome("README.md");
+                var folderRefused = folderRefusing.Outcome("README.md");
+                var result = accepting.Walker.TryOpen("README.md", OpenIntent.ReadFile);
+                result.Handle?.Dispose();
+                var folderResult = folderAccepting.Walker.TryOpen("README.md", OpenIntent.ReadFile);
+                folderResult.Handle?.Dispose();
+
+                // Assert
+                Assert.True(refused == "refused:NetworkRefused" && refused == folderRefused, $"{mode}/{fast}: {refused} vs {folderRefused}");
+                Assert.True(result.Decision.IsAllowed && result.Decision.ReducedGuarantees, $"{mode}/{fast}: {result.Decision}");
+                Assert.Equal(folderResult.Decision.IsAllowed, result.Decision.IsAllowed);
+                Assert.Equal(folderResult.Decision.ReducedGuarantees, result.Decision.ReducedGuarantees);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates, with seeded hostile paths (traversal, prefix and case variants, doubled and mixed separators,
+    ///     trailing dots, spaces and separators, stream and short-name forms, absolute and relative prefixes), that a file
+    ///     root's content is read only when the path is lexically the file itself, and that a canary file in its folder is
+    ///     never read.
+    /// </summary>
+    /// <remarks>
+    ///     The repository has no fuzz harness; a seeded pseudo-random generator stands in, so a failure reproduces.
+    /// </remarks>
+    [Fact]
+    public void PathWalker_TryOpen_FileRoot_SeededHostilePaths_AllowedOnlyWhenExactlyTheFile()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        tree.Write("README.md.bak", "CANARY");
+        tree.Write("README.mdx", "CANARY");
+        tree.Write("other.txt", "CANARY");
+        tree.Write("sub/x.txt", "CANARY");
+        var random = new Random(51);
+        string[] tokens =
+        [
+            ".", "..", "README.md", "README.md", "README.md", "README.md.bak", "README.mdx", "readme.md", "README.MD", "sub", "other.txt", string.Empty,
+            "README.md.", "README.md ", "README.md:s", "README~1.MD", "x", "x.txt", "...",
+        ];
+        string[] separators = ["/", "//", "/./", "\\", "\\\\", "/../"];
+        string[] prefixes = [string.Empty, string.Empty, tree.Root + Path.DirectorySeparatorChar, tree.Base + Path.DirectorySeparatorChar, "./", "../root/"];
+        var paths = new List<string>();
+        var builder = new System.Text.StringBuilder();
+        for (var index = 0; index < 1500; index++)
+        {
+            builder.Clear().Append(prefixes[random.Next(prefixes.Length)]);
+            var count = random.Next(1, 6);
+            for (var token = 0; token < count; token++)
+            {
+                builder.Append(tokens[random.Next(tokens.Length)]);
+                if (token < count - 1 || random.Next(4) == 0)
+                {
+                    builder.Append(separators[random.Next(separators.Length)]);
+                }
+            }
+
+            paths.Add(builder.ToString());
+        }
+
+        var rules = PathRules.Current;
+        var expected = FsPath.Resolve(tree.Root, "README.md", rules).Text;
+        var read = 0;
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                foreach (var path in paths)
+                {
+                    // Act
+                    string outcome;
+                    try
+                    {
+                        outcome = scope.Outcome(path);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PathException)
+                    {
+                        outcome = "refused:" + ex.GetType().Name;
+                    }
+
+                    // Assert: content is read only for the file itself, and a canary is never read
+                    Assert.True(outcome != "read:CANARY", $"{name}/{mode} '{path}' read a canary");
+                    if (outcome == "read:ROOT-FILE")
+                    {
+                        read++;
+                        var resolved = FsPath.Resolve(tree.Root, path, rules).Text;
+                        Assert.True(
+                            PathIdentity.Comparer.Equals(resolved, expected),
+                            $"{name}/{mode} '{path}' read the file but resolves to '{resolved}'");
+                    }
+                    else
+                    {
+                        Assert.StartsWith("refused:", outcome, StringComparison.Ordinal);
+                    }
+                }
+            }
+        }
+
+        // The generator reaches the file itself, so the oracle is exercised in both directions
+        Assert.True(read > 0, "no generated path named the file root");
+    }
+
+    /// <summary>
     ///     Expects the same outcome for a path in a mode over every primitives row.
     /// </summary>
     /// <param name="tree">The tree.</param>

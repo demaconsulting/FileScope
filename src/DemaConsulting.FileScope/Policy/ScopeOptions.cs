@@ -81,8 +81,15 @@ public sealed record ScopeOptions
     /// </summary>
     /// <remarks>
     ///     Required (at least one) in the within and block modes and refused in the follow mode
-    ///     (<see cref="PathFault.InvalidOption"/>). Each root must be an existing folder; it is captured as the real path
-    ///     of its open handle when the scope is created. The options keep a copy of the given collection, made when it is
+    ///     (<see cref="PathFault.InvalidOption"/>). Each root must be an existing folder, which allows everything below
+    ///     it, or an existing regular file, which behaves exactly like a folder root that contains only that file: the
+    ///     same <see cref="LinkMode"/>, <see cref="AllowHardLinks"/>, and reduced-guarantee rules apply to it, nothing
+    ///     else in its folder is allowed, and a link at its name is refused in the block mode. A file root is read-only
+    ///     (every write, creation, and deletion through it is refused with <see cref="PathFault.Denied"/>, so add a
+    ///     folder root to write; a folder root of the same scope that contains the file wins, so a file root never narrows a
+    ///     folder root). A path that does not exist or is neither a regular file nor a folder (a device, pipe,
+    ///     or socket) is refused with <see cref="PathFault.NotFound"/>. Each root is captured as the real path of its
+    ///     open handle when the scope is created. The options keep a copy of the given collection, made when it is
     ///     set (also through <c>with</c>), so changing that collection later does not change the options; the copy is
     ///     read-only, compares by value (in order, ordinal), and cannot be cast back to a mutable list.
     /// </remarks>
@@ -95,7 +102,7 @@ public sealed record ScopeOptions
 
     /// <summary>
     ///     Gets a value indicating whether the scope allows only reading; every write, creation, and deletion is then
-    ///     refused with <see cref="PathFault.Denied"/>.
+    ///     refused with <see cref="PathFault.Denied"/>. A path that only a file root allows is read-only whatever this value is.
     /// </summary>
     public bool ReadOnly { get; init; }
 

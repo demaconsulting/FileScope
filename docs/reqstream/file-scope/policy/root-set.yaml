@@ -22,11 +22,13 @@ sections:
 
               - id: FileScope-Policy-RootSet-Missing
                 title: >-
-                  The RootSet unit shall refuse a root that does not exist or is not a folder with the NotFound fault.
+                  The RootSet unit shall refuse a root that does not exist or is neither a regular file nor a folder
+                  with the NotFound fault.
                 justification: |
-                  A missing root is a configuration error reported before any input is read.
+                  A missing root is a configuration error reported before any input is read; a device or pipe is no
+                  grant a scope can honor.
                 tests:
-                  - RootSet_Open_MissingOrFileRoot_ThrowsNotFound
+                  - RootSet_Open_MissingOrNonRegularRoot_ThrowsNotFound
 
               - id: FileScope-Policy-RootSet-Arguments
                 title: >-
@@ -56,18 +58,52 @@ sections:
                   - RootSet_RootFor_NestedRootsAndSpellings_DeepestWins
                   - RootSet_RootForRealPath_OutsideAndInside_Resolved
 
+              - id: FileScope-Policy-RootSet-FileRoot
+                title: >-
+                  The RootSet unit shall accept a root that is an existing regular file and hold it as a folder root that
+                  contains only that file: it holds the folder that holds the file until the root set is disposed (the
+                  folders above it are followed once, as above a folder root), keeps the file's name as written without
+                  following it, and lists the file's path as the allowed path; refuse a file root written with a short
+                  (8.3) name on Windows with the ShortName fault; and close every handle it opened when it fails.
+                justification: |
+                  A file root has no representation or policy of its own beyond the one admitted name. A short name
+                  would be held as the name, but every later access spells the long name, so it is refused up front.
+                tests:
+                  - RootSet_Open_FileRoot_HoldsParentFolderAndLeafUntilDispose
+                  - RootSet_Open_FolderRoot_IsNotAFileRoot
+                  - RootSet_Open_FileRootGivenAsLink_KeepsTheLinkNameAsTheLeaf
+                  - RootSet_Open_FileRootWithShortName_RefusedOnlyForFileRootsUnderWindowsRules
+                  - RootSet_Open_FileRootFailsMidway_ClosesEveryHandle
+
+              - id: FileScope-Policy-RootSet-FileRootExact
+                title: >-
+                  The RootSet unit shall match a file root only to exactly the file's path, by its requested or real
+                  spelling and under the platform's identity rule, and never to a path below it, a name that starts with
+                  its name, a sibling, or its folder; a folder root that contains the file shall be preferred, so a file
+                  root never narrows it.
+                justification: |
+                  The matching is where a one-file grant could widen into its folder.
+                tests:
+                  - RootSet_RootFor_FileRoot_MatchesExactPathOnly
+                  - RootSet_RootFor_FileRootInsideFolderRoot_FolderRootPreferred
+                  - RootSet_RootForRealPath_FileRoot_ExactOnly
+
               - id: FileScope-Policy-RootSet-Locality
                 title: >-
                   In the contained modes the RootSet unit shall classify each root as local only when its file system is
-                  classified as local and it is not written as a network path, and report race safety only when the
+                  classified as local (for a file root, both the file's and its folder's) and it is not written as a
+                  network path, and report race safety only when the
                   primitives provide every race-safe operation and every root is local, without refusing either.
                 justification: |
                   A network server may report any file-system name, so a written network path never counts as local.
+                  A file can be on another file system than its folder, so a file root counts as local only when both
+                  are.
                   The fail-closed refusals belong to scope creation (FileScope-Policy-Scope-FailClosed,
                   FileScope-Policy-Scope-LocalRoots), as the approved design places them.
                 tests:
                   - RootSet_Open_PrimitivesWithoutRaceSafety_KeptWithoutRaceSafety
                   - RootSet_Open_RootsNotLocal_ClassifiedWithoutRaceSafety
+                  - RootSet_Open_FileRootFileOrFolderNotLocal_ClassifiedNotLocal
 
               - id: FileScope-Policy-RootSet-Identity
                 title: >-

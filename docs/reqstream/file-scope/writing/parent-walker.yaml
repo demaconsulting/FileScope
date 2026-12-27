@@ -93,3 +93,16 @@ sections:
                   missing folder is created in, so a refused change leaves no folder behind.
                 tests:
                   - ParentWalker_Reach_RefuseReduced_RefusedBeforeAnyFolderCreated
+
+              - id: FileScope-Writing-ParentWalker-FileRoot
+                title: >-
+                  The ParentWalker unit shall refuse with the Denied fault a target, or a folder target, that is a file
+                  root, before opening or creating anything, and refuse the folder that holds a file root as outside the
+                  roots.
+                justification: |
+                  Every change is made relative to the folder that holds the target, which a file root does not grant, so
+                  the refusal comes before any folder is reached.
+                tests:
+                  - ParentWalker_Reach_FileRoot_Denied
+                  - ParentWalker_ReachFolder_FileRoot_Denied
+                  - ParentWalker_ReachFolder_ParentOfFileRoot_OutsideRoots

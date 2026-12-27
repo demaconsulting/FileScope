@@ -134,4 +134,25 @@ public class ScopeOptionsTests
         // Act / Assert
         Assert.Throws<ArgumentNullException>(() => new ScopeOptions { BaseDirectory = "/base", Roots = null! });
     }
+
+    /// <summary>
+    ///     Validates that roots naming files compare by value like any other roots: options hold plain path text, so a file
+    ///     root needs no other member (the options' public surface is unchanged).
+    /// </summary>
+    [Fact]
+    public void ScopeOptions_Roots_FileRootValuesEqualByValue()
+    {
+        // Arrange
+        var first = new ScopeOptions { BaseDirectory = "/base", LinkMode = LinkMode.Block, Roots = new[] { "docs/README.md", "src" } };
+        var second = new ScopeOptions { BaseDirectory = "/base", LinkMode = LinkMode.Block, Roots = new List<string> { "docs/README.md", "src" } };
+
+        // Act
+        var other = first with { Roots = ["docs/README.md"] };
+
+        // Assert
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+        Assert.NotEqual(first, other);
+        Assert.Equal(["docs/README.md", "src"], first.Roots);
+    }
 }

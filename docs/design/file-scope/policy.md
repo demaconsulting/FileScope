@@ -13,7 +13,8 @@ It contains these units; all but the command-line options are implemented:
 
 - **ScopeOptions** (implemented) - the caller's description of a scope, with the `LinkMode` and `ScopeAccess`
   enumerations
-- **RootSet** (implemented) - the roots captured as real paths, with their held handles in the contained modes
+- **RootSet** (implemented) - the roots (folders, or single files that behave as a folder root containing only that
+  file) captured as real paths, with their held handles in the contained modes
 - **AccessEvaluator** (implemented) - the decision logic for written paths, met links, opened entries, and the
   read-only rule
 - **PathWalker** (implemented) - the shared, handle-based resolution walk that applies the link mode on every operating
@@ -37,7 +38,8 @@ omitted.
   an opened entry lies under; `AccessEvaluator.CheckWritten(ParsedPath, ResolvedPath?, string)`,
   `AccessEvaluator.CheckLink(string, string?)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
   `AccessEvaluator.CheckMount(bool, FileSystemLocality, string)`, `RootSet.IsRoot(FileIdentity)`,
-  `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)`,
+  `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)` and
+  `AccessEvaluator.CheckChange(string, ResolvedPath?)`,
   `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, `PathWalker.CheckPath(path)`,
@@ -76,7 +78,9 @@ fail-closed decisions. `Scope.Trusted(base)` is `Create` with only the base; `Sc
 
 `RootSet` opens each root through the primitives, captures its real path, holds its handle in the contained modes, and
 classifies whether every root is on a known local file system; the fail-closed decisions on these facts belong to
-`Scope.Create`. See *RootSet* below.
+`Scope.Create`. A root that is a single regular file is held as the folder that holds it plus the file's name, and
+behaves exactly like a folder root that contains only that file (same link mode, hard-link, locality, and
+reduced-guarantee rules), except that it is read-only (a capability limit, never a relaxation). See *RootSet* below.
 
 #### AccessEvaluator
 

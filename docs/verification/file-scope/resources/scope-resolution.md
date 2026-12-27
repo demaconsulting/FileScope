@@ -136,3 +136,9 @@ the others; the requirement links them with platform source filters, so the evid
 
 - `ScopeResolution_TryOpen_ConcurrentUse_NoFailures` - two hundred concurrent resolutions through one scope all return
   their own content.
+
+**File roots** (no requirement of its own: the resolver adds no policy; the scope's decisions apply):
+
+- `ScopeResolution_TryOpen_FileRoot_ResolvesOnlyThatReference` - over a scope whose root is one file, the reference that
+  names the file resolves (against the root referrer and against a referrer in the file's folder) and reads its
+  content, and a sibling reference and a longer name that starts with the file's name are `OutsideRoots`.

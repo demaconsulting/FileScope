@@ -275,6 +275,64 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>
+    ///     Opens a scope's read core (roots, evaluator, walker) over given roots, with this tree's root as the base folder;
+    ///     a root may be a folder or a file.
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    /// <param name="roots">The roots, relative to the base or fully qualified.</param>
+    /// <param name="primitives">The primitives, or <see langword="null"/> for the platform primitives.</param>
+    /// <param name="useKernelFastPath">False to force the component walk.</param>
+    /// <param name="allowHardLinks">True to allow hard-linked files.</param>
+    /// <param name="acceptReducedGuarantees">
+    ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
+    /// </param>
+    /// <returns>The opened scope core.</returns>
+    public TestScope OpenRoots(
+        LinkMode mode,
+        IReadOnlyList<string> roots,
+        IFileSystemPrimitives? primitives = null,
+        bool useKernelFastPath = true,
+        bool allowHardLinks = false,
+        bool acceptReducedGuarantees = false)
+    {
+        primitives ??= FileSystemPrimitives.ForCurrentPlatform();
+        var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees || primitives is ManagedPrimitives);
+        var evaluator = new AccessEvaluator(rootSet, allowHardLinks);
+        return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath));
+    }
+
+    /// <summary>
+    ///     Opens a public scope over given roots (files or folders), with this tree's root as the base folder.
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    /// <param name="roots">The roots, relative to the base or fully qualified.</param>
+    /// <param name="primitives">The primitives, or <see langword="null"/> for the platform primitives.</param>
+    /// <param name="useKernelFastPath">False to force the component walk.</param>
+    /// <param name="allowHardLinks">True to allow hard-linked files.</param>
+    /// <param name="readOnly">True for a read-only scope.</param>
+    /// <returns>The scope; dispose it before the tree.</returns>
+    public Scope OpenScopeRoots(
+        LinkMode mode,
+        IReadOnlyList<string> roots,
+        IFileSystemPrimitives? primitives = null,
+        bool useKernelFastPath = true,
+        bool allowHardLinks = false,
+        bool readOnly = false)
+    {
+        primitives ??= FileSystemPrimitives.ForCurrentPlatform();
+        var options = new ScopeOptions
+        {
+            BaseDirectory = Root,
+            LinkMode = mode,
+            Roots = roots,
+            AllowHardLinks = allowHardLinks,
+            AcceptReducedGuarantees = primitives is ManagedPrimitives,
+            ReadOnly = readOnly,
+        };
+        return Scope.Create(options, primitives, useKernelFastPath);
+    }
+
+    /// <summary>
     ///     Lists every outside file with its content, to prove the outside folder was not changed.
     /// </summary>
     /// <returns>The snapshot.</returns>

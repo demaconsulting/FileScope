@@ -913,6 +913,77 @@ public class PathWalkerRaceTests
     }
 
     /// <summary>
+    ///     Validates that a file root whose name is swapped for a link to an outside file at every hook of a walk is never
+    ///     read through the link: the walk either reads the original file or refuses, with LinkRefused in the block mode
+    ///     and OutsideRoots in the within mode (deterministic race injection at each primitive call).
+    /// </summary>
+    [Fact]
+    public void PathWalkerRace_FileRootLeafSwappedForLinkAtEachHook_RefusedOrOriginal()
+    {
+        RunFileRootSwapAtEachHook(
+            "link",
+            tree => tree.SymbolicLink("README.md", tree.O("secret.txt")),
+            mode => mode == LinkMode.Block ? "refused:LinkRefused" : "refused:OutsideRoots");
+    }
+
+    /// <summary>
+    ///     Swaps the file root's name at the first, second, and every later primitive call of one read until the swap point
+    ///     is beyond the last call, and checks that nothing outside is ever read and that a swap before the name is opened
+    ///     is refused with the expected fault.
+    /// </summary>
+    /// <param name="label">The row label.</param>
+    /// <param name="replace">Puts the replacement in place of the deleted root file.</param>
+    /// <param name="expectedFault">The outcome a swap before the name is opened must produce, per link mode.</param>
+    private void RunFileRootSwapAtEachHook(string label, Action<TestTree> replace, Func<LinkMode, string> expectedFault)
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+            {
+                var outcomes = new HashSet<string>();
+                for (var point = 0; point < 200; point++)
+                {
+                    // Arrange: swap the name at the point-th primitive call of the read
+                    using var tree = new TestTree();
+                    tree.Write("README.md", "ROOT-FILE");
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
+                    var calls = 0;
+                    var fired = false;
+                    primitives.Before = (_, _) =>
+                    {
+                        if (!fired && calls++ == point)
+                        {
+                            fired = true;
+                            if (TryDelete(tree.R("README.md")))
+                            {
+                                replace(tree);
+                            }
+                        }
+                    };
+
+                    // Act
+                    var outcome = Attempt(() => scope.Outcome("README.md"));
+                    if (!fired)
+                    {
+                        break;
+                    }
+
+                    // Assert: only the original file or a refusal; never the outside content
+                    outcomes.Add(outcome);
+                    Assert.True(
+                        outcome == "read:ROOT-FILE" || outcome.StartsWith("refused:", StringComparison.Ordinal) || outcome.StartsWith("error:", StringComparison.Ordinal),
+                        $"{label}/{name}/{mode}/{point}: {outcome}");
+                    Assert.Equal("f.txt=SECRET;secret.txt=SECRET", tree.OutsideSnapshot());
+                }
+
+                _output.WriteLine($"{label}/{name}/{mode}: {string.Join(",", outcomes.Order())}");
+                Assert.Contains(expectedFault(mode), outcomes);
+            }
+        }
+    }
+
+    /// <summary>
     ///     Decides whether an operation is the step that opens dir/f.txt: the kernel fast path over the whole path, or
     ///     the component walk opening the final name.
     /// </summary>

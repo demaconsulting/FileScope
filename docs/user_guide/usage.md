@@ -638,6 +638,27 @@ cannot keep a caller out of part of a root. A host that must withhold a subtree 
 keeps secrets outside every root, and does not rely on FileScope to refuse a name inside a root (threat model, residual
 risk R21).
 
+## Granting a Single File
+
+A root may be one existing regular file, so a host can let a tool read a single file (here a configuration file) and
+nothing else in its folder. A file root behaves like a folder root that contains only that file, so the link mode and
+`AllowHardLinks` apply to it unchanged (for example, a symbolic link at its name is refused in `block`); it is
+read-only, and a write through it is refused with `Denied`; add a folder root to write (a folder root of the same scope
+that contains the file wins, so a file root never narrows it; see *Concepts*, *File Roots*):
+
+```csharp
+using var scope = Scope.Contained(workspace, ["settings/app.yaml"], LinkMode.Block);
+
+var text = scope.ReadAllText("settings/app.yaml");           // the file itself: allowed
+var other = scope.Check("settings/other.yaml", ScopeAccess.Read);   // OutsideRoots: a sibling is not granted
+var write = scope.Check("settings/app.yaml", ScopeAccess.Write);    // Denied: a file root is read-only
+
+// The folder of the file cannot be listed. A literal glob selects the file; a wildcard that needs the folder
+// selects nothing and reports an OutsideRoots refusal diagnostic.
+var literal = scope.Glob(PatternList.Of("settings/app.yaml"));   // one match
+var wildcard = scope.Glob(PatternList.Of("settings/*.yaml"));    // no match, and a refusal diagnostic
+```
+
 ## Accepting Reduced Guarantees
 
 A contained scope refuses to start on a platform without the race-safe operations and refuses roots, folders, and

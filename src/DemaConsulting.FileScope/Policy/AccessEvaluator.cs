@@ -14,6 +14,9 @@ namespace DemaConsulting.FileScope;
 /// </remarks>
 internal sealed class AccessEvaluator
 {
+    /// <summary>The hint of the refusal of a change through a file root.</summary>
+    private const string FileRootReadOnlyHint = "a file root is read-only; add a folder root to write";
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="AccessEvaluator"/> class.
     /// </summary>
@@ -58,6 +61,34 @@ internal sealed class AccessEvaluator
     {
         ArgumentNullException.ThrowIfNull(input);
         return ReadOnly ? PathDecision.Refuse(PathFault.Denied, input, "use a scope that allows writing") : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether the scope's access rules allow a change to a resolved path, including the rule that a file root
+    ///     is read-only.
+    /// </summary>
+    /// <remarks>
+    ///     Every change this library makes is an atomic replacement through a temporary sibling or an exclusive creation
+    ///     in the folder that holds the target, which would put other files into the grant of a file root. A path that
+    ///     is under a file root and no folder root is therefore refused with <see cref="PathFault.Denied"/> in every
+    ///     contained mode: a capability limit, never a relaxation. A path under a folder root, and every path in the
+    ///     follow mode, is decided by <see cref="CheckChange(string)"/>.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="resolved">The path resolved against the base folder, or <see langword="null"/> when not resolvable.</param>
+    /// <returns>Refused with <see cref="PathFault.Denied"/> for a read-only scope or a file root; allowed otherwise.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckChange(string input, ResolvedPath? resolved)
+    {
+        var decision = CheckChange(input);
+        if (!decision.IsAllowed || resolved is null || !Roots.IsContained)
+        {
+            return decision;
+        }
+
+        return Roots.RootFor(resolved) is { Root.IsFile: true }
+            ? PathDecision.Refuse(PathFault.Denied, input, FileRootReadOnlyHint)
+            : decision;
     }
 
     /// <summary>
@@ -281,7 +312,9 @@ internal sealed class AccessEvaluator
     ///     Decides on the facts of an opened entry.
     /// </summary>
     /// <remarks>
-    ///     In order: the entry's kind must match the intent; in the contained modes, the entry must be on a known local
+    ///     In order: the entry's kind must match the intent, and an entry reached through a file root must be a regular
+    ///     file (<see cref="PathFault.NotRegularFile"/>: a folder that replaced the file after the scope was created is
+    ///     never opened through it); in the contained modes, the entry must be on a known local
     ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
     ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
     ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
@@ -333,6 +366,13 @@ internal sealed class AccessEvaluator
         if (kindFault != PathFault.None)
         {
             return PathDecision.Refuse(kindFault, input);
+        }
+
+        // A file root admits one name, and what the root yields is a regular file: a folder (or any other entry) that now
+        // has the name would put its entries into the grant, which a folder root that contains only the file never held
+        if (walkRoot is { IsFile: true } && facts.Kind != EntryKind.File)
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, input);
         }
 
         if (!Roots.IsContained)

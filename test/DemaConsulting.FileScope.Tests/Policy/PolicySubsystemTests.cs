@@ -780,6 +780,119 @@ public class PolicySubsystemTests
             }
         }
     }
+
+    /// <summary>
+    ///     Validates that a scope whose root is one file reads exactly that file and refuses its siblings, a name that starts
+    ///     with its name, its folder, a path below it, and traversal back out of it, as outside the roots, in both
+    ///     contained modes through the scope, the walker, and the decisions together.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_ExactFileReadableSiblingsRefused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("README.md", "ROOT-FILE");
+            tree.Write("README.md.bak", "CANARY");
+            tree.Write("other.txt", "CANARY");
+            using var scope = tree.OpenScopeRoots(mode, ["README.md"]);
+
+            // Act
+            var exact = scope.ReadAllText("README.md");
+            var refused = new[] { "other.txt", "README.md.bak", ".", "README.md/child", "README.md/../other.txt", "../root/other.txt" }
+                .Select(path => (path, scope.TryReadAllText(path, out _, out var decision), decision.Fault))
+                .ToList();
+
+            // Assert
+            Assert.Equal("ROOT-FILE", exact);
+            Assert.All(refused, r => Assert.True(!r.Item2 && r.Fault == PathFault.OutsideRoots, $"{mode} '{r.path}': {r.Fault}"));
+            Assert.Equal(PathFault.OutsideRoots, scope.Check("other.txt", ScopeAccess.Read).Fault);
+            Assert.Equal(PathFault.None, scope.Check("README.md", ScopeAccess.Read).Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root is read-only through the whole subsystem: every change of the file is refused with
+    ///     Denied (the no-I/O check as well), nothing is changed, and a folder root next to it is still writable.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_FileRootReadOnly()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md", "ROOT-FILE");
+        tree.Folder("out");
+        using var scope = tree.OpenScopeRoots(LinkMode.Block, ["README.md", "out"]);
+
+        // Act
+        var write = scope.TryWriteAllText("README.md", "X", out var writeDecision);
+        var delete = scope.TryDelete("README.md", out var deleteDecision);
+        var tree1 = scope.TryDeleteTree("README.md", out var treeDecision);
+        scope.TryWriteAllText("out/ok.txt", "OK", out var folderDecision);
+
+        // Assert
+        Assert.False(write);
+        Assert.False(delete);
+        Assert.False(tree1);
+        Assert.Equal([PathFault.Denied, PathFault.Denied, PathFault.Denied], [writeDecision.Fault, deleteDecision.Fault, treeDecision.Fault]);
+        Assert.Equal(PathFault.Denied, scope.Check("README.md", ScopeAccess.Write).Fault);
+        Assert.Equal("ROOT-FILE", File.ReadAllText(tree.R("README.md")));
+        Assert.True(folderDecision.IsAllowed);
+        Assert.Equal("OK", File.ReadAllText(tree.R("out/ok.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a file root follows the selected security level through the whole subsystem, like a folder root:
+    ///     a symbolic link at its name is refused in the block mode and allowed in the within mode only when it resolves
+    ///     under an allowed root, a hard-linked file is refused unless hard links are allowed, and the name moved away is
+    ///     not found.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_LinkAndHardLinkFollowTheSelectedLevel()
+    {
+        // Arrange: a file root named by a link into the folder root 'sub' and one named by a link to the outside, and a
+        // hard-linked file root
+        using var tree = new TestTree();
+        tree.Write("sub/real.txt", "REAL");
+        tree.SymbolicLink("inside.txt", tree.R("sub/real.txt"));
+        tree.SymbolicLink("outside.txt", tree.O("secret.txt"));
+        tree.Write("README.md", "ROOT-FILE");
+        tree.HardLink("copy.md", tree.R("README.md"));
+        tree.Write("moved.md", "MOVED");
+        var roots = new[] { "inside.txt", "outside.txt", "README.md", "moved.md", "sub" };
+        using var block = tree.OpenScopeRoots(LinkMode.Block, roots);
+        using var within = tree.OpenScopeRoots(LinkMode.Within, roots);
+        using var allowing = tree.OpenScopeRoots(LinkMode.Within, roots, allowHardLinks: true);
+        File.Move(tree.R("moved.md"), tree.R("gone.md"));
+
+        // Act
+        var blockInside = block.TryReadAllText("inside.txt", out _, out var blockInsideDecision);
+        var withinInside = within.TryReadAllText("inside.txt", out var insideText, out _);
+        var withinOutside = within.TryReadAllText("outside.txt", out var outsideText, out var outsideDecision);
+        var blockHard = block.TryReadAllText("README.md", out _, out var blockHardDecision);
+        var withinHard = within.TryReadAllText("README.md", out _, out var withinHardDecision);
+        var allowedHard = allowing.TryReadAllText("README.md", out var hardText, out _);
+        var movedRead = within.TryReadAllText("moved.md", out _, out var movedDecision);
+
+        // Assert
+        Assert.False(blockInside);
+        Assert.Equal(PathFault.LinkRefused, blockInsideDecision.Fault);
+        Assert.True(withinInside);
+        Assert.Equal("REAL", insideText);
+        Assert.False(withinOutside);
+        Assert.Null(outsideText);
+        Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+        Assert.False(blockHard);
+        Assert.Equal(PathFault.HardLinkRefused, blockHardDecision.Fault);
+        Assert.False(withinHard);
+        Assert.Equal(PathFault.HardLinkRefused, withinHardDecision.Fault);
+        Assert.True(allowedHard);
+        Assert.Equal("ROOT-FILE", hardText);
+        Assert.False(movedRead);
+        Assert.Equal(PathFault.NotFound, movedDecision.Fault);
+    }
+
     /// <summary>
     ///     Checks a written path as the walker does.
     /// </summary>

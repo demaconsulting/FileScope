@@ -30,11 +30,20 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
 4. Refuse a network path with `NetworkRefused` unless it is under a root that is not local (`HeldRoot.IsLocal` false),
    which exists only when the scope accepted reduced guarantees.
 5. Refuse a path that resolves under no root (by either spelling, see `RootSet.RootFor`) with `OutsideRoots`; a
-   `null` resolved path is under no root.
+   `null` resolved path is under no root. A file root is a folder root that contains only that file, so a sibling, a
+   name that starts with its name, its folder, and a path below it are outside the roots.
 
 **`CheckChange(string input)`** - the access rule for a write, a creation, or a deletion: refused with `Denied` (and the
 hint to use a scope that allows writing) when `ReadOnly` is set, in every link mode; allowed otherwise. `Scope` asks it
 before any I/O of a change and for `Check(path, ScopeAccess.Write)`.
+
+**`CheckChange(string input, ResolvedPath? resolved)`** - the same, plus the capability limit that a file root is
+read-only: a path that is under a file root (and under no folder root) is refused with `Denied` (hint: "a file root is
+read-only; add a folder root to write") in the contained modes whether or not `ReadOnly` is set, so the check that
+accesses nothing agrees with the change operations. Every change this library makes is an atomic replacement through a
+temporary sibling or an exclusive creation in the folder that holds the target, which would put other files into the
+grant. The limit narrows what a file root can do and never relaxes a rule. `ParentWalker` asks it where a change would
+reach the folder of a file root, and `Scope.Check` for a write.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
@@ -85,7 +94,9 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
 1. Kind against intent, in every mode: `ReadFile`, `WriteFile`, and `DeleteFile` need a regular file (`NotRegularFile`
    otherwise, since reading a device or pipe can block a tool forever, and a conditional deletion removes only a regular
    file it inspected); `ReadFolder` needs a folder (`NotFound` otherwise); `Facts`
-   accepts any kind.
+   accepts any kind. An entry reached through a file root (`walkRoot` is a file root) must be a regular file whatever
+   the intent (`NotRegularFile`): a folder that replaced the file after the scope was created is never opened through
+   it, so its entries are not disclosed, while a link at the file's name keeps the link-mode result decided by the walk.
 2. In the follow mode, allow.
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
    unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never

@@ -50,8 +50,10 @@ contained scope, which never opens by path.
 (`inputTrailing` is the number of written segments of `input` after the walked ones: 0 for a whole path, 1 for the
 parent of a change's target, see *ParentWalker*):
 
-1. With no segments, reopen the root handle so the caller owns what is returned.
-2. When `UseKernelFastPath` is set and the primitives report `KernelResolve`, call `TryKernelResolve`: `Opened` is
+1. With no segments, reopen the root handle so the caller owns what is returned (a file root is refused with
+   `OutsideRoots` instead: the folder that holds it is not part of its grant; `RootSet.RootFor` never produces this).
+2. When `UseKernelFastPath` is set, the root is a folder root, and the primitives report `KernelResolve`, call
+   `TryKernelResolve`: `Opened` is
    decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path reports
    only that some component is a link, so `RefusedByKernel` walks the path again component by component (refusals are
    rare) and returns that walk's `LinkRefused` when it names a link; otherwise (the link was removed or replaced in
@@ -60,9 +62,14 @@ parent of a change's target, see *ParentWalker*):
    message of 0.1.0, so naming the link never turns the refusal into an exception. The fast path can never
    widen access, and it never crosses a mount point (Linux `RESOLVE_NO_XDEV`, which also refuses a bind mount of the
    same file system; macOS defers on a device change), so every folder it passes is on the root's mount and a crossing
-   is always walked. As defense in depth the opened entry is still compared with the root's mount (`Crosses`).
+   is always walked. As defense in depth the opened entry is still compared with the root's mount (`Crosses`). A file
+   root skips the fast path: one name gains nothing, and a kernel that follows a relative link beneath the folder would
+   reach a sibling.
 3. Walk component by component. For each name, `.` and empty names are skipped; `..` pops the folder stack (and is
-   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); otherwise `OpenChild`
+   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); under a file root the
+   only name admitted from the root's folder is the file's own (`HeldRoot.Admits`), any other name a link target
+   produces is refused with `OutsideRoots`, and a walk that would end on the folder itself is refused the same way, so a
+   file root behaves as a folder root that contains only that file; otherwise `OpenChild`
    opens the name without following it (`ReadFolder` for intermediate names, the caller's intent for the last).
    `NotFound` and `NotDirectory` become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder
    opened is classified with `GetLocality` and decided by `CheckLocality`: a folder that is not on a known local file

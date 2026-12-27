@@ -109,6 +109,32 @@ The following topics are explicitly excluded from this design documentation:
 - Build pipeline configuration, packaging, and distribution mechanisms
 - Test projects and test infrastructure
 
+## Design Invariants
+
+FileScope is a security library. The caller selects one of three security levels, and the policy of each level is
+fixed (the threat model's *Design Invariants* section states the same):
+
+| Level | Setting | Links | Hard links |
+| --- | --- | --- | --- |
+| 1. Anything goes | `Scope.Trusted` / `Follow` | Followed | Allowed |
+| 2. I have links but stay under my roots | `Contained` + `Within` | Under a root only | Refused by default |
+| 3. Trust nothing (default) | `Contained` + `Block` | None | Refused by default |
+
+At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
+default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
+either contained level.
+
+Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
+redirect an operation. Every feature maps onto these levels; no feature adds its own exception. For a contributor or an
+agent:
+
+- A new capability (a new kind of root, operation, option, or API) must reuse `LinkMode`, `AllowHardLinks`, and
+  `AcceptReducedGuarantees` unchanged, with their fail-closed and handle-based race checks.
+- A change that adds, relaxes, or special-cases a policy rule is a **security-level change** and needs the owner's
+  approval before implementation.
+- A capability may be narrower than a folder root (a file root is read-only) but never more permissive: a file root
+  behaves exactly like a folder root that contains only that file.
+
 ## Software Structure
 
 The software structure is modeled in SysML2 under `docs/sysml2/` and rendered to the diagram below by SysML2Tools as

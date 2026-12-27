@@ -183,3 +183,27 @@ sections:
                   The read-only rule is a decision like every other, so it is made in the single decision unit.
                 tests:
                   - AccessEvaluator_CheckChange_ReadOnly_Denied
+
+              - id: FileScope-Policy-AccessEvaluator-FileRoot
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall allow a written path that is exactly a file root
+                  and refuse with OutsideRoots a sibling, a name that starts with its name, its folder, and a path below
+                  it, and shall refuse with HardLinkRefused a file with more than one link opened at the file root's own
+                  name unless hard links are allowed, exactly as under a folder root.
+                justification: |
+                  A file root is a folder root that contains only that file: the hard-link rule applies to its name
+                  unchanged, and every other path stays outside the roots.
+                tests:
+                  - AccessEvaluator_CheckWritten_FileRoot_SiblingPrefixParentAndChild_OutsideRoots
+                  - AccessEvaluator_CheckOpened_FileRootHardLinked_RefusedUnlessAllowed
+
+              - id: FileScope-Policy-AccessEvaluator-FileRootChange
+                title: >-
+                  The AccessEvaluator unit shall refuse every change of a path that is a file root with the Denied fault
+                  and a hint to add a folder root, in every contained mode and whether or not the scope is read-only, and
+                  decide a change under a folder root by the read-only rule alone.
+                justification: |
+                  Every change is made in the folder that holds the target, which a file root does not grant. The limit
+                  narrows a file root and relaxes no rule.
+                tests:
+                  - AccessEvaluator_CheckChange_FileRoot_Denied

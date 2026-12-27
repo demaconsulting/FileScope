@@ -49,6 +49,16 @@ Covered: the file flush and the folder no-op are tested; a real power loss is no
 the same way, or one the process may not delete, is skipped too. Covered: a cleanup during a running atomic write is
 tested on Windows.
 
+**Names of a file root.** On Windows a file as the root of a contained scope (see *Concepts*, *File Roots*) has one
+name: the 8.3 short name (`README~1.MD`), an alternate data stream (`README.md:stream`), and a trailing dot or space are
+refused before any I/O (`ShortName`, `AlternateStream`, `InvalidName`), as in a folder root, and names are compared
+ignoring case, so `readme.md` names the same file as `README.md` and is allowed. A file root written with a short name
+is itself refused with `ShortName` when the scope is created.
+
+**A file root holds its folder open.** On Windows the scope keeps the folder that holds a file root open until it is
+disposed, so that folder cannot be renamed or deleted meanwhile, as for a folder root. A file root is read-only on every
+platform.
+
 ## Cost of Existence and Metadata Checks
 
 `Exists`, `FileExists`, `FolderExists`, their `Try` forms (`TryExists`, `TryFileExists`, `TryFolderExists`),
@@ -98,6 +108,9 @@ mounts, which every Linux runner has, are covered through the file-system classi
 FileScope compares paths ignoring case on Windows and macOS and exactly on Linux, and `PathIdentity` normalizes Unicode
 for the case-insensitive rule, so a composed and a decomposed spelling of one name are the same path. Covered by the
 `PathIdentity` and glob tests on every platform; the behavior of a real case-sensitive APFS volume is documented only.
+For a file as the root of a contained scope (see *Concepts*, *File Roots*) the same rule decides which names are the
+file: on macOS `readme.md` names the same file as `README.md` and is allowed, while on Linux it is a different file
+and is `OutsideRoots`, and a different file whose name differs only by case is never read.
 
 **macOS hard links.** The real path of a file with more than one hard link can name any of its links on macOS, so two
 hard links of one file may report the same `FinalPath` (and the answer can vary between runs). Compare identities with

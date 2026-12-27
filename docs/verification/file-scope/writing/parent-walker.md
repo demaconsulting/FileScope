@@ -60,3 +60,12 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_Reach_LinkInParentChain_LinkPathIsWrittenPrefix` - a link in the folders of a change's target is
     refused in the block mode naming the caller's text through the link, whether the link is the parent itself, a folder
     above a missing parent, or met while the missing folders are created.
+- `FileScope-Writing-ParentWalker-FileRoot`:
+  - `ParentWalker_Reach_FileRoot_Denied` - over a file root (`TestTree.OpenRoots`), reaching the file as the target of a
+    change is refused with `Denied` and the hint to add a folder root, no folder is returned, a sibling, a path below
+    the file, and a path in a missing folder are `OutsideRoots`, and nothing is created.
+  - `ParentWalker_ReachFolder_FileRoot_Denied` - reaching the file root as a folder is refused with `Denied` with no
+    handle.
+  - `ParentWalker_ReachFolder_ParentOfFileRoot_OutsideRoots` - the folder that holds the file root, and the folder
+    above it, are `OutsideRoots` (also with a folder root next to the file root), while the folder root itself is
+    reached.

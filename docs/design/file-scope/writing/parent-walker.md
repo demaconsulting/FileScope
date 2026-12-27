@@ -30,7 +30,10 @@ unit holds no other state and is thread-safe while the walker's root set is open
 1. Make the lexical decision with `PathWalker.CheckPath` (the same forms are refused as for reads, including
    `OutsideRoots` in the contained modes, before any I/O).
 2. Find the segments the folder is opened from: below the held root (`RootSet.RootFor`) in the contained modes, below
-   the volume root in the follow mode. No segment means the target is the root itself: `NotRegularFile`.
+   the volume root in the follow mode. A file root is refused with `Denied` here, through
+   `AccessEvaluator.CheckChange(input, resolved)`, before anything is opened or created (a file root is read-only: every
+   change is made in the folder that holds the target). No segment means the target is the root itself:
+   `NotRegularFile`.
 3. Check the final name under Windows rules: a trailing dot or space is `InvalidName` and a reserved device name
    (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip the dot or open a device.
 4. Open the parent with the folder intent: `PathWalker.Resolve(root, parents, ReadFolder, input, inputTrailing: 1)`, the

@@ -59,7 +59,9 @@ internal sealed class ParentWalker
     /// <remarks>
     ///     In order: the lexical decision of <see cref="PathWalker.CheckPath"/>; the final name must name an entry below
     ///     a root in the contained modes, or below a volume root in the follow mode (a root itself is refused with
-    ///     <see cref="PathFault.NotRegularFile"/>), must not end with a dot or a space under Windows rules
+    ///     <see cref="PathFault.NotRegularFile"/>), a file root is refused with <see cref="PathFault.Denied"/> (a file root
+    ///     is read-only: every change would be made in the folder that holds the file), must not end with a dot or a space
+    ///     under Windows rules
     ///     (<see cref="PathFault.InvalidName"/>, because Windows would strip it and write another file), and must not be a
     ///     reserved device name under Windows rules (<see cref="PathFault.ReservedName"/>, because Windows would open the
     ///     device); then the folder is opened with the folder intent and, when it is missing and
@@ -104,6 +106,13 @@ internal sealed class ParentWalker
             (root, segments) = Roots.RootFor(resolved)!.Value;
         }
 
+        // Every change is an atomic replacement or an exclusive creation in the folder that holds the target, which
+        // would put other files into a file root's grant: the evaluator refuses a change to a file root (Denied)
+        if (root is { IsFile: true })
+        {
+            return ParentResult.Refused(Walker.Evaluator.CheckChange(path, resolved));
+        }
+
         if (segments.Count == 0)
         {
             return ParentResult.Refused(PathDecision.Refuse(PathFault.NotRegularFile, path));
@@ -143,8 +152,9 @@ internal sealed class ParentWalker
     /// <remarks>
     ///     For an operation on the entries of one folder, such as the stale-temporary cleanup. In order: the lexical
     ///     decision of <see cref="PathWalker.CheckPath"/>; then the folder itself is opened with the folder intent from the
-    ///     held root that contains it in the contained modes (a root itself is allowed, because only its entries are
-    ///     touched) or by path in the follow mode, so the link mode applies to every segment exactly as for any other
+    ///     held root that contains it in the contained modes (a folder root itself is allowed, because only its entries
+    ///     are touched; a file root is refused with <see cref="PathFault.Denied"/>) or by path in the follow mode, so the
+    ///     link mode applies to every segment exactly as for any other
     ///     operation, and nothing is created. When <paramref name="refuseReduced"/> is set, a folder reached with reduced
     ///     guarantees is refused with <see cref="PathDecision.RefuseUnreported"/> before the caller uses it.
     /// </remarks>
@@ -177,6 +187,12 @@ internal sealed class ParentWalker
         if (Roots.IsContained)
         {
             (root, segments) = Roots.RootFor(resolved)!.Value;
+        }
+
+        // The entries of a file root are never touched: nothing below it exists and its folder is not granted
+        if (root is { IsFile: true })
+        {
+            return ParentResult.Refused(Walker.Evaluator.CheckChange(path, resolved));
         }
 
         var opened = OpenFolder(resolved, root, segments, path, inputTrailing: 0);

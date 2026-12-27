@@ -47,7 +47,7 @@ sections:
           - id: FileScope-Policy-Roots
             title: >-
               The Policy subsystem shall resolve each root to its real path when a scope is created and refuse a root
-              that does not exist or is not a folder.
+              that does not exist or is neither a regular file nor a folder.
             justification: |
               Decomposes FileScope-System-Roots.
             children:
@@ -72,6 +72,44 @@ sections:
               - FileScope-Policy-PathWalker-PostCheck
             tests:
               - PolicySubsystem_ContainmentCheck_WrittenAndRealPathsChecked
+
+          - id: FileScope-Policy-FileRoots
+            title: >-
+              In the within and block modes the Policy subsystem shall accept an existing regular file as a root and
+              treat it exactly as a folder root that contains only that file: a sibling, a name that starts with the
+              file's name, the folder that holds the file, and a path below the file shall be refused with the
+              OutsideRoots fault, and the link mode, the hard-link rule, and the reduced-guarantee rules shall apply to
+              the file's own name as they apply to a file in a folder root.
+            justification: |
+              Decomposes FileScope-System-FileRoots. A file root is a folder root that contains only that file and has
+              no policy of its own: the matching of a path to a root and the folder that holds the file are where a
+              one-file grant could widen, so nothing may treat the root as a folder, and nothing may treat the file's
+              name as an exception to the link rules.
+            children:
+              - FileScope-Policy-RootSet-FileRoot
+              - FileScope-Policy-RootSet-FileRootExact
+              - FileScope-Policy-AccessEvaluator-FileRoot
+              - FileScope-Policy-PathWalker-FileRoot
+              - FileScope-Policy-PathWalker-FileRootNoSiblings
+              - FileScope-Policy-Scope-FileRoots
+            tests:
+              - PolicySubsystem_FileRoots_ExactFileReadableSiblingsRefused
+              - PolicySubsystem_FileRoots_LinkAndHardLinkFollowTheSelectedLevel
+
+          - id: FileScope-Policy-FileRootReadOnly
+            title: >-
+              The Policy subsystem shall refuse every change of a file root, in every form and whether or not the scope
+              is read-only, with the Denied fault, including the check that accesses nothing, and refuse every other
+              path as outside the roots.
+            justification: |
+              Decomposes FileScope-System-FileRootReadOnly. The decision is made where the change reaches the folder
+              that holds the file, and again by the access check, so the two agree.
+            children:
+              - FileScope-Policy-AccessEvaluator-FileRootChange
+              - FileScope-Policy-Scope-FileRootReadOnly
+              - FileScope-Writing-ParentWalker-FileRoot
+            tests:
+              - PolicySubsystem_FileRoots_FileRootReadOnly
 
           - id: FileScope-Policy-LocalFileSystems
             title: >-
