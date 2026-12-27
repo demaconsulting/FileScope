@@ -11,3 +11,6 @@
 ## False Positives and Analyzer Exceptions
 
 ## Standards and Agent Gaps
+
+- [2026-12-27] A brief that left file-root link policy to "decide and document" led planning to invent exceptions
+  that a security review rated HIGH and MEDIUM; stating the invariant up front avoided it (#51, #52)
