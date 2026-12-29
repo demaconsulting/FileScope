@@ -43,6 +43,13 @@ and a failed directory read is an error instead of a short listing.
     `NotDirectory` and a missing name is `NotFound` (error paths).
   - `PosixPrimitives_ReadLink_RelativeTarget_ReturnsText` - a relative target is returned as written and a regular file
     reads as `null`.
+- `FileScope-Primitives-PosixPrimitives-SearchOnlyOpen` (Ubuntu; macOS 13 and later; skipped on Windows, as root, and
+  before macOS 13):
+  - `PosixPrimitives_OpenFolderToSearch_ReadDeniedSearchAllowed_OpensForSearchOnly` - a folder with mode 311 (for its
+    owner, the test process, `-wx`: what 711 gives another user) is refused by `OpenChild` for reading
+    (`AccessDenied`) and opened by `OpenFolderToSearch`; the handle reports the facts of a folder, serves an `OpenChild`
+    and a `ReadLink` relative to it, a folder that can be read is opened as for reading and listed, and a file, a link,
+    and a missing name are `NotDirectory`, `Link`, and `NotFound` (boundary and error paths).
 - `FileScope-Primitives-PosixPrimitives-Facts` (Ubuntu and macOS):
   - `PosixPrimitives_GetInfo_PipeAndHardLink_ReportKindAndCount` - a named pipe opens without blocking and is `Other`;
     a hard-linked file has a link count of two and is on a local file system.

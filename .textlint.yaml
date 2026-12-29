@@ -91,6 +91,7 @@ words:
   - fxstatat
   - FSCC
   - FSCTL
+  - fsutil
   - getattrlist
   - getattrlistbulk
   - getdents

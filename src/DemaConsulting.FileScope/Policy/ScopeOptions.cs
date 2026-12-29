@@ -84,7 +84,9 @@ public sealed record ScopeOptions
     ///     (<see cref="PathFault.InvalidOption"/>). Each root must be an existing folder, which allows everything below
     ///     it, or an existing regular file, which behaves exactly like a folder root that contains only that file: the
     ///     same <see cref="LinkMode"/>, <see cref="AllowHardLinks"/>, and reduced-guarantee rules apply to it, nothing
-    ///     else in its folder is allowed, and a link at its name is refused in the block mode. A file root is read-only
+    ///     else in its folder is allowed, a link at its name is refused in the block mode, and only the file itself,
+    ///     found by its file identity, is allowed (a different file that has its name later is outside the roots). A
+    ///     file root is read-only
     ///     (every write, creation, and deletion through it is refused with <see cref="PathFault.Denied"/>, so add a
     ///     folder root to write; a folder root of the same scope that contains the file wins, so a file root never narrows a
     ///     folder root). A path that does not exist or is neither a regular file nor a folder (a device, pipe,

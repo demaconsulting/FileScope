@@ -157,6 +157,20 @@ like a folder root that contains only that file:
 - `RootSet_Open_FileRootFailsMidway_ClosesEveryHandle` - when the second `OpenRoot` or the second `GetInfo` of a file
   root (the call for the folder that holds the file) throws, every handle the wrapper returned is closed.
 
+**FileScope-Policy-RootSet-FileRootIdentity** - the identity of a file root's file is captured and kept:
+
+- `RootSet_Open_FileRoot_CapturesTheIdentityOfTheFile` - a file root opened as written, and one nested in a folder root,
+  record the identity of the file (from its own handle; the folder's identity is another value) and a folder root none;
+  the file's handle is kept open where holding it does not pin the name (Linux and macOS) and none is kept on Windows,
+  and it is closed when the root set is disposed.
+
+**FileScope-Policy-RootSet-SearchOnlyWalk** - a folder that is only searchable is passed by the walk by names:
+
+- `RootSet_Open_RootsBelowSearchOnlyFolder_OpenedAndLandedByNames` (Ubuntu; macOS 13 and later; skipped on Windows, as
+  root, and before macOS 13) - two roots below a folder with mode 311 (for its owner `-wx`: the permissions 711 gives
+  another user) are opened in both contained modes, and an absolute target through the folder lands under the second
+  root with the names below it; before the change opening them threw `InvalidOption`.
+
 **FileScope-Policy-RootSet-FileRootExact** - a file root matches exactly its own path:
 
 - `RootSet_RootFor_FileRoot_MatchesExactPathOnly` - the file itself, also written with `.` and `..` that collapse onto

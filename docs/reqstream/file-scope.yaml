@@ -324,6 +324,47 @@ sections:
           - FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile
           - FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed
 
+      - id: FileScope-System-FileRootByIdentity
+        title: >-
+          In the contained link modes a file root shall grant the file it was created with, found by its file identity,
+          and never whatever has its name: a different file that has the name (the file replaced after the scope was
+          created, or a file whose name differs only by case in a folder that tells case apart) shall be refused with
+          OutsideRoots, by a written path and when an absolute link target lands on it through the root, while the same
+          file under another spelling the file system gives it (a case variant in a folder that ignores case, a link
+          target through an alias, a junction, or the 8.3 name of its folder) shall still be read.
+        tags: [system, security]
+        justification: |
+          A file root's name was compared with the platform's rule for names, so in a folder with the other rule (a
+          case-sensitive folder on Windows or macOS) the root `secret` also admitted the distinct file `SECRET`, also
+          through an absolute link target (FileScope issue 51, review of 2026-12-29). A decision about which file is
+          granted belongs to the file system: the identity of the file, captured when the root is opened and kept from
+          being reused, is what is granted, and a different file is outside the roots whatever its name.
+        children:
+          - FileScope-Policy-FileRootByIdentity
+        tests:
+          - FileScope_Contained_FileRoot_ReplacedAfterCreation_RefusedByIdentity
+          - "ubuntu@FileScope_Contained_FileRoot_DistinctFileDifferingByCase_RefusedByDirectAccess"
+          - "ubuntu@FileScope_Contained_FileRoot_DistinctFileDifferingByCase_AbsoluteTargetRefused"
+          - FileScope_Contained_FileRoot_SameFileUnderAnotherSpelling_StillAdmitted
+
+      - id: FileScope-System-SearchOnlyAncestors
+        title: >-
+          In the contained link modes the library shall create a scope whose folder roots lie below a folder that the
+          process may search but not read (mode 711 for another user), and use it (a root nested in another, and an
+          absolute link target through the folder), on Linux and on macOS 13 and later, without weakening any identity,
+          mount, or link rule.
+        tags: [system, security]
+        justification: |
+          Deciding nesting by identity walks the path of each root by names, which first required every folder on it to
+          be readable and refused such a scope with InvalidOption. A walk by names needs only the permission to look a
+          name up, so the folder is passed with a search-only open where the platform has one (FileScope issue 54,
+          review of 2026-12-29). macOS before 13 has none and keeps the refusal.
+        children:
+          - FileScope-Policy-SearchOnlyAncestors
+        tests:
+          - "ubuntu@FileScope_Contained_SearchOnlyAncestorOfRoots_CreatedAndWalked"
+          - "macos@FileScope_Contained_SearchOnlyAncestorOfRoots_CreatedAndWalked"
+
       - id: FileScope-System-FileRootReadOnly
         title: >-
           In the contained link modes the library shall refuse every write, creation, replacement, and deletion through

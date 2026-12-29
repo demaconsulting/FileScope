@@ -197,6 +197,19 @@ sections:
                   - AccessEvaluator_CheckWritten_FileRoot_SiblingPrefixParentAndChild_OutsideRoots
                   - AccessEvaluator_CheckOpened_FileRootHardLinked_RefusedUnlessAllowed
 
+              - id: FileScope-Policy-AccessEvaluator-FileRootIdentity
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall allow an entry opened under a file root only when
+                  its file identity is the identity captured when the root was opened, and refuse any other entry (a file
+                  that replaced the root's file, or a different file whose name differs only by case in a folder that
+                  tells case apart) with the OutsideRoots fault and a hint that names the cause, for every intent.
+                justification: |
+                  A file root grants a file, and only the identity of the opened handle tells which file it is; a rule for
+                  names that differs from the folder's would otherwise admit another file (the 2026-12-29 review of
+                  FileScope issue 51). The decision is on the opened handle, with the other checks of an opened entry.
+                tests:
+                  - AccessEvaluator_CheckOpened_FileRootEntryOfAnotherIdentity_OutsideRoots
+
               - id: FileScope-Policy-AccessEvaluator-FileRootChange
                 title: >-
                   The AccessEvaluator unit shall refuse every change of a path that is a file root with the Denied fault

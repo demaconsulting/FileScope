@@ -131,6 +131,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>Gets the O_DIRECTORY flag value.</summary>
     protected abstract int ODirectory { get; }
 
+    /// <summary>
+    ///     Gets the flags that open a folder only to search it, never to read it, without following a link, or
+    ///     <see langword="null"/> where the platform has no such open (see <see cref="OpenFolderToSearch"/>).
+    /// </summary>
+    protected virtual int? SearchOnlyFlags => null;
+
     /// <summary>Gets the O_CLOEXEC flag value.</summary>
     protected abstract int OCloExec { get; }
 
@@ -240,6 +246,42 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             }
 
             return new ChildResult(handle, ChildStatus.Opened);
+        });
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     The folder is opened as <see cref="OpenIntent.ReadFolder"/> opens it. Only when that is denied (the process may
+    ///     search the folder that holds the name but may not read the folder itself) and the platform has a search-only
+    ///     open (<see cref="SearchOnlyFlags"/>) is it opened again with that: the descriptor is used only to look names up
+    ///     relative to it (<c>openat</c>, <c>readlinkat</c>), to <c>fstat</c> it, and to close it, all of which a
+    ///     search-only descriptor allows. If that open fails too, for any reason, the folder stays denied.
+    /// </remarks>
+    public ChildResult OpenFolderToSearch(FsHandle folder, string name)
+    {
+        var read = OpenChild(folder, name, OpenIntent.ReadFolder);
+        if (read.Status != ChildStatus.AccessDenied || SearchOnlyFlags is not { } flags)
+        {
+            return read;
+        }
+
+        var fd = folder.Use(dir => Native.OpenAt((int)dir, name, flags));
+        if (fd < 0)
+        {
+            return read;
+        }
+
+        // The open demanded a folder and refuses a link, so it is one; the kind is read again from the descriptor (fstat
+        // only, which a search-only descriptor allows) because nothing else may rely on it
+        return new FsHandle(fd).CloseOnFailure(handle =>
+        {
+            if (KindOf(handle.Use(Stat).Mode) == EntryKind.Folder)
+            {
+                return new ChildResult(handle, ChildStatus.Opened);
+            }
+
+            handle.Dispose();
+            return read;
         });
     }
 

@@ -116,6 +116,9 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
    accepts any kind. An entry reached through a file root (`walkRoot` is a file root) must be a regular file whatever
    the intent (`NotRegularFile`): a folder that replaced the file after the scope was created is never opened through
    it, so its entries are not disclosed, while a link at the file's name keeps the link-mode result decided by the walk.
+   It must also be the file the root was created with, by identity (`EntryFacts.Identity` against
+   `HeldRoot.LeafIdentity`): another entry that has the name (the file replaced, or a different file whose name differs
+   only by case in a folder that tells them apart) is refused with `OutsideRoots`, with a hint that names the cause.
 2. In the follow mode, allow.
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
    unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never

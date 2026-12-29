@@ -75,7 +75,8 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
 - ✨ **Exclusive Creation**: `CreateNew` fails if any entry has the name (a link included, never followed), with no
   check-then-write gap, and creates missing folders
 - 🪢 **Hard-Link Refusal**: Contained scopes won't read, report on, or write a hard-linked file unless allowed
-- 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file; it is read-only
+- 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file, found by its file
+  identity (a different file with the same name, or a case variant, is refused); it is read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault

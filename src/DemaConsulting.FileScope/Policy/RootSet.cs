@@ -9,7 +9,8 @@ namespace DemaConsulting.FileScope;
 ///     Capturing each root's real path from its open handle, and starting every contained walk from that held handle,
 ///     keeps the boundary where it was when the scope was created. A root is a folder, or a single regular file,
 ///     which behaves exactly like a folder root that contains only that file: the held handle is the folder that holds
-///     the file, and only the file's name is admitted below it. A root that lies inside another root of the scope, by the
+///     the file, only the file's name selects what is looked at below it, and the entry found there must be the file
+///     itself, by file identity, captured when the root was opened. A root that lies inside another root of the scope, by the
 ///     identity of the folders its path passes, is opened from that root's held handle (under the link mode), because the
 ///     path to it runs through content that the contained
 ///     modes do not trust. The root set only opens and classifies the roots:
@@ -564,7 +565,9 @@ internal sealed class RootSet : IDisposable
                     continue;
                 }
 
-                var child = primitives.OpenChild(stack[^1], name, OpenIntent.ReadFolder);
+                // A folder is only passed through here (names looked up in it, links read in it, its identity read), so
+                // it is opened for search when the platform can and the process may not read it
+                var child = primitives.OpenFolderToSearch(stack[^1], name);
                 if (child.Status == ChildStatus.Opened)
                 {
                     stack.Add(child.Handle!);
@@ -664,8 +667,10 @@ internal sealed class RootSet : IDisposable
     ///     <para>
     ///         The decision about where a path lands (an absolute link target, see <see cref="Land"/>), made by what
     ///         the folder is and never by how its path was spelled. A folder root holds the folder with its identity. A
-    ///         file root holds the folder that holds its file, but grants only its one name, so it is the root of that
-    ///         folder only when the names below it are exactly that name. A folder root is preferred, so a file root only
+    ///         file root holds the folder that holds its file, but grants only its one file, so it is the root of that
+    ///         folder only when the names below it can select that file (<see cref="HeldRoot.Selects"/>); the walk that
+    ///         continues from it then confirms that the entry it opens is the file, by identity (see
+    ///         <see cref="HeldRoot.LeafIdentity"/>). A folder root is preferred, so a file root only
     ///         adds its file to the grant and never narrows a folder root; of equal roots (duplicates, or one folder
     ///         spelled twice) the first given is taken.
     ///     </para>
@@ -682,7 +687,7 @@ internal sealed class RootSet : IDisposable
     {
         ArgumentNullException.ThrowIfNull(below);
         return Roots.FirstOrDefault(root => root.Identity == identity) ??
-               Roots.FirstOrDefault(root => root.IsFile && root.FolderIdentity == identity && root.Admits(below));
+               Roots.FirstOrDefault(root => root.IsFile && root.FolderIdentity == identity && root.Selects(below));
     }
 
     /// <summary>
@@ -693,8 +698,9 @@ internal sealed class RootSet : IDisposable
     ///     and refuses a path that is under no root as written (<see cref="PathFault.OutsideRoots"/>). It never decides
     ///     where a link target lands (that is <see cref="RootAt"/>, by identity), and it can only choose among the
     ///     roots: whatever root it chooses, the walk opens every name below it relative to that root's held handle. A
-    ///     file root is a folder root that contains only its file: it contains the path of that one file and nothing
-    ///     else (see <see cref="HeldRoot.Admits"/>). A folder root that contains the path is preferred, so a file root
+    ///     file root is a folder root that contains only its file: the path of that one file selects it and nothing
+    ///     else does (see <see cref="HeldRoot.Selects"/>), and the entry the walk then opens must be the file by identity.
+    ///     A folder root that contains the path is preferred, so a file root
     ///     only adds its file to the grant and never narrows a folder root.
     /// </remarks>
     /// <param name="path">The resolved path.</param>
@@ -721,7 +727,7 @@ internal sealed class RootSet : IDisposable
             foreach (var (rootText, depth) in root.Spellings)
             {
                 if (depth > bestDepth && FsPath.IsUnderNormalized(rootText, text, Rules, IdentityRules.Current) &&
-                    (!root.IsFile || root.Admits(path.Segments.Skip(depth).ToList())))
+                    (!root.IsFile || root.Selects(path.Segments.Skip(depth).ToList())))
                 {
                     best = root;
                     bestDepth = depth;
@@ -752,7 +758,7 @@ internal sealed class RootSet : IDisposable
 
         return Roots
             .Where(root => FsPath.IsUnderNormalized(root.RealPath, resolved.Text, Rules, IdentityRules.Current) &&
-                           (!root.IsFile || root.Admits(resolved.Segments.Skip(root.RealSegments.Count).ToList())))
+                           (!root.IsFile || root.Selects(resolved.Segments.Skip(root.RealSegments.Count).ToList())))
             .OrderByDescending(root => root.RealSegments.Count)
             .FirstOrDefault();
     }
@@ -821,12 +827,15 @@ internal sealed class RootSet : IDisposable
             // A root must be a folder or a regular file; a file root is held as its folder
             var facts = primitives.GetInfo(folder);
             string? leaf = null;
+            FileIdentity? leafIdentity = null;
             var fileIsLocal = true;
             if (facts.Kind == EntryKind.File && requested.Segments.Count > 0)
             {
                 // The file's own locality is kept: the folder that holds it describes only itself, and the file can be on
-                // another file system than its folder (a mounted single file)
+                // another file system than its folder (a mounted single file). Its identity is the grant: the entry that
+                // has the name must be this file
                 leaf = requested.Segments[^1];
+                leafIdentity = facts.Identity;
                 fileIsLocal = facts.Locality == FileSystemLocality.Local;
 
                 // A short (8.3) alias would be held as the leaf, but every later access spells the long name (an alias is
@@ -852,10 +861,18 @@ internal sealed class RootSet : IDisposable
             // when both the file and the folder held for it are
             var local = fileIsLocal && facts.Locality == FileSystemLocality.Local &&
                         !requested.Root.StartsWith(@"\\", StringComparison.Ordinal);
-            var held = Capture(baseDirectory, rules, requested, folder, primitives.GetRealPath(folder), local, leaf, facts.Identity);
 
-            // The held root owns the folder handle from here on
+            // The file's handle is kept while the root is held where holding it blocks nobody (a name is not pinned by an
+            // open handle, as on Linux and macOS): an inode is not given to another file while a handle holds it, so the
+            // identity that is the grant cannot be inherited by a file that replaces this one. Where a held handle would
+            // pin the name (Windows) it is not kept, so the file can still be replaced, and a file system there does not
+            // give a new file the identity of a deleted one
+            var pin = primitives.OpenedNamesPinned ? null : file;
+            var held = Capture(baseDirectory, rules, requested, folder, primitives.GetRealPath(folder), local, leaf, facts.Identity, leafIdentity, pin);
+
+            // The held root owns the folder handle (and the pin) from here on
             handedOver = true;
+            file = pin is null ? file : null;
             return held;
         }
         finally
@@ -915,34 +932,54 @@ internal sealed class RootSet : IDisposable
         var written = nesting.Written;
         var folderPath = requested;
         var reduced = false;
-        if (leaf is not null)
+        FileIdentity? leafIdentity = null;
+        FsHandle? pin = null;
+        try
         {
-            var probe = WalkNestedRoot(walker, container, below, OpenIntent.Facts, root, trailing: 0, written);
-            probe.Handle!.Dispose();
-            reduced = probe.Decision.ReducedGuarantees;
-            if (probe.Facts!.Kind != EntryKind.File)
+            if (leaf is not null)
             {
-                throw new PathException(PathFault.NotFound, root, NotARootHint);
+                var probe = WalkNestedRoot(walker, container, below, OpenIntent.Facts, root, trailing: 0, written);
+                pin = primitives.OpenedNamesPinned ? null : probe.Handle;
+                if (pin is null)
+                {
+                    probe.Handle!.Dispose();
+                }
+
+                reduced = probe.Decision.ReducedGuarantees;
+                if (probe.Facts!.Kind != EntryKind.File)
+                {
+                    throw new PathException(PathFault.NotFound, root, NotARootHint);
+                }
+
+                leafIdentity = probe.Facts.Identity;
+                below = below.Take(below.Count - 1).ToList();
+                written--;
+                folderPath = new ResolvedPath(requested.Root, requested.Segments.Take(requested.Segments.Count - 1).ToList(), rules);
             }
 
-            below = below.Take(below.Count - 1).ToList();
-            written--;
-            folderPath = new ResolvedPath(requested.Root, requested.Segments.Take(requested.Segments.Count - 1).ToList(), rules);
+            // Hold the folder: the root itself, or the folder that holds a file root
+            var folder = WalkNestedRoot(walker, container, below, OpenIntent.ReadFolder, root, leaf is null ? 0 : 1, written);
+            var local = !reduced && !folder.Decision.ReducedGuarantees;
+            var held = folder.Handle!.CloseOnFailure(handle =>
+            {
+                // The folder (and for a file root the file) the walk reached must be the one the root was learned to be,
+                // or the path changed in between
+                if (folder.Facts!.Identity != nesting.Learned.FolderIdentity || leafIdentity != nesting.Learned.LeafIdentity)
+                {
+                    throw PathDecision.Refuse(PathFault.Changed, root, RootChangedHint).ToException();
+                }
+
+                return Capture(walker.Roots.BaseDirectory, rules, folderPath, handle, folder.RealPath, local, leaf, folder.Facts.Identity, leafIdentity, pin);
+            });
+
+            // The held root owns the pin of the file from here on, as it owns the folder handle (see OpenRoot)
+            pin = null;
+            return held;
         }
-
-        // Hold the folder: the root itself, or the folder that holds a file root
-        var folder = WalkNestedRoot(walker, container, below, OpenIntent.ReadFolder, root, leaf is null ? 0 : 1, written);
-        var local = !reduced && !folder.Decision.ReducedGuarantees;
-        return folder.Handle!.CloseOnFailure(handle =>
+        finally
         {
-            // The folder the walk reached must be the one the root was learned to be, or the path changed in between
-            if (folder.Facts!.Identity != nesting.Learned.FolderIdentity)
-            {
-                throw PathDecision.Refuse(PathFault.Changed, root, RootChangedHint).ToException();
-            }
-
-            return Capture(walker.Roots.BaseDirectory, rules, folderPath, handle, folder.RealPath, local, leaf, folder.Facts.Identity);
-        });
+            pin?.Dispose();
+        }
     }
 
     /// <summary>
@@ -1022,6 +1059,8 @@ internal sealed class RootSet : IDisposable
     /// <param name="local">True when the root is on a known local file system and not written as a network path.</param>
     /// <param name="leaf">The name of the one file of a file root, or <see langword="null"/> for a folder root.</param>
     /// <param name="identity">The identity of the folder.</param>
+    /// <param name="leafIdentity">The identity of the file of a file root, or <see langword="null"/> for a folder root.</param>
+    /// <param name="pin">The open handle of the file of a file root that the root keeps, or <see langword="null"/>.</param>
     /// <returns>The held root.</returns>
     private static HeldRoot Capture(
         string baseDirectory,
@@ -1031,13 +1070,17 @@ internal sealed class RootSet : IDisposable
         string? realText,
         bool local,
         string? leaf,
-        FileIdentity identity)
+        FileIdentity identity,
+        FileIdentity? leafIdentity,
+        FsHandle? pin)
     {
         var real = FsPath.Resolve(baseDirectory, realText ?? requested.Text, rules);
         return new HeldRoot(requested, real, folder, local, leaf)
         {
             Identity = leaf is null ? identity : null,
             FolderIdentity = identity,
+            LeafIdentity = leafIdentity,
+            LeafPin = pin,
             AllowedPath = leaf is null ? real.Text : FsPath.Join(real.Text, [leaf], rules),
         };
     }
@@ -1084,7 +1127,7 @@ internal sealed class HeldRoot : IDisposable
     /// <param name="real">The real path of the opened root (for a file root, its folder).</param>
     /// <param name="handle">The held folder handle.</param>
     /// <param name="isLocal">True when the root is on a known local file system and not written as a network path.</param>
-    /// <param name="leafName">The name of the one file a file root admits, or <see langword="null"/> for a folder root.</param>
+    /// <param name="leafName">The name of the file of a file root, which selects it, or <see langword="null"/> for a folder root.</param>
     public HeldRoot(ResolvedPath requested, ResolvedPath real, FsHandle handle, bool isLocal, string? leafName = null)
     {
         RequestedPath = requested.Text;
@@ -1124,7 +1167,9 @@ internal sealed class HeldRoot : IDisposable
     public FsHandle Handle { get; }
 
     /// <summary>
-    ///     Gets the name of the one file a file root admits below its folder; <see langword="null"/> for a folder root.
+    ///     Gets the name of the file of a file root, as the root was written, which selects what is looked at below the
+    ///     root's folder (see <see cref="Selects"/>); <see langword="null"/> for a folder root. The name grants nothing:
+    ///     the grant is the file, by <see cref="LeafIdentity"/>.
     /// </summary>
     public string? LeafName { get; }
 
@@ -1161,23 +1206,58 @@ internal sealed class HeldRoot : IDisposable
     public FileIdentity FolderIdentity { get; init; }
 
     /// <summary>
+    ///     Gets the identity of the file of a file root, read from the file's own handle when the root was opened (a
+    ///     root written as a link is the file the link led to); <see langword="null"/> for a folder root.
+    /// </summary>
+    /// <remarks>
+    ///     What a file root grants: an entry opened below its folder is inside the root only if it has this identity (see
+    ///     <see cref="AccessEvaluator.CheckOpened"/>), so the grant is the file and never its name. The name
+    ///     (<see cref="LeafName"/>) only selects which written paths are looked at.
+    /// </remarks>
+    public FileIdentity? LeafIdentity { get; init; }
+
+    /// <summary>
+    ///     Gets the open handle of the file of a file root, kept for the root's lifetime where holding it blocks nobody
+    ///     (Linux and macOS), or <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    ///     Nothing is read through it. An inode is not given to another file while a handle holds it, so a file that
+    ///     replaces the root's file after the scope was created never has <see cref="LeafIdentity"/>, even on a file
+    ///     system that reuses the inodes of deleted files immediately. Where a held handle would pin the file's name
+    ///     (Windows) it is not kept, so the file can still be replaced.
+    /// </remarks>
+    public FsHandle? LeafPin { get; init; }
+
+    /// <summary>
     ///     Gets both spellings of the root with their segment counts, for mapping written paths onto the root.
     /// </summary>
     public IReadOnlyList<(string Text, int Depth)> Spellings { get; }
 
     /// <summary>
-    ///     Decides whether the segments below the root's folder are inside the root: always for a folder root, and for a
-    ///     file root exactly its one name.
+    ///     Decides whether the segments below the root's folder select an entry this root can contain: any for a folder
+    ///     root, and for a file root exactly one name, the file's name by the platform's rule for names.
     /// </summary>
+    /// <remarks>
+    ///     A lexical selection that can only refuse, never a grant. It chooses which written paths are looked at, so that
+    ///     every other name in a file root's folder is outside the roots before any I/O, whether it exists or not (a
+    ///     sibling is never told apart by what the folder holds). What a file root grants is decided on the entry that
+    ///     is opened, by its identity (<see cref="LeafIdentity"/>), so a name this accepts that has another file now (the
+    ///     file replaced, or a case variant that a file system tells apart from the file's name) is refused, and a rule
+    ///     for names that differs from the file system's directory can no longer admit a different file.
+    /// </remarks>
     /// <param name="relative">The segments below the root's folder.</param>
-    /// <returns>True when the root contains them.</returns>
-    public bool Admits(IReadOnlyList<string> relative) =>
+    /// <returns>True when the root can contain an entry at them.</returns>
+    public bool Selects(IReadOnlyList<string> relative) =>
         LeafName is null ||
         (relative.Count == 1 &&
          string.Equals(PathIdentity.Prepare(relative[0]), PathIdentity.Prepare(LeafName), PathIdentity.Comparison));
 
     /// <summary>
-    ///     Closes the held handle.
+    ///     Closes the held handles.
     /// </summary>
-    public void Dispose() => Handle.Dispose();
+    public void Dispose()
+    {
+        Handle.Dispose();
+        LeafPin?.Dispose();
+    }
 }

@@ -91,6 +91,101 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>
+    ///     Creates a root-relative folder whose names are told apart by case, when the machine can: a folder on a file
+    ///     system that is case-sensitive already (Linux), or a Windows folder that is made case-sensitive with
+    ///     <c>fsutil file setCaseSensitiveInfo</c> (it needs the permission to set the attribute, which an elevated or
+    ///     developer session has). The folder is probed, never assumed: a lowercase and an upper-case file must both exist.
+    /// </summary>
+    /// <param name="relative">The folder, root-relative.</param>
+    /// <returns>True when the folder tells names apart by case; false when this machine cannot make one.</returns>
+    public bool MakeCaseSensitive(string relative)
+    {
+        var folder = R(relative);
+        Directory.CreateDirectory(folder);
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("fsutil.exe")
+                {
+                    ArgumentList = { "file", "setCaseSensitiveInfo", folder, "enable" },
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                });
+                process?.WaitForExit();
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        var lower = Path.Join(folder, "case-probe");
+        var upper = Path.Join(folder, "CASE-PROBE");
+        try
+        {
+            File.WriteAllText(lower, "a");
+            File.WriteAllText(upper, "b");
+            return File.ReadAllText(lower) == "a" && File.ReadAllText(upper) == "b";
+        }
+        finally
+        {
+            File.Delete(lower);
+            File.Delete(upper);
+        }
+    }
+
+    /// <summary>
+    ///     Makes a root-relative folder one that the process may search but not read, as another user's folder with mode
+    ///     711 is: mode 311, so that for its owner (this process) the owner permissions are <c>-wx</c> and reading is
+    ///     denied while looking names up in it is allowed. Linux and macOS only (Windows has no permission bits).
+    /// </summary>
+    /// <param name="relative">The folder, root-relative.</param>
+    /// <returns>A guard that restores the permissions when disposed, before the tree is removed.</returns>
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public IDisposable MakeSearchOnly(string relative)
+    {
+        var folder = R(relative);
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+        return new RestoreMode(folder);
+    }
+
+    /// <summary>
+    ///     Tells whether the process can list a folder, which it can when it ignores permission bits (running as root).
+    /// </summary>
+    /// <param name="folder">The full path of the folder.</param>
+    /// <returns>True when the entries of the folder can be listed.</returns>
+    public static bool CanList(string folder)
+    {
+        try
+        {
+            _ = Directory.GetFileSystemEntries(folder);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     Restores the usual permissions of a folder that <see cref="MakeSearchOnly"/> restricted.
+    /// </summary>
+    /// <param name="folder">The full path of the folder.</param>
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private sealed class RestoreMode(string folder) : IDisposable
+    {
+        /// <inheritdoc/>
+        public void Dispose() =>
+            File.SetUnixFileMode(
+                folder,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead |
+                UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+    }
+
+    /// <summary>
     ///     Gets the full path of a root-relative path written with forward slashes.
     /// </summary>
     /// <param name="relative">The relative path.</param>

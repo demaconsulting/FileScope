@@ -163,6 +163,15 @@ Each requirement is followed by the test that verifies it.
   hard-linked file is refused unless hard links are allowed, and a file moved away is `NotFound`, exactly as in a folder
   root.
 
+- **FileScope-Policy-FileRootByIdentity** - `PolicySubsystem_FileRoots_ReplacedFileRefusedByIdentity`: with a file root
+  and a folder root in one scope, after the file is replaced by another file under its name, the read and the existence
+  check of the file are refused with `OutsideRoots` in both modes, the lexical check still allows the name (it cannot
+  see the file system), and the folder root still reads its files.
+
+- **FileScope-Policy-SearchOnlyAncestors** - `PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead` (Ubuntu; macOS 13
+  and later): a scope whose two folder roots lie below a folder that the process may search but not read is created and
+  both roots are read, in both contained modes.
+
 - **FileScope-Policy-FileRootReadOnly** - `PolicySubsystem_FileRoots_FileRootReadOnly`: a write, a deletion, and a
   tree deletion through a file root are refused with `Denied`, `Check` for a write agrees, the file is unchanged, and a
   write under a folder root of the same scope works.

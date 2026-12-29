@@ -94,8 +94,10 @@ read-only rule (a read-only scope and a file root, `Denied`).
 `FileScope-Policy-Scope-FileRootReadOnly`) - no operation adds a decision for a file root: a file root is a folder root
 that contains only that file, so reads, existence, metadata, real-path, and same-file queries on the file go through
 `PathWalker.TryOpen`, a literal glob selects the file, and everything else in the file's folder is outside the roots
-(`List(".")` and a wildcard glob that needs the folder are `OutsideRoots`). `Roots` lists the file's path. Every change
-goes through `ParentWalker`, which refuses a file root with `Denied` before reaching any folder.
+(`List(".")` and a wildcard glob that needs the folder are `OutsideRoots`). The file is the one the root was created
+with, by file identity (a different file that has the name is `OutsideRoots`, see *AccessEvaluator*). `Roots` lists the
+file's path. Every change goes through `ParentWalker`, which refuses a file root with `Denied` before reaching any
+folder.
 
 **Reads** - `TryOpenRead` runs `PathWalker.TryOpen(path, ReadFile)` and wraps the opened handle's stream in a
 `ScopedFile` (final path: the handle's real path, or the resolved path in the follow mode when none is reported). The

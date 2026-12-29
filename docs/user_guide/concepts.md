@@ -74,7 +74,9 @@ the `\\?\` form, or in another order changes nothing.
 - Equal roots are duplicates, not nested. Roots that are each other's container are refused with `InvalidOption`; name
   each by its real path. A root named inside a file root does not exist (`NotFound`).
 - With more than one folder root, FileScope walks the path of each root name by name, so every folder on it must be
-  readable by the process, and a link on it must lead to a path that can be walked by names; otherwise the scope is
+  searchable by the process (a folder that denies reading but allows searching, such as mode 711 for another user, is
+  passed on Linux and macOS 13 and later; macOS before 13 refuses it), and a link on it must lead to a path that can be
+  walked by names; otherwise the scope is
   refused with `InvalidOption` and the message says so (a scope with a single folder root is not walked). A folder that
   is the same object as a folder inside another root but is reached through a bind mount, a `subst` drive, or a
   hard-linked folder, not a link, is not seen as inside it; do not grant both.
@@ -93,8 +95,9 @@ same, and a sibling whose name only starts with a root's name (`docs2` beside `d
 (`OutsideRoots`), as is a target under no root or one that cannot be walked by names (a network, device, or volume
 form). The walk then continues from the root's handle, held since the scope was created, so nothing below it can leave
 the root. Reading, listing, and writing through such a link all work the same way. A folder on the target's path above
-the root must be readable by the process; a bind mount, a `subst` drive, or a hard-linked folder that is not a link is
-not seen as the root, so a target through it is refused. `block` follows no link, so none of this applies.
+the root must be searchable by the process (macOS before 13 also needs it readable); a bind mount, a `subst` drive, or a
+hard-linked folder that is not a link is not seen as the root, so a target through it is refused. `block` follows no
+link, so none of this applies.
 
 ### File Roots
 
@@ -125,10 +128,15 @@ it is read-only. It works in the `within` and `block` modes:
   A root written as a link is therefore refused in `block` when it is used (a link written as a *folder* root is
   followed once, as always). Another name of the same file (`copy.md` hard-linked to `README.md`) is just another path
   and is `OutsideRoots`.
-- **A replaced file is read, a replaced folder is not.** As in a folder root, whatever regular file now has the name is
-  the granted file. A folder (or anything that is not a regular file) that replaces it is `NotRegularFile` for every
-  operation, so its entries are never listed or read through the file root. Renaming the file away makes its old name
-  `NotFound` and its new name `OutsideRoots`.
+- **A replaced folder is not read, and neither is a replaced file.** The root grants the file it was created with,
+  found by its file identity, never whatever has its name. A different file that has the name now (another file renamed
+  over it, as an editor's or installer's atomic save does, or the file deleted and created again) is `OutsideRoots`,
+  and so is a different file whose name differs from the file's only by case in a folder that tells case apart (a
+  case-sensitive folder on Windows or macOS); create the scope again, or grant the folder, when the file is replaced
+  while the scope lives. A folder (or anything that is not a regular file) that replaces it is `NotRegularFile` for
+  every operation, so its entries are never listed or read through the file root. Renaming the file away makes its old
+  name `NotFound` and its new name `OutsideRoots`. The same file under another spelling the file system gives it (a
+  case variant in a folder that ignores case) is still the file.
 - **Not a file or folder.** A root that does not exist, or that is neither a regular file nor a folder (a device, a
   pipe, a socket), is refused when the scope is created with `NotFound` (*pass an existing regular file or folder as a
   root*). A file root on a file system that is not known to be local (the file or its folder) needs

@@ -80,6 +80,84 @@ public class RootSetTests
     }
 
     /// <summary>
+    ///     Validates that a file root captures the identity of its file when it is opened (and a folder root none): the
+    ///     file's, never the folder's, whether the root is opened as the host wrote it or, lying inside another root, from
+    ///     that root's handle; it is what the root grants.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_FileRoot_CapturesTheIdentityOfTheFile()
+    {
+        // Arrange: root/README.md alone, and root/sub/inner.txt beside the folder root 'root'
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("sub/inner.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+
+        // Act
+        using var alone = RootSet.Open(primitives, tree.Root, ["README.md"], LinkMode.Block, false);
+        using var nested = RootSet.Open(primitives, tree.Root, [tree.Root, "sub/inner.txt"], LinkMode.Within, false);
+
+        // Assert
+        Assert.Equal(IdentityOf(primitives, tree.R("README.md")), alone.Roots[0].LeafIdentity);
+        Assert.NotEqual(alone.Roots[0].FolderIdentity, alone.Roots[0].LeafIdentity);
+        Assert.Null(nested.Roots[0].LeafIdentity);
+        Assert.Equal(IdentityOf(primitives, tree.R("sub/inner.txt")), nested.Roots[1].LeafIdentity);
+        Assert.Equal(IdentityOf(primitives, tree.R("sub")), nested.Roots[1].FolderIdentity);
+
+        // The file's handle is kept where that blocks nobody (so its inode cannot be reused), and closed with the root
+        var pins = new[] { alone.Roots[0].LeafPin, nested.Roots[1].LeafPin };
+        Assert.All(pins, pin => Assert.Equal(!primitives.OpenedNamesPinned, pin is { IsDisposed: false }));
+        Assert.Null(nested.Roots[0].LeafPin);
+        alone.Dispose();
+        nested.Dispose();
+        Assert.All(pins, pin => Assert.True(pin is null || pin.IsDisposed));
+    }
+
+    /// <summary>
+    ///     Reads the identity of an entry from a handle opened by path.
+    /// </summary>
+    /// <param name="primitives">The primitives.</param>
+    /// <param name="path">The full path.</param>
+    /// <returns>The identity.</returns>
+    private static FileIdentity IdentityOf(IFileSystemPrimitives primitives, string path)
+    {
+        using var handle = primitives.OpenRoot(path);
+        return primitives.GetInfo(handle).Identity;
+    }
+
+    /// <summary>
+    ///     Validates that the roots below a folder the process may search but not read are opened (the walk by names that
+    ///     classifies them passes the folder with a search-only open), and that an absolute link target through that
+    ///     folder lands under the root by names, in both contained modes. Skipped on Windows, as root, and before macOS 13.
+    /// </summary>
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void RootSet_Open_RootsBelowSearchOnlyFolder_OpenedAndLandedByNames()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX permission bits");
+        Assert.SkipWhen(OperatingSystem.IsMacOS() && !OperatingSystem.IsMacOSVersionAtLeast(13), "macOS before 13 has no search-only open");
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("anc/r1/f.txt");
+            tree.Write("anc/r2/g.txt");
+            using var searchOnly = tree.MakeSearchOnly("anc");
+            Assert.SkipWhen(TestTree.CanList(tree.R("anc")), "the process can read the folder anyway (running as root)");
+
+            // Act
+            using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [tree.R("anc/r1"), tree.R("anc/r2")], mode, false);
+            var landed = roots.Land(FsPath.Resolve(tree.Root, tree.R("anc/r2/g.txt"), roots.Rules), PathWalker.MaxLinks);
+
+            // Assert
+            Assert.Equal(2, roots.Roots.Count);
+            Assert.NotNull(landed);
+            Assert.Same(roots.Roots[1], landed.Root);
+            Assert.Equal(["g.txt"], landed.Below);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a folder root is not a file root (no leaf name) and allows its own real path.
     /// </summary>
     [Fact]

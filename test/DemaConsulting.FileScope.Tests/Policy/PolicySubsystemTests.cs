@@ -918,6 +918,68 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates through the whole subsystem that a file root grants the file itself, by file identity: after the
+    ///     file is replaced by another file under the same name, both the read and the existence checks refuse it with
+    ///     OutsideRoots in both contained modes, while the lexical check still allows the name (it cannot see the file
+    ///     system) and a folder root of the same scope that holds the name reads the new file.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_ReplacedFileRefusedByIdentity()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("holder/README.md", "ROOT-FILE");
+            tree.Write("shared/x.txt", "X");
+            using var scope = tree.OpenScopeRoots(mode, ["holder/README.md", "shared"]);
+            File.Delete(tree.R("holder/README.md"));
+            File.WriteAllText(tree.R("holder/README.md"), "NEW-FILE");
+
+            // Act
+            var read = scope.TryReadAllText("holder/README.md", out _, out var readDecision);
+            var exists = scope.TryFileExists("holder/README.md", out _, out var existsDecision);
+            var check = scope.Check("holder/README.md", ScopeAccess.Read);
+
+            // Assert
+            Assert.False(read);
+            Assert.Equal(PathFault.OutsideRoots, readDecision.Fault);
+            Assert.False(exists);
+            Assert.Equal(PathFault.OutsideRoots, existsDecision.Fault);
+            Assert.True(check.IsAllowed);
+            Assert.Equal("X", scope.ReadAllText("shared/x.txt"));
+        }
+    }
+
+    /// <summary>
+    ///     Validates through the whole subsystem that the roots of a scope below a folder the process may search but not
+    ///     read (Linux and macOS 13 and later) are created and used: both folder roots read, in both contained modes.
+    ///     Skipped on Windows, as root, and before macOS 13.
+    /// </summary>
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX permission bits");
+        Assert.SkipWhen(OperatingSystem.IsMacOS() && !OperatingSystem.IsMacOSVersionAtLeast(13), "macOS before 13 has no search-only open");
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("anc/r1/f.txt", "ONE");
+            tree.Write("anc/r2/g.txt", "TWO");
+            using var searchOnly = tree.MakeSearchOnly("anc");
+            Assert.SkipWhen(TestTree.CanList(tree.R("anc")), "the process can read the folder anyway (running as root)");
+
+            // Act
+            using var scope = tree.OpenScopeRoots(mode, [tree.R("anc/r1"), tree.R("anc/r2")]);
+
+            // Assert
+            Assert.Equal(["ONE", "TWO"], [scope.ReadAllText(tree.R("anc/r1/f.txt")), scope.ReadAllText(tree.R("anc/r2/g.txt"))]);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a file root is read-only through the whole subsystem: every change of the file is refused with
     ///     Denied (the no-I/O check as well), nothing is changed, and a folder root next to it is still writable.
     /// </summary>

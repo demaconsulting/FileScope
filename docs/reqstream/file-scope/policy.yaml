@@ -148,6 +148,40 @@ sections:
               - PolicySubsystem_FileRoots_ExactFileReadableSiblingsRefused
               - PolicySubsystem_FileRoots_LinkAndHardLinkFollowTheSelectedLevel
 
+          - id: FileScope-Policy-FileRootByIdentity
+            title: >-
+              In the within and block modes the Policy subsystem shall grant a file root exactly the file it was created
+              with, by its file identity, and refuse with the OutsideRoots fault any other file that has its name (the
+              file replaced after the scope was created, or a file whose name differs only by case in a folder that
+              tells case apart), whatever the platform's rule for names says and whether the file is reached by a
+              written path or through an absolute link target.
+            justification: |
+              Decomposes FileScope-System-FileRootByIdentity. A name compared with a rule for names that differs from the
+              folder's admits another file; the root set captures the identity of the file and keeps its inode from being
+              reused, the walker opens the name from the held folder, and the evaluator confirms the file on the opened
+              handle, so the grant is the file whatever the names say.
+            children:
+              - FileScope-Policy-RootSet-FileRootIdentity
+              - FileScope-Policy-AccessEvaluator-FileRootIdentity
+              - FileScope-Policy-PathWalker-FileRootIdentity
+            tests:
+              - PolicySubsystem_FileRoots_ReplacedFileRefusedByIdentity
+
+          - id: FileScope-Policy-SearchOnlyAncestors
+            title: >-
+              In the within and block modes the Policy subsystem shall create a scope whose roots lie below a folder that
+              the process may search but not read, and land an absolute link target through such a folder, on Linux and
+              on macOS 13 and later, because the walk by names that decides the roots needs only to look names up.
+            justification: |
+              Decomposes FileScope-System-SearchOnlyAncestors. The cost of deciding nesting by identity was that every
+              folder above a root had to be readable; searching is all the walk needs, and the primitives open such a
+              folder for search only when reading is denied.
+            children:
+              - FileScope-Policy-RootSet-SearchOnlyWalk
+            tests:
+              - "ubuntu@PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead"
+              - "macos@PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead"
+
           - id: FileScope-Policy-FileRootReadOnly
             title: >-
               The Policy subsystem shall refuse every change of a file root, in every form and whether or not the scope

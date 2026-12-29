@@ -37,8 +37,11 @@ to a folder on the way is followed like any path there (rule G9 below). **This r
   to name the real
   path** of the nested root (the message says so). A nested root reached without a link behaves as before. Roots that
   are not nested are opened as before (the path the host wrote is trusted). **With more than one folder root the path of
-  each root is walked by names, so every folder on it must be readable by the process and a link on it must lead to a
-  path that can be walked by names** (a link to a network, device, or volume target is refused with `InvalidOption`); a
+  each root is walked by names, so every folder on it must be searchable by the process and a link on it must lead to a
+  path that can be walked by names** (a link to a network, device, or volume target is refused with `InvalidOption`; a
+  folder that the process may search but not read, such as mode 711 for another user, is passed with a search-only
+  open on Linux and on macOS 13 and later, and still refuses the scope on macOS before 13, see the next but one
+  bullet); a
   scope with a single folder root is not walked and is unchanged.
 - **A nested root on another mounted file system is refused with `MountCrossing`.** A folder that is itself a root used
   to be allowed to be on another mount than the folder that contains it; a nested root is no longer such an exception
@@ -65,8 +68,8 @@ to a folder on the way is followed like any path there (rule G9 below). **This r
   `Within`:** a link whose absolute target names a root through an alias, a short name, or an `\\?\` form is **now
   followed** (read, listed, and written through) where 0.3.0 refused it with `OutsideRoots`; and a target spelled
   exactly as a root's path is now **refused with `OutsideRoots`** when the process cannot walk it by names, where 0.3.0
-  followed it: a folder above the root that the process may search but not read (Linux and macOS open each folder for
-  reading), or a link on the target's path whose target is a network, device, or volume form. **What does not change:**
+  followed it: a link on the target's path whose target is a network, device, or volume form, or (on macOS before 13
+  only) a folder above the root that the process may search but not read. **What does not change:**
   a target under no root, a sibling whose name starts with a root's name (`docs2` beside `docs`), a `UNC`, device, or
   volume form, and a target that stands in a root only by a name with a trailing dot or space are still refused with
   `OutsideRoots` (no new fault); `Block` follows no link; `Follow` is untouched; a case variant lands under the root
@@ -74,6 +77,37 @@ to a folder on the way is followed like any path there (rule G9 below). **This r
   relaxed, and a target is accepted only when the file system says it is under an open root. Residuals (a bind mount, a
   `subst` drive, or a hard-linked folder is not a link and is not seen as the root) are in threat model R31, and the
   audit of the remaining path-text comparisons is in the threat model (*Path Text Is Never a Security Decision*).
+- **A file root grants the file, by file identity, not its name (follow-up to issue 54).** A root that is a single file
+  was held as the folder that holds it plus the file's name, and the name was compared with the platform's case rule
+  (ignoring case on Windows and macOS, exact on Linux) and was the whole grant. In a folder whose case rule differs from
+  the platform's (a case-sensitive folder on Windows or macOS) a file root `secret` also admitted the distinct file
+  `SECRET`, including when an absolute link target landed on it through the root. The root now records the identity of
+  its file when it is opened, and an entry opened below the folder is inside the root only if it has that identity.
+  **What changes for a consumer:** (1) a different file whose name differs only by case, in a folder that tells case
+  apart, is now refused with `OutsideRoots` where it was read; (2) **a file that replaced the root's file after the
+  scope was created is now refused with `OutsideRoots`**, where 0.3.0 read whatever regular file had the name, as a
+  folder root does: a file written by another file renamed over it (an editor's or an installer's atomic save), or
+  deleted and created again, is no longer the granted file, so a host that grants a file that is replaced while the
+  scope lives creates the scope again or grants its folder. A file that is removed is still `NotFound`. **What does not
+  change:** the same file under every spelling the file system gives it is still read (a case variant in a folder that
+  ignores case, an absolute link target through an alias, a junction, or an 8.3 name of its folder); a sibling, a name
+  that starts with the file's name, the folder, and a path below the file are still `OutsideRoots` before any I/O,
+  whether they exist or not; links and hard links at the name follow the link mode and `AllowHardLinks`; a file root is
+  still read-only; `Scope.Check` is lexical and unchanged; no `PathFault` and no option is added, and nothing is
+  admitted that was refused (the change only refuses). On Linux and macOS the scope keeps the file open while it lives
+  (one descriptor per file root, nothing read through it, nobody blocked) so that a replacement can never be given the
+  same inode; Windows keeps nothing open (the file can be replaced, and is then refused). On the name-based fallback
+  (`AcceptReducedGuarantees` on an unsupported platform) the identity is derived from the real path, so a file replaced
+  at the same path is not told apart there (threat model R11, R26).
+- **A folder that is only searchable no longer refuses a multi-root scope on Linux and macOS 13 and later.** The walk by
+  names that classifies the roots (and lands an absolute link target) opened each folder of a root's path for reading,
+  so a folder that the process may search but not read (mode 711 for another user, `--x`) refused the scope with
+  `InvalidOption` (and a link target spelled exactly as a root, at `Within`, with `OutsideRoots`). The walk only looks
+  names up in these folders, reads links in them, and reads their identity, so when reading is denied it now opens them
+  for search only (`O_PATH` on Linux, `O_SEARCH` on macOS 13 and later) and passes. The handle is used only for those
+  steps, never to list or read, and no identity, mount, or link rule changes. **macOS before 13 has no search-only open
+  and keeps the refusal** (`InvalidOption`; name each root by a path the process can read, or grant the folder that
+  holds them); Windows is unaffected.
 - **A write follows the scope's link mode at the final name (issue 55, decision C13).** A write (`WriteFile`,
   `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace`) at a name that is a symbolic link or junction used
   to replace the name at every level. In the contained modes:

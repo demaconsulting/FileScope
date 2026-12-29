@@ -21,6 +21,7 @@ sections:
             children:
               - FileScope-Primitives-FileSystemPrimitives-Handle
               - FileScope-Primitives-PosixPrimitives-OpenNoFollow
+              - FileScope-Primitives-PosixPrimitives-SearchOnlyOpen
               - FileScope-Primitives-WindowsPrimitives-OpenNoFollow
               - FileScope-Primitives-WindowsPrimitives-Classification
               - FileScope-Primitives-WindowsPrimitives-Pinning

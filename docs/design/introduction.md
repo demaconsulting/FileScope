@@ -164,6 +164,11 @@ agent:
   approval before implementation.
 - A capability may be narrower than a folder root (a file root is read-only) but never more permissive: a file root
   behaves exactly like a folder root that contains only that file.
+- **What a file root grants is the file, decided by file identity, never by its name:** the identity of the file is
+  captured when the root is opened, and an entry opened below the folder that holds it is inside the root only if it has
+  that identity. The name only selects which written path is looked at, and can only refuse. A different file that has
+  the name (the file replaced, or a case variant in a folder that tells case apart) is outside the roots, whatever the
+  platform's rule for names says.
 - The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
   that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
   **Which root is inside which is decided by the file system, never by spelling:** the path of a root is walked name by

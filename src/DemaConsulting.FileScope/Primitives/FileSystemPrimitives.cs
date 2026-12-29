@@ -92,6 +92,32 @@ internal interface IFileSystemPrimitives
     ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent);
 
     /// <summary>
+    ///     Opens one folder name relative to an open folder, without following a link in that name, only to pass
+    ///     through the folder: to look names up in it, to read a link in it, and to read its facts.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A walk by names that only has to stand in the folders on a path (see <see cref="RootSet"/>) needs no more
+    ///         access to a folder than the right to look a name up in it. Where a folder denies reading but allows
+    ///         searching (a folder that is <c>--x</c> for the process on Linux and macOS) the open that reads the folder
+    ///         is refused, so the platforms that have a search-only open retry with it: <c>O_PATH</c> on Linux,
+    ///         <c>O_SEARCH</c> on macOS 13 and later. Nothing changes when the folder can be read (it is opened as
+    ///         <see cref="OpenIntent.ReadFolder"/> opens it), and a platform without a search-only open reports the
+    ///         refusal as <see cref="OpenChild"/> does.
+    ///     </para>
+    ///     <para>
+    ///         The handle of a search-only open is fit only for <see cref="OpenChild"/> and <see cref="ReadLink"/> relative
+    ///         to it, <see cref="GetInfo"/>, and closing: never list, reopen, or read it, or create in it. The default
+    ///         opens as <see cref="OpenIntent.ReadFolder"/> does.
+    ///     </para>
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <returns>The opened folder, or the reason it was not opened (a link is reported, never opened).</returns>
+    /// <exception cref="IOException">Thrown for operating-system errors other than the reported statuses.</exception>
+    ChildResult OpenFolderToSearch(FsHandle folder, string name) => OpenChild(folder, name, OpenIntent.ReadFolder);
+
+    /// <summary>
     ///     Reads the target text of a link relative to an open folder.
     /// </summary>
     /// <param name="folder">The open folder.</param>

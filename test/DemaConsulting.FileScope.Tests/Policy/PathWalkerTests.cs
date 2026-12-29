@@ -1948,11 +1948,13 @@ public class PathWalkerTests
     }
 
     /// <summary>
-    ///     Validates that a file root whose name later holds another regular file reads what now has the name, exactly as
-    ///     a folder root does: the grant is the name, with no identity pin.
+    ///     Validates that a file root whose name later holds another regular file refuses what now has the name, for every
+    ///     intent that opens a file: the root grants the file it was created with by identity, while a folder root that
+    ///     holds the name reads the new file. Also that the same file renamed away and back (the original, held under its
+    ///     name again) is still admitted.
     /// </summary>
     [Fact]
-    public void PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName()
+    public void PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity()
     {
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
@@ -1963,14 +1965,56 @@ public class PathWalkerTests
                 tree.Write("README.md", "ROOT-FILE");
                 using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
                 using var folder = tree.Open(mode, primitives, fast);
-                File.Delete(tree.R("README.md"));
+                File.Move(tree.R("README.md"), tree.R("moved.md"));
                 File.WriteAllText(tree.R("README.md"), "NEW-FILE");
 
                 // Act
-                var outcome = scope.Outcome("README.md");
+                var replaced = scope.Outcome("README.md");
+                var facts = scope.Walker.TryOpen("README.md", OpenIntent.Facts);
+                facts.Handle?.Dispose();
+                File.Delete(tree.R("README.md"));
+                File.Move(tree.R("moved.md"), tree.R("README.md"));
+                var restored = scope.Outcome("README.md");
 
                 // Assert
-                Assert.True(outcome == folder.Outcome("README.md") && outcome == "read:NEW-FILE", $"{name}/{mode}: {outcome}");
+                Assert.True(replaced == "refused:OutsideRoots", $"{name}/{mode}: {replaced}");
+                Assert.True(facts.Decision.Fault == PathFault.OutsideRoots && facts.Handle is null, $"{name}/{mode}: {facts.Decision}");
+                Assert.True(restored == "read:ROOT-FILE", $"{name}/{mode}: {restored}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root refuses a different file whose name differs from the file's only by case wherever the
+    ///     folder tells them apart, by direct access, and that an absolute link target that lands on it through the root
+    ///     is refused too (the walk of a target stops at the root's folder by identity and the entry is then confirmed by
+    ///     identity), while the file itself is still read. Skipped where no such folder can be made.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootDistinctFileDifferingByCase_RefusedDirectAndByTarget()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange: holder/secret is the root, holder/SECRET another file
+                using var tree = new TestTree();
+                Assert.SkipUnless(tree.MakeCaseSensitive("holder"), "no folder that tells names apart by case can be made here");
+                tree.Write("holder/secret", "ROOT-FILE");
+                tree.Write("holder/SECRET", "OTHER-FILE");
+                using var scope = tree.OpenRoots(mode, ["holder/secret"], primitives, fast);
+
+                // Act
+                var file = scope.Outcome("holder/secret");
+                var other = scope.Outcome("holder/SECRET");
+                var viaRoot = scope.Roots.RootAt(scope.Roots.Roots[0].FolderIdentity, ["SECRET"]);
+                var landed = viaRoot is null ? null : scope.Walker.Resolve(viaRoot, ["SECRET"], OpenIntent.ReadFile, "SECRET");
+                landed?.Handle?.Dispose();
+
+                // Assert: the other file is refused whether or not the platform's rule for names selects it
+                Assert.True(file == "read:ROOT-FILE", $"{name}/{mode}: {file}");
+                Assert.True(other == "refused:OutsideRoots", $"{name}/{mode}: {other}");
+                Assert.True(landed is null || (landed.Decision.Fault == PathFault.OutsideRoots && landed.Handle is null), $"{name}/{mode}: {landed?.Decision}");
             }
         }
     }

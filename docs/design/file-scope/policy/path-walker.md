@@ -68,22 +68,23 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    root skips the fast path: one name gains nothing, and a kernel that follows a relative link beneath the folder would
    reach a sibling.
 3. Walk component by component. For each name, `.` and empty names are skipped; `..` pops the folder stack (and is
-   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); under a file root the
-   only name admitted from the root's folder is the file's own (`HeldRoot.Admits`), any other name a link target
-   produces is refused with `OutsideRoots`, and a walk that would end on the folder itself is refused the same way, so a
-   file root behaves as a folder root that contains only that file; otherwise `OpenChild`
-   opens the name without following it (`ReadFolder` for intermediate names, the caller's intent for the last).
-   `NotFound` and `NotDirectory` become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder
-   opened is classified with `GetLocality` and decided by `CheckLocality`: a folder that is not on a known local file
-   system is refused with `NetworkRefused` unless reduced guarantees were accepted, because a file system mounted inside
-   a root (FUSE, a network share, overlayfs) can change the file system at any folder. Every handle is classified, not
-   only those whose device differs from their parent's: a comparison with a cached classification per device would trust
-   a recycled anonymous device number after an unmount, and a check only at a device change would trust a bind mount of
-   another file system with the same device numbering; one `fstatfs` per folder (three volume queries on Windows) is
-   the price. After its locality, every folder opened must be on the mount of the folder it was opened from: `Crosses`
-   compares their `GetMountId` and `CheckMount` refuses a crossing onto a known local file system with `MountCrossing`,
-   with or without reduced guarantees (threat model R3). The final entry's crossing is computed against its folder
-   here and decided in step 6.
+   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); under a file root only
+   the file's name is looked at from the root's folder (`HeldRoot.Selects`: a selection that can only refuse), any other
+   name a link target produces is refused with `OutsideRoots`, and a walk that would end on the folder itself is refused
+   the same way; the entry the name opens must be the file itself, by identity (`AccessEvaluator.CheckOpened`, step 6),
+   so a file root behaves as a folder root that contains only that file; otherwise `OpenChild` opens the name without
+   following it (`ReadFolder` for intermediate names, the caller's intent for the last). `NotFound` and `NotDirectory`
+   become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder opened is classified with
+   `GetLocality` and decided by `CheckLocality`: a folder that is not on a known local file system is refused with
+   `NetworkRefused` unless reduced guarantees were accepted, because a file system mounted inside a root (FUSE, a
+   network share, overlayfs) can change the file system at any folder. Every handle is classified, not only those whose
+   device differs from their parent's: a comparison with a cached classification per device would trust a recycled
+   anonymous device number after an unmount, and a check only at a device change would trust a bind mount of another
+   file system with the same device numbering; one `fstatfs` per folder (three volume queries on Windows) is the price.
+   After its locality, every folder opened must be on the mount of the folder it was opened from: `Crosses` compares
+   their `GetMountId` and `CheckMount` refuses a crossing onto a known local file system with `MountCrossing`, with or
+   without reduced guarantees (threat model R3). The final entry's crossing is computed against its folder here and
+   decided in step 6.
    - `Crosses(folder, entry)` reports a crossing when the scope is contained, the primitives claim `HandleMount`, and
      the two mount identifiers differ (an identifier that cannot be read counts as different: fail closed), unless the
      entry's identity is a held root's (`RootSet.IsRoot`): a walk may cross into a folder the caller made a root. By

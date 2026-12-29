@@ -98,28 +98,144 @@ public partial class FileScopeTests
     }
 
     /// <summary>
-    ///     Validates that a file root whose name is given to another regular file after the scope was created reads what
-    ///     now has the name, exactly as a folder root does (the grant is the name, with no identity pin).
+    ///     Validates that a file root whose name is given to another regular file after the scope was created refuses
+    ///     what now has the name in both contained modes: the root grants the file it was created with (by identity),
+    ///     never whatever has its name, while a folder root that holds the name reads the new file.
     /// </summary>
     [Fact]
-    public void FileScope_Contained_FileRoot_ReplacedAfterCreation_ReadsWhatHasTheName()
+    public void FileScope_Contained_FileRoot_ReplacedAfterCreation_RefusedByIdentity()
     {
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
             // Arrange
             using var tree = new TestTree();
             tree.Write("README.md", "ROOT-FILE");
+            tree.Write("other.txt", "OTHER");
             using var scope = Scope.Contained(tree.Root, ["README.md"], mode);
             using var folder = Scope.Contained(tree.Root, [tree.Root], mode);
             File.Delete(tree.R("README.md"));
             File.WriteAllText(tree.R("README.md"), "NEW-FILE");
 
             // Act
-            var text = scope.ReadAllText("README.md");
+            var replaced = Outcome(scope, "README.md");
+            var info = scope.TryGetInfo("README.md", out _, out var infoDecision);
 
             // Assert
-            Assert.Equal("NEW-FILE", text);
-            Assert.Equal(folder.ReadAllText("README.md"), text);
+            Assert.Equal("refused:OutsideRoots", replaced);
+            Assert.False(info);
+            Assert.Equal(PathFault.OutsideRoots, infoDecision.Fault);
+            Assert.Equal("read:NEW-FILE", Outcome(folder, "README.md"));
+            Assert.Equal("refused:OutsideRoots", Outcome(scope, "other.txt"));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root refuses, by direct access, a different file whose name differs from the file's only
+    ///     by case wherever the file system tells them apart (Linux, a case-sensitive Windows folder), in both contained
+    ///     modes, for a read and for the facts; the file itself is still read. Skipped where no folder that tells case
+    ///     apart can be made (the default on Windows and macOS when the case-sensitive attribute cannot be set).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_FileRoot_DistinctFileDifferingByCase_RefusedByDirectAccess()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: holder/secret is the root, holder/SECRET is another file
+            using var tree = new TestTree();
+            Assert.SkipUnless(tree.MakeCaseSensitive("holder"), "no folder that tells names apart by case can be made here");
+            tree.Write("holder/secret", "ROOT-FILE");
+            tree.Write("holder/SECRET", "OTHER-FILE");
+            using var scope = tree.OpenScopeRoots(mode, ["holder/secret"]);
+
+            // Act
+            var file = Outcome(scope, "holder/secret");
+            var other = Outcome(scope, "holder/SECRET");
+            var info = scope.TryGetInfo("holder/SECRET", out _, out var infoDecision);
+
+            // Assert
+            Assert.Equal("read:ROOT-FILE", file);
+            Assert.Equal("refused:OutsideRoots", other);
+            Assert.False(info);
+            Assert.Equal(PathFault.OutsideRoots, infoDecision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an absolute link target that lands on a different file whose name differs from a file root's
+    ///     only by case, through the root, is refused wherever the file system tells them apart: Within lands on the root
+    ///     by the identity of its folder and then refuses the entry because it is not the root's file, and Block refuses
+    ///     the link. Skipped where no folder that tells case apart can be made.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_FileRoot_DistinctFileDifferingByCase_AbsoluteTargetRefused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: holder/secret is the root, holder/SECRET another file; links/l is reported as a link to it
+            using var tree = new TestTree();
+            Assert.SkipUnless(tree.MakeCaseSensitive("holder"), "no folder that tells names apart by case can be made here");
+            tree.Write("holder/secret", "ROOT-FILE");
+            tree.Write("holder/SECRET", "OTHER-FILE");
+            tree.Folder("links");
+            var primitives = ScriptedLink(tree.R("holder/SECRET"));
+            using var scope = tree.OpenScopeRoots(mode, ["holder/secret", "links"], primitives, useKernelFastPath: false);
+            using var toFile = tree.OpenScopeRoots(
+                mode, ["holder/secret", "links"], ScriptedLink(tree.R("holder/secret")), useKernelFastPath: false);
+
+            // Act
+            var viaLink = Outcome(scope, "links/l");
+            var viaLinkToFile = Outcome(toFile, "links/l");
+
+            // Assert
+            Assert.Equal(mode == LinkMode.Block ? "refused:LinkRefused" : "refused:OutsideRoots", viaLink);
+            Assert.Equal(mode == LinkMode.Block ? "refused:LinkRefused" : "read:ROOT-FILE", viaLinkToFile);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the file a file root was created with is still admitted under every spelling a file system
+    ///     gives it: a case variant where the folder ignores case, and, for an absolute link target that lands on it
+    ///     through the root, the folder spelled through a link to it (an alias) or by its short (8.3) name where that is
+    ///     enabled; the target's file is read at Within and the link refused at Block. Each spelling that does not exist
+    ///     on the machine is skipped, but at least the alias runs.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_FileRoot_SameFileUnderAnotherSpelling_StillAdmitted()
+    {
+        // Arrange: long-holder/README.md is the root; an alias of long-holder and its other spellings
+        using var tree = new TestTree();
+        tree.Write("long-holder/README.md", "ROOT-FILE");
+        tree.Folder("links");
+        var alias = Path.Join(tree.Base, "alias-of-holder");
+        TestTree.CreateFolderLinkToLink(alias, tree.R("long-holder"));
+        var spellings = new List<string> { Path.Join(alias, "README.md") };
+        if (tree.IgnoresCase())
+        {
+            spellings.Add(Path.Join(tree.R("long-holder"), "readme.md"));
+            spellings.Add(Path.Join(alias, "README.MD"));
+        }
+
+        var shortFolder = Path.Join(tree.Root, "LONG-H~1");
+        if (OperatingSystem.IsWindows() && Directory.Exists(shortFolder))
+        {
+            spellings.Add(Path.Join(shortFolder, "README.md"));
+        }
+
+        foreach (var spelling in spellings)
+        {
+            var primitives = ScriptedLink(spelling);
+            using var within = tree.OpenScopeRoots(LinkMode.Within, ["long-holder/README.md", "links"], primitives, useKernelFastPath: false);
+            using var block = tree.OpenScopeRoots(LinkMode.Block, ["long-holder/README.md", "links"], primitives, useKernelFastPath: false);
+
+            // Act
+            var direct = Outcome(within, "long-holder/README.md");
+            var viaLink = Outcome(within, "links/l");
+            var blocked = Outcome(block, "links/l");
+
+            // Assert
+            Assert.Equal("read:ROOT-FILE", direct);
+            Assert.True(viaLink == "read:ROOT-FILE", $"'{spelling}': {viaLink}");
+            Assert.Equal("refused:LinkRefused", blocked);
         }
     }
 
@@ -187,11 +303,13 @@ public partial class FileScopeTests
     }
 
     /// <summary>
-    ///     Validates the invariant that a file root behaves exactly like a folder root that contains only that file: for
-    ///     every link mode, with and without hard links allowed, and for every way the file can be named or changed (the
-    ///     file, a case variant, a path with a '..' segment, a trailing separator, removed, replaced by another file,
-    ///     hard-linked, and where links can be created, replaced by a link to an allowed root or to the outside), reading
-    ///     it through a file root gives the same outcome as reading it through the folder that holds it.
+    ///     Validates the invariant that a file root behaves exactly like a folder root that contains only that file (as it
+    ///     was when the scope was created): for every link mode, with and without hard links allowed, and for every way the
+    ///     file can be named or changed (the file, a case variant, a path with a '..' segment, a trailing separator,
+    ///     removed, hard-linked, and where links can be created, replaced by a link to an allowed root or to the outside),
+    ///     reading it through a file root gives the same outcome as reading it through the folder that holds it. A file
+    ///     replaced by another regular file is the one difference: a folder root reads what has the name, a file root
+    ///     grants the file itself (see <c>FileScope_Contained_FileRoot_ReplacedAfterCreation_RefusedByIdentity</c>).
     /// </summary>
     [Fact]
     public void FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile()
@@ -202,11 +320,6 @@ public partial class FileScopeTests
         {
             ("intact", _ => { }),
             ("removed", tree => File.Delete(tree.R("holder/README.md"))),
-            ("replaced", tree =>
-            {
-                File.Delete(tree.R("holder/README.md"));
-                File.WriteAllText(tree.R("holder/README.md"), "NEW-FILE");
-            }),
             ("hard-linked", tree => tree.HardLink("holder/copy.md", tree.R("holder/README.md"))),
         };
         if (links)
@@ -266,4 +379,17 @@ public partial class FileScopeTests
     /// <returns>The outcome.</returns>
     private static string Outcome(Scope scope, string path) =>
         scope.TryReadAllText(path, out var text, out var decision) ? $"read:{text}" : $"refused:{decision.Fault}";
+
+    /// <summary>
+    ///     Makes primitives that report the name 'l' as a link with an absolute target, whatever the folder holds, so a
+    ///     link whose target a test chooses needs no privilege to create.
+    /// </summary>
+    /// <param name="target">The target text of the link.</param>
+    /// <returns>The primitives.</returns>
+    private static FaultInjectingPrimitives ScriptedLink(string target) =>
+        new(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapOpenChild = (name, result) => name == "l" ? new ChildResult(null, ChildStatus.Link) : result,
+            MapReadLink = (name, stored) => name == "l" ? target : stored,
+        };
 }

@@ -95,7 +95,7 @@ sections:
               - id: FileScope-Policy-RootSet-NestedUntraceable
                 title: >-
                   The RootSet unit shall refuse with the InvalidOption fault a root of a scope with more than one folder
-                  root whose path cannot be walked name by name (a folder on it that cannot be opened, or a link on it
+                  root whose path cannot be walked name by name (a folder on it that cannot be searched, or a link on it
                   whose target cannot be followed by names), and with the Changed fault a root whose walk by names ends
                   in another folder than the one it was learned to be, closing every handle it opened.
                 justification: |
@@ -187,7 +187,8 @@ sections:
                   walk the target by names from its file-system root, following a link's target the same way and counting
                   the links read against the limit it is given, and land the target under the root that holds the first
                   folder the walk stands in with a root's identity (a folder root with that identity, preferred, or a file
-                  root whose holding folder has it and whose name is exactly the name below it; of equal roots the first
+                  root whose holding folder has it and whose name selects the names below it, which the walk from the
+                  root then confirms by the file's identity; of equal roots the first
                   given), returning the names still to be walked below it, whatever alias, link, chain of links, or
                   spelling the target used; a target that ends at a root's folder shall land with no name left, and a
                   target that stands in no open root, or cannot be walked by names, shall land nowhere.
@@ -219,12 +220,42 @@ sections:
                   - RootSet_Open_FileRootWithShortName_RefusedOnlyForFileRootsUnderWindowsRules
                   - RootSet_Open_FileRootFailsMidway_ClosesEveryHandle
 
+              - id: FileScope-Policy-RootSet-FileRootIdentity
+                title: >-
+                  The RootSet unit shall read the identity of the file of a file root from the file's own handle when the
+                  root is opened (as written for an outer root, and walked from the container for a nested root, which must
+                  equal the identity learned), record it with the root and none for a folder root, keep the file's handle
+                  open until the root set is disposed wherever holding it does not pin the file's name (Linux and macOS),
+                  so that no file that replaces the root's file can have its identity, and close it with the root.
+                justification: |
+                  The identity is what a file root grants. A file system gives the inode of a deleted file to a new file at
+                  once, so only a handle that holds the inode makes the identity unique for the life of the scope; where a
+                  held handle would block the replacement of the file (Windows) it is not kept, and a recreated file has
+                  another file ID.
+                tests:
+                  - RootSet_Open_FileRoot_CapturesTheIdentityOfTheFile
+
+              - id: FileScope-Policy-RootSet-SearchOnlyWalk
+                title: >-
+                  The RootSet unit shall pass a folder that the process may search but not read when it walks the path of
+                  a root, or of an absolute link target, by names (on Linux, and on macOS 13 and later), so that the roots
+                  below such a folder are opened and a target through it lands under a root, and shall keep refusing the
+                  path where the platform has no search-only open.
+                justification: |
+                  The walk only looks names up, reads links, and reads identities in the folders above a root, which needs
+                  no more than search permission; refusing a folder for lack of read permission was a cost that nothing
+                  required. No identity, mount, or link rule is changed.
+                tests:
+                  - "ubuntu@RootSet_Open_RootsBelowSearchOnlyFolder_OpenedAndLandedByNames"
+                  - "macos@RootSet_Open_RootsBelowSearchOnlyFolder_OpenedAndLandedByNames"
+
               - id: FileScope-Policy-RootSet-FileRootExact
                 title: >-
-                  The RootSet unit shall match a file root only to exactly the file's path, by its requested or real
-                  spelling and under the platform's identity rule, and never to a path below it, a name that starts with
-                  its name, a sibling, or its folder; a folder root that contains the file shall be preferred, so a file
-                  root never narrows it.
+                  The RootSet unit shall select a file root only for exactly the file's path, by its requested or real
+                  spelling and under the platform's identity rule for names, and never for a path below it, a name that
+                  starts with its name, a sibling, or its folder; the selection only refuses, because what the root grants
+                  is decided by the file's identity (FileScope-Policy-AccessEvaluator-FileRootIdentity); a folder root
+                  that contains the file shall be preferred, so a file root never narrows it.
                 justification: |
                   The matching is where a one-file grant could widen into its folder.
                 tests:

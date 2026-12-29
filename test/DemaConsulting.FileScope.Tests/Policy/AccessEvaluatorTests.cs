@@ -671,18 +671,53 @@ public class AccessEvaluatorTests
         tree.Write("README.md");
         using var block = OpenOnTree(tree, LinkMode.Block, ["README.md"]);
         using var within = OpenOnTree(tree, LinkMode.Within, ["README.md"]);
-        var linked = File1 with { LinkCount = 3 };
 
         // Act / Assert
         foreach (var scope in new[] { block, within })
         {
             var root = scope.Roots.Roots[0];
+            var linked = File1 with { LinkCount = 3, Identity = root.LeafIdentity!.Value };
             var allowing = new AccessEvaluator(scope.Roots, allowHardLinks: true);
             foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.Facts })
             {
                 Assert.Equal(PathFault.HardLinkRefused, scope.CheckOpened(linked, root.AllowedPath, root, ["README.md"], intent, "README.md").Fault);
                 Assert.True(allowing.CheckOpened(linked, root.AllowedPath, root, ["README.md"], intent, "README.md").IsAllowed);
             }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an entry opened under a file root is inside the root only if it is the file the root was created
+    ///     with, by identity: the same identity is decided as any file is, another identity (a file that replaced it, or a
+    ///     different file whose name differs only by case) is refused with OutsideRoots and the hint that names the
+    ///     cause, for every intent, in both contained modes; a folder root has no such pin.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_FileRootEntryOfAnotherIdentity_OutsideRoots()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var block = OpenOnTree(tree, LinkMode.Block, ["README.md"]);
+        using var within = OpenOnTree(tree, LinkMode.Within, ["README.md"]);
+        using var folder = OpenOnTree(tree, LinkMode.Within, ["."]);
+
+        // Act / Assert
+        foreach (var scope in new[] { block, within })
+        {
+            var root = scope.Roots.Roots[0];
+            var sameIdentity = root.LeafIdentity!.Value;
+            var same = File1 with { Identity = sameIdentity };
+            var other = File1 with { Identity = new FileIdentity(sameIdentity.Volume + 1, sameIdentity.FileId) };
+            foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.Facts, OpenIntent.WriteFile, OpenIntent.DeleteFile })
+            {
+                Assert.True(scope.CheckOpened(same, root.AllowedPath, root, ["README.md"], intent, "README.md").IsAllowed);
+                var refused = scope.CheckOpened(other, root.AllowedPath, root, ["README.md"], intent, "README.md");
+                Assert.Equal(PathFault.OutsideRoots, refused.Fault);
+                Assert.Contains("another file", refused.Hint, StringComparison.Ordinal);
+            }
+
+            Assert.True(folder.CheckOpened(other, folder.Roots.Roots[0].AllowedPath + "/README.md", folder.Roots.Roots[0], ["README.md"], OpenIntent.ReadFile, "README.md").IsAllowed);
         }
     }
 

@@ -342,7 +342,6 @@ sections:
                 tests:
                   - PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed
                   - PathWalker_TryOpen_FileRoot_FolderIntent_NotFound
-                  - PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName
                   - PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent
                   - PathWalker_TryOpen_FileRootReplacedBySymlink_LinkRefused
                   - PathWalker_TryOpen_FileRootReplacedByLinkToItsFolder_Refused
@@ -355,6 +354,21 @@ sections:
                   - PathWalker_TryOpen_LinkInFolderRootToFileRoot_WithinAllowedBlockRefused
                   - PathWalker_TryOpen_MixedRoots_FolderRootBehaviorUnchanged
                   - PathWalkerRace_FileRootLeafSwappedForLinkAtEachHook_RefusedOrOriginal
+
+              - id: FileScope-Policy-PathWalker-FileRootIdentity
+                title: >-
+                  The PathWalker unit shall refuse with the OutsideRoots fault any entry opened below a file root that is
+                  not the file the root was created with, in both contained modes: a file that replaced it under the same
+                  name, and a different file whose name differs only by case in a folder that tells case apart, both for a
+                  path walked from the root and for a name below the root's folder that an absolute link target landed
+                  on, while the file itself, also after it was moved away and back, is still opened.
+                justification: |
+                  The walk from a file root's held folder opens the name, and the decision on the opened handle confirms
+                  the file by identity, so no rule for names can admit another file (FileScope issue 51, review of
+                  2026-12-29).
+                tests:
+                  - PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity
+                  - "ubuntu@PathWalker_TryOpen_FileRootDistinctFileDifferingByCase_RefusedDirectAndByTarget"
 
               - id: FileScope-Policy-PathWalker-FileRootNoSiblings
                 title: >-

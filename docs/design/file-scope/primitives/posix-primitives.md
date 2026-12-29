@@ -53,6 +53,15 @@ The C library entry points are declared once in a nested `Native` class with sou
   folder intent is classified again by an open without `O_DIRECTORY`: `ELOOP` is a link, a folder opened after a race is
   accepted, anything else is not a folder. A successful folder-intent open is checked with `fstat`, and a non-folder is
   closed and reported as `NotDirectory`.
+- **`OpenFolderToSearch(folder, name)`**: opens a folder name only to pass through it (look names up in it, read a link
+  in it, `fstat` it). It opens as `OpenChild` does for the `ReadFolder` intent; only when that is denied
+  (`EACCES`: the process may search the folder that holds the name but may not read the folder itself, `--x`) and the
+  derived class has `SearchOnlyFlags` does it open again with them: `O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`
+  (`O_PATH` 0x200000) on Linux, `O_SEARCH | O_NOFOLLOW | O_CLOEXEC` (`O_SEARCH` is `O_EXEC | O_DIRECTORY`, 0x40100000,
+  defined by macOS 13 and later) on macOS. The result must `fstat` as a folder; if the second open fails for any reason
+  the folder stays denied. The descriptor allows `fstat`, `fstatfs`, `openat`, and `readlinkat` relative to it and
+  nothing else the library does (no listing, reopening, reading, or creating), and the root-set walk, its only user,
+  uses it for exactly those steps.
 - **`ReadLink(folder, name)`**: `readlinkat` into a 4,096-byte buffer, decoded as UTF-8.
 - **`GetInfo(handle)`**: the derived `Stat` gives the kind (from the `st_mode` type bits), the link count, and the
   identity (`st_dev`, `st_ino`); `ClassifyFileSystem` gives the locality. A link count of zero sets `NameRemoved`: every

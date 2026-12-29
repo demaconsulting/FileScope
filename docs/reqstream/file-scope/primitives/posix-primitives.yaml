@@ -26,6 +26,21 @@ sections:
                   - "ubuntu@PosixPrimitives_ReadLink_RelativeTarget_ReturnsText"
                   - "macos@PosixPrimitives_ReadLink_RelativeTarget_ReturnsText"
 
+              - id: FileScope-Primitives-PosixPrimitives-SearchOnlyOpen
+                title: >-
+                  On Linux, and on macOS 13 and later, the PosixPrimitives unit shall open a folder name only to pass
+                  through it (to look names up, read links, and read facts): as it opens a folder to read it, and, when
+                  that is denied, with a search-only open (O_PATH on Linux, O_SEARCH on macOS) that follows no link and
+                  yields a folder; a name that is a file, a link, or missing shall be reported as OpenChild reports it, and
+                  a platform without the open shall report the denial.
+                justification: |
+                  The walk by names that decides which roots lie inside which only needs the right to look names up in the
+                  folders above a root. A folder that denies reading but allows searching is passed with the weakest open
+                  that serves, used only after the read open is denied and only for these steps, so no policy changes.
+                tests:
+                  - "ubuntu@PosixPrimitives_OpenFolderToSearch_ReadDeniedSearchAllowed_OpensForSearchOnly"
+                  - "macos@PosixPrimitives_OpenFolderToSearch_ReadDeniedSearchAllowed_OpensForSearchOnly"
+
               - id: FileScope-Primitives-PosixPrimitives-Facts
                 title: >-
                   On Linux and macOS the PosixPrimitives unit shall report a named pipe as another kind, a hard-

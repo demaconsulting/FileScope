@@ -34,7 +34,10 @@ namespace DemaConsulting.FileScope;
 ///         A root is a folder or a single regular file. A file root behaves exactly like a folder root that contains
 ///         only that file, under every setting (link mode, <see cref="ScopeOptions.AllowHardLinks"/>, reduced
 ///         guarantees): a sibling, a name that only starts with its name, its folder, and a path below it are outside the
-///         roots, and the folder that holds it cannot be listed or globbed through it. A file root is read-only: every
+///         roots, and the folder that holds it cannot be listed or globbed through it. A file root grants the file it was
+///         created with, found by its file identity, never whatever has its name: a different file that has the name
+///         later (the file replaced by another, or another file whose name differs only by case on a file system that tells
+///         them apart) is outside the roots. A file root is read-only: every
 ///         write, creation, and deletion through it is refused with <see cref="PathFault.Denied"/>, <see cref="Check"/>
 ///         included.
 ///     </para>

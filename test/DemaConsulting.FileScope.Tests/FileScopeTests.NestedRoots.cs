@@ -360,4 +360,47 @@ public partial class FileScopeTests
             }
         }
     }
+
+    /// <summary>
+    ///     Validates that roots below a folder the process may search but not read (mode 311, so for its owner, the test
+    ///     process, <c>-wx</c>: the permissions that 711 gives another user) are created and used in both contained modes:
+    ///     the walk by names that classifies the roots passes the folder with a search-only open, so neither a scope of
+    ///     two folder roots, nor a root nested in another, nor an absolute link target that lands under a root through
+    ///     the folder is refused. Skipped on Windows (no permission bits), when the process can read the folder anyway
+    ///     (running as root), and on macOS before 13 (no search-only open).
+    /// </summary>
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void FileScope_Contained_SearchOnlyAncestorOfRoots_CreatedAndWalked()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX permission bits");
+        Assert.SkipWhen(OperatingSystem.IsMacOS() && !OperatingSystem.IsMacOSVersionAtLeast(13), "macOS before 13 has no search-only open");
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            // Arrange: base/root/anc is mode 711 and holds the roots r1 (with sub) and r2; r1/to-r2 links to r2/g.txt
+            using var tree = new TestTree();
+            tree.Write("anc/r1/f.txt", "ONE");
+            tree.Write("anc/r1/sub/s.txt", "NESTED");
+            tree.Write("anc/r2/g.txt", "TWO");
+            if (mode == LinkMode.Within)
+            {
+                tree.SymbolicLink("anc/r1/to-r2", tree.R("anc/r2/g.txt"));
+            }
+
+            var anc = tree.R("anc");
+            using var searchOnly = tree.MakeSearchOnly("anc");
+            Assert.SkipWhen(TestTree.CanList(anc), "the process can read the folder anyway (running as root)");
+
+            // Act
+            using var scope = Scope.Contained(tree.Root, [tree.R("anc/r1"), tree.R("anc/r2"), tree.R("anc/r1/sub")], mode);
+            var one = scope.ReadAllText(tree.R("anc/r1/f.txt"));
+            var two = scope.ReadAllText(tree.R("anc/r2/g.txt"));
+            var nested = scope.ReadAllText(tree.R("anc/r1/sub/s.txt"));
+            var viaLink = mode == LinkMode.Within ? scope.ReadAllText(tree.R("anc/r1/to-r2")) : "TWO";
+
+            // Assert
+            Assert.Equal(["ONE", "TWO", "NESTED", "TWO"], [one, two, nested, viaLink]);
+            Assert.Equal(3, scope.Roots.Count);
+        }
+    }
 }

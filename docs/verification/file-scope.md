@@ -141,8 +141,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
     `FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile`
   - the same file read through a file root and through the folder that holds it gives the same outcome in both
   contained modes, with and without hard links allowed, for every way the file is named or changed (the file, a case
-  variant, `..`, a trailing separator, removed, replaced, hard-linked, and where links can be created, linked to an
-  allowed root or to the outside); `FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode` - a file root written as a
+  variant, `..`, a trailing separator, removed, hard-linked, and where links can be created, linked to an
+  allowed root or to the outside; a file replaced by another file is the one difference, see *FileRootByIdentity*);
+  `FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode` - a file root written as a
   link is refused in the block mode and read in the within mode only when it resolves inside an allowed root;
   `FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed` - a hard-linked file root is refused unless hard
   links are allowed. `FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName` - the
@@ -151,9 +152,26 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   file in the within and block modes, lists its real path as its root, and reports its metadata;
   `FileScope_Contained_FileRoot_SiblingsParentAndPrefixRefused` - a sibling, a name that starts with the file's name,
   the folder, the folder above, `..` and below-the-file forms are refused with `OutsideRoots` without reading anything,
-  the folder cannot be listed, and a wildcard glob selects nothing where a literal glob selects the file;
-  `FileScope_Contained_FileRoot_ReplacedAfterCreation_ReadsWhatHasTheName` - as in a folder root, whatever regular file
-  now has the name is read.
+  the folder cannot be listed, and a wildcard glob selects nothing where a literal glob selects the file.
+- **FileRootByIdentity**: `FileScope_Contained_FileRoot_ReplacedAfterCreation_RefusedByIdentity` - after the file is
+  deleted and another file is created at its name (a recreated file, whose inode a file system may reuse unless the
+  file is held, as the scope holds it on Linux and macOS), the read and the facts query are `OutsideRoots` in both
+  modes, while a folder root of the same tree reads the new file; it fails on the old name grant.
+  `FileScope_Contained_FileRoot_DistinctFileDifferingByCase_RefusedByDirectAccess` and
+  `..._AbsoluteTargetRefused` (Ubuntu in CI; Windows locally in a folder made case-sensitive with the Windows folder
+  attribute for it, skipped where that is not permitted or on a case-insensitive macOS volume) - with
+  `holder/secret` the root and another file `holder/SECRET`, the other file is `OutsideRoots` by a written path, and
+  when an absolute link target (scripted, so no privilege is needed) lands on it through the root at Within (Block
+  refuses the link); a control link to the real file is read at Within. On Linux they pass on the old rule too (pins):
+  its rule for names is case-sensitive there; on a case-sensitive Windows folder they read the other file before the
+  change. `FileScope_Contained_FileRoot_SameFileUnderAnotherSpelling_StillAdmitted` - the same file is still read
+  through an absolute link target spelled through an alias of its folder (a link or junction), a case variant where the
+  folder ignores case, and the 8.3 name of its folder where enabled, and Block refuses the link (a pin on the old
+  behavior).
+- **SearchOnlyAncestors**: `FileScope_Contained_SearchOnlyAncestorOfRoots_CreatedAndWalked` (Ubuntu and macOS 13 and
+  later; skipped on Windows, as root, and before macOS 13) - roots below a folder with mode 311 (for its owner, the
+  test process, `-wx`: the permissions 711 gives another user), a root nested in another, and an absolute link target
+  through the folder, are created and read in both modes; before the change the scope was refused with `InvalidOption`.
 - **FileRootReadOnly**: `FileScope_Contained_FileRoot_WritesDenied` - a write, an exclusive creation, and a deletion of
   the file root are refused with `Denied`, the check for a write agrees, a sibling is `OutsideRoots`, and the file and
   its folder are unchanged; `FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged` - a write

@@ -160,6 +160,13 @@ by `AllowHardLinks` as in a folder root:
   root, for reading and for its facts, is refused with `HardLinkRefused` in both modes, and allowed with the hard-link
   option.
 
+**FileScope-Policy-AccessEvaluator-FileRootIdentity** - an entry opened under a file root must be the file itself:
+
+- `AccessEvaluator_CheckOpened_FileRootEntryOfAnotherIdentity_OutsideRoots` - over a file root in both contained modes
+  and for every intent that opens a file (read, facts, rewrite, deletion), an entry with the identity captured for the
+  root is decided as any file is, and an entry with another identity is refused with `OutsideRoots` and the hint that
+  names the cause (another file); under a folder root the same facts are allowed.
+
 **FileScope-Policy-AccessEvaluator-FileRootChange** - a file root is read-only:
 
 - `AccessEvaluator_CheckChange_FileRoot_Denied` - the change of a file root is refused with `Denied` and the hint to add

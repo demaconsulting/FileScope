@@ -863,8 +863,9 @@ internal sealed class PathWalker
                     continue;
                 }
 
-                // A file root admits only its one name: a relative link target at that name must not reach a sibling
-                if (stack.Count == 0 && !root.Admits([name]))
+                // A file root's folder holds one name that can be looked at: a relative link target at that name must not
+                // reach a sibling (and what the name opens must be the file, which the decision on the entry confirms)
+                if (stack.Count == 0 && !root.Selects([name]))
                 {
                     return (null, null, PathDecision.Refuse(PathFault.OutsideRoots, input), false);
                 }

@@ -94,6 +94,11 @@ agent this means:
 - A change that adds, relaxes, or special-cases a policy rule is a **security-level change** and needs the owner's
   approval before implementation.
 - A capability may be narrower than a folder root (a file root is read-only) but never more permissive.
+- **What a file root grants is the file, decided by file identity, never by its name:** the identity of the file is
+  captured when the root is opened, and an entry opened below the folder that holds it is inside the root only if it has
+  that identity. The name only selects which written path is looked at, and can only refuse. A different file that has
+  the name (the file replaced, or a case variant in a folder that tells case apart) is outside the roots, whatever the
+  platform's rule for names says.
 - The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
   that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
   **Which root is inside which is decided by the file system, never by spelling:** the path of a root is walked name by
@@ -273,13 +278,12 @@ outside every root when it was opened as the host's own path, in both modes and 
   classify and is opened as before.
 - **Refused as a whole.** At Block a link on the way refuses the creation with `LinkRefused`, naming the link when it is
   a name the root was written with; at Within a link whose target is under no open root refuses it with `OutsideRoots`.
-  There is no new fault: a nested root that is
-  refused fails the whole creation, as any other bad root does, so the grant never changes silently, and the message
-  says to name the root by its real path. Roots that are each other's container have no root to be opened through and
-  are refused with `InvalidOption`, as is a root whose path cannot be walked by names (a link to a network, device, or
-  volume target, a folder the process cannot open): it cannot be shown to stay clear of the other roots. A root that
-  is named inside a file root does not exist and is `NotFound`. A root whose walk and whose learned open disagree is
-  `Changed`.
+  There is no new fault: a nested root that is refused fails the whole creation, as any other bad root does, so the
+  grant never changes silently, and the message says to name the root by its real path. Roots that are each other's
+  container have no root to be opened through and are refused with `InvalidOption`, as is a root whose path cannot be
+  walked by names (a link to a network, device, or volume target, a folder the process cannot search, or on macOS before
+  13 read): it cannot be shown to stay clear of the other roots. A root that is named inside a file root does not exist
+  and is `NotFound`. A root whose walk and whose learned open disagree is `Changed`.
 - **Every rule of a walk applies.** A nested root on another mount than the folder that contains it is `MountCrossing`
   (R3: a nested root is not the held-root exception, because an unprivileged bind or FUSE mount planted at exactly the
   nested path is the attack), a nested root on a file system that is not local is classified as not local (R15), and
@@ -317,7 +321,8 @@ target was mapped onto a root by comparing its text with the root's requested an
   that cannot be opened; a name that is gone; more links than allowed) lands nowhere.
 - **Fail closed, no new rule.** A target that lands under no open root is refused with `OutsideRoots`, as before, with
   the same message that names the link of the caller's text (never the target); a target that is the file of a file root
-  lands only with exactly that name below the folder that holds it. A folder root is preferred over a file root of the
+  lands only with a name that selects the file below the folder that holds it, and is then confirmed by the file's
+  identity like any other access. A folder root is preferred over a file root of the
   same folder, and the outermost root is the one a target lands under when a root lies inside another, which is the same
   grant. At Block no link is followed, so nothing here applies. No `PathFault` and no option is added; the policy of a
   level is unchanged and no target that lands under no root is accepted.
@@ -345,9 +350,11 @@ it matches patterns on entries that were already decided; or it only words a mes
   They are defense in depth after the held-handle walk, on observations of the handle: each can only add a refusal
   (`OutsideRoots`, `ShortName`, `Changed`); the authority is that the entry was opened relative to a held root, never
   the text.
-- **`HeldRoot.Admits`** compares one name below a file root's folder with the fixed name the file root grants. A file
-  root grants a name, not a file (R26), and the name follows the platform's case rule, so in a folder with another case
-  rule than the platform's a case variant of that one name is admitted (the residual of R26).
+- **`HeldRoot.Selects`** compares one name below a file root's folder with the name the file root was written with. It
+  selects and never grants: it can only refuse (a name that is not the file's is `OutsideRoots` before any I/O, whether
+  it exists or not, so the other names of the folder are never told apart), and an entry opened under a file root must
+  be the file itself by identity (`HeldRoot.LeafIdentity`, checked by `AccessEvaluator.CheckOpened`), so a name this
+  accepts that holds another file is `OutsideRoots` too (R26).
 - **`RootSet.Trace`, `PathWalker.Walk`** compare a component with `.`, `..`, and the empty name. The component is a
   movement of a held handle, never a containment decision: `..` pops a held folder, and above the root it is refused.
 - **`RootSet.Land`, `RootSet.RootAt`, and the nested-root classification** compare nothing: they use file identity only
@@ -371,9 +378,9 @@ it matches patterns on entries that were already decided; or it only words a mes
 - **`ContentLocation` and `ReferenceSyntax`** compare logical resource paths and URI schemes, which are not file-system
   paths; every file read goes through a scope.
 
-Apart from the one residual of R26 (a file root's name is compared with the platform's case rule), nothing in this list
-can admit an entry that the held-handle walk did not reach, and no lexical pre-filter is left that could disagree with
-identity in the permissive direction.
+Nothing in this list can admit an entry that the held-handle walk did not reach, and no lexical pre-filter is left that
+could disagree with identity in the permissive direction: the only name comparison that remains for a file root only
+selects what is looked at, and what is granted is decided by identity.
 
 ### File Roots
 
@@ -383,18 +390,38 @@ its own (see *Design Invariants*):
 
 - **Representation.** The scope holds the handle of the folder that holds the file (for a file root that is not inside
   another root, the folders above it are followed once and trusted at creation, exactly as the folders above a folder
-  root are; the way to a file root inside another root is walked under the link mode, see *Nested Roots*) and the file's
-  name. Only that name is
-  admitted below the folder, so every walk, link rule, and check (`PathWalker`, `AccessEvaluator.CheckOpened`, the
-  settled name confirmation, the mount check) is the folder-root code, unchanged, and decides on the opened handle. The
-  root is local only when both the file and the folder held for it are on a known local file system, so a file on a
-  network or unknown file system needs `AcceptReducedGuarantees` exactly as a folder root there does.
-- **Exact matching (T7, T8).** A file root contains exactly its own path, by its requested or real spelling, under the
-  platform's identity rule. A path below the file, a longer name that starts with its name (`README.md.bak`), a
-  sibling, the folder that holds the file, and any `..` form that collapses onto one of these are `OutsideRoots`; a
+  root are; the way to a file root inside another root is walked under the link mode, see *Nested Roots*), the file's
+  name, and the file's identity, read from the file's own handle when the root is opened. The name selects what is
+  looked at below the folder and the identity is what is granted, so every walk, link rule, and check (`PathWalker`,
+  `AccessEvaluator.CheckOpened`, the settled name confirmation, the mount check) is the folder-root code, with one more
+  condition on the opened entry, and decides on the opened handle. On Linux and macOS the file's handle is also kept
+  open until the scope is disposed (nothing is read through it, and it blocks nobody there): a file system gives a
+  deleted file's inode to a new file at once (tmpfs and ext4 do), so without it a file that replaced the root's file
+  could have the same identity; while a handle holds the inode no other file can. On Windows a held handle would pin the
+  file's name, so it is not kept and the file can still be replaced; NTFS and ReFS give a recreated file another file
+  ID. The root is local only when both the file and the folder held for it are on a known local file system, so a file
+  on a network or unknown file system needs `AcceptReducedGuarantees` exactly as a folder root there does.
+- **The file itself, by identity (T7, T8, R26).** An entry opened below a file root's folder is inside the root only
+  if it is the file the root was created with: its identity (device and file ID, read from the opened handle) equals
+  the identity captured when the root was opened (`HeldRoot.LeafIdentity`, decided by `AccessEvaluator.CheckOpened`).
+  A different file that has the name is `OutsideRoots`, whatever the platform's rule for names says: another file
+  whose name differs only by case in a folder that tells them apart (a case-sensitive folder on Windows or macOS), and
+  a file that replaced the root's file (renamed over it, or deleted and created again). It applies to every walk
+  that ends under the file root: a direct path, a relative link target, and an absolute link target that lands on the
+  root's folder (`RootSet.RootAt` only selects the root by the folder's identity and the form of the names; the walk
+  from its held handle decides on the entry). The same file under another spelling is admitted wherever the file
+  system gives it one: a case variant in a folder that ignores case, and, in an absolute link target, the folder
+  spelled through an alias (a junction or a symbolic link) or by its 8.3 name. Another name of the same file in the
+  folder (a hard link) is not selected, so it is `OutsideRoots`.
+- **Exact matching (T7, T8).** A file root selects exactly its own path, by its requested or real spelling, under the
+  platform's identity rule for names. A path below the file, a longer name that starts with its name (`README.md.bak`),
+  a sibling, the folder that holds the file, and any `..` form that collapses onto one of these are `OutsideRoots`
+  before any I/O (so the other names of the folder are never told apart by whether they exist); a
   relative link target at the file's name that reaches another name is `OutsideRoots` too, and the kernel fast path
-  is not used, so no other name is ever opened. Case follows the platform: Windows and macOS compare ignoring case,
-  Linux compares exactly. 8.3 short names, alternate data streams, and trailing dots or spaces are refused before any
+  is not used, so no other name is ever opened. The rule for names only chooses what is looked at: Windows and macOS
+  compare ignoring case, Linux compares exactly, and in a folder with the other rule the file's identity decides (a
+  distinct case variant is refused, and on a folder that ignores case on Linux a case variant is not selected, which
+  fails closed). 8.3 short names, alternate data streams, and trailing dots or spaces are refused before any
   I/O by the contained-mode name rules (T5, T6); a file root itself written with an 8.3 name is refused with
   `ShortName` when the scope is created, because every later access spells the long name.
 - **Only a regular file.** A file root yields a regular file or nothing: a folder (or any other entry) that replaces
@@ -889,20 +916,26 @@ there is no command line to inject into.
   failure of the folder flush after the rename or the creation is reported as an `IOException`: the destination was
   replaced or created, but its durability could not be confirmed. None of this affects containment: flushes never
   resolve a name.
-- **R26 - File roots (FileScope issue 51).** A root that is a single file is a folder root that contains only that file;
-  the controls are listed in *File Roots*. The residuals are deliberate. **Read-only by design:** every change through a
-  file root is `Denied`, and there is no option to allow writing (a capability limit, not a relaxation); a host that
-  needs to write adds a folder root, which grants the whole folder. **The folder above the file is held, as for a folder
-  root:** the scope pins it on Windows (R9), and the boundary is the held handle on Linux and macOS. **Case follows the
-  platform:** a case variant names the file on Windows and macOS, not on Linux; the admitted name is compared with the
-  platform's rule, not the folder's, so in a folder with the other rule (a case-sensitive folder on Windows or macOS, a
-  case-insensitive one on Linux) a case variant of that one name is admitted although it is another entry, in the
-  folder the host chose to hold the file (a text comparison of a single name, kept because a file root grants a name and
-  a replaced file is read, see below). **A replaced file is read:** as in a
-  folder root, whatever regular file now has the name is the granted file; a link or hard link at the name is decided by
-  the link mode and `AllowHardLinks`. **The name-based fallback** is reported as reduced (R11). **No write opt-in** and
-  **no enumeration of the folder** are limits, not weaknesses: the folder's other files cannot be listed, read, or
-  changed through the root.
+- **R26 - File roots (FileScope issue 51).** A root that is a single file is a folder root that contains only that file,
+  identified by file identity; the controls are listed in *File Roots*. The residuals are deliberate. **Read-only by
+  design:** every change through a file root is `Denied`, and there is no option to allow writing (a capability limit,
+  not a relaxation); a host that needs to write adds a folder root, which grants the whole folder. **The folder above
+  the file is held, as for a folder root:** the scope pins it on Windows (R9), and the boundary is the held handle on
+  Linux and macOS. **The grant is the file, not its name:** an entry under the root is inside it only with the identity
+  captured when the root was opened, so a file that replaced the root's file after the scope was created (another file
+  renamed over the name, or the file deleted and created again, as an editor or an installer does) is `OutsideRoots` and
+  never read (on Linux and macOS the file is kept open while the scope lives, so its inode cannot be given to the
+  replacement; see *File Roots*); the 0.3.0 release read whatever regular file had the name, as a folder root does, and
+  a host that replaces a file it granted creates the scope again, or grants the folder. A file that is removed is
+  `NotFound`, as before. **The name only selects:** it is compared with the platform's rule (Windows and macOS ignore
+  case, Linux does not) to choose which written path is looked at, and it can only refuse, so a rule that differs from
+  the folder's can no longer admit another file: in a folder that tells case apart on Windows or macOS a case variant
+  that is another entry is refused by identity, and in a folder that ignores case on Linux a case variant of the same
+  file is not selected and is refused (fail closed). **A link or hard link at the name** is decided by the link mode and
+  `AllowHardLinks`; another name of the same file in the folder (a hard link) is not selected. **The name-based
+  fallback** is reported as reduced (R11): there the identity is derived from the real path, so a file replaced at the
+  same path is not told apart. **No write opt-in** and **no enumeration of the folder** are limits, not weaknesses: the
+  folder's other files cannot be listed, read, or changed through the root.
 - **R27 - Nested roots (FileScope issue 54).** A root inside another root is opened through the outer root under the
   link mode; the controls are listed in *Nested Roots*. The residuals are deliberate. **A named link is refused, never
   repaired:** a root that the host wrote through a link inside another root (for example `docs/shared` where `shared` is
@@ -924,8 +957,12 @@ there is no command line to inject into.
   made with `subst`, a hard-linked folder) is walked by names without ever standing in the root that contains it, so a
   root named through such an alias is the host's own path; a host that makes such an alias and grants both has placed
   it itself, as it places a mount (R3). *Cost:* in a scope with more than one folder root the path of each root is
-  walked by names from the file-system root, so every folder on it must be readable by the process (a folder that is
-  only searchable, or a link whose target is a network, device, or volume form, cannot be walked and refuses the root
+  walked by names from the file-system root, so every folder on it must be searchable by the process. The walk opens a
+  folder only to look names up in it, to read a link in it, and to read its identity, so a folder that denies reading
+  but allows searching (mode 711 for another user) is passed with a search-only open (`O_PATH` on Linux, `O_SEARCH` on
+  macOS 13 and later; used only when the read open is denied, and only for these steps, never to list or read) and
+  does not refuse the scope. Where the platform has no such open (macOS before 13) a folder that is only searchable
+  cannot be walked, and, like a link whose target is a network, device, or volume form, it refuses the root
   with `InvalidOption`); a scope with a single folder root is not walked and behaves as before. **Roots given by real
   paths of other roots:** a root written through the real path of another root (as `/private/var` for `/var` on macOS)
   stands in that root and is nested; roots that are each other's container, and a root whose path cannot be walked by
@@ -982,7 +1019,9 @@ there is no command line to inject into.
   hard-linked folder) is walked by names without standing in the root, so a target through it lands nowhere and is
   refused `OutsideRoots` (a false refusal, never an escape); the host that makes such an alias placed it itself, as it
   places a mount (R3, R27). **Cost:** to find where a target leads, every folder on its path above the root must be
-  openable by the process (a folder that is only searchable cannot be opened for reading on Linux and macOS), and a link
+  searchable by the process (it is opened only to look names up in, with a search-only open where the folder denies
+  reading: `O_PATH` on Linux, `O_SEARCH` on macOS 13 and later, see R27; on macOS before 13 a folder that is only
+  searchable cannot be walked), and a link
   on that path must lead somewhere that can be walked by names (a network, device, or volume target cannot); otherwise
   the target is refused, where text mapping accepted a target spelled exactly as a root. **The walk before a root is not
   content:** the folders it passes are followed as the operating system would, links included, and nothing is decided on

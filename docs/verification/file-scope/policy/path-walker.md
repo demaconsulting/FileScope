@@ -438,8 +438,9 @@ link, hard-link, and reduced-guarantee rules:
 - `PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed` - over every row, the file root is read and its facts queried in
   both contained modes, written relative, absolute, and with `.` and `..` segments that collapse onto it.
 - `PathWalker_TryOpen_FileRoot_FolderIntent_NotFound` - the file root opened as a folder is `NotFound` with no handle.
-- `PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName` - after the file is deleted and another file is
-  created at its name, the read returns the new content, as through a folder root (native rows).
+- `PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity` - after the file is moved away and another file is
+  created at its name, the read and a facts open are `OutsideRoots` with no handle (native rows, both modes); after the
+  original is moved back, it is read again.
 - `PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent` - after the file is deleted and a folder
   with an entry is created at its name, a read, a folder open, and a facts open are all `NotRegularFile` with no handle
   in both contained modes (native rows).
@@ -475,13 +476,25 @@ link, hard-link, and reduced-guarantee rules:
   or a refusal, the outside folder is unchanged, and a swap before the name is opened is `LinkRefused` in the block mode
   and `OutsideRoots` in the within mode.
 
+**FileScope-Policy-PathWalker-FileRootIdentity** - a file root grants the file, never whatever has its name:
+
+- `PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity` (above) - the replaced file is refused.
+- `PathWalker_TryOpen_FileRootDistinctFileDifferingByCase_RefusedDirectAndByTarget` (Ubuntu; Windows in a folder made
+  case-sensitive with the Windows folder attribute for it, where that is permitted, skipped otherwise) - with
+  `holder/secret` as the root and another file `holder/SECRET`, the file is read and the other file is `OutsideRoots` by
+  a written path, and a walk from the root's held handle that an absolute link target would continue (`RootAt` for the
+  folder's identity with the name `SECRET`) is refused with `OutsideRoots` and no handle. On Linux this passes on the
+  old text rule too (the rule is case-sensitive there, a pin); on a case-sensitive Windows folder it read the other file
+  before the change.
+
 **FileScope-Policy-PathWalker-FileRootNoSiblings** - nothing but the file is ever opened:
 
 - `PathWalker_TryOpen_FileRoot_SiblingPrefixParentTraversalAndChild_Refused` - over every row and both modes, siblings,
   names that start with the file's name, the folders, a path below the file, traversal forms, and absolute spellings of
   them are `OutsideRoots`, with canary files never read.
 - `PathWalker_TryOpen_FileRootCaseVariant_FollowsPlatformRule` - a case variant is read where the file system ignores
-  case and `OutsideRoots` elsewhere, where a different file named by the variant is never read.
+  case and `OutsideRoots` elsewhere, where a different file named by the variant is never read (the rule for names only
+  selects what is looked at; see *FileRootIdentity*).
 - `PathWalker_TryOpen_FileRootShortNameAlternateStreamTrailingDot_RefusedOnWindows` (Windows only, linked with the
   `windows@` source filter) - `README~1.MD`, `README.md:secret`, and a trailing dot or space are refused with
   `ShortName`, `AlternateStream`, and `InvalidName`.
