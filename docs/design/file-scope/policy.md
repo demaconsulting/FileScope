@@ -201,15 +201,15 @@ The implementation of the Policy subsystem differs from the approved design prop
   arrive in later steps.
 - **Throwing forms**: no operation runs with reduced guarantees without a report. The forms whose result cannot carry
   the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`, `GetRealPath`, `IsSameFile`,
-  `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`,
+  `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateFolder`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`,
   `DeleteStaleTemporaries`, and `DeleteTree`) refuse such an operation with `NetworkRefused`, before any change, in a
   scope that reports race safety, and point to the `Try` forms, which perform and mark it; in a scope that reports no
   race safety the scope's report covers them. `Exists` returns false only for `NotFound` and throws for every other
   refusal, so a refusal is never mistaken for absence.
 - **Links in the follow mode**: the trusted scope follows a link to a folder on the way of a write or a deletion by
   design (decision C12; threat model R29, decision C14 rule G9) and replaces or removes a link at the final name as a
-  name; deleting a link removes the link, not its target, in every mode in 0.4.0 (decision C14 rule G1 refuses a link
-  at `Block` when the `Move` step lands; see *Decided Rules for Delete and Move*).
+  name; deleting a link removes the link, not its target, at `Within` and `Follow`, and `Block` refuses it (decision C14
+  rule G1; see *Rules for Delete and Move*).
 
 #### Fault Precedence
 
@@ -225,26 +225,32 @@ them in a fixed order (decision C14, rule G7; the design's *Introduction* gives 
 3. **The rule of the final name**, only for a name the walk reached: a link at the name
    (`PathWalker.ResolveParent`: `LinkRefused` at `Block`, the target walked as a path at `Within`), then the name that
    is written (`AccessEvaluator.CheckWriteName`: a hard-linked file is `HardLinkRefused` unless allowed), then the
-   Windows name rules.
-4. **The operation's own check**: `Exists`, `NotRegularFile`, `NotEmpty`.
+   Windows name rules. `Delete` decides the name it removes without following it, through
+   `AccessEvaluator.CheckNameEntry` (a link at `Block`, then a hard-linked file), after its own refusals of a missing
+   name and a folder.
+4. **The operation's own check**: `Exists` (`CreateNew`, and `CreateFolder` over a file), `NotRegularFile`, `NotEmpty`.
 
 A write through a link at `Within` applies the order again from the target's root (its folder is a walk, its name gets
 step 3), so a target that is hard-linked is `HardLinkRefused` at `Within`, while the same write at `Block` is refused at
 the link (`LinkRefused`) before the target is looked at.
 
-#### Decided Rules for Delete and Move
+#### Rules for Delete and Move
 
-Decision C14 (2026-12-29) fixes the rules below for the step that adds `Move` and changes `Delete`. They are **decided
-and not yet in effect: this release does not change `Delete` and has no `Move`**; no requirement or test asserts them
-until that step, because a requirement needs a passing test (see *Planned Units Have No Requirements Files Yet* in the
-system design). When they land they apply to the contained modes only; `Follow` is unchanged:
+Decision C14 (2026-12-29) fixes the rules below for the operations that act on a name and never follow a link. **G1 and
+G2 are in effect for `Delete` in this release; G3 and G6 concern `Move`, which this release does not have, and are
+decided, not yet in effect:** no requirement or test asserts them until the step that adds `Move`, because a requirement
+needs a passing test (see *Planned Units Have No Requirements Files Yet* in the system design). They apply to the
+contained modes only; `Follow` is unchanged:
 
-- **G1**: `Delete` of a link at `Block` is refused with `LinkRefused`, naming it (`Block` never touches a link). This
-  reverses today's "`Delete` removes the link itself at every level"; at `Within` and `Follow` the link is still
-  removed, never its target.
-- **G2**: `Delete` and `Move` of a hard-linked name are refused with `HardLinkRefused` unless `AllowHardLinks`; with it
-  they act on the name.
-- **G3**: a `Move` with overwrite onto a hard-linked destination follows G2.
-- **G6**: a moved link is not checked again at move time; a link is decided when it is used.
-- All of them follow the fault order above: the gates and the walk come first, then the final-name rule (G1, G2, G3),
-  then the operation's own check (`Exists`, `NotEmpty`).
+- **G1** (in effect): `Delete` of a link at `Block` is refused with `LinkRefused`, naming it (`Block` never touches a
+  link). This reversed the rule of 0.1.0 to 0.3.0 that `Delete` removes the link itself at every level; at `Within` and
+  `Follow` the link is still removed, never its target. `AccessEvaluator.CheckNameEntry` decides it.
+- **G2** (in effect for `Delete`): `Delete` and `Move` of a hard-linked name are refused with `HardLinkRefused` unless
+  `AllowHardLinks`; with it they act on the name. `AccessEvaluator.CheckNameEntry` decides it, from the name's metadata
+  without following it (`CheckWriteName` is the rule of a name that a write replaces, which also refuses a link that
+  appeared after the reach).
+- **G3** (decided): a `Move` with overwrite onto a hard-linked destination follows G2.
+- **G6** (decided): a moved link is not checked again at move time; a link is decided when it is used.
+- All of them follow the fault order above: the gates and the walk come first, then the deletion's own refusals (a
+  missing name, a folder), then the final-name rule (G1, G2, G3), then the operation's remaining checks (`Exists`,
+  `NotEmpty`).

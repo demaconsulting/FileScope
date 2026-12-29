@@ -107,6 +107,21 @@ sections:
                   - ParentWalker_ReachFolder_FileRoot_Denied
                   - ParentWalker_ReachFolder_ParentOfFileRoot_OutsideRoots
 
+              - id: FileScope-Writing-ParentWalker-RootOutcome
+                title: >-
+                  When asked, the ParentWalker unit shall return a root spelled directly, after the gates, as an allowed
+                  result that carries no folder and no name and is marked as a root, without any I/O, instead of refusing it
+                  with the NotRegularFile fault, and shall mark a target reached through a link at the written final name
+                  in the within mode.
+                justification: |
+                  Decomposes FileScope-Writing-CreateFolder (issue 56). A folder that must exist is satisfied by a root, which
+                  has no parent to open; the gates still come first, so a file root is Denied. The mark on a link's target
+                  lets the writer create nothing through a link.
+                tests:
+                  - ParentWalker_Reach_RootSpelledDirectly_RefusedUnlessAllowedAsRootOutcome
+                  - ParentWalker_Reach_FileRootSpelledDirectly_DeniedBeforeRootOutcome
+                  - ParentWalker_ReachWriteTarget_LinkInWithin_MarkedViaLink
+
               - id: FileScope-Writing-ParentWalker-Precedence
                 title: >-
                   The ParentWalker unit shall decide a reach in a fixed order: the lexical decision, then the gates

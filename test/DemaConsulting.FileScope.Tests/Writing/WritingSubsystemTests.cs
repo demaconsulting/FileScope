@@ -329,28 +329,95 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
-    ///     Validates that deleting a link removes the link itself and never its target, and that a file is deleted by name
-    ///     relative to its verified folder.
+    ///     Validates that deleting a file is done by name relative to its verified folder, that a link is removed itself
+    ///     (never its target) where the link mode allows links, and that the block mode refuses it, naming it, and keeps
+    ///     both the link and its target.
     /// </summary>
     [Fact]
-    public void WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept()
+    public void WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedOnlyWhereAllowedTargetKept()
     {
         // Arrange
         using var tree = new TestTree();
         tree.Write("a/f.txt");
         tree.FolderLink("a/link", tree.Outside);
         var before = tree.OutsideSnapshot();
-        using var scope = tree.Open(LinkMode.Block);
+        using var block = tree.Open(LinkMode.Block);
+        using var within = tree.Open(LinkMode.Within);
 
         // Act
-        var link = scope.Writer.Delete("a/link", refuseReduced: false);
-        var file = scope.Writer.Delete("a/f.txt", refuseReduced: false);
+        var blockLink = block.Writer.Delete("a/link", refuseReduced: false);
+        var withinLink = within.Writer.Delete("a/link", refuseReduced: false);
+        var file = block.Writer.Delete("a/f.txt", refuseReduced: false);
 
         // Assert
-        Assert.True(link.IsAllowed);
+        Assert.Equal(PathFault.LinkRefused, blockLink.Fault);
+        Assert.Equal("a/link", blockLink.LinkPath);
+        Assert.True(withinLink.IsAllowed);
         Assert.True(file.IsAllowed);
         Assert.Empty(Directory.GetFileSystemEntries(tree.R("a")));
         Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates the name rules of a deletion through the subsystem: a hard-linked name is refused with
+    ///     HardLinkRefused unless hard links are allowed, and then only that name is removed and the other name keeps the
+    ///     content.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_DeleteEntry_HardLinkedName_RefusedUnlessAllowedThenOnlyNameRemoved()
+    {
+        // Arrange: root/a/hl.txt is a second name of an outside file
+        using var tree = new TestTree();
+        tree.HardLink("a/hl.txt", tree.O("secret.txt"));
+        using var refusing = tree.Open(LinkMode.Within);
+        using var allowing = tree.Open(LinkMode.Within, allowHardLinks: true);
+
+        // Act
+        var refused = refusing.Writer.Delete("a/hl.txt", refuseReduced: false);
+        var keptAfterRefusal = File.Exists(tree.R("a/hl.txt"));
+        var allowed = allowing.Writer.Delete("a/hl.txt", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.HardLinkRefused, refused.Fault);
+        Assert.True(keptAfterRefusal);
+        Assert.True(allowed.IsAllowed);
+        Assert.False(File.Exists(tree.R("a/hl.txt")));
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+    }
+
+    /// <summary>
+    ///     Validates creating a folder through the subsystem: the missing folders of the path are created relative to
+    ///     their verified parents, a folder that is there is a success that creates nothing, and a link at the name is
+    ///     decided by the link mode (refused at Block, a link to a folder under the root is a folder that exists at
+    ///     Within) with nothing created through it.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_CreateFolder_MissingExistingAndLink_CreatedOrDecidedByMode()
+    {
+        // Arrange: root/in links to root/real
+        using var tree = new TestTree();
+        tree.Folder("real");
+        tree.FolderLink("in", tree.R("real"));
+        using var block = tree.Open(LinkMode.Block);
+        using var within = tree.Open(LinkMode.Within);
+
+        // Act
+        var created = within.Writer.CreateFolder("a/b", refuseReduced: false);
+        var existing = within.Writer.CreateFolder("a/b", refuseReduced: false);
+        var withinLink = within.Writer.CreateFolder("in", refuseReduced: false);
+        var blockLink = block.Writer.CreateFolder("in", refuseReduced: false);
+
+        // Assert
+        Assert.True(created.Created);
+        Assert.True(Directory.Exists(tree.R("a/b")));
+        Assert.False(existing.Created);
+        Assert.True(existing.Decision.IsAllowed);
+        Assert.False(withinLink.Created);
+        Assert.True(withinLink.Decision.IsAllowed);
+        Assert.False(blockLink.Created);
+        Assert.Equal(PathFault.LinkRefused, blockLink.Decision.Fault);
+        Assert.Equal("in", blockLink.Decision.LinkPath);
+        Assert.Empty(Directory.GetFileSystemEntries(tree.R("real")));
     }
 
     /// <summary>
@@ -584,18 +651,24 @@ public class WritingSubsystemTests
         // Act
         var refusedWrite = writer.WriteFile("mnt/sub/f.txt", "NEW"u8, refuseReduced: true);
         var refusedDelete = writer.Delete("mnt/f.txt", refuseReduced: true);
+        var refusedFolder = writer.CreateFolder("mnt/new", refuseReduced: true);
         var (refusedCount, refusedCleanup) = writer.DeleteStaleTemporaries("mnt", TimeSpan.Zero, refuseReduced: true);
         var unchanged = Directory.GetFileSystemEntries(mnt).Select(entry => Path.GetFileName(entry)).ToList();
         var markedWrite = writer.WriteFile("mnt/f.txt", "NEW"u8, refuseReduced: false);
+        var markedFolder = writer.CreateFolder("mnt/new", refuseReduced: false);
 
         // Assert
         Assert.Equal(PathFault.NetworkRefused, refusedWrite.Fault);
         Assert.Equal(PathFault.NetworkRefused, refusedDelete.Fault);
+        Assert.Equal(PathFault.NetworkRefused, refusedFolder.Decision.Fault);
+        Assert.False(refusedFolder.Created);
         Assert.Equal(PathFault.NetworkRefused, refusedCleanup.Fault);
         Assert.Equal(0, refusedCount);
         Assert.Equal([".fs-000000000001.tmp", "f.txt"], unchanged.Order(StringComparer.Ordinal));
         Assert.True(markedWrite.IsAllowed);
         Assert.True(markedWrite.ReducedGuarantees);
+        Assert.True(markedFolder.Created);
+        Assert.True(markedFolder.Decision.ReducedGuarantees);
         Assert.Equal("NEW", File.ReadAllText(tree.R("mnt/f.txt")));
     }
 

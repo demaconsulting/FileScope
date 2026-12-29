@@ -289,14 +289,15 @@ sections:
         title: >-
           Every operation, and every kind of root (a folder or a single file), shall obey the security level the caller
           selected - Scope.Trusted / LinkMode.Follow; Contained with LinkMode.Within; or Contained with LinkMode.Block,
-          the default - where, in both contained levels, hard links are refused (for reads and for writes) unless
-          AllowHardLinks is set, and a write at a link name follows the level, with no per-feature exception.
+          the default - where, in both contained levels, hard links are refused (for reads, writes, and deletions) unless
+          AllowHardLinks is set, a write at a link name follows the level, a deletion never touches a link at the block
+          level, and a folder is created only where a write could put one, with no per-feature exception.
         tags: [system, security]
         justification: |
           FileScope is a security library: a caller chooses one of three levels and must be able to rely on it. A
           feature that adds its own exception (a root kind that is exempt from the link mode or from the hard-link
           rule) makes the choice unreliable, so every feature maps onto these levels (see the design's *Design
-          Invariants*; FileScope issues 51 and 55).
+          Invariants*; FileScope issues 51, 55, and 56).
         tests:
           - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
@@ -304,6 +305,9 @@ sections:
           - FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode
           - FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed
           - FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName
+          - FileScope_DeleteLink_FolderLinks_BlockRefusedWithinAndFollowRemovedTargetKept
+          - FileScope_DeleteHardLink_ContainedWithoutOption_RefusedBothNamesKept
+          - FileScope_CreateFolder_FolderLinkAtName_PerLevel
 
       - id: FileScope-System-FileRoots
         title: >-
@@ -382,6 +386,7 @@ sections:
         tests:
           - FileScope_Contained_FileRoot_WritesDenied
           - FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged
+          - FileScope_CreateFolder_FileRoot_DeniedAndNothingCreated
 
       - id: FileScope-System-RaceSafeReads
         title: >-
@@ -1035,17 +1040,88 @@ sections:
 
       - id: FileScope-System-DeleteEntry
         title: >-
-          The library shall delete one file or link by name relative to its verified folder, removing a link itself
-          and never its target.
+          The library shall delete one file or link by name relative to its verified folder, never following the name:
+          where the link mode allows links it shall remove a link itself and never its target.
         tags: [system]
         justification: |
           Tools remove stale outputs; a deletion that follows a link removes content the user never
           granted. Deleting an empty folder is FileScope-System-DeleteEmptyFolder, and a folder tree is
-          FileScope-System-DeleteTree.
+          FileScope-System-DeleteTree. What the block mode does with a link or a hard-linked name is
+          FileScope-System-DeleteNameRules (decision C14, G1 and G2), which changed what 0.1.0 to 0.3.0 did.
         children:
           - FileScope-Writing-DeleteEntry
         tests:
-          - FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept
+          - FileScope_Delete_FileAndLinkToOutside_LinkRemovedOnlyWhereTheModeAllowsLinks
+          - FileScope_DeleteLink_FolderLinks_BlockRefusedWithinAndFollowRemovedTargetKept
+          - FileScope_DeleteLink_SymbolicLinksToFiles_BlockRefusedWithinAndFollowRemovedTargetKept
+
+      - id: FileScope-System-DeleteNameRules
+        title: >-
+          In the contained link modes the library shall decide the name that a deletion removes, from its metadata
+          without following it, before removing it: refuse a symbolic link or junction at the block level with the
+          LinkRefused fault naming the link, and a file with more than one hard link with the HardLinkRefused fault unless
+          the scope allows hard links (then removing only that name), reporting a missing name and a folder first and
+          removing nothing when it refuses; the follow level shall be unchanged.
+        tags: [system, security]
+        justification: |
+          The block level promises that no operation touches a link, and a hard-linked name can be a name of a file
+          outside every root, so a deletion decides the entry at the name as a read decides it (decision C14, rules G1
+          and G2, owner decision of 2026-12-29). This reverses the rule of 0.1.0 to 0.3.0 that Delete removes a link at
+          every level, and only refuses more; the follow level keeps it. DeleteTree is unchanged and a separate
+          question (FileScope-System-DeleteTree).
+        children:
+          - FileScope-Policy-NameRules
+          - FileScope-Writing-DeleteEntry
+        tests:
+          - FileScope_DeleteLink_FolderLinks_BlockRefusedWithinAndFollowRemovedTargetKept
+          - FileScope_DeleteLink_SymbolicLinksToFiles_BlockRefusedWithinAndFollowRemovedTargetKept
+          - FileScope_DeleteHardLink_ContainedWithoutOption_RefusedBothNamesKept
+          - FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules
+
+      - id: FileScope-System-CreateFolder
+        title: >-
+          The library shall create a folder, and the folders missing on the way to it, one at a time relative to the
+          verified handle of the parent, reporting whether it created the folder, treating a folder that is already there
+          (a root spelled directly included) as a success that creates nothing, refusing a file or any other entry at
+          the name with the Exists fault, refusing a change of a read-only scope or a file root with the Denied fault,
+          flushing the parent of each created folder when durable, and offering a throwing and a decision-returning
+          form with no new fault.
+        tags: [system]
+        justification: |
+          Tools create output folders and must not do it by path, which lets a folder on the way be swapped for a link,
+          or through a placeholder write (issue 56, decision C15). The operation reuses the walk and the rules of a
+          write, so each level's promise is the same for it as for every other operation.
+        children:
+          - FileScope-Writing-CreateFolder
+          - FileScope-Policy-CreateFolder
+        tests:
+          - FileScope_CreateFolder_MissingNestedThenExisting_CreatedOnceThenNothingToDo
+          - FileScope_CreateFolder_RootSpelledDirectly_SuccessNothingCreated
+          - FileScope_CreateFolder_Refusals_ThrowingFormExceptionsAndReadOnly
+          - FileScope_CreateFolder_FileRoot_DeniedAndNothingCreated
+
+      - id: FileScope-System-CreateFolderLinks
+        title: >-
+          A link at the name of a created folder, or on the way to it, shall be decided by the scope's link mode as for
+          a write, and nothing shall ever be created through a link: the block mode shall refuse the link with the
+          LinkRefused fault naming it; the within mode shall accept a link to a folder under a folder root as a folder
+          that exists (creating nothing, the link staying) and refuse a target under no root with the OutsideRoots
+          fault; the follow mode shall accept a link to a folder; and a link to a file or a dangling link shall be
+          refused with the Exists fault, creating no folder from the link's text.
+        tags: [system, security]
+        justification: |
+          A creation that followed a link would create a folder outside the roots, or create a dangling link's target
+          (issue 56, decision C15). The owner's rule is that nothing is created through a link and the final name
+          follows the link-aware write rule (decision C13), so no level's promise is weakened for a new operation.
+        children:
+          - FileScope-Writing-CreateFolder
+          - FileScope-Policy-CreateFolder
+        tests:
+          - FileScope_CreateFolder_FolderLinkAtName_PerLevel
+          - FileScope_CreateFolder_LinkOnTheWay_PerLevel
+          - FileScope_CreateFolder_DanglingLink_NothingCreatedThroughIt
+          - FileScope_CreateFolder_LinkWithMissingTargetFolder_NoFolderCreatedFromLinkText
+          - FileScope_CreateFolder_SymbolicLinkToFile_BlockRefusedElsewhereExists
 
       - id: FileScope-System-DeleteEmptyFolder
         title: >-
@@ -1138,6 +1214,7 @@ sections:
           - FileScope-Primitives-DeleteBeneath
         tests:
           - FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept
+          - FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel
 
       - id: FileScope-System-ScratchWorkspace
         title: >-

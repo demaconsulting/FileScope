@@ -96,8 +96,9 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-DeleteEmptyFolder`:
   - `OutputWriter_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved` - in every mode an empty folder is removed;
     a folder with an entry is `NotEmpty`; a link to an empty outside folder is `LinkRefused` with the hint
-    `use Delete to remove the link itself`, and the link and its target are kept; a file and a missing name are
-    `NotFound`.
+    `use Delete to remove the link itself` (at Block the hint says the block mode never touches a link and that
+    `Delete` removes the link in the within or follow mode), and the link and its target are kept; a file and a missing
+    name are `NotFound`.
   - `OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained` - on the injected name-based
     fallback an empty folder is removed (reduced in the contained modes) and a folder with an entry is `NotEmpty`.
   - `OutputWriter_DeleteEmptyFolder_NestedRoot_RefusedNotRegularFile` - with a second, empty root below the first,
@@ -151,8 +152,27 @@ no temporary file remains after success or failure, and every refusal carries th
     changes outside. `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` and
     `OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode` - see *WriteTarget*.
 - `FileScope-Writing-OutputWriter-Delete`:
-  - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept` - in every mode a file and a folder link are
-    removed, a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`, and the outside is unchanged.
+  - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedOnlyWhereTheModeAllowsLinks` - in every mode a file is
+    removed; a folder link is removed (the outside kept) at Within and Follow and refused with `LinkRefused` naming it,
+    with the link kept, at Block; a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`.
+  - `OutputWriter_Delete_HardLinkedName_RefusedUnlessAllowedOrFollow` - a second name of an outside file is
+    `HardLinkRefused` (kept) in both contained modes unless hard links are allowed, and is removed otherwise; the
+    outside file keeps its content in every case.
+  - `OutputWriter_Delete_FaultOrder_WalkThenMissingAndFolderThenNameRules` - a link on the way is `LinkRefused` naming
+    it before anything about the name, a missing name is `NotFound`, a folder `NotRegularFile`, a link at the name
+    `LinkRefused`, a hard-linked name `HardLinkRefused`, and none is removed.
+- `FileScope-Writing-OutputWriter-CreateFolder` (issue 56):
+  - `OutputWriter_CreateFolder_MissingExistingFileAndRoot_CreatedOrNothingToDo` - in every mode nested folders are
+    created (`Created`), a second call, an existing folder, `.` and the absolute root create nothing and are allowed, a
+    file at the name is `Exists` (and unchanged), and a file on the way is `NotFound`.
+  - `OutputWriter_CreateFolder_DurableAndRelaxed_FlushesParentOfEachCreatedFolder` - when durable the steps are the
+    creation of `x`, a flush of `a`, the creation of `y`, and a flush of `a/x`, and nothing more for a folder that
+    exists; when relaxed there is no flush.
+  - `OutputWriter_CreateFolder_NameTakenBetweenReadAndCreation_JudgedByWhatIsThere` - when another creator takes the
+    name before the creation, a folder is a success that created nothing and a file is `Exists` and kept.
+  - `OutputWriter_CreateFolder_SwappedForLinkAfterCreation_RefusedNothingEntered` - when the new folder is replaced by a
+    link to the outside right after the creation, the contained modes report `LinkRefused` and the follow mode
+    `Changed`, and the outside is unchanged.
 - `FileScope-Writing-OutputWriter-OpenWriteAtomic`:
   - `AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries`,
     `AtomicWriteStream_Dispose_WithoutCommit_DestinationIntactNoTemporaries`,

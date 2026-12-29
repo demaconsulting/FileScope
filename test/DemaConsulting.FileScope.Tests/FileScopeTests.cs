@@ -1584,11 +1584,12 @@ public partial class FileScopeTests
     }
 
     /// <summary>
-    ///     Validates deletion of one entry: a file is deleted, and a folder link to the outside is removed itself while
-    ///     its target and the outside are kept, in every link mode.
+    ///     Validates deletion of one entry: a file is deleted in every link mode, and a folder link to the outside is
+    ///     removed itself while its target and the outside are kept in the within and follow modes, but refused with
+    ///     LinkRefused, naming it and keeping it, in the block mode, which never touches a link.
     /// </summary>
     [Fact]
-    public void FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept()
+    public void FileScope_Delete_FileAndLinkToOutside_LinkRemovedOnlyWhereTheModeAllowsLinks()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
@@ -1601,11 +1602,18 @@ public partial class FileScopeTests
 
             // Act
             scope.Delete("f.txt");
-            scope.Delete("escape");
+            var removed = scope.TryDelete("escape", out var decision);
 
             // Assert
             Assert.False(File.Exists(tree.R("f.txt")), mode.ToString());
-            Assert.False(Directory.Exists(tree.R("escape")), mode.ToString());
+            Assert.Equal(mode != LinkMode.Block, removed);
+            Assert.Equal(mode != LinkMode.Block, !Directory.Exists(tree.R("escape")));
+            if (mode == LinkMode.Block)
+            {
+                Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                Assert.Equal("escape", decision.LinkPath);
+            }
+
             Assert.True(Directory.Exists(tree.Outside));
             Assert.Equal(before, tree.OutsideSnapshot());
         }
@@ -1885,15 +1893,18 @@ public partial class FileScopeTests
         var wrote = scope.TryWriteAllText(Outside, "X", out var write);
         var created = scope.TryCreateNew(Outside, out _, out var create);
         var deleted = scope.TryDelete(Outside, out var delete);
+        var madeFolder = scope.TryCreateFolder("../outside/new", out _, out var createFolder);
         var read = scope.TryReadAllBytes(Outside, out _, out var readDecision);
 
         // Assert
-        Assert.False(wrote || created || deleted || read);
+        Assert.False(wrote || created || deleted || madeFolder || read);
         Assert.All([write, create, delete, readDecision], decision =>
         {
             Assert.Equal(PathFault.OutsideRoots, decision.Fault);
             Assert.Contains("'" + Outside + "'", decision.Message, StringComparison.Ordinal);
         });
+        Assert.Equal(PathFault.OutsideRoots, createFolder.Fault);
+        Assert.Contains("'../outside/new'", createFolder.Message, StringComparison.Ordinal);
     }
 
     /// <summary>

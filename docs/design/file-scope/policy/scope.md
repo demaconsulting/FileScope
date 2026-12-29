@@ -166,15 +166,29 @@ of `FinalPath` values it recognizes two hard links of one file; with the name-ba
 from the path, so hard links are not recognized there.
 
 **Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryRemoveEmptyFolder`,
-`TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, and `TryRemoveTree` refuse a read-only scope with `Denied` (after the
+`TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, `TryRemoveTree`, and `TryMakeFolder` refuse a read-only scope with
+`Denied` (after the
 lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced`
 flag. The read-only refusal is a gate (decision C14, rule G7, the Policy design's *Fault Precedence*): it follows the
 path's own text and position under the roots, which need no scope state, and comes before any walk, so a link on the way
 or at the name, or a hard-linked name, never changes it; `Check(path, ScopeAccess.Write)` decides these gates and
 nothing that needs a walk. A write-through target is a root of this scope under a scope that is not read-only (rule
 G4). `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
+`TryCreateFolder`,
 `TryDelete`, `TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteStaleTemporaries`, `TryOpenWriteAtomic`, and
 `TryDeleteTree` pass `false`.
+
+**Folder creation** (requirement `FileScope-Policy-Scope-CreateFolder`, issue 56) - `TryCreateFolder` runs
+`TryMakeFolder`: `CheckChange` (read-only scope, roots), then `OutputWriter.CreateFolder(path, refuseReduced)` (see
+*OutputWriter*), and returns whether the folder exists afterwards with `created` telling a folder this call made (true)
+from one that was already there (false, also for a refusal). `CreateFolder` returns `created` and throws the refusal's
+exception (`Exists` is a `PathException`; the link, root, and access refusals are `PathAccessException`), passing
+`refuseReduced` set to `RefusesUnreported`. No new fault, and the link rules are those of a write (decision C15).
+
+**Delete** (requirement `FileScope-Policy-Scope-Write`) - `TryDelete` runs `TryRemove`: `CheckChange`, then
+`OutputWriter.Delete(path, refuseReduced)`, which decides the name before it removes it (decision C14, rules G1 and G2):
+a link at `Block` is `LinkRefused`, naming it, and a hard-linked name is `HardLinkRefused` unless `AllowHardLinks`, in
+the contained modes; a link at `Within` and `Follow` is removed, never its target.
 
 **Empty-folder deletion** (requirement `FileScope-Policy-Scope-DeleteEmptyFolder`, issue 30) - `TryDeleteEmptyFolder`
 runs `TryRemoveEmptyFolder`: `CheckChange`, then `OutputWriter.DeleteEmptyFolder(path, refuseReduced)` (see
@@ -232,7 +246,8 @@ removes one file or link and refuses a folder, and `DeleteEmptyFolder` removes a
 refusal, so the decision and the exception carry the same fault, message, and hint. The forms whose result cannot carry
 the reduced flag add one refusal (see *Reduced Guarantees*): `ReadAllBytes` and `ReadAllText` open through the private
 `OpenForPlainResult` and read with the static `ReadBytes` and `ReadText` helpers that their `Try` forms share; `Exists`
-runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `CreateOrReplace`, `Delete`, `DeleteEmptyFolder`,
+runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `CreateOrReplace`, `CreateFolder`, `Delete`,
+`DeleteEmptyFolder`,
 `DeleteIf`, `DeleteStaleTemporaries`, `Write`, and `DeleteTree` call the private cores with `refuseReduced` set to
 `RefusesUnreported` (the scope's `HasRaceSafety`). `FileExists`, `FolderExists`, `GetRealPath`, and `IsSameFile` refuse
 a reduced result in the same way as `Exists`.
@@ -253,7 +268,8 @@ An operation that runs with reduced guarantees is always reported:
   (`ScopedFile`), `List` (`ScopedListing`), and `GetInfo` (`ScopedEntryInfo`) carry `ReducedGuarantees`, set by the
   walks the operation used (see *PathWalker*, step 7, and *ParentWalker*).
 - A form whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`,
-  `GetRealPath`, `IsSameFile`, `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateOrReplace`, `Delete`,
+  `GetRealPath`, `IsSameFile`, `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateOrReplace`, `CreateFolder`,
+  `Delete`,
   `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, and `DeleteTree`, which return `byte[]`, `string`, `bool`,
   a bare `Stream`, or nothing) refuses such an operation in a scope that reports race safety with
   `PathDecision.RefuseUnreported`: `NetworkRefused`, a `PathAccessException`, with a hint that names the `Try` form. In

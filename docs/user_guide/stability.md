@@ -175,9 +175,10 @@ default arm. This is the case the policy below already announces, and the fix is
 that already has a default arm, is not affected, and the source and binary compatibility of every existing member is
 unchanged.
 
-**Behavior changes in 0.4.0 (unreleased): nested roots, writes at link names, link targets, and file roots.** The public
-API does not change: `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` stay as they are, and no `PathFault` value is
-added. Four behaviors change, all on the contained (`within` and `block`) levels and none reaching anything outside the
+**Behavior changes and additions in 0.4.0 (unreleased): nested roots, writes at link names, link targets, file roots,
+`Delete`, and `CreateFolder`.** The public API gains two members, `Scope.CreateFolder` and `Scope.TryCreateFolder`
+(issue 56, decision C15), added to `PublicAPI.Unshipped.txt` of every target framework; no `PathFault` value is added.
+Five behaviors change, all on the contained (`within` and `block`) levels and none reaching anything outside the
 roots; the follow level is unchanged. (1) A root inside another root of the same scope is opened through that root under
 the link mode (issue 54): a root named through a link inside another root is refused when the scope is created, so
 `Scope.Contained` and `Scope.Create` throw where they used to succeed; name the real path. (2) A write follows the
@@ -194,15 +195,20 @@ the process; a folder that denies reading but allows searching is passed on Linu
 refuses on macOS before 13). (4) A file root grants the file it was created with, by file identity, not its name: a
 different file whose name differs only by case in a folder that tells case apart, and a file that replaced the root's
 file after the scope was created, are now `OutsideRoots` where they were read (a host that grants a file that is
-replaced while the scope lives creates the scope again or grants its folder). `Follow` and `Scope.Trusted()` write
+replaced while the scope lives creates the scope again or grants its folder). (5) **`Delete` acts on the name under
+the owner's rules G1 and G2 (decision C14):** at `block` a symbolic link or junction is refused with `LinkRefused`,
+naming it, and kept (0.1.0 to 0.3.0 removed it), and in both contained levels a hard-linked name is refused with
+`HardLinkRefused` unless `AllowHardLinks`, and then only that name is removed; a tool that removed a stale link from a
+`block` scope must use a scope at `within` or `follow`, or remove the link by other means, and a tool that deleted a
+hard-linked name sets `AllowHardLinks`. `within` and `follow` still remove a link itself, never its target, and
+`DeleteTree`, `DeleteEmptyFolder`, and `DeleteIf` do not change. `Follow` and `Scope.Trusted()` write
 exactly as before (a link at the written name is replaced as a name, and a link to a folder on the way is followed like
 any path, so a level-1 write can land outside a folder you think of as your own); the owner decided on 2026-12-29
 (comment on issue 55) that they keep replacing the name and never write through it at the final name. **Decision C14
 (2026-12-29)** also fixes which refusal is reported when several apply (the gates, then the first fault of the walk,
-then the rule of the final name, then the operation's own check; implemented in this release). It further decides, **for
-a later step that is not in effect in this release**, that `Delete` of a link at `block` will be refused and that
-`Delete` or `Move` of a hard-linked name will need `AllowHardLinks`: this release does not change `Delete` and has no
-`Move`. `CHANGELOG.md` lists the changes per consumer.
+then the rule of the final name, then the operation's own check; implemented in this release). Its rules for `Move`
+(G3 and G6) are decided and **not in effect in this release**, which has no `Move`. `CHANGELOG.md` lists the changes
+per consumer.
 
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
 `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values

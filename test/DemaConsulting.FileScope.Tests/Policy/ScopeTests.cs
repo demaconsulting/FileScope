@@ -762,8 +762,9 @@ public class ScopeTests
     }
 
     /// <summary>
-    ///     Validates deletion: a file and a link to the outside are deleted (the link's target kept), a folder is refused
-    ///     as not a regular file, and a missing entry is a FileNotFoundException, in every mode.
+    ///     Validates deletion: a file is deleted in every mode; a link to the outside is deleted as the link (its target
+    ///     kept) in the within and follow modes and refused with LinkRefused, kept, at Block; a folder is refused as not a
+    ///     regular file, and a missing entry is a FileNotFoundException, in every mode.
     /// </summary>
     [Fact]
     public void Scope_Delete_FileLinkFolderMissing_PerMode()
@@ -786,13 +787,105 @@ public class ScopeTests
 
             // Assert
             Assert.False(File.Exists(tree.R("f.txt")));
-            Assert.True(link, mode.ToString());
-            Assert.True(linkDecision.IsAllowed);
-            Assert.False(Directory.Exists(tree.R("link")));
+            Assert.Equal(mode != LinkMode.Block, link);
+            Assert.Equal(mode != LinkMode.Block, linkDecision.IsAllowed);
+            Assert.Equal(mode == LinkMode.Block, Directory.Exists(tree.R("link")));
+            Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.None, linkDecision.Fault);
             Assert.Equal(PathFault.NotRegularFile, folder.Fault);
             Assert.IsType<FileNotFoundException>(missing);
             Assert.Equal(before, tree.OutsideSnapshot());
         }
+    }
+
+    /// <summary>
+    ///     Validates creating a folder through the Scope facade in every mode: the throwing form returns whether it
+    ///     created the folder, a folder that is there returns false, a file at the name is a PathException with Exists, a
+    ///     file on the way is a FileNotFoundException, and the Try form reports the same with the out fields; null is an
+    ///     ArgumentNullException and a disposed scope an ObjectDisposedException.
+    /// </summary>
+    [Fact]
+    public void Scope_CreateFolder_CreatedExistingFileAndArguments_PerMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            var scope = tree.OpenScope(mode);
+
+            // Act
+            var created = scope.CreateFolder("a/b");
+            var existing = scope.CreateFolder("a/b");
+            var tried = scope.TryCreateFolder("c/d", out var triedCreated, out var triedDecision);
+            var triedAgain = scope.TryCreateFolder("c/d", out var againCreated, out var againDecision);
+            var file = Assert.Throws<PathException>(() => scope.CreateFolder("f.txt"));
+            var tryFile = scope.TryCreateFolder("f.txt", out var fileCreated, out var fileDecision);
+            var onTheWay = Record.Exception(() => scope.CreateFolder("f.txt/sub"));
+            var nullPath = Assert.Throws<ArgumentNullException>(() => scope.CreateFolder(null!));
+            var nullTry = Assert.Throws<ArgumentNullException>(() => scope.TryCreateFolder(null!, out _, out _));
+            scope.Dispose();
+            var disposed = Assert.Throws<ObjectDisposedException>(() => scope.CreateFolder("late"));
+            var disposedTry = Assert.Throws<ObjectDisposedException>(() => scope.TryCreateFolder("late", out _, out _));
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(created, label);
+            Assert.False(existing, label);
+            Assert.True(Directory.Exists(tree.R("a/b")), label);
+            Assert.True(tried);
+            Assert.True(triedCreated);
+            Assert.True(triedDecision.IsAllowed);
+            Assert.True(triedAgain);
+            Assert.False(againCreated);
+            Assert.True(againDecision.IsAllowed);
+            Assert.Equal(PathFault.Exists, file.Fault);
+            Assert.False(tryFile);
+            Assert.False(fileCreated);
+            Assert.Equal(PathFault.Exists, fileDecision.Fault);
+            Assert.IsType<FileNotFoundException>(onTheWay);
+            Assert.Equal("path", nullPath.ParamName);
+            Assert.Equal("path", nullTry.ParamName);
+            Assert.NotNull(disposed);
+            Assert.NotNull(disposedTry);
+            Assert.False(Directory.Exists(tree.R("late")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that creating a folder is a change: a read-only scope refuses it with Denied (an access refusal)
+    ///     before anything is created, in every mode, and the name of a file root is Denied too.
+    /// </summary>
+    [Fact]
+    public void Scope_CreateFolder_ReadOnlyScopeAndFileRoot_DeniedNothingCreated()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("holder/secret.txt");
+            using var readOnly = tree.OpenScope(mode, readOnly: true);
+
+            // Act
+            var created = readOnly.TryCreateFolder("new", out var createdFlag, out var decision);
+            var thrown = Assert.Throws<PathAccessException>(() => readOnly.CreateFolder("new"));
+
+            // Assert
+            Assert.False(created, mode.ToString());
+            Assert.False(createdFlag);
+            Assert.Equal(PathFault.Denied, decision.Fault);
+            Assert.Equal(PathFault.Denied, thrown.Fault);
+            Assert.False(Directory.Exists(tree.R("new")));
+        }
+
+        // A file root: its own name is Denied, and a folder beside the file is outside the roots; nothing is created
+        using var fileTree = new TestTree();
+        fileTree.Write("holder/secret.txt");
+        using var fileRoot = fileTree.OpenScopeRoots(LinkMode.Within, ["holder/secret.txt"]);
+        Assert.False(fileRoot.TryCreateFolder("holder/new", out _, out var beside));
+        Assert.Equal(PathFault.OutsideRoots, beside.Fault);
+        Assert.False(fileRoot.TryCreateFolder("holder/secret.txt", out _, out var own));
+        Assert.Equal(PathFault.Denied, own.Fault);
+        Assert.False(Directory.Exists(fileTree.R("holder/new")));
     }
 
     /// <summary>

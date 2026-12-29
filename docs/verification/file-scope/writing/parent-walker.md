@@ -97,3 +97,12 @@ is checked), every refusal carries the expected fault, no folder is created outs
     `outside/to-outside/final` a link to `outside/decoy-dir`, a write to `to-outside/final` resolves to the folder
     `outside` and the name `real-dir` under the second root, never to the decoy that the written segments spell below
     that root.
+- `FileScope-Writing-ParentWalker-RootOutcome` (issue 56):
+  - `ParentWalker_Reach_RootSpelledDirectly_RefusedUnlessAllowedAsRootOutcome` - in the contained modes a root spelled
+    as `.` or by its absolute path is refused with `NotRegularFile` by default and returned as an allowed result with
+    `IsRoot`, no folder, and an empty name when allowed (also through `ReachWriteTarget`); a path below the root is
+    never the root outcome; the follow mode has no roots, so the same spelling is an ordinary entry of its parent.
+  - `ParentWalker_Reach_FileRootSpelledDirectly_DeniedBeforeRootOutcome` - a file root is `Denied` even when the root
+    outcome is allowed.
+  - `ParentWalker_ReachWriteTarget_LinkInWithin_MarkedViaLink` - a link at the written name resolved at Within is
+    marked `ViaLink` with the target's folder and name; an ordinary name is not.

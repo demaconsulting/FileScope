@@ -25,7 +25,8 @@ It contains these units; all but `InPlaceRewriter` are implemented:
 ### Interfaces
 
 - **Exposes** the writing operations of `Scope` (`WriteFile`, `WriteAllText`, `Write(path, Action<Stream>)`,
-  `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteTree`,
+  `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `CreateFolder`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`,
+  `DeleteTree`,
   `DeleteStaleTemporaries`, and their `Try` forms, and the static `IsTemporaryName`), the public types
   `AtomicWriteStream`, `ScratchDirectory` (with `PathOf`, `NativePathOf`, `Write`, `WriteText`, `CreateFolder`,
   `TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`), and `LinkKind`;
@@ -33,13 +34,18 @@ It contains these units; all but `InPlaceRewriter` are implemented:
   file is opened and returns a write-only, seekable stream. In-place truncation of a destination is not offered, and
   neither is a public `Move` or `Replace` (decision C10, kept by C13): such operations write in place at the
   destination, or leave a truncated output when the run is killed.
-- **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced)`, returning a `ParentResult` with the
-  open parent folder handle, the final name, the decision, and the root and segments it was reached under,
-  `ParentWalker.ReachWriteTarget(path, createMissing, refuseReduced)`, which does the same for a write and resolves a
-  link at the final name by the scope's link mode (decision C13), and
+- **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced, allowRoot)`, returning a
+  `ParentResult` with the
+  open parent folder handle, the final name, the decision, and the root and segments it was reached under (and, when
+  `allowRoot` is set, a root spelled directly as a result with `IsRoot` and no folder),
+  `ParentWalker.ReachWriteTarget(path, createMissing, refuseReduced, allowRoot)`, which does the same for a write and
+  resolves a
+  link at the final name by the scope's link mode (decision C13; `ParentResult.ViaLink` marks a target reached through a
+  link), and
   `ParentWalker.ReachFolder(path, refuseReduced)`, which returns a folder that is itself the target the same way;
   `OutputWriter.WriteFile(path, content, refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`,
   `OutputWriter.OpenReplace(path, refuseReduced)`, `OutputWriter.CreateNew(path, refuseReduced)`,
+  `OutputWriter.CreateFolder(path, refuseReduced)`,
   `OutputWriter.Delete(path, refuseReduced)`, `OutputWriter.DeleteEmptyFolder(path, refuseReduced)`, and
   `OutputWriter.DeleteIf(path, predicate, refuseReduced)`, and
   `OutputWriter.DeleteStaleTemporaries(path, minimumAge, refuseReduced)`, which return decisions
@@ -126,13 +132,30 @@ with share read and write, so the file cannot be replaced or deleted while the s
 open it for reading only when it shares `FileShare.Delete`. A crash between creating the temporary file and replacing
 the name can leave an empty temporary file of the stable pattern, as an atomic write can.
 
-`Delete(path)` reaches the parent without creating folders and removes the final name without following it: a link is
-removed as the link, a folder is refused with `NotRegularFile`, and a missing entry is `NotFound`. This is the rule of
-this release; decision C14 changes it for the contained modes when the `Move` step lands (**decided, not in effect**):
-a link at `Block` is refused with `LinkRefused` (rule G1; `Block` never touches a link), and a hard-linked name is
-refused with `HardLinkRefused` unless `AllowHardLinks` (rule G2), as it will be for `Move`, including a move with
-overwrite onto a hard-linked destination (rule G3); a moved link is not checked again at move time (rule G6). See
-*OutputWriter* below.
+`Delete(path)` reaches the parent without creating folders, reads the final name's metadata relative to the parent
+handle without following it, and removes the name without following it. In the fixed fault order (decision C14, G7): a
+missing entry is `NotFound` and a folder that is not a link is refused with `NotRegularFile` (the operation's own
+refusals, which need no rule of the name); then the shared name rule `AccessEvaluator.CheckNameEntry` (rules G1 and G2):
+a link at `Block` is refused with `LinkRefused` naming it, and a hard-linked file is refused with `HardLinkRefused` in
+the contained modes unless `AllowHardLinks`; only then is the name removed. A link is removed as the link (never its
+target) at `Within` and `Follow`, and with `AllowHardLinks` only the name is removed while the other names keep the
+file. The decision and the removal are two calls, so a name swapped between them is removed as what it now is inside the
+verified folder (threat model R23). The same name rules will decide `Move` (rules G3 and G6, decided and not in effect
+until the step that implements `Move`). See *OutputWriter* below.
+
+`CreateFolder(path)` (requirement `FileScope-Writing-CreateFolder`, issue 56) reaches the parent with the missing
+folders created, through `ParentWalker.ReachWriteTarget` with the root outcome allowed (a root spelled directly is
+returned without any I/O and is a success that creates nothing). It reads the final name's metadata relative to the
+parent without following it. A missing name is created with the primitive `CreateFolder` relative to the parent after
+`AccessEvaluator.CheckFolderCreation` (the place deny patterns will decide, issue 58; it allows every name today), the
+parent is flushed when durable, and the new name is opened again from the parent with `PathWalker.OpenChild` (a
+folder swapped in for a link after the creation is the walker's decision, never entered); a creation that loses a race
+to another creator judges what the other left. A folder is opened the same way and is a success that creates nothing.
+A link at the name is decided by the link mode as for a write: `Block` refuses it (the reach), `Within` resolves it from
+held handles to the target's folder and name, the target must be a folder under a folder root (the resolver refuses a
+target outside the roots, in a file root, or in a read-only scope), and nothing is created: a dangling link is `Exists`
+(`ParentResult.ViaLink` tells the writer the name is a link's target), and `Follow` follows the link by path. A file or
+any other entry is `Exists`. See decision C15 and *OutputWriter* below.
 
 `DeleteEmptyFolder(path)` (requirement `FileScope-Writing-DeleteEmptyFolder`, issue 30) reaches the parent without
 creating folders, refuses a name that is a held root when the name is read (`NotRegularFile`; on Linux and macOS this
@@ -173,6 +196,7 @@ them through `FaultInjectingPrimitives`:
 | A folder created by `ParentWalker` | `FlushFolder` of its parent | nothing |
 | `CreateOrReplace` | `ReplaceName`, `FlushFolder` (content: the caller's stream) | `ReplaceName` |
 | `CreateNew` | `CreateFile`, `FlushFolder` (content: the caller's stream) | `CreateFile` |
+| `CreateFolder` | `CreateFolder`, `FlushFolder` of the parent (a folder that is there: nothing) | `CreateFolder` |
 | Deletions, `DeleteStaleTemporaries` | nothing | nothing |
 
 `FlushFolder` follows the rename (or the creation) outside the cleanup of the temporary file, because the change already
@@ -253,7 +277,10 @@ answer per kind for the process; `IsLinkRequired` reads `FILESCOPE_REQUIRE_LINKS
   it then receives; a temporary file for a new output gets the default permissions it would get anyway, because no
   race-free way to read the umask exists on macOS.
 - **Single, empty-folder, and conditional deletion** - `OutputWriter.Delete` removes one file or link with the same
-  reach-the-parent-then-act pattern, `OutputWriter.DeleteEmptyFolder` an empty folder that is not a link (the primitive
+  reach-the-parent-then-act pattern, after reading the name's metadata and applying the shared name rules
+  (`AccessEvaluator.CheckNameEntry`, rules G1 and G2, so a link at `Block` and a hard-linked name need the lower level
+  or the option),
+  `OutputWriter.DeleteEmptyFolder` an empty folder that is not a link (the primitive
   `DeleteEmptyFolder` shares the Windows deletion machinery of `DeleteTreeEntry`), and `OutputWriter.DeleteIf` a file
   bound to the caller's inspection of it; recursive deletion is `TreeDeleter`'s, which uses the separate primitive
   `DeleteTreeEntry` because it must also remove empty folders and, on Windows, read-only files, which `DeleteChild`

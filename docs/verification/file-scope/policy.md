@@ -182,6 +182,16 @@ Each requirement is followed by the test that verifies it.
   a file root with `Denied` (the same test is linked to *FileRootReadOnly*), Block refuses the link naming it, a
   hard-linked name is refused with `HardLinkRefused` unless hard links are allowed, and the lexical change decision
   allows the link name.
+- **FileScope-Policy-NameRules** - `PolicySubsystem_NameRules_LinkAndHardLinkAtDeletedName_DecidedPerMode` (decision
+  C14, rules G1 and G2; needs no privilege): through the evaluator, the walker, and the writer together, a deletion of a
+  folder link refuses it with `LinkRefused` at Block and removes it at Within and Follow, a hard-linked name is refused
+  with `HardLinkRefused` in both contained modes unless hard links are allowed (and deleted at Follow), a folder is
+  `NotRegularFile` and a missing name `NotFound`, and the outside file keeps its content.
+- **FileScope-Policy-CreateFolder** - `PolicySubsystem_CreateFolder_LinkModesRootAndReadOnly_Decided` (issue 56; needs
+  no privilege): through the evaluator, the walker, and the writer together, a link to a folder at the name is
+  `LinkRefused` at Block and a folder that exists at Within when it leads under the root, a link to the outside is
+  `OutsideRoots`, a root spelled directly creates nothing, missing folders are created, a read-only evaluator is
+  `Denied`, and the deny-pattern seam allows the name.
 - **FileScope-Policy-FaultPrecedence** - `PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins`
   (decision C14, rule G7; needs no privilege): through the evaluator and the walker together, with `root/esc` a folder
   link to the outside folder and `root/hl.txt` a hard-linked name, a read-only evaluator is `Denied` for

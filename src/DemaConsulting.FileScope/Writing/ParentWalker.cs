@@ -63,7 +63,8 @@ internal sealed class ParentWalker
     ///     the folder that holds the file; and, when <paramref name="refuseReduced"/> is set, a root that runs with
     ///     reduced guarantees is refused with <see cref="PathDecision.RefuseUnreported"/>); the final name must name an
     ///     entry below a root in the contained modes, or below a volume root in the follow mode (a root itself is refused
-    ///     with <see cref="PathFault.NotRegularFile"/>); then the walk, in which the first fault wins: the folder is
+    ///     with <see cref="PathFault.NotRegularFile"/>, or returned as the root outcome when <paramref name="allowRoot"/>
+    ///     is set); then the walk, in which the first fault wins: the folder is
     ///     opened with the folder intent and, when it is missing and
     ///     <paramref name="createMissing"/> is set, every missing folder is created relative to the verified handle of its
     ///     parent and reached again; with <see cref="Durability.Durable"/> that parent is flushed after each creation
@@ -83,6 +84,11 @@ internal sealed class ParentWalker
     ///     True to refuse, with <see cref="PathFault.NetworkRefused"/>, a reach that ran with reduced guarantees, before
     ///     any folder is created in a folder reached with reduced guarantees.
     /// </param>
+    /// <param name="allowRoot">
+    ///     True to return a root spelled directly (the final name would have no segments) as an allowed result with
+    ///     <see cref="ParentResult.IsRoot"/> set and no folder, without any I/O, instead of refusing it with
+    ///     <see cref="PathFault.NotRegularFile"/>; the gates above still decide first.
+    /// </param>
     /// <returns>
     ///     The open folder (owned by the caller) and the final name with the allowed decision, marked
     ///     <see cref="PathDecision.ReducedGuarantees"/> when any walk ran with reduced guarantees, together with the root
@@ -92,7 +98,7 @@ internal sealed class ParentWalker
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a walk or a creation.</exception>
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
-    public ParentResult Reach(string path, bool createMissing, bool refuseReduced)
+    public ParentResult Reach(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)
     {
         ArgumentNullException.ThrowIfNull(path);
 
@@ -128,7 +134,15 @@ internal sealed class ParentWalker
 
         if (segments.Count == 0)
         {
-            return ParentResult.Refused(PathDecision.Refuse(PathFault.NotRegularFile, path));
+            // A root spelled directly names no entry below it: refused, unless the caller asked for that outcome (a
+            // folder that must exist is satisfied by a root), which opens nothing
+            return allowRoot
+                ? new ParentResult(null, string.Empty, PathDecision.Allow(path).WithReducedGuarantees(root is not null && Walker.StartsReduced(root)))
+                {
+                    Root = root,
+                    IsRoot = true,
+                }
+                : ParentResult.Refused(PathDecision.Refuse(PathFault.NotRegularFile, path));
         }
 
         // The walk comes next: the first fault met on the way from the root wins, before the final-name rule, so a
@@ -193,6 +207,7 @@ internal sealed class ParentWalker
     ///     True to refuse, with <see cref="PathFault.NetworkRefused"/>, a reach that ran with reduced guarantees, before
     ///     any folder is created in a folder reached with reduced guarantees and before any change is made at a target.
     /// </param>
+    /// <param name="allowRoot">True to return a root spelled directly as the root outcome (see <see cref="Reach"/>).</param>
     /// <returns>
     ///     The open folder (owned by the caller) and the name to replace with the allowed decision, marked
     ///     <see cref="PathDecision.ReducedGuarantees"/> when any walk ran with reduced guarantees, together with the root
@@ -201,10 +216,10 @@ internal sealed class ParentWalker
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a walk, a creation, or reading the name's metadata.</exception>
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
-    public ParentResult ReachWriteTarget(string path, bool createMissing, bool refuseReduced)
+    public ParentResult ReachWriteTarget(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)
     {
-        var parent = Reach(path, createMissing, refuseReduced);
-        if (!parent.Decision.IsAllowed || !Roots.IsContained)
+        var parent = Reach(path, createMissing, refuseReduced, allowRoot);
+        if (!parent.Decision.IsAllowed || parent.IsRoot || !Roots.IsContained)
         {
             return parent;
         }
@@ -246,7 +261,11 @@ internal sealed class ParentWalker
             var nameFault = FinalNameFault(target.Name);
             if (!(refuseReduced && reduced) && nameFault == PathFault.None)
             {
-                return new ParentResult(target.Folder, target.Name, target.Decision.WithReducedGuarantees(reduced)) { Root = target.Root };
+                return new ParentResult(target.Folder, target.Name, target.Decision.WithReducedGuarantees(reduced))
+                {
+                    Root = target.Root,
+                    ViaLink = true,
+                };
             }
 
             target.Folder!.Dispose();
@@ -513,6 +532,19 @@ internal sealed record ParentResult(FsHandle? Folder, string Name, PathDecision 
     ///     mode and when refused.
     /// </summary>
     public HeldRoot? Root { get; init; }
+
+    /// <summary>
+    ///     Gets a value indicating whether the path named a root itself, which a reach asked to allow it returns without a
+    ///     folder (<see cref="Folder"/> is <see langword="null"/>, <see cref="Name"/> is empty); false otherwise.
+    /// </summary>
+    public bool IsRoot { get; init; }
+
+    /// <summary>
+    ///     Gets a value indicating whether the folder and name are the target of a link at the written final name, which
+    ///     <see cref="ParentWalker.ReachWriteTarget"/> resolved in the within mode (the link stays; the name is the
+    ///     target's); false otherwise.
+    /// </summary>
+    public bool ViaLink { get; init; }
 
     /// <summary>
     ///     Gets the target's segments, ending with <see cref="Name"/>, below <see cref="Root"/> in the contained modes or

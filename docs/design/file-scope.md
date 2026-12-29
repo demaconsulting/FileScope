@@ -130,7 +130,9 @@ public sealed class Scope : IDisposable, IResourceResolver
     public void Write(string path, Action<Stream> write);    // the destination is replaced when the action returns
     public Stream CreateNew(string path);
     public Stream CreateOrReplace(string path);              // replaced at open; write-only, seekable FileStream
-    public void Delete(string path);                         // one file or link
+    public bool CreateFolder(string path);                   // creates the folder and its missing parents; false = a folder was there
+    public bool TryCreateFolder(string path, out bool created, out PathDecision decision);
+    public void Delete(string path);                         // one file or link (a link refused at Block; a hard-linked name needs AllowHardLinks)
     public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
     public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deletes the inspected file if accepted
     public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
@@ -188,7 +190,8 @@ a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`
 removes one entry while `DeleteTree` arrives with a later step; `DeleteEmptyFolder` and `DeleteIf` (0.2.0) add the
 safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it;
 `IsTemporaryName` and `DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed
-writes; and `DenyPatterns`,
+writes; `CreateFolder` and `TryCreateFolder` (0.4.0, decision C15) create a folder and its missing parents, and `Delete`
+decides the entry at the name first (0.4.0, decision C14, G1 and G2); and `DenyPatterns`,
 `ReplaceInPlace`, and `FileAccessCommandLine` arrive with later steps.
 
 ### Paths
@@ -593,8 +596,17 @@ scope):
 
 **Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
-handle (a link is removed itself, never its target). A durable creation flushes the folder after it (Linux and macOS),
-so the new name survives a power loss; its content is the caller's to flush.
+handle after reading the name's metadata without following it: a link is removed itself, never its target, at `Within`
+and `Follow` and refused with `LinkRefused` at `Block`, and a hard-linked name is refused with `HardLinkRefused` in the
+contained modes unless `AllowHardLinks` (decision C14, G1 and G2). A durable creation flushes the folder after it
+(Linux and macOS), so the new name survives a power loss; its content is the caller's to flush.
+
+**Folder creation** (`Scope.CreateFolder`) reaches the parent folder with the missing folders created, as a write does,
+then reads the final name without following it: a missing name is created relative to the parent handle (parent flushed
+when durable) and opened again as a walk opens it, a folder that is there is a success that creates nothing, a link is
+decided by the link mode as a write decides it (`LinkRefused` at `Block`; at `Within` a link to a folder under a folder
+root is a folder that exists and any other target is refused; at `Follow` a link to a folder is a folder that exists),
+and a file, a link to a file, or a dangling link is `Exists`; nothing is ever created through a link (decision C15).
 
 **Empty-folder deletion** (`Scope.DeleteEmptyFolder`) reaches the parent folder without creating folders and removes
 the name in one operating-system call relative to the parent handle that decides on the entry itself: only a folder that

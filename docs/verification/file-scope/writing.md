@@ -57,8 +57,18 @@ refusal carries the expected `PathFault`.
     exclusive creation at an existing name is `Exists` (the operation's own check), and the outside is unchanged.
     Without the change the first case reports `LinkRefused` and the test fails.
 - `FileScope-Writing-DeleteEntry`:
-  - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept` - a folder link and a file are deleted; the
-    folder is empty afterwards and the outside folder is unchanged.
+  - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedOnlyWhereAllowedTargetKept` - Block refuses a folder link with
+    `LinkRefused` naming it and keeps the link and the outside; Within removes the link itself; a file is deleted; the
+    outside folder is unchanged.
+  - `WritingSubsystem_DeleteEntry_HardLinkedName_RefusedUnlessAllowedThenOnlyNameRemoved` - a second name of an outside
+    file is refused with `HardLinkRefused` (kept) and, with hard links allowed, only that name is removed and the
+    outside file keeps its content.
+- `FileScope-Writing-CreateFolder`:
+  - `WritingSubsystem_CreateFolder_MissingExistingAndLink_CreatedOrDecidedByMode` - missing folders are created, a
+    second call creates nothing, a link to a folder under the root is a folder that exists at Within (the link stays and
+    its target gets nothing) and `LinkRefused` at Block.
+  - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - a creation in a folder reached with reduced guarantees
+    is `NetworkRefused` when asked and creates nothing; otherwise it is created and marked reduced.
 - `FileScope-Writing-DeleteEmptyFolder`:
   - `WritingSubsystem_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - through the verified folder an
     empty folder is removed, a folder with a file is refused with `NotEmpty`, and a link to an empty outside folder is

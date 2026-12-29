@@ -2,7 +2,8 @@
 # Subsystem Requirements for Writing
 #
 # The Writing subsystem owns every operation that changes the file system. This release implements
-# atomic outputs (whole and streamed), exclusive creation, single, empty-folder, conditional, and tree deletion, the
+# atomic outputs (whole and streamed), exclusive creation, folder creation, single, empty-folder, conditional, and tree
+# deletion, the
 # cleanup of stale temporary files, and scratch folders
 # (with link fixtures for tests) relative to a verified folder handle; in-place rewriting is added with the pull request
 # that implements it.
@@ -69,15 +70,34 @@ sections:
 
           - id: FileScope-Writing-DeleteEntry
             title: >-
-              The Writing subsystem shall delete one file or link by name relative to its verified folder, removing a
-              link itself and never its target, and refuse a folder with the NotRegularFile fault.
+              The Writing subsystem shall delete one file or link by name relative to its verified folder, deciding the
+              name first: refuse a folder with the NotRegularFile fault, a link at the block level with the LinkRefused
+              fault, and a hard-linked file in the contained modes unless hard links are allowed with the HardLinkRefused
+              fault, and otherwise remove a link itself and never its target.
             justification: |
-              Decomposes FileScope-System-DeleteEntry. Recursive deletion is the tree deletion's
-              (FileScope-Writing-TreeDeletion).
+              Decomposes FileScope-System-DeleteEntry and FileScope-System-DeleteNameRules (decision C14, G1 and G2).
+              Recursive deletion is the tree deletion's (FileScope-Writing-TreeDeletion).
             children:
               - FileScope-Writing-OutputWriter-Delete
             tests:
-              - WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept
+              - WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedOnlyWhereAllowedTargetKept
+              - WritingSubsystem_DeleteEntry_HardLinkedName_RefusedUnlessAllowedThenOnlyNameRemoved
+
+          - id: FileScope-Writing-CreateFolder
+            title: >-
+              The Writing subsystem shall create a folder, and the folders missing on the way, relative to the verified
+              handle of the parent, treat a folder that is there and a root as a success that creates nothing, decide a
+              link at the name by the link mode as a write does without ever creating anything through a link, refuse a
+              file at the name with the Exists fault, and when asked refuse with the NetworkRefused fault a creation whose
+              folder was reached with reduced guarantees.
+            justification: |
+              Decomposes FileScope-System-CreateFolder and FileScope-System-CreateFolderLinks (issue 56, decision C15).
+            children:
+              - FileScope-Writing-OutputWriter-CreateFolder
+              - FileScope-Writing-ParentWalker-RootOutcome
+            tests:
+              - WritingSubsystem_CreateFolder_MissingExistingAndLink_CreatedOrDecidedByMode
+              - WritingSubsystem_RefuseReduced_NoChangeInReducedFolder
 
           - id: FileScope-Writing-DeleteEmptyFolder
             title: >-

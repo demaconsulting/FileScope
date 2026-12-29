@@ -1,0 +1,525 @@
+namespace DemaConsulting.FileScope.Tests;
+
+/// <summary>
+///     System tests of the operations that act on a name and never follow a link, and of creating a folder (issue 56 and
+///     the owner rules G1 and G2 of decision C14): what Delete does with a link or a hard-linked name at each level, and
+///     what CreateFolder does with a missing, existing, linked, or dangling name at each level. Through the public API
+///     only. Symbolic links to files need a privilege on Windows, where those tests are skipped without it (a run that
+///     requires links fails instead); the folder-link and hard-link tests need none (a junction on Windows).
+/// </summary>
+public partial class FileScopeTests
+{
+    /// <summary>
+    ///     Validates the link rule of Delete (G1) at each level with a link that needs no privilege (a junction on
+    ///     Windows, a symbolic link to a folder elsewhere), to the outside and to a folder under the root: Block refuses it
+    ///     with LinkRefused naming the link and keeps the link and its target, Within and Follow remove the link itself and
+    ///     keep the target and its content.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteLink_FolderLinks_BlockRefusedWithinAndFollowRemovedTargetKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/out links to the outside folder, root/in to root/real
+            using var tree = new TestTree();
+            tree.Write("real/keep.txt", "KEEP");
+            tree.FolderLink("out", tree.Outside);
+            tree.FolderLink("in", tree.R("real"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var outside = scope.TryDelete("out", out var outsideDecision);
+            var inside = scope.TryDelete("in", out var insideDecision);
+
+            // Assert
+            var label = mode.ToString();
+            if (mode == LinkMode.Block)
+            {
+                Assert.False(outside, label);
+                Assert.False(inside, label);
+                Assert.Equal(PathFault.LinkRefused, outsideDecision.Fault);
+                Assert.Equal("out", outsideDecision.LinkPath);
+                Assert.Equal(PathFault.LinkRefused, insideDecision.Fault);
+                Assert.Equal("in", insideDecision.LinkPath);
+                Assert.True(Directory.Exists(tree.R("out")));
+                Assert.True(Directory.Exists(tree.R("in")));
+            }
+            else
+            {
+                Assert.True(outside, label);
+                Assert.True(inside, label);
+                Assert.False(Directory.Exists(tree.R("out")));
+                Assert.False(Directory.Exists(tree.R("in")));
+            }
+
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("real/keep.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates the link rule of Delete (G1) for a symbolic link to a file, to an outside file and to a file under
+    ///     the root and a dangling one: Block refuses each with LinkRefused and keeps it, Within and Follow remove the
+    ///     link and never its target, which keeps its content (nothing outside changes).
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteLink_SymbolicLinksToFiles_BlockRefusedWithinAndFollowRemovedTargetKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("real.txt", "REAL");
+            tree.SymbolicLink("to-outside.txt", tree.O("f.txt"));
+            tree.SymbolicLink("to-inside.txt", tree.R("real.txt"));
+            tree.SymbolicLink("dangling.txt", tree.R("gone.txt"));
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            foreach (var name in new[] { "to-outside.txt", "to-inside.txt", "dangling.txt" })
+            {
+                var removed = scope.TryDelete(name, out var decision);
+
+                // Assert
+                Assert.Equal(mode != LinkMode.Block, removed);
+                Assert.Equal(mode == LinkMode.Block, new FileInfo(tree.R(name)).LinkTarget is not null);
+                Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.None, decision.Fault);
+                Assert.Equal(mode == LinkMode.Block ? name : null, decision.LinkPath);
+            }
+
+            Assert.Equal("REAL", File.ReadAllText(tree.R("real.txt")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates the hard-link rule of Delete (G2): a name that is a second name of an outside file is refused with
+    ///     HardLinkRefused, keeping both names, in the contained modes unless the scope allows hard links, and then only
+    ///     that name is removed while the other name keeps its content; the follow mode makes no such decision.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteHardLink_ContainedWithoutOption_RefusedBothNamesKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var allow in new[] { false, true })
+            {
+                // Arrange: root/hl.txt is a second name of the outside file secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                using var scope = tree.OpenScope(mode, allowHardLinks: allow);
+
+                // Act
+                var deleted = scope.TryDelete("hl.txt", out var decision);
+
+                // Assert
+                var label = $"{mode}/allow={allow}";
+                if (mode == LinkMode.Follow || allow)
+                {
+                    Assert.True(deleted, label);
+                    Assert.False(File.Exists(tree.R("hl.txt")), label);
+                }
+                else
+                {
+                    Assert.False(deleted, label);
+                    Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+                    Assert.True(File.Exists(tree.R("hl.txt")), label);
+                }
+
+                Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates the order of the faults of Delete (G7): a read-only scope is Denied before the link rule, a link on
+    ///     the way is the fault (naming it) before the rule of a hard-linked name, a missing name and a folder are the
+    ///     deletion's own refusals (NotFound, NotRegularFile) and come before the name rules, and a refusal removes
+    ///     nothing.
+    /// </summary>
+    [Fact]
+    public void FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("real/hl.txt");
+        tree.HardLink("real/second.txt", tree.R("real/hl.txt"));
+        tree.FolderLink("way", tree.R("real"));
+        tree.FolderLink("link", tree.Outside);
+        tree.Folder("d");
+        using var block = tree.OpenScope(LinkMode.Block);
+        using var readOnly = tree.OpenScope(LinkMode.Block, readOnly: true);
+
+        // Act
+        var denied = readOnly.TryDelete("link", out var deniedDecision);
+        var onTheWay = block.TryDelete("way/hl.txt", out var wayDecision);
+        var missing = block.TryDelete("real/missing.txt", out var missingDecision);
+        var folder = block.TryDelete("d", out var folderDecision);
+        var linkAtName = block.TryDelete("link", out var linkDecision);
+        var hardLinked = block.TryDelete("real/hl.txt", out var hardDecision);
+
+        // Assert
+        Assert.False(denied);
+        Assert.Equal(PathFault.Denied, deniedDecision.Fault);
+        Assert.False(onTheWay);
+        Assert.Equal(PathFault.LinkRefused, wayDecision.Fault);
+        Assert.Equal("way", wayDecision.LinkPath);
+        Assert.False(missing);
+        Assert.Equal(PathFault.NotFound, missingDecision.Fault);
+        Assert.False(folder);
+        Assert.Equal(PathFault.NotRegularFile, folderDecision.Fault);
+        Assert.False(linkAtName);
+        Assert.Equal(PathFault.LinkRefused, linkDecision.Fault);
+        Assert.False(hardLinked);
+        Assert.Equal(PathFault.HardLinkRefused, hardDecision.Fault);
+        Assert.True(File.Exists(tree.R("real/hl.txt")));
+        Assert.True(File.Exists(tree.R("real/second.txt")));
+        Assert.True(Directory.Exists(tree.R("link")));
+    }
+
+    /// <summary>
+    ///     Validates that DeleteTree is unchanged by the name rules of Delete (decision C15 records it as a separate
+    ///     question): a path that is itself a link is removed as the link, never entered, at every level including Block.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.FolderLink("out", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            scope.DeleteTree("out");
+
+            // Assert
+            Assert.False(Directory.Exists(tree.R("out")), mode.ToString());
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates CreateFolder at every level: missing folders are created with their missing parents and reported as
+    ///     created, a second call finds the folder and creates nothing, a folder that is there already is reported as not
+    ///     created, and the content of an existing folder is untouched.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_MissingNestedThenExisting_CreatedOnceThenNothingToDo()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("have/keep.txt", "KEEP");
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var created = scope.CreateFolder("a/b/c");
+            var again = scope.CreateFolder("a/b/c");
+            var tried = scope.TryCreateFolder("a/b", out var triedCreated, out var triedDecision);
+            var existing = scope.CreateFolder("have");
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(created, label);
+            Assert.True(Directory.Exists(tree.R("a/b/c")), label);
+            Assert.False(again, label);
+            Assert.True(tried, label);
+            Assert.False(triedCreated, label);
+            Assert.True(triedDecision.IsAllowed, label);
+            Assert.False(existing, label);
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("have/keep.txt")));
+            Assert.Empty(Directory.GetFileSystemEntries(tree.R("a/b/c")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates CreateFolder at a name that is a link to a folder, which needs no privilege: Block refuses it with
+    ///     LinkRefused naming the link and changes nothing, Within accepts a link to a folder under the root as a folder
+    ///     that exists (nothing created, the link stays) and refuses a link to the outside with OutsideRoots, and Follow
+    ///     accepts both; nothing is ever created in the link's target.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_FolderLinkAtName_PerLevel()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/in links to root/real, root/out to the outside folder
+            using var tree = new TestTree();
+            tree.Folder("real");
+            tree.FolderLink("in", tree.R("real"));
+            tree.FolderLink("out", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var inside = scope.TryCreateFolder("in", out var insideCreated, out var insideDecision);
+            var outside = scope.TryCreateFolder("out", out var outsideCreated, out var outsideDecision);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.False(insideCreated, label);
+            Assert.False(outsideCreated, label);
+            switch (mode)
+            {
+                case LinkMode.Block:
+                    Assert.False(inside, label);
+                    Assert.Equal(PathFault.LinkRefused, insideDecision.Fault);
+                    Assert.Equal("in", insideDecision.LinkPath);
+                    Assert.False(outside, label);
+                    Assert.Equal(PathFault.LinkRefused, outsideDecision.Fault);
+                    Assert.Equal("out", outsideDecision.LinkPath);
+                    break;
+                case LinkMode.Within:
+                    Assert.True(inside, label);
+                    Assert.False(outside, label);
+                    Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+                    break;
+                default:
+                    Assert.True(inside, label);
+                    Assert.True(outside, label);
+                    break;
+            }
+
+            Assert.Empty(Directory.GetFileSystemEntries(tree.R("real")));
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.True(Directory.Exists(tree.R("in")));
+            Assert.True(Directory.Exists(tree.R("out")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates CreateFolder through a link on the way: Block refuses it naming the link, Within creates the folder
+    ///     under the root through a link to a folder under the root and refuses a link to the outside with OutsideRoots
+    ///     (nothing created outside), and Follow follows it like any path.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_LinkOnTheWay_PerLevel()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Folder("real");
+            tree.FolderLink("in", tree.R("real"));
+            tree.FolderLink("out", tree.Outside);
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var inside = scope.TryCreateFolder("in/sub/new", out var insideCreated, out var insideDecision);
+            var outside = scope.TryCreateFolder("out/new", out var outsideCreated, out var outsideDecision);
+
+            // Assert
+            var label = mode.ToString();
+            switch (mode)
+            {
+                case LinkMode.Block:
+                    Assert.False(inside, label);
+                    Assert.Equal(PathFault.LinkRefused, insideDecision.Fault);
+                    Assert.Equal("in", insideDecision.LinkPath);
+                    Assert.False(outside, label);
+                    Assert.Equal("out", outsideDecision.LinkPath);
+                    Assert.False(Directory.Exists(tree.R("real/sub")));
+                    Assert.False(Directory.Exists(tree.O("new")));
+                    break;
+                case LinkMode.Within:
+                    Assert.True(inside, label);
+                    Assert.True(insideCreated);
+                    Assert.True(Directory.Exists(tree.R("real/sub/new")));
+                    Assert.False(outside, label);
+                    Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+                    Assert.False(Directory.Exists(tree.O("new")));
+                    break;
+                default:
+                    Assert.True(inside, label);
+                    Assert.True(outside, label);
+                    Assert.True(outsideCreated);
+                    Assert.True(Directory.Exists(tree.O("new")));
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that CreateFolder never creates anything through a link, whose kind needs no privilege (a dangling
+    ///     folder link): a link whose target is gone is Exists at Within (the target's folder is there) and Follow, and
+    ///     LinkRefused at Block; the link is untouched and its target is never created.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_DanglingLink_NothingCreatedThroughIt()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/gone links to the removed root/gone-target
+            using var tree = new TestTree();
+            tree.Folder("gone-target");
+            tree.FolderLink("gone", tree.R("gone-target"));
+            Directory.Delete(tree.R("gone-target"));
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var gone = scope.TryCreateFolder("gone", out var goneCreated, out var goneDecision);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.False(gone, label);
+            Assert.False(goneCreated, label);
+            Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.Exists, goneDecision.Fault);
+            Assert.False(Directory.Exists(tree.R("gone-target")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link whose target folder does not exist at all creates no folder from the link's text:
+    ///     Within refuses it with NotFound and leaves the missing folders missing, and Block refuses the link.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_LinkWithMissingTargetFolder_NoFolderCreatedFromLinkText()
+    {
+        // Arrange: root/dangling links to root/made/by/link/target, whose folders were never there
+        using var tree = new TestTree();
+        tree.Folder("made/by/link/target");
+        tree.FolderLink("dangling", tree.R("made/by/link/target"));
+        Directory.Delete(tree.R("made"), recursive: true);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var withinResult = within.TryCreateFolder("dangling", out _, out var withinDecision);
+        var blockResult = block.TryCreateFolder("dangling", out _, out var blockDecision);
+
+        // Assert
+        Assert.False(withinResult);
+        Assert.Equal(PathFault.NotFound, withinDecision.Fault);
+        Assert.False(blockResult);
+        Assert.Equal(PathFault.LinkRefused, blockDecision.Fault);
+        Assert.False(Directory.Exists(tree.R("made")));
+    }
+
+    /// <summary>
+    ///     Validates CreateFolder at a name that is a symbolic link to a file (privilege needed on Windows): Block refuses
+    ///     the link, Within and Follow refuse it with Exists, and the file and the link are untouched.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_SymbolicLinkToFile_BlockRefusedElsewhereExists()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("real.txt", "REAL");
+            tree.SymbolicLink("link.txt", tree.R("real.txt"));
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var result = scope.TryCreateFolder("link.txt", out var created, out var decision);
+
+            // Assert
+            Assert.False(result, mode.ToString());
+            Assert.False(created);
+            Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.Exists, decision.Fault);
+            Assert.Equal("REAL", File.ReadAllText(tree.R("real.txt")));
+            Assert.NotNull(new FileInfo(tree.R("link.txt")).LinkTarget);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that CreateFolder on a root spelled directly is a success that creates nothing at every level (by a
+    ///     relative or an absolute spelling), and on a root reached under a nested root's name too, and that a file at
+    ///     the name is Exists.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_RootSpelledDirectly_SuccessNothingCreated()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/nested is a root of its own as well as a folder of root
+            using var tree = new TestTree();
+            tree.Folder("nested");
+            tree.Write("f.txt");
+            using var scope = mode == LinkMode.Follow
+                ? tree.OpenScope(mode)
+                : tree.OpenScopeRoots(mode, [tree.Root, tree.R("nested")]);
+
+            // Act
+            var relative = scope.TryCreateFolder(".", out var relativeCreated, out var relativeDecision);
+            var absolute = scope.TryCreateFolder(tree.Root, out var absoluteCreated, out var absoluteDecision);
+            var nested = scope.TryCreateFolder("nested", out var nestedCreated, out var nestedDecision);
+            var file = scope.TryCreateFolder("f.txt", out _, out var fileDecision);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(relative, label);
+            Assert.False(relativeCreated, label);
+            Assert.True(relativeDecision.IsAllowed, label);
+            Assert.True(absolute, label);
+            Assert.False(absoluteCreated, label);
+            Assert.True(absoluteDecision.IsAllowed, label);
+            Assert.True(nested, label);
+            Assert.False(nestedCreated, label);
+            Assert.True(nestedDecision.IsAllowed, label);
+            Assert.False(file, label);
+            Assert.Equal(PathFault.Exists, fileDecision.Fault);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that CreateFolder through a file root is Denied (the file root's own name) and a folder beside the
+    ///     file is outside the roots, so a file root never becomes a place to create folders; nothing is created.
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_FileRoot_DeniedAndNothingCreated()
+    {
+        // Arrange: roots are root and the outside file secret.txt (a file root)
+        using var tree = new TestTree();
+        using var scope = tree.OpenScopeRoots(LinkMode.Within, [tree.Root, tree.O("secret.txt")]);
+
+        // Act
+        var own = scope.TryCreateFolder(tree.O("secret.txt"), out _, out var ownDecision);
+        var beside = scope.TryCreateFolder(tree.O("new"), out _, out var besideDecision);
+
+        // Assert
+        Assert.False(own);
+        Assert.Equal(PathFault.Denied, ownDecision.Fault);
+        Assert.False(beside);
+        Assert.Equal(PathFault.OutsideRoots, besideDecision.Fault);
+        Assert.False(Directory.Exists(tree.O("new")));
+        Assert.True(File.Exists(tree.O("secret.txt")));
+    }
+
+    /// <summary>
+    ///     Validates the refusals of CreateFolder that need no link: the throwing form raises a PathException with Exists
+    ///     for a file at the name and a PathAccessException with LinkRefused for a link at Block, a read-only scope is
+    ///     Denied before anything is created, and the lexical rules of every write apply (a path outside the roots).
+    /// </summary>
+    [Fact]
+    public void FileScope_CreateFolder_Refusals_ThrowingFormExceptionsAndReadOnly()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.FolderLink("link", tree.Outside);
+        using var block = tree.OpenScope(LinkMode.Block);
+        using var readOnly = tree.OpenScope(LinkMode.Within, readOnly: true);
+
+        // Act
+        var file = Assert.Throws<PathException>(() => block.CreateFolder("f.txt"));
+        var link = Assert.Throws<PathAccessException>(() => block.CreateFolder("link"));
+        var denied = Assert.Throws<PathAccessException>(() => readOnly.CreateFolder("new"));
+        var outside = Assert.Throws<PathAccessException>(() => block.CreateFolder(tree.O("new")));
+
+        // Assert
+        Assert.Equal(PathFault.Exists, file.Fault);
+        Assert.Equal(PathFault.LinkRefused, link.Fault);
+        Assert.Equal("link", link.LinkPath);
+        Assert.Equal(PathFault.Denied, denied.Fault);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.False(Directory.Exists(tree.R("new")));
+        Assert.False(Directory.Exists(tree.O("new")));
+    }
+}

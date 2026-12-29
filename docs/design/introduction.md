@@ -32,15 +32,18 @@ their tests one consistent, safe way to work with the file system.
 > `IResourceResolver`, implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the
 > decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
 > appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release changes
-> behavior without changing the public API: a root inside another root is opened through it under the link mode (issue
+> behavior and adds `Scope.CreateFolder`: a root inside another root is opened through it under the link mode (issue
 > 54; which root is inside which is decided by the identity of the folders a root's path passes, never by spelling;
 > and where an absolute link target lands is decided the same way),
-> and a write follows the scope's link mode at the final name (issue 55, decision C13). Decision C14 records the
+> a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder` and
+> `Scope.TryCreateFolder` create a folder and its missing parents relative to verified folder handles (issue 56,
+> decision C15), and `Delete` acts on the name under the owner's rules G1 and G2 of decision C14: at `Block` a link is
+> refused and never removed, and a hard-linked name is removed only with `AllowHardLinks`. Decision C14 records the
 > owner's rules for the cases that were still undecided (what a link or hard link means to `Delete` and `Move`, which
 > roots a write may reach, `CreateNew` over any entry, the order in which several faults are reported, and what level 1
-> promises); the rules for writes, `CreateNew`, and the order of faults are implemented with C13, and the rules for
-> `Delete` and `Move` are decided and take effect with the later step that implements `Move` (this release does not
-> change `Delete` and has no `Move`). Every API in this document
+> promises); the rules for writes, `CreateNew`, `Delete`, and the order of faults are implemented, and the rules for
+> `Move` (G3 and G6) are decided and take effect with the later step that implements `Move` (this release has no
+> `Move`). Every API in this document
 > that is not listed above is planned (see *Implementation Plan*), and a
 > planned API, including deny patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
 > in the threat model.
@@ -187,9 +190,9 @@ agent:
   message (threat model, *Path Text Is Never a Security Decision*).
 - An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
   the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
-  any existing entry. These are the only three ways a link name is treated (decision C13). Decision C14 changes the
-  second for the contained modes when the `Move` step lands: `Block` never touches a link, and a hard-linked name is
-  deleted or moved only with `AllowHardLinks`.
+  any existing entry. These are the only three ways a link name is treated (decision C13). Decision C14 (rules G1 and
+  G2) changed the second for the contained modes: `Block` never touches a link, and a hard-linked name is deleted only
+  with `AllowHardLinks`.
 - There is no per-root write flag: a write reaches only a folder root of a scope that is not read-only, so "a root that
   permits writing" never means more than that, and a write-through target must be under a root of the same scope.
 - When several faults apply to one operation the reported one is fixed (decision C14, *Fault Precedence*): the gates,
@@ -291,6 +294,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
 - **C14 - Rules for the cases C13 left open** (2026-12-29): the hard-link and link rules of `Delete` and `Move`, the
   target of a write through a link, `CreateNew` over any entry, the order in which several faults are reported, and
   what level 1 promises; the rules and their effective dates are below.
+- **C15 - Creating a folder** (2026-12-29): `Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56): what an
+  existing folder, a link, or a file at the name means, and that nothing is ever created through a link; below.
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
 - **D2 - Hard links in contained modes**: Reading or reporting the metadata or existence of a file with more than one
   hard link is refused; so is writing it, as decision C13 states; the planned in-place rewrite will refuse it too.
@@ -340,8 +345,8 @@ every other use of a path's content:
   link is replaced as a name, as before. The rule applies to the target of a write through a link as to a written name
   (C14, G8).
 - **Three link-name operations only**: an operation that uses the content of a name (`WriteFile`, `OpenWriteAtomic`,
-  `OpenReplace`) is governed by the link mode as above; an operation whose definition is the entry (`Delete`, which in
-  0.4.0 removes the link itself at every level; C14 changes that at `Block` when the `Move` step lands) acts on the
+  `OpenReplace`) is governed by the link mode as above; an operation whose definition is the entry (`Delete`, which
+  removes the link itself at `Within` and `Follow` and refuses it at `Block`, C14 G1) acts on the
   entry; an exclusive creation (`CreateNew`) never follows a link and refuses any existing entry, a link included, with
   `Exists` at every level.
 - **`Scope.Check(path, ScopeAccess.Write)` stays lexical** (no file-system access, as for a read): it cannot see a link
@@ -363,18 +368,22 @@ in-root name is replaced, never whether the write stays under a root (threat mod
 ### C14 - Rules for the Cases C13 Left Open
 
 Decided by the owner on 2026-12-29, for the cases the issue on writes through links (#55) and the audit left undecided.
-Nine rules, G1 to G9. **This release implements G4, G5, G7, G8, and G9** (writes, `CreateNew`, and the order of faults);
-**G1, G2, G3, and G6 concern `Delete` and `Move` and are decided but take effect with the later step that implements
-`Move` and changes `Delete`: this release does not change `Delete` and has no `Move`.** FileScope is a security library:
+Nine rules, G1 to G9. **This release implements G1, G2, G4, G5, G7, G8, and G9** (`Delete`, writes, `CreateNew`, and the
+order of faults); **G3 and G6 concern `Move`, are decided, and take effect with the later step that implements `Move`
+(this release has no `Move`).** FileScope is a security library:
 no rule below adds or relaxes a policy beyond the three levels, and each is stricter than, or equal to, what the level
 already allowed.
 
-- **G1 - A link is never deleted at `Block`** (takes effect with the `Move` step). `Delete` of a symbolic link or
-  junction at `Block` is refused with `LinkRefused`, naming the link: `Block` never touches a link, in any operation.
-  **This reverses the rule "`Delete` removes the link itself at every level"** of 0.1.0 to 0.4.0 (C13 and the
-  `Delete` design): at `Within` and `Follow` the link is still removed, never its target. A tool that removes a stale
-  link at `Block` must use a scope at a lower level, or remove it by other means.
-- **G2 - A hard-linked name is deleted or moved only with `AllowHardLinks`** (takes effect with the `Move` step).
+- **G1 - A link is never deleted at `Block`** (implemented). `Delete` of a symbolic link or junction at `Block` is
+  refused with `LinkRefused`, naming the link: `Block` never touches a link, in any operation. **This reverses the rule
+  "`Delete` removes the link itself at every level"** of 0.1.0 to 0.3.0 (C13 and the `Delete` design): at `Within` and
+  `Follow` the link is still removed, never its target. A tool that removes a stale link at `Block` must use a scope at
+  a lower level, or remove it by other means. `DeleteTree`, `DeleteEmptyFolder`, and `DeleteIf` are unchanged:
+  `DeleteEmptyFolder` and `DeleteIf` already refuse a link at the name at every level, and `DeleteTree` still removes a
+  link inside the tree, or a path that is itself a link, as the link (never entered); whether `Block` should refuse that
+  too is a separate decision, not made here.
+- **G2 - A hard-linked name is deleted or moved only with `AllowHardLinks`** (implemented for `Delete`; `Move` takes
+  effect with its step).
   `Delete` and `Move` of a name that is a hard-linked file, in the contained modes, is refused with `HardLinkRefused`
   unless the scope sets `AllowHardLinks`; with it the operation acts on the name (the other names keep the file).
   `Follow` is unchanged.
@@ -392,8 +401,8 @@ already allowed.
   it is used (read, written through, resolved), at `Within` as everywhere; moving a link does not re-resolve it or
   re-check its target, because the move grants no reach to anything: the moved name is still decided by the link mode
   at its next use. `Block` refuses to move a link at all (G1).
-- **G7 - The order of faults is fixed** (implemented for writes and `CreateNew`; the deletions use the same walk, so
-  they follow it already). See *Fault Precedence* below.
+- **G7 - The order of faults is fixed** (implemented for writes, `CreateNew`, and `Delete`, and `CreateFolder` uses the
+  same walk). See *Fault Precedence* below.
 - **G8 - The target of a write through a link obeys the hard-link rule** (implemented). A hard-linked target is refused
   with `HardLinkRefused` unless `AllowHardLinks` and then only the target's name is replaced (copy on write: the link
   stays and the other names of the file keep the old content), exactly as for a written name.
@@ -422,14 +431,52 @@ order):
 3. **The rule of the final name**, only for a name that the walk reached: a link at the name (`LinkRefused` at
    `Block`; at `Within` the target is walked as a path, from step 2, and then the target's name gets this step), a
    hard-linked name (`HardLinkRefused`), and under Windows rules a trailing dot or space or a reserved device name.
-4. **The operation's own check**: `Exists` for `CreateNew`, `NotRegularFile` for a folder where a file is written,
-   `NotEmpty` for a folder that is deleted.
+   For `Delete` this step comes after the deletion's own refusals of a missing name (`NotFound`) and a folder
+   (`NotRegularFile`), which need no rule of the name (G1 and G2 decide a name that exists and can be deleted).
+4. **The operation's own check**: `Exists` for `CreateNew` and for `CreateFolder` over a file, `NotRegularFile` for a
+   folder where a file is written or deleted, `NotEmpty` for a folder that is deleted.
 
 Examples: a read-only scope with a link at the name is `Denied`, not a link fault; a link in a folder on the way and a
 hard-linked name beyond it is the link fault of the walk; a link at the name whose target is hard-linked is
 `LinkRefused` at `Block` and `HardLinkRefused` at `Within`; `CreateNew` over an existing entry in a folder that the
 level refuses is the walk's fault, not `Exists`. The text of the path is decided before the read-only gate, as it always
 was: a read-only scope reports a path outside the roots as `OutsideRoots`.
+
+### C15 - Creating a Folder
+
+Decided by the owner on 2026-12-29, on the issue "CreateFolder" (#56). `Scope.CreateFolder(path)` returns whether it
+created the folder, and `Scope.TryCreateFolder(path, out created, out decision)` returns the decision instead of
+throwing. No new `PathFault` and no new policy: every question is decided by the rules that already govern a walk, a
+write, and the final name, and each answer only refuses or equals what a write of the same path would do.
+
+- **What it does.** The missing folders of the path are created one at a time, each relative to the verified handle of
+  its parent and then reached again through the walker (so a link swapped in after a creation is decided by the link
+  mode and never entered), and the final folder is created the same way. With `Durability.Durable` the parent of
+  every folder created is flushed (Linux and macOS), as for a write. The path is a change: a read-only scope and a file
+  root are `Denied`, and the order of faults is the fixed one (G7).
+- **A folder that exists is a success that creates nothing** (`created` is false), as for
+  `Directory.CreateDirectory`. A root spelled directly is such a folder, decided before any I/O. The existing folder is
+  opened from its parent without following, so its file system, its mount, and (at `Block`) its spelling are decided as
+  for any walk (a folder on another mount is `MountCrossing`).
+- **A file or any other entry at the name is `Exists`**, and so is a link to a file and a dangling link (**nothing is
+  ever created through a link**: no folder is created from a link's text, and a creation never writes the target of a
+  link). A file on the way is `NotFound`, as for any write.
+- **A link at the name follows the link mode as a write does (C13).** `Block` refuses it with `LinkRefused`, naming it.
+  `Within` resolves it from held handles: a link to a folder under a folder root of the scope is a folder that exists
+  (nothing is created, the link stays), a target under no root is `OutsideRoots`, and a target in a file root is
+  `Denied`. `Follow` follows the link by path, as the level does everywhere: a link to a folder is a folder that exists.
+  A dangling link is `Exists` where its target's folder exists and `NotFound` where it does not (the walk of the
+  target), and nothing is created either way.
+- **The deny patterns of a scope** (planned, issue 58) will refuse the creation of a denied folder at one place,
+  `AccessEvaluator.CheckFolderCreation`, which today allows every name and is called after the name is known to be free
+  and before the folder is created. No deny pattern exists in this release and none is relied on.
+- **Seen as a link-name operation.** `CreateFolder` over a name is neither of the three treatments of a link name in C13
+  (use, act on, never follow): a link at the name is decided by the link mode as a write decides it, because the folder
+  is where the caller will put content, and nothing is created through it.
+
+Why: tools create their output folders and must not do it by path (a check followed by a creation lets a folder on the
+way be swapped for a link), and a creation that silently followed a link would create outside the roots. Reusing the
+write rules keeps the three levels' promises the same for every operation.
 
 ### D1 - Central Type Name
 

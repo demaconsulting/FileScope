@@ -290,6 +290,84 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates the name rules of an operation that never follows a link (G1 and G2) through the evaluator, the
+    ///     walker, and the writer together, on a deletion: Block refuses a link naming it while Within and Follow remove
+    ///     the link and keep its target, a hard-linked name is refused in the contained modes unless hard links are
+    ///     allowed, and the folder and missing-name refusals come before the name rules.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_NameRules_LinkAndHardLinkAtDeletedName_DecidedPerMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/link -> outside folder, root/hl.txt is a second name of an outside file, root/d is a folder
+            using var tree = new TestTree();
+            tree.FolderLink("link", tree.Outside);
+            tree.HardLink("hl.txt", tree.O("secret.txt"));
+            tree.Folder("d");
+            using var scope = tree.Open(mode);
+            using var allowing = tree.Open(mode, allowHardLinks: true);
+
+            // Act
+            var link = scope.Writer.Delete("link", refuseReduced: false);
+            var hardLinked = scope.Writer.Delete("hl.txt", refuseReduced: false);
+            var folder = scope.Writer.Delete("d", refuseReduced: false);
+            var missing = scope.Writer.Delete("missing", refuseReduced: false);
+            var allowed = allowing.Writer.Delete("hl.txt", refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.None, link.Fault);
+            Assert.Equal(mode != LinkMode.Block, !Directory.Exists(tree.R("link")));
+            Assert.Equal(mode == LinkMode.Follow ? PathFault.None : PathFault.HardLinkRefused, hardLinked.Fault);
+            Assert.Equal(PathFault.NotRegularFile, folder.Fault);
+            Assert.Equal(PathFault.NotFound, missing.Fault);
+            Assert.Equal(mode == LinkMode.Follow ? PathFault.NotFound : PathFault.None, allowed.Fault);
+            Assert.False(File.Exists(tree.R("hl.txt")), label);
+            Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates the creation of a folder through the evaluator, the walker, and the writer together: a link at the
+    ///     name is decided by the link mode as a write decides it, a root spelled directly and a folder that is there
+    ///     create nothing, a read-only scope is Denied by the evaluator before anything is walked, and the deny-pattern
+    ///     seam allows every name today.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_CreateFolder_LinkModesRootAndReadOnly_Decided()
+    {
+        // Arrange: root/in -> root/real, root/out -> the outside folder
+        using var tree = new TestTree();
+        tree.Folder("real");
+        tree.FolderLink("in", tree.R("real"));
+        tree.FolderLink("out", tree.Outside);
+        using var block = tree.Open(LinkMode.Block);
+        using var within = tree.Open(LinkMode.Within);
+        var readOnly = new AccessEvaluator(within.Roots, readOnly: true);
+
+        // Act
+        var blockLink = block.Writer.CreateFolder("in", refuseReduced: false);
+        var withinInside = within.Writer.CreateFolder("in", refuseReduced: false);
+        var withinOutside = within.Writer.CreateFolder("out", refuseReduced: false);
+        var root = within.Writer.CreateFolder(".", refuseReduced: false);
+        var made = within.Writer.CreateFolder("new/deeper", refuseReduced: false);
+        var gate = readOnly.CheckChange("new");
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, blockLink.Decision.Fault);
+        Assert.False(withinInside.Created);
+        Assert.True(withinInside.Decision.IsAllowed);
+        Assert.Equal(PathFault.OutsideRoots, withinOutside.Decision.Fault);
+        Assert.False(root.Created);
+        Assert.True(root.Decision.IsAllowed);
+        Assert.True(made.Created);
+        Assert.True(Directory.Exists(tree.R("new/deeper")));
+        Assert.Equal(PathFault.Denied, gate.Fault);
+        Assert.True(within.Walker.Evaluator.CheckFolderCreation("new/deeper").IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates the order of the decisions of a write through the evaluator and the walker together: the read-only
     ///     gate is the evaluator's and needs no walk (Denied for a path that a walk would refuse), the walk's first fault
     ///     (a folder link on the way) is reported before the rule of the final name, and the rule of a hard-linked final

@@ -961,11 +961,13 @@ public class OutputWriterTests
     }
 
     /// <summary>
-    ///     Validates deletion of one entry: a file is removed, a link to the outside is removed as the link and its target
-    ///     kept, a folder is refused as not a regular file, and a missing entry is NotFound, in every link mode.
+    ///     Validates deletion of one entry: a file is removed in every link mode; a link to the outside is removed as the
+    ///     link with its target kept in the within and follow modes, and refused with LinkRefused, naming it, with the link
+    ///     and its target kept, in the block mode; a folder is refused as not a regular file, and a missing entry is
+    ///     NotFound.
     /// </summary>
     [Fact]
-    public void OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept()
+    public void OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedOnlyWhereTheModeAllowsLinks()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
@@ -985,13 +987,249 @@ public class OutputWriterTests
 
             // Assert
             Assert.True(file.IsAllowed, mode.ToString());
-            Assert.True(link.IsAllowed, mode.ToString());
+            Assert.Equal(mode != LinkMode.Block, link.IsAllowed);
+            Assert.Equal(mode == LinkMode.Block, Directory.Exists(tree.R("link")));
+            Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.None, link.Fault);
+            Assert.Equal(mode == LinkMode.Block ? "link" : null, link.LinkPath);
             Assert.Equal(PathFault.NotRegularFile, folder.Fault);
             Assert.Equal(PathFault.NotFound, missing.Fault);
             Assert.False(File.Exists(tree.R("f.txt")));
-            Assert.False(Directory.Exists(tree.R("link")));
             Assert.True(File.Exists(tree.R("d/inner.txt")));
             Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates the hard-link rule of a deletion (G2): a hard-linked name is refused with HardLinkRefused, keeping
+    ///     both names, in the contained modes unless hard links are allowed, and then only that name is removed while the
+    ///     other name keeps the content; the follow mode makes no such decision.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Delete_HardLinkedName_RefusedUnlessAllowedOrFollow()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var allow in new[] { false, true })
+            {
+                // Arrange: root/hl.txt is a second name of an outside file
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                using var scope = tree.Open(mode, allowHardLinks: allow);
+
+                // Act
+                var deleted = scope.Writer.Delete("hl.txt", refuseReduced: false);
+
+                // Assert
+                var label = $"{mode}/allow={allow}";
+                if (mode == LinkMode.Follow || allow)
+                {
+                    Assert.True(deleted.IsAllowed, label);
+                    Assert.False(File.Exists(tree.R("hl.txt")), label);
+                }
+                else
+                {
+                    Assert.Equal(PathFault.HardLinkRefused, deleted.Fault);
+                    Assert.True(File.Exists(tree.R("hl.txt")), label);
+                }
+
+                Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates the order of the faults of a deletion (decision C14, G7): the walk first (a link on the way is the
+    ///     fault, whatever the name is), then a missing name and a folder, then the name rules; and that no decision on the
+    ///     name removes anything.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Delete_FaultOrder_WalkThenMissingAndFolderThenNameRules()
+    {
+        // Arrange: a link on the way holding a hard-linked name, a folder link, a folder, and a hard-linked name
+        using var tree = new TestTree();
+        tree.Write("real/hl.txt");
+        tree.HardLink("real/second.txt", tree.R("real/hl.txt"));
+        tree.FolderLink("way", tree.R("real"));
+        tree.FolderLink("folder-link", tree.Outside);
+        tree.Folder("d");
+        using var block = tree.Open(LinkMode.Block);
+
+        // Act
+        var onTheWay = block.Writer.Delete("way/hl.txt", refuseReduced: false);
+        var missing = block.Writer.Delete("real/missing.txt", refuseReduced: false);
+        var folder = block.Writer.Delete("d", refuseReduced: false);
+        var linkAtName = block.Writer.Delete("folder-link", refuseReduced: false);
+        var hardLinked = block.Writer.Delete("real/hl.txt", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, onTheWay.Fault);
+        Assert.Equal("way", onTheWay.LinkPath);
+        Assert.Equal(PathFault.NotFound, missing.Fault);
+        Assert.Equal(PathFault.NotRegularFile, folder.Fault);
+        Assert.Equal(PathFault.LinkRefused, linkAtName.Fault);
+        Assert.Equal("folder-link", linkAtName.LinkPath);
+        Assert.Equal(PathFault.HardLinkRefused, hardLinked.Fault);
+        Assert.True(File.Exists(tree.R("real/hl.txt")));
+        Assert.True(File.Exists(tree.R("real/second.txt")));
+        Assert.True(Directory.Exists(tree.R("folder-link")));
+    }
+
+    /// <summary>
+    ///     Validates creating one folder in every link mode: missing folders are created with the missing parents (the
+    ///     result says created), a folder that exists is a success that creates nothing, a file at the name is Exists, a
+    ///     file on the way is NotFound, and a root spelled directly is a success that creates nothing.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateFolder_MissingExistingFileAndRoot_CreatedOrNothingToDo()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.Folder("have");
+            using var scope = tree.Open(mode);
+
+            // Act
+            var nested = scope.Writer.CreateFolder("a/b/c", refuseReduced: false);
+            var again = scope.Writer.CreateFolder("a/b/c", refuseReduced: false);
+            var existing = scope.Writer.CreateFolder("have", refuseReduced: false);
+            var file = scope.Writer.CreateFolder("f.txt", refuseReduced: false);
+            var onTheWay = scope.Writer.CreateFolder("f.txt/sub", refuseReduced: false);
+            var root = scope.Writer.CreateFolder(".", refuseReduced: false);
+            var absoluteRoot = scope.Writer.CreateFolder(tree.Root, refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(nested.Created, label);
+            Assert.True(nested.Decision.IsAllowed, label);
+            Assert.True(Directory.Exists(tree.R("a/b/c")), label);
+            Assert.False(again.Created);
+            Assert.True(again.Decision.IsAllowed);
+            Assert.False(existing.Created);
+            Assert.True(existing.Decision.IsAllowed);
+            Assert.False(file.Created);
+            Assert.Equal(PathFault.Exists, file.Decision.Fault);
+            Assert.Equal(PathFault.NotFound, onTheWay.Decision.Fault);
+            Assert.False(root.Created);
+            Assert.True(root.Decision.IsAllowed);
+            Assert.False(absoluteRoot.Created);
+            Assert.True(absoluteRoot.Decision.IsAllowed);
+            Assert.Equal(TestTree.Inside, File.ReadAllText(tree.R("f.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, when durable, each folder a creation makes is followed by a flush of the folder it was created
+    ///     in (the parents on the way and the final folder's parent), a folder that exists is not flushed, and that, when
+    ///     relaxed, nothing is flushed.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateFolder_DurableAndRelaxed_FlushesParentOfEachCreatedFolder()
+    {
+        foreach (var durability in Enum.GetValues<Durability>())
+        {
+            // Arrange: root/a exists; a/x and a/x/y are created
+            using var tree = new TestTree();
+            tree.Folder("a");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = new List<string>();
+            primitives.Before = (operation, argument) =>
+            {
+                if (operation is PrimitiveOperation.CreateFolder or PrimitiveOperation.FlushFolder)
+                {
+                    steps.Add($"{operation}:{argument}");
+                }
+            };
+            using var scope = tree.Open(LinkMode.Block, primitives, durability: durability);
+
+            // Act
+            var created = scope.Writer.CreateFolder("a/x/y", refuseReduced: false);
+            var creations = steps.Count;
+            var again = scope.Writer.CreateFolder("a/x/y", refuseReduced: false);
+
+            // Assert
+            Assert.True(created.Created, durability.ToString());
+            Assert.False(again.Created);
+            Assert.Equal(creations, steps.Count);
+            Assert.Equal(
+                durability == Durability.Durable
+                    ? ["CreateFolder:x", "FlushFolder:" + tree.R("a"), "CreateFolder:y", "FlushFolder:" + tree.R("a/x")]
+                    : ["CreateFolder:x", "CreateFolder:y"],
+                steps);
+        }
+    }
+
+    /// <summary>
+    ///     Validates the race of a creation: another creator that wins the name between the read and the creation leaves
+    ///     a folder (a success that created nothing) or a file (Exists), and nothing is ever replaced.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateFolder_NameTakenBetweenReadAndCreation_JudgedByWhatIsThere()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: the name is taken by a folder, then by a file, just before the creation
+            using var tree = new TestTree();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            primitives.Before = (operation, name) =>
+            {
+                if (operation == PrimitiveOperation.CreateFolder && name == "as-folder")
+                {
+                    Directory.CreateDirectory(tree.R("as-folder"));
+                }
+                else if (operation == PrimitiveOperation.CreateFolder && name == "as-file")
+                {
+                    File.WriteAllText(tree.R("as-file"), "KEEP");
+                }
+            };
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var folder = scope.Writer.CreateFolder("as-folder", refuseReduced: false);
+            var file = scope.Writer.CreateFolder("as-file", refuseReduced: false);
+
+            // Assert
+            Assert.False(folder.Created, mode.ToString());
+            Assert.True(folder.Decision.IsAllowed, mode.ToString());
+            Assert.False(file.Created);
+            Assert.Equal(PathFault.Exists, file.Decision.Fault);
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("as-file")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a folder swapped for a link right after it was created is never entered: the creation is
+    ///     judged by opening the new name from its held parent without following, so the contained modes refuse the link
+    ///     with LinkRefused and the follow mode reports a change, and nothing is created outside.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateFolder_SwappedForLinkAfterCreation_RefusedNothingEntered()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: right after root/race is created it is replaced by a link to the outside folder
+            using var tree = new TestTree();
+            var before = tree.OutsideSnapshot();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            primitives.After = (operation, name) =>
+            {
+                if (operation == PrimitiveOperation.CreateFolder && name == "race")
+                {
+                    Directory.Delete(tree.R("race"));
+                    TestTree.CreateFolderLink(tree.R("race"), tree.Outside);
+                }
+            };
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var created = scope.Writer.CreateFolder("race", refuseReduced: false);
+
+            // Assert
+            Assert.False(created.Decision.IsAllowed, mode.ToString());
+            Assert.Equal(mode == LinkMode.Follow ? PathFault.Changed : PathFault.LinkRefused, created.Decision.Fault);
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.DoesNotContain(Directory.GetFileSystemEntries(tree.Outside), entry => Path.GetFileName(entry) is not ("f.txt" or "secret.txt"));
         }
     }
 
@@ -1026,7 +1264,11 @@ public class OutputWriterTests
             Assert.False(empty.ReducedGuarantees);
             Assert.Equal(PathFault.NotEmpty, full.Fault);
             Assert.Equal(PathFault.LinkRefused, link.Fault);
-            Assert.Equal("use Delete to remove the link itself", link.Hint);
+            Assert.Equal(
+                mode == LinkMode.Block
+                    ? "the block mode never touches a link; in the within or follow link mode, use Delete to remove the link itself"
+                    : "use Delete to remove the link itself",
+                link.Hint);
             Assert.Equal(PathFault.NotFound, file.Fault);
             Assert.Equal(PathFault.NotFound, missing.Fault);
             Assert.False(Directory.Exists(tree.R("empty")), mode.ToString());
@@ -1880,7 +2122,11 @@ public class OutputWriterTests
             // Assert
             Assert.Equal(PathFault.LinkRefused, folder.Fault);
             Assert.Equal("a/link", folder.LinkPath);
-            Assert.Equal("Path 'a/link' is a symbolic link or junction that the scope refuses; use Delete to remove the link itself.", folder.Message);
+            Assert.Equal(
+                mode == LinkMode.Block
+                    ? "Path 'a/link' is a symbolic link or junction that the scope refuses; the block mode never touches a link; in the within or follow link mode, use Delete to remove the link itself."
+                    : "Path 'a/link' is a symbolic link or junction that the scope refuses; use Delete to remove the link itself.",
+                folder.Message);
             Assert.False(deleted);
             Assert.Equal(PathFault.LinkRefused, conditional.Fault);
             Assert.Equal("a/link", conditional.LinkPath);

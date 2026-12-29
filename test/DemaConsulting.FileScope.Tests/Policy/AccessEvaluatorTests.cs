@@ -792,6 +792,73 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates the decision on the name an operation that never follows a link acts on (the owner rules G1 and G2),
+    ///     from the name's metadata: a link is refused with LinkRefused naming it (and the hint of the within and follow
+    ///     modes) in the block mode and allowed in the within and follow modes; a hard-linked file is refused with
+    ///     HardLinkRefused in both contained modes unless hard links are allowed and is never decided in the follow mode;
+    ///     a missing name, a single-link file, a folder, and a special file are allowed (the operation's own refusals).
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var within = OpenOnTree(tree, LinkMode.Within, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+        var single = new ChildMetadata(EntryKind.File, new FileIdentity(1, 2), null, 1);
+        var hardLinked = single with { LinkCount = 2 };
+        var link = new ChildMetadata(EntryKind.Link, default, null, 1);
+        var hardLinkedLink = link with { LinkCount = 2 };
+
+        // Act
+        var blockLink = block.Evaluator.CheckNameEntry(link, "out/latest");
+
+        // Assert: a link at Block is refused, named by the written path, in every operation that acts on a name
+        Assert.Equal(PathFault.LinkRefused, blockLink.Fault);
+        Assert.Equal("out/latest", blockLink.LinkPath);
+        Assert.Contains("never touches a link", blockLink.Message, StringComparison.Ordinal);
+        Assert.Equal(PathFault.LinkRefused, block.Evaluator.CheckNameEntry(hardLinkedLink, "x").Fault);
+        Assert.True(within.Evaluator.CheckNameEntry(link, "x").IsAllowed);
+        Assert.True(within.Evaluator.CheckNameEntry(hardLinkedLink, "x").IsAllowed);
+        Assert.True(follow.Evaluator.CheckNameEntry(link, "x").IsAllowed);
+
+        // Assert: a hard-linked file needs the option in the contained modes and is no decision in the follow mode
+        foreach (var scope in new[] { block, within })
+        {
+            var allowing = new AccessEvaluator(scope.Roots, allowHardLinks: true);
+            Assert.Equal(PathFault.HardLinkRefused, scope.Evaluator.CheckNameEntry(hardLinked, "a.txt").Fault);
+            Assert.True(allowing.CheckNameEntry(hardLinked, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(null, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(single, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(single with { Kind = EntryKind.Folder, LinkCount = 5 }, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(hardLinked with { Kind = EntryKind.Other }, "a.txt").IsAllowed);
+        }
+
+        Assert.True(follow.Evaluator.CheckNameEntry(hardLinked, "a.txt").IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckNameEntry(single, null!));
+    }
+
+    /// <summary>
+    ///     Validates the seam where deny patterns will decide the creation of a folder: it allows every name today (no
+    ///     deny logic exists yet) in every link mode and refuses a null path.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+
+        // Act / Assert
+        Assert.True(block.Evaluator.CheckFolderCreation("a/new").IsAllowed);
+        Assert.True(follow.Evaluator.CheckFolderCreation("a/new").IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckFolderCreation(null!));
+    }
+
+    /// <summary>
     ///     Validates the change decision for a target whose root is known (a target reached through a link): a file root
     ///     is refused with Denied and the hint to add a folder root, a folder root and the follow mode (no root) are
     ///     allowed, and a read-only scope refuses every root.

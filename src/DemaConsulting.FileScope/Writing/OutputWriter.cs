@@ -48,12 +48,6 @@ internal sealed class OutputWriter
     private const int MaxTemporaryAttempts = 8;
 
     /// <summary>
-    ///     The fix reported when a deletion that never removes a link finds one at the name: no link mode changes that,
-    ///     so the default fix of <see cref="PathFault.LinkRefused"/> would mislead.
-    /// </summary>
-    private const string LinkAtNameHint = "use Delete to remove the link itself";
-
-    /// <summary>
     ///     The setuid, setgid, and sticky bits, which a replaced file's permissions never carry to the new file.
     /// </summary>
     private const UnixFileMode SpecialBits = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
@@ -100,6 +94,17 @@ internal sealed class OutputWriter
     ///     (<see cref="Durability.Durable"/>), rather than nothing (<see cref="Durability.Relaxed"/>).
     /// </summary>
     private bool Durable => Parents.Durability == Durability.Durable;
+
+    /// <summary>
+    ///     Gets the fix reported when a deletion that never removes a link finds one at the name: no link mode makes it
+    ///     follow or remove the link, so the default fix of <see cref="PathFault.LinkRefused"/> would mislead. Where
+    ///     <see cref="Delete"/> removes the link as a name (the within and follow modes) it says so; the block mode never
+    ///     touches a link, so there it says what the block mode means.
+    /// </summary>
+    private string LinkAtNameHint =>
+        Parents.Walker.Roots.Mode == LinkMode.Block
+            ? "the block mode never touches a link; in the within or follow link mode, use Delete to remove the link itself"
+            : "use Delete to remove the link itself";
 
     /// <summary>
     ///     Writes an output file atomically, creating its missing folders.
@@ -535,21 +540,37 @@ internal sealed class OutputWriter
     }
 
     /// <summary>
-    ///     Deletes one file or link relative to its verified folder.
+    ///     Deletes one file or link relative to its verified folder, deciding the entry at the name first.
     /// </summary>
     /// <remarks>
-    ///     The name is removed without following it: a symbolic link or junction is removed as the link and its target is
-    ///     kept, and a hard link removes only that name. A folder that is not a link is refused: an empty folder is
-    ///     removed by <see cref="DeleteEmptyFolder"/> and a tree by the tree deleter.
+    ///     <para>
+    ///         A deletion acts on the name and never follows it (decision C14, G1 and G2). In order, so that the first
+    ///         fault in this order is the one reported (the design's *Fault Precedence*): reach the folder through
+    ///         <see cref="ParentWalker.Reach"/> (a link on the way is decided by the link mode); read the name's metadata
+    ///         from the held folder without following it (<see cref="PathFault.NotFound"/> for a missing name,
+    ///         <see cref="PathFault.NotRegularFile"/> for a folder that is not a link: an empty folder is removed by
+    ///         <see cref="DeleteEmptyFolder"/> and a tree by the tree deleter); decide the entry by
+    ///         <see cref="AccessEvaluator.CheckNameEntry"/>; and only then remove the name. A symbolic link or junction at
+    ///         the name is removed as the link and its target is kept in the within and follow modes, and refused with
+    ///         <see cref="PathFault.LinkRefused"/> in the block mode, which never touches a link, so nothing is removed. A
+    ///         hard-linked file is refused with <see cref="PathFault.HardLinkRefused"/> in the contained modes unless the
+    ///         scope allows hard links, and then only that name is removed and the other names keep the content; the
+    ///         follow mode makes no hard-link decision.
+    ///     </para>
+    ///     <para>
+    ///         The decision and the removal are two calls: a name swapped between them is removed as whatever it now is,
+    ///         inside the folder already verified (threat model R23).
+    ///     </para>
     /// </remarks>
     /// <param name="path">The entry as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
     /// <returns>
     ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
     ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
-    ///     <see cref="PathFault.NotRegularFile"/> for a folder, and <see cref="PathFault.NetworkRefused"/> when
-    ///     <paramref name="refuseReduced"/> is set and reaching the folder ran with reduced guarantees, in which case
-    ///     nothing is removed.
+    ///     <see cref="PathFault.NotRegularFile"/> for a folder, <see cref="PathFault.LinkRefused"/> for a link in the
+    ///     block mode, <see cref="PathFault.HardLinkRefused"/> for a hard-linked file the scope does not allow, and
+    ///     <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set and reaching the folder ran
+    ///     with reduced guarantees, in which case nothing is removed.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies the deletion.</exception>
@@ -562,7 +583,27 @@ internal sealed class OutputWriter
             return parent.Decision;
         }
 
-        return Primitives.DeleteChild(parent.Folder!, parent.Name) switch
+        // The entry at the name is decided from its metadata, never followed: a missing name and a folder are the
+        // caller's refusals and come first, then the name rules shared with the other name operations
+        var folder = parent.Folder!;
+        var existing = StatChildOrDenied(folder, parent.Name, path);
+        if (existing is null)
+        {
+            return PathDecision.Refuse(PathFault.NotFound, path);
+        }
+
+        if (existing.Kind == EntryKind.Folder)
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, path);
+        }
+
+        var name = Parents.Walker.Evaluator.CheckNameEntry(existing, path);
+        if (!name.IsAllowed)
+        {
+            return name;
+        }
+
+        return Primitives.DeleteChild(folder, parent.Name) switch
         {
             ChangeStatus.Done => PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees),
             ChangeStatus.IsFolder => PathDecision.Refuse(PathFault.NotRegularFile, path),
@@ -570,6 +611,195 @@ internal sealed class OutputWriter
             _ => PathDecision.Refuse(PathFault.NotFound, path),
         };
     }
+
+    /// <summary>
+    ///     Creates one folder, creating its missing parent folders, relative to its verified parent folder; a folder
+    ///     that is already there is a success that creates nothing.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         In order, so that the first fault in this order is the one reported (the design's *Fault Precedence*):
+    ///         reach the parent folder through <see cref="ParentWalker.ReachWriteTarget"/> with the missing parents
+    ///         created (a root spelled directly is the root outcome: it is a folder that exists, so the result is
+    ///         success with nothing created, and no folder is opened; a read-only scope or a file root is refused before,
+    ///         with <see cref="PathFault.Denied"/>); read the name's metadata from the held parent without following it;
+    ///         then decide by what is there.
+    ///     </para>
+    ///     <para>
+    ///         A missing name is created with <see cref="IFileSystemPrimitives.CreateFolder"/> relative to the held
+    ///         parent, after <see cref="AccessEvaluator.CheckFolderCreation"/>, the place where the deny patterns of a
+    ///         scope will refuse a creation; with <see cref="Durability.Durable"/> the parent is flushed after the
+    ///         creation, and the new folder is opened from it as a walk opens it, so a link swapped in after the creation
+    ///         is decided by the link mode and never entered. A folder is a success with nothing created, opened the same
+    ///         way, so its file system and mount are decided as for any walk. A symbolic link or junction at the name is
+    ///         decided by the link mode as a write decides it (decision C13): refused with
+    ///         <see cref="PathFault.LinkRefused"/> in the block mode; in the within mode its target must be a folder under
+    ///         a folder root of the scope (<see cref="PathFault.OutsideRoots"/> otherwise,
+    ///         <see cref="PathFault.Denied"/> for a file root) and then nothing is created and the link stays; in the
+    ///         follow mode a link to a folder is a folder that exists. Nothing is ever created through a link: a link whose
+    ///         target is a file, or does not exist, is <see cref="PathFault.Exists"/> (or <see cref="PathFault.NotFound"/>
+    ///         when the folder that would hold a dangling target is missing too), and no folder is created from a link's
+    ///         text. A file or any other entry at the name is <see cref="PathFault.Exists"/>. A creation that loses a race
+    ///         to another creator of the name is judged by what it left there.
+    ///     </para>
+    ///     <para>
+    ///         The parent folders are created by the reach before the name is read, so a refusal at the name (a file, a
+    ///         dangling link) can leave the parent folders it created; none is created through a link.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The folder as the caller wrote it. Must not be null.</param>
+    /// <param name="refuseReduced">True to refuse a creation whose folder was reached with reduced guarantees.</param>
+    /// <returns>
+    ///     Whether the folder was created (false for a folder that was already there), with the allowed decision (marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with reduced guarantees); or not
+    ///     created with the refusal: <see cref="PathFault.Exists"/> for a file or another entry, a link to a file, or a
+    ///     dangling link; <see cref="PathFault.LinkRefused"/>, <see cref="PathFault.OutsideRoots"/>,
+    ///     <see cref="PathFault.MountCrossing"/> and the other refusals of a walk; <see cref="PathFault.Changed"/> when the
+    ///     folder vanished during the creation; and <see cref="PathFault.NetworkRefused"/> when
+    ///     <paramref name="refuseReduced"/> is set and reaching the folder ran with reduced guarantees, in which case no
+    ///     folder is created.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public (bool Created, PathDecision Decision) CreateFolder(string path, bool refuseReduced)
+    {
+        using var parent = Parents.ReachWriteTarget(path, createMissing: true, refuseReduced, allowRoot: true);
+        if (!parent.Decision.IsAllowed)
+        {
+            return (false, parent.Decision);
+        }
+
+        // A root spelled directly is a folder that exists: nothing to open or create
+        if (parent.IsRoot)
+        {
+            return (false, parent.Decision);
+        }
+
+        var folder = parent.Folder!;
+        var existing = StatChildOrDenied(folder, parent.Name, path);
+        var created = false;
+        if (existing is null && parent.ViaLink)
+        {
+            // The name is the target of a dangling link: nothing is created through a link
+            return (false, PathDecision.Refuse(PathFault.Exists, path));
+        }
+
+        if (existing is null)
+        {
+            // The deny patterns of the scope (issue #58) refuse a folder here, before it is created
+            var allowed = Parents.Walker.Evaluator.CheckFolderCreation(path);
+            if (!allowed.IsAllowed)
+            {
+                return (false, allowed);
+            }
+
+            switch (Primitives.CreateFolder(folder, parent.Name))
+            {
+                case ChangeStatus.Done:
+                    created = true;
+                    if (Durable)
+                    {
+                        Primitives.FlushFolder(folder);
+                    }
+
+                    break;
+                case ChangeStatus.Exists:
+                    // Another creator won the name between the read and the creation: judge what it left there
+                    existing = StatChildOrDenied(folder, parent.Name, path);
+                    if (existing is null)
+                    {
+                        return (false, PathDecision.Refuse(PathFault.Changed, path));
+                    }
+
+                    break;
+                case ChangeStatus.AccessDenied:
+                    throw Denied(path);
+                default:
+                    return (false, PathDecision.Refuse(PathFault.Changed, path));
+            }
+        }
+
+        if (!created)
+        {
+            switch (existing!.Kind)
+            {
+                case EntryKind.Folder:
+                    break;
+                case EntryKind.Link:
+                    // Only the follow mode reads a link here (the contained modes resolved or refused it in the reach, so
+                    // one that is there now appeared after, as a write refuses it)
+                    return (false, Parents.Walker.Roots.IsContained
+                        ? PathDecision.Refuse(PathFault.Changed, path)
+                        : FollowedFolder(path, parent));
+                default:
+                    return (false, PathDecision.Refuse(PathFault.Exists, path));
+            }
+        }
+
+        // The folder is opened from its held parent as a walk opens it (not followed), so what is there now is decided
+        // under the link mode, the file system, and the mount rules; the handle is only a proof and is closed
+        var (status, opened) = Parents.Walker.OpenChild(
+            folder, parent.Root, parent.Requested, parent.Name, OpenIntent.ReadFolder, path, requestedFromListing: false);
+        if (status != ChildStatus.Opened || !opened.Decision.IsAllowed)
+        {
+            return (false, ChangedOrRefused(status, opened.Decision, path));
+        }
+
+        opened.Handle!.Dispose();
+        var reduced = parent.Decision.ReducedGuarantees || opened.Decision.ReducedGuarantees;
+        return refuseReduced && reduced
+            ? (false, PathDecision.RefuseUnreported(path))
+            : (created, PathDecision.Allow(path).WithReducedGuarantees(reduced));
+    }
+
+    /// <summary>
+    ///     Decides a creation of a folder in the follow mode whose name is a symbolic link or junction: a link to an
+    ///     existing folder is a folder that exists, and nothing is created through it.
+    /// </summary>
+    /// <remarks>
+    ///     The follow mode makes no link decision: the link is followed by path, as the trusted mode does everywhere. A
+    ///     target that is not a folder, or does not exist (a dangling link), is <see cref="PathFault.Exists"/>.
+    /// </remarks>
+    /// <param name="path">The folder as the caller wrote it.</param>
+    /// <param name="parent">The reached parent folder and the link's name.</param>
+    /// <returns>The allowed decision when the link leads to a folder; otherwise the refusal.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    private PathDecision FollowedFolder(string path, ParentResult parent)
+    {
+        var (resolved, written) = Parents.Walker.CheckPath(path);
+        if (!written.IsAllowed)
+        {
+            return written;
+        }
+
+        var followed = Parents.Walker.OpenFollowing(resolved!, OpenIntent.ReadFolder, path);
+        if (!followed.Decision.IsAllowed)
+        {
+            return followed.Decision.Fault is PathFault.NotFound or PathFault.NotRegularFile
+                ? PathDecision.Refuse(PathFault.Exists, path)
+                : followed.Decision;
+        }
+
+        followed.Handle!.Dispose();
+        return PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees || followed.Decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Maps the outcome of opening a name that was just read as a folder to the decision: a name that is gone or no
+    ///     longer a folder changed between the read and the open, and so did a link in the follow mode, which has no link
+    ///     decision to refuse it with.
+    /// </summary>
+    /// <param name="status">The status of the open.</param>
+    /// <param name="decision">The decision of the open.</param>
+    /// <param name="path">The path as the caller wrote it.</param>
+    /// <returns>The refusal.</returns>
+    private PathDecision ChangedOrRefused(ChildStatus status, PathDecision decision, string path) =>
+        status is ChildStatus.NotFound or ChildStatus.NotDirectory ||
+        (status == ChildStatus.Link && !Parents.Walker.Roots.IsContained)
+            ? PathDecision.Refuse(PathFault.Changed, path)
+            : decision;
 
     /// <summary>
     ///     Deletes one empty folder relative to its verified folder, never a link and never a folder with entries.

@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace DemaConsulting.FileScope;
 
 /// <summary>
@@ -20,6 +22,10 @@ internal sealed class AccessEvaluator
     /// <summary>The hint of the refusal of an entry that is not the file a file root was created with.</summary>
     private const string FileRootOtherFileHint =
         "a file root grants only the file it was created with, and this is another file (the file was replaced, or its name differs only by case); add a folder root to read other files";
+
+    /// <summary>The hint of the refusal of a link at the name of an operation that acts on the name itself.</summary>
+    private const string LinkNameOperationHint =
+        "the block mode never touches a link, not even to remove it; use the within or follow link mode to act on the link's name";
 
     /// <summary>
     ///     Initializes a new instance of the <see cref="AccessEvaluator"/> class.
@@ -143,6 +149,81 @@ internal sealed class AccessEvaluator
             EntryKind.File when existing.LinkCount > 1 && !AllowHardLinks => PathDecision.Refuse(PathFault.HardLinkRefused, input),
             _ => PathDecision.Allow(input),
         };
+    }
+
+    /// <summary>
+    ///     Decides whether an operation that acts on a name itself, never on what a link at the name points at, may act
+    ///     on the entry that the name holds, from the name's metadata.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The name rules of decision C14 (G1 and G2), shared by every such operation so that one place decides them
+    ///         (today <see cref="OutputWriter.Delete"/>). A name operation removes or replaces the name and never follows
+    ///         a link at it, so a link is decided by the link mode as a name and not by where it points: the block mode
+    ///         refuses it with <see cref="PathFault.LinkRefused"/>, naming the link in the caller's text (the block mode
+    ///         never touches a link), and the within and follow modes allow it, the name alone being acted on. A
+    ///         hard-linked file is refused with <see cref="PathFault.HardLinkRefused"/> in the contained modes unless
+    ///         hard links are allowed, as a read of it is, because the other names of that file may lie outside every
+    ///         root; with hard links allowed only that name is acted on and the other names keep the content. The follow
+    ///         mode makes no hard-link decision.
+    ///     </para>
+    ///     <para>
+    ///         A folder, a special file, and a missing name are not decided here: they are the operation's own refusals
+    ///         (<see cref="PathFault.NotRegularFile"/>, <see cref="PathFault.NotFound"/>), which come first in the
+    ///         fault order (decision C14, G7). This is a policy decision, not a boundary: a name that becomes a link or
+    ///         gains a hard link after the decision is acted on as a name in a folder already verified, the window of
+    ///         threat model R23.
+    ///     </para>
+    /// </remarks>
+    /// <param name="existing">The metadata of the name without following a link, or <see langword="null"/> for a missing name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.LinkRefused"/> for a link at the name in the block mode, or with
+    ///     <see cref="PathFault.HardLinkRefused"/> for a hard-linked file the scope does not allow; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckNameEntry(ChildMetadata? existing, string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (existing is null)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        if (existing.Kind == EntryKind.Link && Roots.Mode == LinkMode.Block)
+        {
+            return PathDecision.RefuseLink(input, input, LinkNameOperationHint);
+        }
+
+        if (Roots.IsContained && existing.Kind == EntryKind.File && existing.LinkCount > 1 && !AllowHardLinks)
+        {
+            return PathDecision.Refuse(PathFault.HardLinkRefused, input);
+        }
+
+        return PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether a folder may be created at a name that is missing, from the scope's rules, before it is
+    ///     created.
+    /// </summary>
+    /// <remarks>
+    ///     The single place where a creation of a folder is decided once its name is known to be free. The deny patterns
+    ///     of a scope (planned with the Glob subsystem, issue #58) check the folder to be created here, so a denied name
+    ///     is refused before anything is created; there are no deny patterns yet and nothing is refused, so this decides
+    ///     nothing today and keeps the place where the rule will go.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>An allowed decision until deny patterns exist.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    [SuppressMessage(
+        "Major Code Smell",
+        "S2325:Methods and properties that don't access instance data should be static",
+        Justification = "The place where the scope's deny patterns (issue #58) will decide a creation: they are instance data of the scope's evaluator, so the call site is fixed now.")]
+    public PathDecision CheckFolderCreation(string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return PathDecision.Allow(input);
     }
 
     /// <summary>

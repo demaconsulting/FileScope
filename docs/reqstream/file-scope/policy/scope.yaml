@@ -128,15 +128,34 @@ sections:
               - id: FileScope-Policy-Scope-Write
                 title: >-
                   The Scope unit shall write files and text (UTF-8 without a byte-order mark) atomically, create files
-                  exclusively, and delete single files or links through the Writing subsystem, applying the link mode.
+                  exclusively, and delete single files or links through the Writing subsystem, applying the link mode,
+                  and, in a deletion, refusing a link at the block level and a hard-linked name unless hard links are
+                  allowed.
                 justification: |
-                  The facade is the only public entry to the Writing subsystem.
+                  The facade is the only public entry to the Writing subsystem. A deletion decides the name it removes
+                  by the rules of decision C14 (G1 and G2).
                 tests:
                   - Scope_Write_NewExistingAndHardLinked_ReplacedOrRefusedPerMode
                   - Scope_Write_FolderLinkToOutside_AppliedPerMode
                   - Scope_Write_NameBasedFallback_WrittenAndReported
                   - Scope_CreateNew_NewExistingAndLink_CreatedOrExists
                   - Scope_Delete_FileLinkFolderMissing_PerMode
+
+              - id: FileScope-Policy-Scope-CreateFolder
+                title: >-
+                  The Scope unit shall create a folder and its missing parents through the Writing subsystem in every
+                  link mode, in a throwing form that returns whether the folder was created and a decision-returning form
+                  that reports it with the decision, treating a folder that exists as a success that creates nothing,
+                  refusing a file at the name with the Exists fault, a read-only scope and a file root with the Denied
+                  fault before anything is walked, and a path outside the roots, refusing a null path with an
+                  ArgumentNullException and a disposed scope with an ObjectDisposedException, and refusing in the throwing
+                  form, before any change, a creation reached with reduced guarantees in a scope that reports race safety.
+                justification: |
+                  The facade is the only public entry to the creation (issue 56, decision C15); the forms and refusals match
+                  those of the other writes, and no new fault is added.
+                tests:
+                  - Scope_CreateFolder_CreatedExistingFileAndArguments_PerMode
+                  - Scope_CreateFolder_ReadOnlyScopeAndFileRoot_DeniedNothingCreated
 
               - id: FileScope-Policy-Scope-WriteLinks
                 title: >-

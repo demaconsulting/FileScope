@@ -109,6 +109,103 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates the root outcome of a reach: a root spelled directly (by a relative or an absolute path) is refused
+    ///     with NotRegularFile by default and returned as an allowed result without a folder, name, or I/O when the caller
+    ///     allows it, in the contained modes; a path below the root is not the root outcome. The follow mode has no roots:
+    ///     the same spelling is an ordinary entry of its parent folder there.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_RootSpelledDirectly_RefusedUnlessAllowedAsRootOutcome()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/f.txt");
+            using var scope = tree.Open(mode);
+
+            // Act
+            using var refused = scope.Parents.Reach(".", createMissing: true, refuseReduced: false);
+            using var relative = scope.Parents.Reach(".", createMissing: true, refuseReduced: false, allowRoot: true);
+            using var absolute = scope.Parents.Reach(tree.Root, createMissing: true, refuseReduced: false, allowRoot: true);
+            using var below = scope.Parents.Reach("a/f.txt", createMissing: true, refuseReduced: false, allowRoot: true);
+            using var viaWriteTarget = scope.Parents.ReachWriteTarget(".", createMissing: true, refuseReduced: false, allowRoot: true);
+
+            // Assert
+            var label = mode.ToString();
+            if (mode == LinkMode.Follow)
+            {
+                Assert.All(new[] { refused, relative, absolute, viaWriteTarget }, result =>
+                {
+                    Assert.True(result.Decision.IsAllowed, label);
+                    Assert.False(result.IsRoot, label);
+                    Assert.Equal("root", result.Name);
+                });
+            }
+            else
+            {
+                Assert.Equal(PathFault.NotRegularFile, refused.Decision.Fault);
+                Assert.False(refused.IsRoot);
+                Assert.All(new[] { relative, absolute, viaWriteTarget }, result =>
+                {
+                    Assert.True(result.Decision.IsAllowed, label);
+                    Assert.True(result.IsRoot, label);
+                    Assert.Null(result.Folder);
+                    Assert.Equal(string.Empty, result.Name);
+                });
+            }
+
+            Assert.True(below.Decision.IsAllowed, label);
+            Assert.False(below.IsRoot);
+            Assert.NotNull(below.Folder);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root is Denied before the root outcome is considered, even when the caller allows it.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_FileRootSpelledDirectly_DeniedBeforeRootOutcome()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("holder/secret.txt");
+        using var scope = tree.OpenRoots(LinkMode.Within, ["holder/secret.txt"]);
+
+        // Act
+        using var result = scope.Parents.Reach("holder/secret.txt", createMissing: true, refuseReduced: false, allowRoot: true);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, result.Decision.Fault);
+        Assert.False(result.IsRoot);
+    }
+
+    /// <summary>
+    ///     Validates that reaching the target of a write marks a target reached through a link in the within mode (the
+    ///     link stays; the name is the target's) and nothing else.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_LinkInWithin_MarkedViaLink()
+    {
+        // Arrange: root/in is a link to root/real, which holds file.txt
+        using var tree = new TestTree();
+        tree.Write("real/file.txt");
+        tree.FolderLink("in", tree.R("real"));
+        using var within = tree.Open(LinkMode.Within);
+
+        // Act
+        using var viaLink = within.Parents.ReachWriteTarget("in", createMissing: false, refuseReduced: false);
+        using var plain = within.Parents.ReachWriteTarget("real/file.txt", createMissing: false, refuseReduced: false);
+
+        // Assert
+        Assert.True(viaLink.Decision.IsAllowed);
+        Assert.True(viaLink.ViaLink);
+        Assert.Equal("real", viaLink.Name);
+        Assert.True(plain.Decision.IsAllowed);
+        Assert.False(plain.ViaLink);
+    }
+
+    /// <summary>
     ///     Validates that reaching the target of a write is the plain reach for everything that is not a link: a regular
     ///     file and a name that does not exist return the same folder, name, root, and segments as the plain reach in every
     ///     mode, and a missing folder of the written path is created.

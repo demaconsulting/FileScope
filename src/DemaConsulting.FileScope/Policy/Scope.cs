@@ -1288,13 +1288,83 @@ public sealed class Scope : IDisposable, IResourceResolver
         TryReplace(path, refuseReduced: false, out stream, out decision);
 
     /// <summary>
+    ///     Creates a folder, creating its missing parent folders, and throws when the scope refuses it; a folder that is
+    ///     already there is a success.
+    /// </summary>
+    /// <remarks>
+    ///     See <see cref="TryCreateFolder"/>. A creation whose folder was reached with reduced guarantees is refused with
+    ///     <see cref="PathFault.NetworkRefused"/>, before anything is created, in a scope that reports race safety.
+    /// </remarks>
+    /// <param name="path">The folder as written.</param>
+    /// <returns>True when the folder was created; false when a folder was already there and nothing was created.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="PathException">
+    ///     Thrown for an input fault, including <see cref="PathFault.Exists"/> for a name that holds a file or another
+    ///     entry that is not a folder, or a link that does not lead to a folder.
+    /// </exception>
+    /// <exception cref="PathAccessException">
+    ///     Thrown for an access refusal, including <see cref="PathFault.LinkRefused"/> for a link at the name in the block
+    ///     mode, <see cref="PathFault.OutsideRoots"/> for a link whose target is outside the roots,
+    ///     <see cref="PathFault.Denied"/> in a read-only scope or under a file root, and
+    ///     <see cref="PathFault.NetworkRefused"/>, before anything is created, for a creation whose folder was reached
+    ///     with reduced guarantees in a scope that reports race safety (use <see cref="TryCreateFolder"/>, which
+    ///     reports it).
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when a folder on the way exists but is not a folder.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for other operating-system errors.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool CreateFolder(string path) =>
+        TryMakeFolder(path, RefusesUnreported, out var created, out var decision) ? created : throw decision.ToException();
+
+    /// <summary>
+    ///     Creates a folder, creating its missing parent folders, returning the decision instead of throwing for a
+    ///     refusal; a folder that is already there is a success.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Every folder is created relative to the held, verified handle of its parent (never by full path), so a
+    ///         folder on the way swapped for a link after it was checked redirects nothing, and the new folder is opened
+    ///         from its parent as a walk opens it, so a link swapped in after the creation is never entered. A folder
+    ///         that exists, whether a real folder or a link to a folder the scope allows, is a success that creates
+    ///         nothing (<paramref name="created"/> is false), as for <see cref="Directory.CreateDirectory(string)"/>; a root
+    ///         spelled directly is such a folder. With the default <see cref="Durability.Durable"/> the parent of every
+    ///         folder created is flushed (on Linux and macOS), so the new names survive a power loss or an
+    ///         operating-system crash; with <see cref="Durability.Relaxed"/> nothing is flushed.
+    ///     </para>
+    ///     <para>
+    ///         A link at the name is decided by the link mode as a write decides it: refused with
+    ///         <see cref="PathFault.LinkRefused"/> at Block, naming the link; at Within a link to a folder under a folder
+    ///         root is a folder that exists and a link whose target is outside the roots is
+    ///         <see cref="PathFault.OutsideRoots"/>; at Follow a link to a folder is a folder that exists. Nothing is
+    ///         created through a link and no folder is created from a link's text: a link to a file, or a dangling link, is
+    ///         <see cref="PathFault.Exists"/>. A file or any other entry at the name is <see cref="PathFault.Exists"/>.
+    ///         A creation that ran with reduced guarantees is performed and marked here; <see cref="CreateFolder"/>, which
+    ///         cannot report it, refuses it before any change in a scope that reports race safety.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The folder as written.</param>
+    /// <param name="created">True when the folder was created; false when a folder was already there or the scope refused it.</param>
+    /// <param name="decision">The decision, marked <see cref="PathDecision.ReducedGuarantees"/> when the creation was reduced.</param>
+    /// <returns>True when the folder exists after the call (created or already there); false when the scope refused it.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    public bool TryCreateFolder(string path, out bool created, out PathDecision decision) =>
+        TryMakeFolder(path, refuseReduced: false, out created, out decision);
+
+    /// <summary>
     ///     Deletes one file or link and throws when the scope refuses it.
     /// </summary>
+    /// <remarks>See <see cref="TryDelete"/> for what is removed and refused at each link mode.</remarks>
     /// <param name="path">The entry as written.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="PathException">Thrown for an input fault.</exception>
     /// <exception cref="PathAccessException">
-    ///     Thrown for an access refusal, including a folder (<see cref="PathFault.NotRegularFile"/>) and
+    ///     Thrown for an access refusal, including a folder (<see cref="PathFault.NotRegularFile"/>), a link at the name
+    ///     in the block mode (<see cref="PathFault.LinkRefused"/>), a hard-linked file the scope does not allow
+    ///     (<see cref="PathFault.HardLinkRefused"/>), and
     ///     <see cref="PathFault.NetworkRefused"/>, before anything is removed, for a deletion whose folder was reached with
     ///     reduced guarantees in a scope that reports race safety (use <see cref="TryDelete"/>, which reports it).
     /// </exception>
@@ -1314,8 +1384,12 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     Deletes one file or link, returning the decision instead of throwing for a refusal.
     /// </summary>
     /// <remarks>
-    ///     The name is removed relative to its verified folder without following it: a link is removed as the link and
-    ///     its target is kept, and a hard link removes only that name. A folder is refused (use
+    ///     The name is removed relative to its verified folder without following it, and the name is decided first (the
+    ///     owner rules of decision C14): a link is removed as the link and its target is kept in the within and follow
+    ///     modes, and refused with <see cref="PathFault.LinkRefused"/>, kept, in the block mode, which never touches a
+    ///     link; a hard-linked file is refused with <see cref="PathFault.HardLinkRefused"/> in the contained modes unless
+    ///     <see cref="ScopeOptions.AllowHardLinks"/> is set, and then only that name is removed (the other names keep the
+    ///     content). A folder is refused (use
     ///     <see cref="DeleteEmptyFolder"/> for an empty folder and <see cref="DeleteTree"/> for a tree). A deletion that ran with
     ///     reduced guarantees is performed and marked here; <see cref="Delete"/>, which cannot report it, refuses it before
     ///     anything is removed in a scope that reports race safety.
@@ -1376,7 +1450,7 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     </para>
     ///     <para>
     ///         A link at the name is refused with <see cref="PathFault.LinkRefused"/> in every link mode, and is never
-    ///         followed or removed (use <see cref="Delete"/> to remove the link itself). A folder with entries is refused
+    ///         followed or removed (use <see cref="Delete"/>, in the within or follow mode, to remove the link itself). A folder with entries is refused
     ///         with <see cref="PathFault.NotEmpty"/>; a missing name or a name that is not a folder with
     ///         <see cref="PathFault.NotFound"/>; a root with <see cref="PathFault.NotRegularFile"/>. Otherwise the
     ///         refusals are those of <see cref="TryDelete"/>: a read-only scope, the lexical rules, the roots, and the link
@@ -1838,6 +1912,30 @@ public sealed class Scope : IDisposable, IResourceResolver
         }
 
         return decision.IsAllowed && stream is not null;
+    }
+
+    /// <summary>
+    ///     Creates a folder, returning the decision.
+    /// </summary>
+    /// <param name="path">The folder as written.</param>
+    /// <param name="refuseReduced">True to refuse, before any change, a creation whose folder was reached with reduced guarantees.</param>
+    /// <param name="created">True when the folder was created.</param>
+    /// <param name="decision">The decision, marked reduced when the creation was reduced.</param>
+    /// <returns>True when the folder exists after the call.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the scope was disposed.</exception>
+    private bool TryMakeFolder(string path, bool refuseReduced, out bool created, out PathDecision decision)
+    {
+        created = false;
+        decision = CheckChange(path);
+        if (decision.IsAllowed)
+        {
+            (created, decision) = _writer.CreateFolder(path, refuseReduced);
+        }
+
+        return decision.IsAllowed;
     }
 
     /// <summary>

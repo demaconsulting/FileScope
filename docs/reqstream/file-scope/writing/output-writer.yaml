@@ -164,13 +164,39 @@ sections:
 
               - id: FileScope-Writing-OutputWriter-Delete
                 title: >-
-                  The OutputWriter unit shall delete one name in its verified folder without following it, removing a
-                  link itself, and refuse a folder with the NotRegularFile fault and a missing entry with the NotFound
-                  fault.
+                  The OutputWriter unit shall delete one name in its verified folder without following it, after reading
+                  the name's metadata: refuse a missing entry with the NotFound fault and a folder with the NotRegularFile
+                  fault first, then a link at the block level with the LinkRefused fault naming it and a hard-linked file in
+                  the contained modes unless hard links are allowed with the HardLinkRefused fault, removing nothing when it
+                  refuses, and otherwise remove a link itself, never its target, or only the name of a hard-linked file.
                 justification: |
-                  Deleting a link never touches its target; recursive deletion is the tree deleter's.
+                  Deleting a link never touches its target; recursive deletion is the tree deleter's. The block level never
+                  touches a link, and a hard-linked name can be a name of a file outside every root (decision C14, rules
+                  G1 and G2); the metadata read and the removal are two calls, the residual R23.
                 tests:
-                  - OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept
+                  - OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedOnlyWhereTheModeAllowsLinks
+                  - OutputWriter_Delete_HardLinkedName_RefusedUnlessAllowedOrFollow
+                  - OutputWriter_Delete_FaultOrder_WalkThenMissingAndFolderThenNameRules
+
+              - id: FileScope-Writing-OutputWriter-CreateFolder
+                title: >-
+                  The OutputWriter unit shall create one folder, and the folders missing on the way, relative to the
+                  verified handle of its parent, reading the final name without following it: create a missing name (after
+                  the single place that decides the creation) and flush its parent when durable, report a folder that is
+                  there and a root spelled directly as a success that created nothing, judge what another creator left when
+                  it loses a race for the name, open the name without following it so a link swapped in after the creation is
+                  never entered, refuse a file or any other entry, a link to a file, and a dangling link with the Exists
+                  fault, decide a link at the name by the link mode as a write does, and refuse with the NetworkRefused fault,
+                  when asked, a reach that ran with reduced guarantees.
+                justification: |
+                  Decomposes FileScope-Writing-CreateFolder (issue 56, decision C15). Every step is relative to the held
+                  parent, so nothing is created through a link or by path, and the final name is verified as every other
+                  folder of a walk is.
+                tests:
+                  - OutputWriter_CreateFolder_MissingExistingFileAndRoot_CreatedOrNothingToDo
+                  - OutputWriter_CreateFolder_DurableAndRelaxed_FlushesParentOfEachCreatedFolder
+                  - OutputWriter_CreateFolder_NameTakenBetweenReadAndCreation_JudgedByWhatIsThere
+                  - OutputWriter_CreateFolder_SwappedForLinkAfterCreation_RefusedNothingEntered
 
               - id: FileScope-Writing-OutputWriter-DeleteEmptyFolder
                 title: >-

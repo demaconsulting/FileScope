@@ -330,9 +330,11 @@ Consequences to know:
   is opened.
 - `CreateNew` never follows anything, at any level: any existing entry at the name, a link of any kind (to a file or to
   a folder, even a dangling one) or a hard-linked file included, is `Exists`, with or without `AllowHardLinks`.
-  `Delete` removes the link itself at every level in this release (decided for a later release: `block` will refuse to
-  delete a link, and a hard-linked name will be deleted only with `AllowHardLinks`; see *Decided Rules for Delete and
-  Move* below).
+  `Delete` acts on the name and never follows it (decision C14, rules G1 and G2): it removes a link itself, never its
+  target, at `within` and `follow`, refuses a link at `block` with `LinkRefused` (`block` never touches a link), and
+  refuses a hard-linked name in the contained levels with `HardLinkRefused` unless `AllowHardLinks` (see *Rules for
+  Delete and Move* below). `CreateFolder` decides a link at the name as a write does and never creates anything through
+  it (see *Creating a Folder* in *Usage*).
 - `Scope.Check(path, ScopeAccess.Write)` is lexical, as it is for a read: it does not look at the file system, so it
   allows a link name and a hard-linked name that the write then refuses. An allowed check is not a promise; use the
   `Try` form of the write to learn the outcome.
@@ -352,23 +354,27 @@ A write can meet several faults at once. The one reported is fixed, so the same 
 2. **The walk** from the root, folder by folder: the first fault met is reported (a link the level refuses,
    `OutsideRoots`, `MountCrossing`, a missing folder, a file system that is not local).
 3. **The rule of the final name**, for a name the walk reached: a link at the name, a hard-linked name
-   (`HardLinkRefused`), and under Windows rules a reserved device name.
-4. **The operation's own check**: `Exists` for `CreateNew`, `NotRegularFile` for a folder where a file is written.
+   (`HardLinkRefused`), and under Windows rules a reserved device name. `Delete` reports a missing name (`NotFound`) and
+   a folder (`NotRegularFile`) before these rules, because it decides a name that exists and can be deleted.
+4. **The operation's own check**: `Exists` for `CreateNew` and for `CreateFolder` over a file, `NotRegularFile` for a
+   folder where a file is written.
 
 So a read-only scope with a link at the name is `Denied`; a link on the way and a hard-linked name beyond it is the
 link's fault; a link at the name whose target is hard-linked is `LinkRefused` at `block` and `HardLinkRefused` at
 `within`; and `CreateNew` over an existing entry in a folder the level refuses reports the folder, not `Exists`.
 
-### Decided Rules for Delete and Move
+### Rules for Delete and Move
 
-These rules are decided and **not in effect in this release**: it does not change `Delete` and has no `Move`. They take
-effect with the release that adds `Move`, in the contained levels only (`follow` is unchanged), and are listed here so
-that a tool can plan for them. **Deleting a link at `block` will be refused** (`LinkRefused`; `block` never touches a
-link), which reverses today's "`Delete` removes the link itself at every level"; `within` and `follow` still remove the
-link and never its target. **Deleting or moving a hard-linked name will be refused** (`HardLinkRefused`) unless the
-scope sets `AllowHardLinks`, and then the operation acts on the name; a move with overwrite onto a hard-linked
-destination follows the same rule. **A moved link is not checked again when it is moved**: a link is decided when it is
-used, as everywhere.
+These are the owner's rules (decision C14) for an operation that acts on a name and never follows a link. **`Delete`
+follows G1 and G2 in this release; `Move` does not exist yet, and its rules (G3 and G6) are decided and not in effect.**
+They apply to the contained levels only (`follow` is unchanged). **Deleting a link at `block` is refused**
+(`LinkRefused`; `block` never touches a link), which reverses what 0.1.0 to 0.3.0 did (`Delete` removed the link
+itself at every level); `within` and `follow` still remove the link and never its target. **Deleting a hard-linked name
+is refused** (`HardLinkRefused`) unless the scope sets `AllowHardLinks`, and then only that name is removed and the
+other names keep the file. `DeleteTree` and `DeleteEmptyFolder` are not changed by these rules: `DeleteTree` still
+removes a link inside the tree, or a path that is itself a link, as a link at every level. **When `Move` arrives**, a
+move with overwrite onto a hard-linked destination will follow the same rule, and a moved link will not be checked
+again when it is moved: a link is decided when it is used, as everywhere.
 
 ## Existence Checks
 

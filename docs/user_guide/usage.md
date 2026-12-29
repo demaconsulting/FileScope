@@ -701,8 +701,8 @@ No operation runs with reduced guarantees without a report:
 - When `HasRaceSafety` is false, the scope's report covers every operation, and every form proceeds.
 - When `HasRaceSafety` is true, the operation reports it: every `Try` form in its decision, and `OpenRead`, `List`,
   `GetInfo`, and `Glob` in their result objects.
-- The forms whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`,
-  `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf`) refuse such an operation in a scope that
+- The forms whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`, `WriteAllText`,
+  `CreateNew`, `CreateFolder`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf`) refuse such an operation in a scope that
   reports race safety with `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A write,
   creation, or deletion is refused before anything is changed, and `DeleteIf` before its predicate runs.
 
@@ -722,16 +722,43 @@ the name, a link of any kind (to a file or a folder, dangling or not) or a hard-
 `Exists` at every level, with or without `AllowHardLinks`. When durable, a failure to flush the folder
 after the creation on Linux and macOS throws `IOException` after the file was created; the new, empty file stays.
 
+## Creating a Folder
+
+```csharp
+var created = scope.CreateFolder("artifacts/2026/reports");   // true when it made the folder, false when it was there
+
+if (!scope.TryCreateFolder("artifacts/cache", out var made, out var decision))
+{
+    log.Info($"No folder: {decision.Message}");
+}
+```
+
+`CreateFolder` creates the folder and any missing parents, each relative to the verified handle of its parent (never by
+path), so a folder on the way swapped for a link cannot redirect it, and the new folder is opened again without
+following links before it counts. It is **idempotent**, like `Directory.CreateDirectory`: a real folder that is already
+there, a root spelled directly included, is a success that creates nothing (`created` is `false`). A file or any other
+entry at the name is `Exists`. A symbolic link or junction at the name, or on the way, is decided by the link mode as a
+write decides it: `block` refuses it with `LinkRefused`, naming it; `within` accepts a link to a folder under a folder
+root as a folder that exists (nothing is created and the link stays) and refuses a link to the outside with
+`OutsideRoots`; `follow` accepts a link to a folder. **Nothing is ever created through a link**: a link to a file, or a
+dangling link, is `Exists` (or `NotFound` at `within` when the folder where its target would be is missing too), and no
+folder is created from a link's text. A file root or a read-only scope is `Denied`. When durable, the parent of each
+created folder is flushed on Linux and macOS. The throwing form refuses a creation reached with reduced guarantees with
+`NetworkRefused`, before anything is created, in a scope that reports race safety; the `Try` form performs and marks it.
+No fault is new, and `ScratchDirectory.CreateFolder` is a different method: a fixture helper that returns a path.
+
 ## Deleting a File or Link
 
 ```csharp
-scope.Delete("artifacts/old-report.md");   // a link is removed itself, never its target
+scope.Delete("artifacts/old-report.md");   // a link is removed itself (within, follow), never its target
 ```
 
-`Delete` removes one file or link; a folder is refused. **Decided for a later release, not in effect now:** at `block`,
-`Delete` of a link will be refused with `LinkRefused` (`block` never touches a link), and in the contained levels
-`Delete` of a hard-linked name will be refused unless the scope sets `AllowHardLinks`; see *Decided Rules for Delete
-and Move* in *Concepts*.
+`Delete` removes one file or link; a folder is refused. It acts on the name and decides it first (decision C14, rules G1
+and G2): at `block` a link is refused with `LinkRefused` (`block` never touches a link; use a scope at `within` or
+`follow`, or remove the link by other means), and in the contained levels a hard-linked name is refused with
+`HardLinkRefused` unless the scope sets `AllowHardLinks`, and then only that name is removed. A missing name is
+`NotFound` and a folder `NotRegularFile`, reported before the name rules. This changed in 0.4.0: 0.1.0 to 0.3.0 removed
+a link at every level. See *Rules for Delete and Move* in *Concepts*.
 
 ## Deleting an Empty Folder
 
@@ -748,10 +775,10 @@ if (!scope.TryDeleteEmptyFolder("artifacts/cache", out var decision) && decision
 operating system decides on the entry itself, in the same step as the removal, so a folder that gains an entry or is
 swapped for a link at the last moment is kept. A folder with entries is refused with `NotEmpty` (a
 `PathAccessException`; delete its entries first or use `DeleteTree`). A symbolic link or junction at the name is refused
-with `LinkRefused` in every link mode and is neither removed nor followed (use `Delete` to remove the link itself). A
-file or a missing name is `NotFound`. Otherwise it is refused like `Delete`: a read-only scope, a path outside the
-roots, a root itself, and a link on the way that the link mode refuses. On Linux and macOS an empty nested root moved
-onto the name in the instant before the removal is not detected (threat model R23).
+with `LinkRefused` in every link mode and is neither removed nor followed (use `Delete`, at `within` or `follow`, to
+remove the link itself). A file or a missing name is `NotFound`. Otherwise it is refused like `Delete`: a read-only
+scope, a path outside the roots, a root itself, and a link on the way that the link mode refuses. On Linux and macOS an
+empty nested root moved onto the name in the instant before the removal is not detected (threat model R23).
 
 ## Deleting a File Only If It Is Unchanged
 

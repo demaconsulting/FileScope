@@ -158,8 +158,19 @@ Each requirement is followed by the tests that verify it.
   scope, which reports no race safety, and no `.fs-*.tmp` file remains.
 - `Scope_CreateNew_NewExistingAndLink_CreatedOrExists` - a new file is created through the returned stream (with
   missing folders), and an existing file or a link at the name is refused with `Exists`, in every mode.
-- `Scope_Delete_FileLinkFolderMissing_PerMode` - a file and a link to the outside are deleted (the target kept), a
-  folder is refused with `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
+- `Scope_Delete_FileLinkFolderMissing_PerMode` - a file is deleted in every mode; a link to the outside is deleted (the
+  target kept) at Within and Follow and refused with `LinkRefused`, kept, at Block; a folder is refused with
+  `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
+
+**FileScope-Policy-Scope-CreateFolder** (issue 56, decision C15):
+
+- `Scope_CreateFolder_CreatedExistingFileAndArguments_PerMode` - in every mode the throwing form returns true for a
+  created folder and false for one that exists, the `Try` form reports the same with `created` and the decision, a file
+  at the name is a `PathException` with `Exists` (and `Exists` from the `Try` form), a file on the way is a
+  `FileNotFoundException`, a null path is an `ArgumentNullException`, and a disposed scope an `ObjectDisposedException`
+  that creates nothing.
+- `Scope_CreateFolder_ReadOnlyScopeAndFileRoot_DeniedNothingCreated` - a read-only scope is `Denied` in both forms in
+  every mode, the name of a file root is `Denied`, and a folder beside it is `OutsideRoots`; nothing is created.
 
 **FileScope-Policy-Scope-FaultPrecedence** (decision C14, rule G7; needs no privilege):
 

@@ -329,6 +329,41 @@ sections:
               - PolicySubsystem_HardLinks_ReadRefused
               - PolicySubsystem_HardLinks_MetadataRefused
 
+          - id: FileScope-Policy-NameRules
+            title: >-
+              In the within and block modes the Policy subsystem shall decide, from the name's metadata read without
+              following it, the entry at a name that an operation acts on as a name: refuse with the LinkRefused fault,
+              naming the link as written, a symbolic link or junction at the block level, allow it at the within and
+              follow levels, and refuse with the HardLinkRefused fault a file with more than one hard link unless hard links
+              are allowed, leaving a missing name, a folder, and the follow level to the operation.
+            justification: |
+              Decomposes FileScope-System-DeleteNameRules (decision C14, rules G1 and G2). One place decides the rules for
+              every operation that acts on a name and never follows a link, so a later one cannot decide them
+              differently; the block level never touches a link, and a hard-linked name is refused for the reason a read
+              of it is (decision D2).
+            children:
+              - FileScope-Policy-AccessEvaluator-NameEntry
+              - FileScope-Policy-Scope-Write
+            tests:
+              - PolicySubsystem_NameRules_LinkAndHardLinkAtDeletedName_DecidedPerMode
+
+          - id: FileScope-Policy-CreateFolder
+            title: >-
+              The Policy subsystem shall create a folder through the scope: refuse a read-only scope and a file root with
+              the Denied fault before anything is walked, decide a link at the name or on the way by the link mode as a
+              write does, accept a root spelled directly and a folder that exists as a success that creates nothing, offer
+              a throwing form that returns whether the folder was created and a decision-returning form, and decide the
+              creation of a name at one place where the deny patterns of a scope will refuse it.
+            justification: |
+              Decomposes FileScope-System-CreateFolder and FileScope-System-CreateFolderLinks (issue 56, decision C15).
+              The facade is the only public entry to the creation, and the rules are the walk's and the write's, so a
+              folder cannot be created where a write could not put one.
+            children:
+              - FileScope-Policy-Scope-CreateFolder
+              - FileScope-Policy-AccessEvaluator-FolderCreation
+            tests:
+              - PolicySubsystem_CreateFolder_LinkModesRootAndReadOnly_Decided
+
           - id: FileScope-Policy-NameHazards
             title: >-
               In the within and block modes the Policy subsystem shall refuse paths containing alternate data stream

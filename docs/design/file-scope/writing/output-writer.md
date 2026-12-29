@@ -145,14 +145,45 @@ does not hold the written file. The folder handle stays with the caller.
 **`Discard(folder, temporary, temporaryName)`** (internal) - close the temporary file, then remove its name (best
 effort); the destination is never touched.
 
-**`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`), then
-`DeleteChild` of the final name: `Done` is allowed, `IsFolder` is `NotRegularFile`, and `NotFound` is `NotFound`. A link
-is removed as the link and a hard link removes only that name. **Decided, not in effect in this release** (decision C14,
-see *Decided Rules for Delete and Move* in the Policy design): at `Block` the deletion of a link is refused with
-`LinkRefused` (G1), and in the contained modes the deletion of a hard-linked name is refused with `HardLinkRefused`
-unless the scope allows hard links, and then removes only the name (G2); both are rules of the final name, so they are
-decided after the walk and before the removal. `Move`, which does not exist yet, will follow G1, G2, G3 (an overwrite
-onto a hard-linked destination), and G6 (a moved link is not checked again).
+**`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`); a refusal is
+returned. Then `StatChild` of the final name, relative to the parent handle and without following a link (a denial of
+the metadata throws `UnauthorizedAccessException` naming the path as written): a missing name is `NotFound` and a folder
+that is not a link is `NotRegularFile` (the operation's own refusals, first in the fault order); then
+`AccessEvaluator.CheckNameEntry(metadata, path)` (decision C14, rules G1 and G2): at `Block` a link at the name is
+refused with `LinkRefused` (`PathDecision.RefuseLink(path, path, ...)`, naming the path itself), and in the contained
+modes a file with more than one hard link is refused with `HardLinkRefused` unless the scope allows hard links; the
+follow mode makes no decision. Only then `DeleteChild` of the final name: `Done` is allowed, `IsFolder` is
+`NotRegularFile`, and `NotFound` is `NotFound`. A link is removed as the link at `Within` and `Follow` (never its
+target) and a hard link removes only that name. The decision and the removal are two calls: on Linux and macOS a name
+swapped between them is removed as what it now is, inside the verified folder (threat model R23). `Move`, which does not
+exist yet, will follow G3 (an overwrite onto a hard-linked destination) and G6 (a moved link is not checked again) with
+the same `CheckNameEntry`.
+
+**`CreateFolder(string path, bool refuseReduced)`** (requirement `FileScope-Writing-OutputWriter-CreateFolder`,
+issue 56) returns `(bool Created, PathDecision Decision)`:
+
+1. `Parents.ReachWriteTarget(path, createMissing: true, refuseReduced, allowRoot: true)`; a refusal is returned. A root
+   spelled directly comes back as the root outcome (no folder, no I/O) and is returned as a success with `Created`
+   false.
+2. `StatChild` of the final name (denial thrown as for `Delete`). A missing name that is the target of a link at the
+   written name (`ParentResult.ViaLink`, a dangling link) is `Exists`: nothing is created through a link.
+3. A missing name: `AccessEvaluator.CheckFolderCreation` (the place deny patterns will decide; it allows every name
+   today), then `Primitives.CreateFolder` relative to the parent handle: `Done` sets `Created` and, when durable,
+   flushes the parent; `Exists` (another creator won) re-reads the name and judges what is there; `NotFound` (the parent
+   vanished) is `Changed`; `AccessDenied` throws.
+4. An existing name: a folder continues to step 5; a link is decided by the mode (the contained modes resolved or
+   refused it in step 1, so a link read here appeared after and is `Changed`; at `Follow` the link is followed by path
+   with `PathWalker.OpenFollowing`, and a link to a folder is a success while a link to a file or a dangling link is
+   `Exists`); any other entry is `Exists`.
+5. Open the name relative to the parent handle without following, with `PathWalker.OpenChild` (the `ReadFolder` intent,
+   the written segments, `requestedFromListing: false`), which decides as a walk decides the end of a path: locality,
+   mount boundary, settled confirmation, real path under a root, and in the block mode the spelling. A name that is gone
+   or no longer a folder is `Changed` (so is a link swapped in after the creation at `Follow`), and a link swapped in at
+   the contained modes is `LinkRefused`; the handle is only a proof and is closed. With `refuseReduced`, a folder that
+   ran with reduced guarantees is `NetworkRefused`.
+
+`Exists` is the operation's own check and comes after the walk, as for `CreateNew`. Parent folders the reach created
+stay when the name is refused afterwards (a file, a dangling link); no folder is ever created through a link.
 
 **`DeleteEmptyFolder(string path, bool refuseReduced)`** (requirement
 `FileScope-Writing-OutputWriter-DeleteEmptyFolder`, issue 30):
@@ -169,9 +200,10 @@ onto a hard-linked destination), and G6 (a moved link is not checked again).
 3. `DeleteEmptyFolder` of the final name, one primitive call that decides on the entry itself: `Done` is allowed (marked
    reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` (built with
    `PathDecision.RefuseLink(path, path, ...)`, so the path itself is named as the link) with the hint
-   `use Delete to remove the link itself` (no link mode makes this operation follow or remove a link), `NotFolder` and
-   `NotFound` are `NotFound` (the convention for a folder intent on a non-folder, as `List` reports a file), and
-   `AccessDenied` throws `UnauthorizedAccessException`.
+   `use Delete to remove the link itself` at `Within` and `Follow` (at `Block` the hint says the block mode never
+   touches a link and that `Delete` removes the link in the within or follow mode; no link mode makes this operation
+   follow or remove a link), `NotFolder` and `NotFound` are `NotFound` (the convention for a folder intent on a
+   non-folder, as `List` reports a file), and `AccessDenied` throws `UnauthorizedAccessException`.
 
 **`DeleteIf(string path, Func<Stream, bool> predicate, bool refuseReduced)`** (requirement
 `FileScope-Writing-OutputWriter-DeleteIf`, issue 31) returns `(bool Deleted, PathDecision Decision)`:
@@ -216,7 +248,9 @@ folder reached with reduced guarantees creates, replaces, and removes nothing.
 the walk of `Reach` or `ReachWriteTarget` (a refused folder on the way, a file root, a reduction the caller cannot
 report), then the rule of the final name (a link at the name, then in `InspectDestination` a hard-linked name with
 `HardLinkRefused` and a folder or special file with `NotRegularFile`), then the operation's own check (`Exists` for
-`CreateNew`, `NotEmpty` for `DeleteEmptyFolder`). A link on the way and a hard-linked name beyond it is the link's
+`CreateNew` and `CreateFolder`, `NotEmpty` for `DeleteEmptyFolder`). `Delete` reads the name once after the walk: a
+missing name (`NotFound`) and a folder (`NotRegularFile`) first, then the name rules of `CheckNameEntry` (`LinkRefused`
+at `Block`, `HardLinkRefused`), then the removal. A link on the way and a hard-linked name beyond it is the link's
 fault; a link at the name whose target is hard-linked is the link's fault at `Block` and `HardLinkRefused` at `Within`;
 an existing entry in a refused folder is the folder's fault, not `Exists`.
 
@@ -335,20 +369,24 @@ write through a link needs write access to the target's folder, not only the fil
 
 #### Dependencies
 
-- **Writing** - `ParentWalker` (`ReachWriteTarget` for the writes, `Reach` for the creation and the single deletions,
-  and `ReachFolder` for the cleanup) and `ParentResult` (with its `Root` and
-  `Requested`); `AtomicWriteStream`, which `OpenWriteAtomic` creates.
-- **Policy** - `PathWalker.OpenChild`, which `DeleteIf` and `DeleteStaleTemporaries` use to open and decide on a name,
+- **Writing** - `ParentWalker` (`ReachWriteTarget` for the writes and `CreateFolder`, `Reach` for the creation and the
+  single deletions, and `ReachFolder` for the cleanup) and `ParentResult` (with its `Root`, `Requested`, `IsRoot`, and
+  `ViaLink`); `AtomicWriteStream`, which `OpenWriteAtomic` creates.
+- **Policy** - `PathWalker.OpenChild`, which `DeleteIf`, `DeleteStaleTemporaries`, and `CreateFolder` use to open and
+  decide on a name, `PathWalker.OpenFollowing` (a link in `CreateFolder` at `Follow`),
   `AccessEvaluator.CheckWriteName`, which `InspectDestination` uses (reached through `PathWalker.Evaluator`),
+  `AccessEvaluator.CheckNameEntry`, which `Delete` uses, `AccessEvaluator.CheckFolderCreation`, which `CreateFolder`
+  uses,
   `RootSet.IsRoot`, which `DeleteEmptyFolder` uses to refuse a held root, and `Durability` (ScopeOptions), read through
   `ParentWalker.Durability`, which decides whether a write flushes its content and its folder.
 - **Paths** - `PathDecision`, `PathFault`, and `FsPath.Join` (the path of a cleanup candidate as reported).
-- **Primitives** - `StatChild`, `GetInfo`, `ListNames`, `SetPermissions`, `CreateFile`, `ReplaceName`,
+- **Primitives** - `StatChild`, `GetInfo`, `ListNames`, `SetPermissions`, `CreateFile`, `CreateFolder`, `ReplaceName`,
   `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`, `OpenIntent.Facts`, `OpenedNamesPinned`,
   `FlushFile`, `FlushFolder`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`Write`, `OpenWriteStream`, `Native`).
 
 #### Callers
 
 The `Scope` facade, for `WriteFile`, `WriteAllText`, `OpenWriteAtomic`, `Write`, `CreateNew`, `CreateOrReplace`,
-`Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, `IsTemporaryName`, and their `Try` forms;
+`CreateFolder`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, `IsTemporaryName`, and their `Try`
+forms;
 `AtomicWriteStream`, for `Publish` and `Discard`.

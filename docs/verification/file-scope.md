@@ -411,8 +411,40 @@ safety only, and report their outcome counts.
   Windows.
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
-- **DeleteEntry**: `FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept` - in every link mode a file is deleted
-  and a folder link to the outside is removed itself, with its target and the outside kept.
+- **DeleteEntry** and **DeleteNameRules** (decision C14, rules G1 and G2; the symbolic-link test is skipped without the
+  privilege on Windows, the others need none):
+  `FileScope_Delete_FileAndLinkToOutside_LinkRemovedOnlyWhereTheModeAllowsLinks` - in every link mode a file is deleted;
+  a folder link to the outside is removed itself, with its target and the outside kept, at Within and Follow, and
+  refused with `LinkRefused`, naming it and keeping it, at Block (before the change the link was removed at Block);
+  `FileScope_DeleteLink_FolderLinks_BlockRefusedWithinAndFollowRemovedTargetKept` - the same for a link to the outside
+  and to a folder under the root, with the target's content kept;
+  `FileScope_DeleteLink_SymbolicLinksToFiles_BlockRefusedWithinAndFollowRemovedTargetKept` - the same for symbolic links
+  to an outside file, to an inside file, and a dangling one;
+  `FileScope_DeleteHardLink_ContainedWithoutOption_RefusedBothNamesKept` - a second name of an outside file is refused
+  with `HardLinkRefused` in both contained modes unless hard links are allowed (then only that name goes and the outside
+  file keeps its content), and is deleted at Follow;
+  `FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules` - a read-only scope is `Denied` before the link, a
+  link on the way is the fault before a hard-linked name beyond it, a missing name and a folder are `NotFound` and
+  `NotRegularFile`, then the name rules, and every refusal removes nothing.
+  `FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel` pins that `DeleteTree` is unchanged.
+- **CreateFolder** and **CreateFolderLinks** (issue 56, decision C15; no new fault; the symbolic-link test is skipped
+  without the privilege on Windows, the others use a junction there):
+  `FileScope_CreateFolder_MissingNestedThenExisting_CreatedOnceThenNothingToDo` - in every link mode missing folders are
+  created (reported as created), a second call and an existing folder create nothing and its content is untouched;
+  `FileScope_CreateFolder_RootSpelledDirectly_SuccessNothingCreated` - a root spelled relatively, absolutely, or as a
+  nested root is a success that creates nothing, and a file at the name is `Exists`;
+  `FileScope_CreateFolder_Refusals_ThrowingFormExceptionsAndReadOnly` - `Exists` is a `PathException`, a link at Block a
+  `PathAccessException` naming it, a read-only scope is `Denied`, and a path outside the roots is `OutsideRoots`;
+  `FileScope_CreateFolder_FileRoot_DeniedAndNothingCreated` - the name of a file root is `Denied` and a folder beside it
+  is outside the roots; `FileScope_CreateFolder_FolderLinkAtName_PerLevel` - Block refuses a link to a folder naming it,
+  Within accepts one under the root (nothing created, the link stays) and refuses one to the outside with
+  `OutsideRoots`, Follow accepts both, and nothing is ever created in a target;
+  `FileScope_CreateFolder_LinkOnTheWay_PerLevel` - Block refuses a link on the way naming it, Within creates the folder
+  below a link to a folder under the root and refuses a link to the outside (nothing created outside), Follow follows
+  it; `FileScope_CreateFolder_DanglingLink_NothingCreatedThroughIt` and
+  `FileScope_CreateFolder_LinkWithMissingTargetFolder_NoFolderCreatedFromLinkText` - a dangling link is `Exists`
+  (`NotFound` where its target's folder is missing at Within), `LinkRefused` at Block, and nothing is created from the
+  link's text; `FileScope_CreateFolder_SymbolicLinkToFile_BlockRefusedElsewhereExists` - a link to a file is `Exists`.
 - **DeleteEmptyFolder**: `FileScope_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - in every link mode
   an empty folder is removed, a folder with a file is refused with `NotEmpty` and kept, and a link to an empty outside
   folder is refused with `LinkRefused` and neither removed nor followed (the outside folder and its files are kept).

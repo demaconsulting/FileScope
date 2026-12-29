@@ -184,3 +184,17 @@ root is known (decision C13):
 - `AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided` - the file root is `Denied` with the hint to
   add a folder root, a folder root and the follow mode (no root) are allowed, and a read-only evaluator refuses every
   root and no root.
+
+**FileScope-Policy-AccessEvaluator-NameEntry** - the entry at a name that an operation acts on without following it
+(decision C14, rules G1 and G2):
+
+- `AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode` - the block mode refuses a link with
+  `LinkRefused` naming the written path (also a hard-linked link), the within and follow modes allow it; in both
+  contained modes a file with two links is `HardLinkRefused` unless hard links are allowed; a missing name, a
+  single-link file, a folder with any link count, and a special file are allowed; the follow mode allows a hard-linked
+  file; a null input throws `ArgumentNullException`.
+
+**FileScope-Policy-AccessEvaluator-FolderCreation** - the place where the creation of a folder is decided (issue 56):
+
+- `AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName` - every name is allowed in the block and
+  follow modes (no deny patterns exist yet) and a null path throws `ArgumentNullException`.

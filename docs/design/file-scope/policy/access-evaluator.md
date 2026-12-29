@@ -64,6 +64,21 @@ target was reached (`ResolveParent`) and a link that appeared after it is a chan
 folder or other entry is allowed here and refused by the writer as `NotRegularFile`. It is a policy decision, not a
 boundary: a hard link added after it only gets its name replaced, in a folder already verified (threat model R28).
 
+**`CheckNameEntry(ChildMetadata? existing, string input)`** (requirement `FileScope-Policy-AccessEvaluator-NameEntry`,
+decision C14, rules G1 and G2) - the decision on the entry at a name that an operation acts on as a name and never
+follows (`Delete` today), from the name's metadata (a `StatChild`, no open): a missing name is allowed (the operation's
+own `NotFound`); a link at the block level is refused with `LinkRefused`, naming `input` as the link
+(`PathDecision.RefuseLink(input, input, ...)`), because `Block` never touches a link; a link at `Within` and `Follow` is
+allowed, because the name alone is acted on; in the contained modes a regular file whose link count is above one is
+refused with `HardLinkRefused` unless `AllowHardLinks`; a folder, a special file, and the follow mode's hard link are
+allowed here (the operation refuses a folder itself, as `NotRegularFile`). One place decides the rules for every such
+operation, so a later one (`Move`, planned) cannot decide them differently.
+
+**`CheckFolderCreation(string input)`** (issue 56, decision C15) - the place where the deny patterns of a scope will
+decide the creation of a folder (planned, issue 58). It is called by `OutputWriter.CreateFolder` once the name is known
+to be free and before the folder is created. There are no deny patterns yet, so it allows every name and decides
+nothing; no requirement relies on it.
+
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
 contained modes when the file system is not local and the root set accepted reduced guarantees; otherwise
@@ -165,7 +180,8 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 #### Callers
 
 `PathWalker` calls the walk decisions and `CheckChangeUnder` (in `ResolveParent`); `Scope` calls `CheckChange`.
-`OutputWriter` calls `CheckWriteName` (through `PathWalker.Evaluator`) when it inspects a destination.
+`OutputWriter` calls `CheckWriteName` (through `PathWalker.Evaluator`) when it inspects a destination, `CheckNameEntry`
+when it deletes a name, and `CheckFolderCreation` when it creates a folder.
 `ParentWalker` and `OutputWriter` reach entries
 through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call
 `CheckListing` and `CheckLink` for the folders and links they meet.

@@ -28,7 +28,7 @@ You choose one of three security levels, and each level is fixed:
 
 At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
 default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
-either contained level, to reads and to writes alike.
+either contained level, to reads, writes, and deletions alike.
 
 A write is made at a name, and a symbolic link or junction at that name means what the level says:
 
@@ -46,6 +46,29 @@ The target of a write through a link at level 2 must be under a folder root of t
 not be read-only; a hard-linked target is refused unless `AllowHardLinks`, and then only its name is replaced, as for
 a written name. `CreateNew` never follows anything: any existing entry at the name, a link (dangling or not) or a
 hard-linked file included, is refused with `Exists` at every level.
+
+Some operations act on a name and never follow it, and each level fixes what they do with a link or a hard-linked name
+at it. `Delete` removes only that name (with `AllowHardLinks`, a hard-linked name goes and the other names keep the
+file):
+
+| Level | `Delete` of a link | `Delete` of a hard-linked name |
+| --- | --- | --- |
+| 1. Anything goes | Removed, not its target | Removed |
+| 2. I have links but stay under my roots | Removed, not its target | Refused unless `AllowHardLinks` |
+| 3. Trust nothing (default) | Refused (`Block` never touches one) | Refused unless `AllowHardLinks` |
+
+`CreateFolder` at a name that is a link follows the level as a write does:
+
+| Level | `CreateFolder` at a name that is a link |
+| --- | --- |
+| 1. Anything goes | A link to a folder is a folder that exists |
+| 2. I have links but stay under my roots | A link to a folder under a root is a folder that exists; else refused |
+| 3. Trust nothing (default) | Refused |
+
+`CreateFolder` creates the folders missing on the way relative to verified folder handles, treats a folder that is
+already there (a root included) as a success that creates nothing, and never creates anything through a link: a link to
+a file or a dangling link is refused with `Exists`, and no folder is created from a link's text. A file root or a
+read-only scope refuses it with `Denied`.
 
 At level 1 a write never goes through a link **at the final name**, which is replaced as a name, but a link to a
 folder **on the way** is followed like any path there, so a write to `linked-folder/out.pdf` lands wherever the link
@@ -74,7 +97,9 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   write stream, so entries written one by one survive a crash
 - ✨ **Exclusive Creation**: `CreateNew` fails if any entry has the name (a link included, never followed), with no
   check-then-write gap, and creates missing folders
-- 🪢 **Hard-Link Refusal**: Contained scopes won't read, report on, or write a hard-linked file unless allowed
+- 📁 **Folder Creation**: `CreateFolder` creates a folder and its missing parents relative to verified handles, is
+  idempotent, never creates anything through a link, and has a `TryCreateFolder` form
+- 🪢 **Hard-Link Refusal**: Contained scopes won't read, report on, write, or delete a hard-linked file unless allowed
 - 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file, found by its file
   identity (a different file with the same name, or a case variant, is refused); it is read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
@@ -87,6 +112,8 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
 - 🧹 **Scratch Workspaces and Tree Deletion**: `ScratchDirectory` (a unique temporary workspace for tools and tests)
   and `DeleteTree` never follow a link
 - 🗂️ **Empty-Folder Deletion**: `DeleteEmptyFolder` removes a folder only if it is empty and not a link
+- 🚫 **Delete Never Touches a Link at Level 3**: `Delete` removes a link as the link at levels 1 and 2 and refuses it at
+  level 3
 - 🔏 **Delete If Unchanged**: `DeleteIf` lets you inspect the opened file and deletes that same file only if you
   accept it
 - 🧽 **Crash Cleanup**: temporary files are named by a stable pattern (`Scope.IsTemporaryName`), and
