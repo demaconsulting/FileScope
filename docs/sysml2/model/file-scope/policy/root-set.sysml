@@ -7,10 +7,12 @@ package FileScope_RootSet {
     private import FileScope_PathErrors::PathErrors;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_ManagedPrimitives::ManagedPrimitives;
+    private import FileScope_PathWalker::PathWalker;
+    private import FileScope_AccessEvaluator::AccessEvaluator;
     private import SoftwareItemMetadata::*;
 
     part def RootSet {
-        doc /* Roots (folders, or single regular files that behave as a folder root containing only that file; a file root is local only when both the file and its folder are, and a file written with a short 8.3 name is refused) captured as real paths and held open for the lifetime of a scope; fails closed on primitives without race-safe reads and on roots not on a known local file system. */
+        doc /* Roots (folders, or single regular files that behave as a folder root containing only that file; a file root is local only when both the file and its folder are, and a file written with a short 8.3 name is refused) captured as real paths and held open for the lifetime of a scope, in the order given; a root inside another root is opened through that root under the link mode by the policy walker, never by its path, and any refusal fails the creation; fails closed on primitives without race-safe reads and on roots not on a known local file system. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/RootSet.cs");
@@ -21,7 +23,8 @@ package FileScope_RootSet {
         }
     }
 
-    // Collaborators that opening the roots and finding a path's root delegate to.
+    // Collaborators that opening the roots and finding a path's root delegate to; a nested root is opened by a walker
+    // over the roots opened so far, so the root set and the walker depend on each other.
     dependency RootSet to ScopeOptions;
     dependency RootSet to PathSyntax;
     dependency RootSet to PathNormalizer;
@@ -30,4 +33,6 @@ package FileScope_RootSet {
     dependency RootSet to PathErrors;
     dependency RootSet to FileSystemPrimitives;
     dependency RootSet to ManagedPrimitives;
+    dependency RootSet to PathWalker;
+    dependency RootSet to AccessEvaluator;
 }

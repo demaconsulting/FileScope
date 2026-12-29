@@ -50,6 +50,26 @@ the path as written and on the file that was actually opened.
 The folders *above* a root are trusted. A repository checked out under a symbolic link, or a temporary folder that the
 operating system reaches through a link (as `/tmp` is on macOS), still works as a root.
 
+### Nested Roots
+
+A root may lie inside another root of the same scope, for example `docs` and `docs/shared`. The folders above a root are
+trusted only because you wrote them; the path to a root that lies inside another root runs through that root's content,
+which a contained mode does not trust. FileScope therefore opens a nested root *through* the outer root, under the link
+mode of the scope, and never by its own path:
+
+- In `block`, a link on the way from the outer root to the nested root refuses the scope when it is created
+  (`LinkRefused`, naming the link). In `within`, a link on the way is followed only when its target is under an allowed
+  root; otherwise the scope is refused (`OutsideRoots`).
+- The order of the roots does not matter. `Scope.Roots` keeps the order you gave.
+- **The fix is to name the real path.** `--allow-root docs --allow-root docs/shared`, where `shared` is a link to a
+  folder outside `docs`, used to be accepted and is now refused when the scope is created: name the folder the link
+  points to (outside `docs`) as its own root, or name no nested root. The same rule covers a nested file root.
+- A nested root is decided by every other rule of a walk: on a different mounted file system than the folder that
+  contains it, it is refused (`MountCrossing`); under the Windows rules a short (8.3) name on its way is refused
+  (`ShortName`). To use a mounted folder, grant it as a root of its own, outside the other root.
+- Equal roots are duplicates, not nested. Roots that lie inside each other by their real paths, or inside a file root,
+  are refused with `InvalidOption`; name each by its real path.
+
 When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
 folder of the tool's configuration file.
 

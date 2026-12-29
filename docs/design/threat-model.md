@@ -39,7 +39,10 @@ untrusted content should select a contained mode (see *Residual Risks*).
 An agent host lets a language model call file tools on folders the host grants. The host and its configuration are
 trusted. The model's tool arguments are **untrusted**, and so is everything inside the roots: the model, a repository,
 or another process may create links, hard links, and folders there at any moment, including while a FileScope operation
-is running. The roots themselves and the folders above them are trusted at the moment the scope is created. A root is a
+is running. The roots themselves and the folders above them are trusted at the moment the scope is created, for a root
+the host names on its own. A root that lies inside another root of the same scope is not: the path to it runs through
+content of the other root, which is untrusted, so it is opened through that root under the link mode (see *Nested
+Roots*). A root is a
 folder (everything below it is granted) or a single regular file; a file root grants exactly that file, under the same
 rules as a folder root that contains only that file.
 
@@ -70,6 +73,8 @@ agent this means:
 - A change that adds, relaxes, or special-cases a policy rule is a **security-level change** and needs the owner's
   approval before implementation.
 - A capability may be narrower than a folder root (a file root is read-only) but never more permissive.
+- The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
+  that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
 
 ## Attacker Capabilities
 
@@ -93,7 +98,9 @@ the permissions of the user that runs the host. The trusted mode assumes the sam
 | T13 | Content change between read and rewrite | Edit a file after a `--fix` tool read it (no rewrite operation yet) |
 
 Out of scope: an attacker with administrator or root rights, with the ability to create privileged mounts, with code
-running inside the host process, or with write access to a root's ancestors *before* the scope is created. An agent
+running inside the host process, or with write access to the ancestors of a root that is not inside another root
+*before* the scope is created (the ancestors of a nested root are content of the outer root, which is in scope, see
+*Nested Roots*). An agent
 host that also gives the model a shell has no file boundary at all; FileScope cannot add one. Mounts an unprivileged
 user can create inside a root (FUSE and macFUSE file systems, user-mounted disk images, network shares mounted by an
 automatic mounting service or a desktop session, and on Linux bind mounts made in an unprivileged user and mount
@@ -174,7 +181,36 @@ actually opened, never on path text alone.
   facts and decided like a metadata query, so a hard link to an outside file is refused rather than listed as a match
   (T4).
 - **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder
-  above a root later cannot move the boundary. *File Roots*, below, describes the roots that are a single file.
+  above a root later cannot move the boundary. A root inside another root is opened through that root under the link
+  mode (*Nested Roots*, below). *File Roots*, below, describes the roots that are a single file.
+
+### Nested Roots
+
+A root may lie inside another folder root of the same scope (FileScope issue 54): a host that grants several narrower
+roots instead of one wide root (R21), or a tool that adds the folder it works in to a project root. The path to such a
+root runs through content of the outer root, which is exactly the content the contained modes do not trust (T2, T3). A
+link planted there, such as `root/vendor` pointing to an outside folder, redirected a nested root `root/vendor/styles`
+outside every root when it was opened as the host's own path, in both modes and in both root orders. The rule is:
+
+- **Opened through the outer root.** Root B is *nested* in folder root A when B's resolved path has at least one segment
+  below A's requested or real spelling; equal paths are duplicates, not nested, and a file root contains nothing. B is
+  opened from A's held handle (the deepest open root that contains it), one name at a time and never by its path, by the
+  walk every access uses, under the scope's link mode. The outer roots are opened first, whatever order the roots are
+  given in, so the order is never a grant. An outer root written below another outer root's real path (the host wrote
+  the real path of a root that was given through a link, as `/private/var` for `/var` on macOS) is nested too.
+- **Refused as a whole.** At Block a link on the way refuses the creation with `LinkRefused`, naming the link; at Within
+  a link whose target is under no open root refuses it with `OutsideRoots`. There is no new fault: a nested root that is
+  refused fails the whole creation, as any other bad root does, so the grant never changes silently, and the message
+  says to name the root by its real path. Roots that lie inside each other by their real paths, or inside a file root,
+  have no root to be opened through and are refused with `InvalidOption`.
+- **Every rule of a walk applies.** A nested root on another mount than the folder that contains it is `MountCrossing`
+  (R3: a nested root is not the held-root exception, because an unprivileged bind or FUSE mount planted at exactly the
+  nested path is the attack), a nested root on a file system that is not local is classified as not local (R15), and
+  under the Windows rules a short (8.3) name or a trailing dot on its way is refused (`ShortName`, `InvalidName`).
+- **Nested file roots** have the same protection: the folder that holds the file is reached through the outer root and
+  held, and the file's name stays decided by the link mode on every access (File Roots).
+
+The residual risks of nested roots are listed in R27.
 
 ### File Roots
 
@@ -182,8 +218,10 @@ A root may be an existing regular file (FileScope issue 51), for a host that mus
 granting its folder. A file root behaves exactly like a folder root that contains only that file; it has no policy of
 its own (see *Design Invariants*):
 
-- **Representation.** The scope holds the handle of the folder that holds the file (the folders above it are followed
-  once and trusted at creation, exactly as the folders above a folder root are) and the file's name. Only that name is
+- **Representation.** The scope holds the handle of the folder that holds the file (for a file root that is not inside
+  another root, the folders above it are followed once and trusted at creation, exactly as the folders above a folder
+  root are; the way to a file root inside another root is walked under the link mode, see *Nested Roots*) and the file's
+  name. Only that name is
   admitted below the folder, so every walk, link rule, and check (`PathWalker`, `AccessEvaluator.CheckOpened`, the
   settled name confirmation, the mount check) is the folder-root code, unchanged, and decides on the opened handle. The
   root is local only when both the file and the folder held for it are on a known local file system, so a file on a
@@ -384,30 +422,32 @@ there is no command line to inject into.
   files under names inside the root, and their real paths are reported inside the root, so neither the walk nor the
   real-path check would notice. Accepting reduced guarantees trades race guarantees on file systems FileScope cannot
   verify for availability; it never trades containment. The exception is a folder that is itself a held root (by
-  identity): the caller allowed it, and adding a mounted folder as a root is the remedy for a legitimate mount (a
-  container volume, a separate partition). Locality is decided first: a mount of a file system that is not local (a
-  network share, FUSE, macFUSE, overlayfs) is refused with `NetworkRefused`, or used and marked reduced with the opt-in
-  (R15), exactly as before; only a crossing onto a known local file system is a `MountCrossing`. Mount identity is per
-  platform: Linux compares mount IDs (`statx` with `STATX_MNT_ID`, or `mnt_id` of `/proc/self/fdinfo`), not device
-  numbers, because a bind mount of a folder of the same file system keeps the device number (WSL 2: `st_dev` 63 for the
-  root and the bind mount, `mnt_id` 546 and 574) and a Btrfs subvolume changes it without a mount. A 32-bit mount ID can
-  be reused only after its mount is freed, and the walk holds both compared handles open, which pins their mounts. macOS
-  compares device numbers, since every mount has its own device and macOS has no unprivileged bind mounts; firmlinks
-  between the sealed System volume and the Data volume change the device, so a root that spans both (such as `/`)
-  refuses the Data volume's folders below it (add the Data volume folder as a root). Windows compares volume serial
-  numbers as defense in depth: a volume mount point is a name-surrogate reparse point (`IO_REPARSE_TAG_MOUNT_POINT`),
-  which `OpenChild` reports as a link, block refuses with `LinkRefused`, and within reads as a `\??\Volume{GUID}\`
-  target that maps onto no root (`OutsideRoots`), so another volume can be reached only as a root the caller chose. The
-  kernel fast paths never cross a mount point (Linux `RESOLVE_NO_XDEV`; macOS defers when the opened entry is on another
-  device than the root). Every handle is classified, not only one whose device differs from its parent's: a
-  classification cached per device could be inherited by a file system mounted later with a recycled anonymous device
-  number. A listing on a file system that does not record entry types (`DT_UNKNOWN`) classifies each entry from the
-  metadata of its name, never by opening it, and an entry on another device than the folder (a mount point) makes the
-  listing refused with `NetworkRefused` in the contained modes, or allowed and marked reduced with the opt-in (R18); a
-  listing only names its entries, and an entry on another mount is refused when it is opened. The follow mode trusts
-  mounts as it trusts links (R1). Without `HandleMount` (the name-based fallback) mounts cannot be compared; such a
-  scope exists only with the opt-in and reports no race safety (R11). The cost is two mount queries per opened entry
-  (one `statx` each on Linux).
+  identity): the caller allowed it. A root named inside another root is not that exception: it is opened through the
+  outer root and is refused with `MountCrossing` when it is on another mount (R27), so the remedy for a legitimate mount
+  (a container volume, a separate partition) is to grant the mounted folder as a root of its own and to grant narrower
+  roots around the mount point instead of the folder that contains it. Locality is decided first: a mount of a file
+  system that is not local (a network share, FUSE, macFUSE, overlayfs) is refused with `NetworkRefused`, or used and
+  marked reduced with the opt-in (R15), exactly as before; only a crossing onto a known local file system is a
+  `MountCrossing`. Mount identity is per platform: Linux compares mount IDs (`statx` with `STATX_MNT_ID`, or `mnt_id` of
+  `/proc/self/fdinfo`), not device numbers, because a bind mount of a folder of the same file system keeps the device
+  number (WSL 2: `st_dev` 63 for the root and the bind mount, `mnt_id` 546 and 574) and a Btrfs subvolume changes it
+  without a mount. A 32-bit mount ID can be reused only after its mount is freed, and the walk holds both compared
+  handles open, which pins their mounts. macOS compares device numbers, since every mount has its own device and macOS
+  has no unprivileged bind mounts; firmlinks between the sealed System volume and the Data volume change the device, so
+  a root that spans both (such as `/`) refuses the Data volume's folders below it (add the Data volume folder as a root,
+  outside the root that spans both). Windows compares volume serial numbers as defense in depth: a volume mount point is
+  a name-surrogate reparse point (`IO_REPARSE_TAG_MOUNT_POINT`), which `OpenChild` reports as a link, block refuses with
+  `LinkRefused`, and within reads as a `\??\Volume{GUID}\` target that maps onto no root (`OutsideRoots`), so another
+  volume can be reached only as a root the caller chose. The kernel fast paths never cross a mount point (Linux
+  `RESOLVE_NO_XDEV`; macOS defers when the opened entry is on another device than the root). Every handle is classified,
+  not only one whose device differs from its parent's: a classification cached per device could be inherited by a file
+  system mounted later with a recycled anonymous device number. A listing on a file system that does not record entry
+  types (`DT_UNKNOWN`) classifies each entry from the metadata of its name, never by opening it, and an entry on another
+  device than the folder (a mount point) makes the listing refused with `NetworkRefused` in the contained modes, or
+  allowed and marked reduced with the opt-in (R18); a listing only names its entries, and an entry on another mount is
+  refused when it is opened. The follow mode trusts mounts as it trusts links (R1). Without `HandleMount` (the
+  name-based fallback) mounts cannot be compared; such a scope exists only with the opt-in and reports no race safety
+  (R11). The cost is two mount queries per opened entry (one `statx` each on Linux).
 - **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read or
   metadata query checks the link count of the handle it opened, so a later one is refused too; a read of a single-link
   file is safe.
@@ -589,19 +629,20 @@ there is no command line to inject into.
   the contained modes), so name games (case, short names, trailing dots, Unicode forms) cannot make a path leave the
   roots; they can only defeat a name rule that the host implements itself. A host that must withhold part of a root must
   not rely on FileScope for it. It should grant roots that exclude the sensitive folders (several narrower roots instead
-  of one wide root), keep secrets outside every root, and, when it filters names itself, compare on the opened entry's
-  real path (for example the `FinalPath` of a `ScopedFile`) and not on the spelling the caller wrote. On Linux and macOS
-  a FAT12, FAT16, or FAT32 volume also finds an entry by its 8.3 short alias (`LONGFI~1.TXT`); exFAT has no short names.
-  Two checks refuse aliases with `ShortName`: on Windows only, the contained modes refuse a written segment of the
-  short-name shape lexically, before any I/O; on every platform, the `block` mode compares the real path of each opened
-  entry with the requested spelling and refuses an alias-shaped mismatch. The second check works only when the real path
-  spells the long name: the Linux FAT driver names an entry by the spelling it was last looked up by, so the real path
-  (and the `FinalPath` a host filters on) can be the alias itself; this has not been verified for the macOS FAT driver.
-  Without reduced guarantees the contained modes refuse the FAT family (R16), so on Linux and macOS an alias reaches an
-  entry only in the `follow` mode (including `Scope.Trusted()`), in the `within` mode with reduced guarantees accepted
-  (R15), and in the `block` mode with reduced guarantees accepted when the real path spells the alias. No current rule
-  refuses an entry by matching its name against a pattern, so this has no effect today, but the planned deny patterns
-  must match the long on-disk name so that the alias cannot avoid them (issue #38).
+  of one wide root; roots inside one another are opened through the outer root, R27), keep secrets outside every root,
+  and, when it filters names itself, compare on the opened entry's real path (for example the `FinalPath` of a
+  `ScopedFile`) and not on the spelling the caller wrote. On Linux and macOS a FAT12, FAT16, or FAT32 volume also finds
+  an entry by its 8.3 short alias (`LONGFI~1.TXT`); exFAT has no short names. Two checks refuse aliases with
+  `ShortName`: on Windows only, the contained modes refuse a written segment of the short-name shape lexically, before
+  any I/O; on every platform, the `block` mode compares the real path of each opened entry with the requested spelling
+  and refuses an alias-shaped mismatch. The second check works only when the real path spells the long name: the Linux
+  FAT driver names an entry by the spelling it was last looked up by, so the real path (and the `FinalPath` a host
+  filters on) can be the alias itself; this has not been verified for the macOS FAT driver. Without reduced guarantees
+  the contained modes refuse the FAT family (R16), so on Linux and macOS an alias reaches an entry only in the `follow`
+  mode (including `Scope.Trusted()`), in the `within` mode with reduced guarantees accepted (R15), and in the `block`
+  mode with reduced guarantees accepted when the real path spells the alias. No current rule refuses an entry by
+  matching its name against a pattern, so this has no effect today, but the planned deny patterns must match the long
+  on-disk name so that the alias cannot avoid them (issue #38).
 - **R22 - No content-change protection in 0.1.0 or 0.2.0 (T13).** The approved design rewrites a file in place with
   `Scope.ReplaceInPlace` and refuses the write with `Changed` when the content differs from what the tool read.
   `ReplaceInPlace` is **planned and does not exist**, and no other operation compares content: `WriteFile`, `Write`,
@@ -686,6 +727,21 @@ there is no command line to inject into.
   the link mode and `AllowHardLinks`. **The name-based fallback** is reported as reduced (R11). **No write opt-in** and
   **no enumeration of the folder** are limits, not weaknesses: the folder's other files cannot be listed, read, or
   changed through the root.
+- **R27 - Nested roots (FileScope issue 54).** A root inside another root is opened through the outer root under the
+  link mode; the controls are listed in *Nested Roots*. The residuals are deliberate. **A named link is refused, never
+  repaired:** a root that the host wrote through a link inside another root (for example `docs/shared` where `shared` is
+  a link to a folder outside `docs`) fails the creation of the scope, at Block and at Within when the target is outside
+  every root, where it was once opened; the host names the real path instead, and the error says so. **A mount is not
+  the held-root exception for a nested root:** a mounted file system inside the outer root cannot be a nested root and
+  is `MountCrossing`; grant the mounted folder as a root of its own and the outer root as narrower roots around it.
+  **Names are checked on the way:** under the Windows rules a nested root spelled with a short (8.3) name is
+  `ShortName`. **The way is decided at creation, and later:** the handles held for the roots keep the opened way in
+  place on Windows (R9), and on Linux and macOS a link created afterwards is met, and refused or mapped, by every access
+  as for any path below a root. **Roots given by real paths of other roots:** an outer root written below another outer
+  root's real path is nested; roots that lie inside each other by their real paths, or inside a file root, are refused
+  with `InvalidOption` (fail closed; a host that writes such roots names each by its real path). **The outer roots are
+  the host's own:** the paths of roots that are not inside another root stay trusted, because the host wrote them (a
+  write access to their ancestors before the scope is created is out of scope).
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

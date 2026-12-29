@@ -80,6 +80,15 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged` - after the scope is created, the
   ancestor of the root is moved away (Windows refuses: the held root pins it) and an impostor with outside content is
   planted at the old path; the read returns the original content or is refused, never the impostor's.
+- **NestedRoots**: `FileScope_Contained_NestedRootThroughLink_CreationRefused` - with `root/vendor` a link to the
+  outside folder, the root `root/vendor/styles` (the reproduction of issue 54, whose secret was readable) is refused
+  when the scope is created, in both modes and both root orders, naming the root and the fix, and naming the link at
+  Block; `FileScope_Contained_NestedRootWithoutLinks_ReadsListsAndGlobs` - a nested root reached without a link reads,
+  lists, and globs in both modes and both orders, and `Scope.Roots` keeps the order given;
+  `FileScope_Contained_NestedFileRoot_ThroughLinkRefusedWithoutLinkRead` - a nested file root named through the link is
+  refused, and one reached without a link is read;
+  `FileScope_Contained_NestedRootThroughLinkInsideOuter_WithinOpensBlockRefuses` - a link whose target stays under the
+  outer root is followed at Within and refused at Block.
 - **SecurityLevels**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses` - a link to an outside
   file is read in the follow mode and refused in the within and block modes;
   `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`

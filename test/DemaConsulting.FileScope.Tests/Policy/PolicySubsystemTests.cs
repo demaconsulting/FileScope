@@ -894,6 +894,37 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the Policy subsystem holds a root nested inside another root to the link mode: with a link planted
+    ///     inside the outer root on the way to the inner root, creating the scope is refused, in both contained modes and
+    ///     both orders, and a nested root without a link reads, so root, walker, and evaluator agree on one grant.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation()
+    {
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            // Arrange: root/vendor is a link to outside, which holds styles/secret.txt; root/sub/inner holds f.txt
+            using var tree = new TestTree();
+            tree.FolderLink("vendor", tree.Outside);
+            Directory.CreateDirectory(tree.O("styles"));
+            File.WriteAllText(tree.O("styles/secret.txt"), TestTree.Secret);
+            tree.Write("sub/inner/f.txt");
+            var planted = tree.R("vendor/styles");
+            var plain = tree.R("sub/inner");
+
+            // Act
+            var refused = new[] { new[] { tree.Root, planted }, new[] { planted, tree.Root } }
+                .Select(roots => Assert.Throws<PathAccessException>(() => tree.OpenRoots(mode, roots)))
+                .ToList();
+            using var scope = tree.OpenRoots(mode, [tree.Root, plain]);
+
+            // Assert
+            Assert.All(refused, error => Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault));
+            Assert.Equal("read:INSIDE", scope.Outcome(plain + Path.DirectorySeparatorChar + "f.txt"));
+        }
+    }
+
+    /// <summary>
     ///     Checks a written path as the walker does.
     /// </summary>
     /// <param name="evaluator">The evaluator.</param>

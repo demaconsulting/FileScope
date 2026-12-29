@@ -29,7 +29,10 @@ The help text of every tool uses these lines:
 The options behave as follows:
 
 - `follow` is the default and keeps today's behavior: the tool acts with the permissions of the person who runs it.
-- `--allow-root` alone implies `within`. A relative `--allow-root` is resolved against the working directory.
+- `--allow-root` alone implies `within`. A relative `--allow-root` is resolved against the working directory. A root
+  inside another root is opened through it under the link mode, so `--allow-root docs --allow-root docs/shared` is
+  refused when the run starts if `docs/shared` is reached through a link that the mode refuses (name the real path;
+  see *Concepts*, *Nested Roots*).
 - A file named by `--allow-root` allows exactly that file and is always read-only: a write through it is refused with
   `Denied` (*a file root is read-only; add a folder root to write*), so an output needs a folder root. A value that does
   not exist, or that is neither a regular file nor a folder, is refused before any input is read with `NotFound` (*pass

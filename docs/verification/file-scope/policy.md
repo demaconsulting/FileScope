@@ -54,6 +54,10 @@ Each requirement is followed by the test that verifies it.
   symbolic-link and junction reparse tags as links (a cloud placeholder tag is an ordinary file).
 - **FileScope-Policy-Roots** - `PolicySubsystem_Roots_RootThroughLinkAndMissingRoot`: a root given through a link is
   captured as its target's real path, and a missing root is refused with `NotFound`.
+- **FileScope-Policy-NestedRoots** - `PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation`: with a link planted
+  inside the outer root on the way to the inner root, creating the root set is refused in both contained modes and both
+  root orders (`LinkRefused` at Block, `OutsideRoots` at Within), and a nested root without a link is read through the
+  walker.
 - **FileScope-Policy-ContainmentCheck** - `PolicySubsystem_ContainmentCheck_WrittenAndRealPathsChecked`: a relative
   escape and an absolute outside path are refused by the written check, and a path whose written form is inside but
   whose entry is outside (through a link) is refused by the walk, all with `OutsideRoots`.

@@ -1128,20 +1128,23 @@ public partial class FileScopeTests
 
     /// <summary>
     ///     Validates that a folder on another local mount inside a root is used when the caller adds it as a root of its
-    ///     own: reads, listings, writes, and globs below it are allowed in both contained modes.
+    ///     own, named outside the root by a link to it: reads, listings, writes, and globs below it are allowed in both
+    ///     contained modes. A root named inside the other root is opened through it and is never on another mount.
     /// </summary>
     [Fact]
     public void FileScope_Contained_MountAddedAsRoot_Allowed()
     {
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
-            // Arrange: root/bind is another mount and a root
+            // Arrange: root/bind is another mount, and base/alias, a link to it, is a root of its own
             using var tree = new TestTree();
             tree.Write("bind/f.txt");
+            var alias = Path.Join(tree.Base, "alias");
+            TestTree.CreateFolderLink(alias, tree.R("bind"));
             var platform = FileSystemPrimitives.ForCurrentPlatform();
             Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
             var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("bind")) };
-            var options = new ScopeOptions { BaseDirectory = tree.Root, LinkMode = mode, Roots = [tree.Root, tree.R("bind")] };
+            var options = new ScopeOptions { BaseDirectory = tree.Root, LinkMode = mode, Roots = [tree.Root, alias] };
             using var scope = Scope.Create(options, primitives, useKernelFastPath: false);
 
             // Act

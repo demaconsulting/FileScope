@@ -10,8 +10,12 @@ dependency are used:
   under fixed POSIX path rules, and the locality and race-safety classification (by reporting no capabilities or file
   systems that are not local), which a real platform cannot be made to do.
 - **Real primitives over a temporary tree** (`Support/TestTree.cs`) - the platform primitives on a real temporary
-  folder, for real-path capture through a folder link, missing roots, file roots, and held handles, because those depend
-  on what the operating system reports for an open handle.
+  folder, for real-path capture through a folder link, missing roots, file roots, held handles, and nested roots reached
+  through real links, because those depend on what the operating system reports for an open handle and on how it
+  resolves a link.
+- **Fault-injecting primitives** (`Support/FaultInjectingPrimitives.cs`) - the platform primitives wrapped with a handle
+  log and hooks, to prove that no handle is left open when a nested root is refused or fails at any operation, and to
+  place a folder on another mount or on a file system of unknown locality without privilege.
 
 #### Test Environment
 
@@ -35,6 +39,63 @@ Each requirement is followed by the tests that verify it.
 
 - `RootSet_Open_RootThroughLink_CapturesRealPath` - a root named through a folder link to the tree's root folder keeps
   the link as `RequestedPath`, reports the target folder as `RealPath`, and is contained with race safety.
+
+**FileScope-Policy-RootSet-Nested** - a root inside another root is opened through it under the link mode, and a link on
+the way refuses the creation (the tree has `root/vendor` as a link to the outside folder, which holds `styles`):
+
+- `RootSet_Open_NestedRootThroughLink_CreationRefused` (every operating system; a junction on Windows, a symbolic link
+  elsewhere; in each of Block and Within, with the nested root given before and after the outer root) - the root
+  `root/vendor/styles` is refused: `LinkRefused` naming `root/vendor` as the link at Block, `OutsideRoots` with no link
+  path at Within; the refusal's input is the root as written, its message says the root is inside another root and to
+  name the root by its real path, and the handle log shows no handle left open.
+- `RootSet_Open_NestedRootThroughSymbolicLink_CreationRefused` (needs symbolic links, skipped where the machine cannot
+  create them, and failed instead where the run requires them) - the same refusal when the link is a symbolic link.
+- `RootSet_Open_NestedRootThatIsALink_BlockRefusesWithinFollowsInsideTarget` - a nested root that is itself a link to a
+  folder inside the outer root is refused at Block naming the root as the link, and followed at Within, which holds the
+  link's own spelling as `RequestedPath` and the target as `RealPath`.
+- `RootSet_Open_NestedRootWithoutLinks_OpenedThroughOuterInGivenOrder` - without links, in both modes and both root
+  orders, the roots are held in the order given with their real paths, identities, local classification, and race
+  safety, and a path below the nested root selects it.
+
+**FileScope-Policy-RootSet-NestedOrder** - the order of the roots never decides which are trusted:
+
+- `RootSet_Open_ChainOfNestedRoots_OpenedOuterFirstInEveryOrder` - a chain (C inside B inside A) opens in all six orders
+  and keeps the order given, and with a link on the way from B to C every order refuses C, in both modes.
+- `RootSet_Open_DuplicateRoots_NotNested` - equal roots, even given through a link, open as the host wrote them, and a
+  duplicate of a nested root opens through the outer root.
+- `RootSet_Open_NestedRootNamedByOuterRealPath_OpenedThroughOuter` - with the outer root given through a link
+  (`base/alias` to `root`), a root written by `root`'s real path is nested: a link planted below it is refused in both
+  modes and both orders, and a plain subfolder opens and keeps the order given.
+- `RootSet_Open_RootsContainedInEachOther_RefusedInvalidOption` - two roots that each lie below the other's real path
+  (two links to each other's folder) have no root to be opened through: `InvalidOption`, with the fix in the message and
+  no handle left open, in both orders.
+- `RootSet_Open_RootInsideFileRoot_RefusedInvalidOption` - a path below a file root is refused with `InvalidOption`
+  (a file contains nothing) and no handle is left open.
+
+**FileScope-Policy-RootSet-NestedFileRoot** - a file root inside another root is opened through it:
+
+- `RootSet_Open_NestedFileRoot_ThroughLinkRefusedWithoutLinkHeldAsFileRoot` - a file named through the link is refused
+  in both modes; files reached without a link (below a subfolder and directly below the outer root) are held as file
+  roots with their folder's real path, the allowed path, and local classification.
+- `RootSet_Open_NestedFileRootThatIsALink_BlockRefusesWithinHoldsTheLinkName` (needs symbolic links) - a nested file
+  root whose own name is a link is refused at Block naming it, and at Within held with the link's name as the leaf.
+- `RootSet_Open_NestedRootMissing_RefusedNotFound` - a missing nested root throws `NotFound` with the hint that names
+  both accepted kinds, and the input is the root as written.
+
+**FileScope-Policy-RootSet-NestedWalk** - the rules of a walk apply to a nested root:
+
+- `RootSet_Open_NestedRootOnAnotherMount_RefusedMountCrossing` (skipped on a platform that reports no mounts) - with a
+  mount map that puts `root/mnt` on another mount, the nested root is refused with `MountCrossing` in both modes, with
+  the message that says it must be on the same mounted file system, and no handle is left open.
+- `RootSet_Open_NestedRootNotLocal_ClassifiedNotLocalAndScopeDecides` - a nested root on a file system of unknown
+  locality is held as not local and the set reports no race safety; `Scope.Create` then refuses it with
+  `NetworkRefused` (the nested root as the input) unless reduced guarantees are accepted, and with them the scope
+  reports no race safety.
+- `RootSet_Open_NestedRootWithShortName_RefusedShortName` - under the Windows rules (scripted primitives, so every
+  platform) a nested root written `LONGFO~1` is refused with `ShortName`, while a root that is not nested and is written
+  the same way is accepted.
+- `RootSet_Open_NestedRootFailsMidway_ClosesEveryHandle` - for a nested folder root and a nested file root, a failure
+  injected at every primitive operation in turn, one later each time until the root set opens, leaves no handle open.
 
 **FileScope-Policy-RootSet-Missing** - missing roots and roots that are neither a regular file nor a folder are refused:
 
@@ -102,7 +163,7 @@ like a folder root that contains only that file:
 
 **FileScope-Policy-RootSet-Identity** - each held root keeps its identity, and an entry is recognized as a root by it:
 
-- `RootSet_Open_RootIdentity_IsRoot` - with scripted identities for `/a` and `/a/mnt`, both roots report their
+- `RootSet_Open_RootIdentity_IsRoot` - with scripted identities for `/a` and `/b`, both roots report their
   identities, `IsRoot` is true for each and false for an identity that differs only in the file identifier.
 
 The refusals that `RootSet.Open` made before this step (`Unsupported` without race safety, `NetworkRefused` for a root

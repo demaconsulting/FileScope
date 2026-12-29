@@ -80,7 +80,10 @@ fail-closed decisions. `Scope.Trusted(base)` is `Create` with only the base; `Sc
 classifies whether every root is on a known local file system; the fail-closed decisions on these facts belong to
 `Scope.Create`. A root that is a single regular file is held as the folder that holds it plus the file's name, and
 behaves exactly like a folder root that contains only that file (same link mode, hard-link, locality, and
-reduced-guarantee rules), except that it is read-only (a capability limit, never a relaxation). See *RootSet* below.
+reduced-guarantee rules), except that it is read-only (a capability limit, never a relaxation). A root that lies inside
+another root of the scope is opened through that root, under the link mode, by a walker over the roots opened so far,
+never by its own path, outer roots first whatever the order given; any refusal fails the creation (FileScope issue 54).
+See *RootSet* below.
 
 #### AccessEvaluator
 

@@ -4,6 +4,47 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
+## 0.4.0 (unreleased)
+
+A release that changes how a contained scope opens its roots. Nothing in the public API changes
+(`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` are untouched); what changes is which scopes are created.
+
+### Behavior Changes in 0.4.0
+
+- **A root inside another root is opened through that root, under the link mode (issue 54).** A root that lies inside
+  another root of the same scope (for example `docs` and `docs/shared`) used to be opened by its own path, so a link
+  planted inside the outer root redirected it: with `docs/vendor` a link to a folder outside every root, the root
+  `docs/vendor/styles` granted that outside folder in both contained modes and in both root orders. The root is now
+  opened from the held handle of the root that contains it, one name at a time, under the scope's link mode (the order
+  of the roots does not matter, and `Scope.Roots` keeps the order given). A nested file root has the same protection.
+  **Consumer impact:** a root that is named through a link inside another root is refused when the scope is created, so
+  `Scope.Contained` (and `Scope.Create`) throws `PathAccessException` where it used to succeed: `LinkRefused` at
+  `Block`, naming the link (`PathAccessException.LinkPath`), and `OutsideRoots` at `Within` when the link's target is
+  under no root (at `Within` a link whose target stays under a root is still followed). **The fix is to name the real
+  path** of the nested root (the message says so). A nested root reached without a link behaves as before. Roots that
+  are not nested are opened as before (the path the host wrote is trusted).
+- **A nested root on another mounted file system is refused with `MountCrossing`.** A folder that is itself a root used
+  to be allowed to be on another mount than the folder that contains it; a nested root is no longer such an exception
+  (an unprivileged bind or FUSE mount planted at exactly the nested path is the attack). To use a mounted folder, grant
+  it as a root of its own and grant narrower roots around its mount point instead of the folder that contains it.
+- **A nested root is decided by every rule of a walk.** Under the Windows rules a nested root written with a short (8.3)
+  name on its way is refused with `ShortName` (and a trailing dot or space with `InvalidName`); a nested file root whose
+  own name is a link is refused at `Block` when the scope is created (a file root that is not nested is decided when it
+  is used).
+- **Roots that cannot be opened through another root are refused with `InvalidOption`:** roots that lie inside each
+  other by their real paths, and a root inside a file root. Name each root by its real path.
+
+Effect on the consumers of FileScope:
+
+- **ApiMark 0.3.0**: VHDL read roots may be nested; only a link planted on the way, or a mount, is newly refused.
+- **PrintMark 0.2.1**: with `--file-access within` or `block`, `--allow-root docs --allow-root docs/shared` where
+  `docs/shared` is a link is refused when the scope is created (name the real path); needs documentation and a release
+  note.
+- **CanvasNet**: `--allow-root` lists can be nested; a nested root reached through an in-root link is refused at
+  creation, and `MountCrossing` and `ShortName` can newly apply to a nested root; needs a release note.
+- **FileAssert 0.3.0, PdfKit 0.2.0, Ste100Mark, SbomMark 0.2.1, DocDown**: trusted (`Follow`) only, a single root, or no
+  FileScope source use: unaffected.
+
 ## 0.2.1 (unreleased)
 
 A patch release that adds two capabilities: a resource resolver, one abstraction for reading the content that a

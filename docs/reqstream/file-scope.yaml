@@ -205,6 +205,28 @@ sections:
           - FileScope_Contained_PathOutsideRoots_ThrowsOutsideRoots
           - FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged
 
+      - id: FileScope-System-NestedRoots
+        title: >-
+          In the contained link modes the library shall open a root that lies inside another root of the same scope
+          through that root, under the scope's link mode, whatever order the roots are given in, so that a link on the
+          way from the outer root to the nested root cannot redirect it: the block mode refuses the creation of the
+          scope when the way uses a link, the within mode when the way uses a link whose target is under no root, with
+          a message that names the root and says to name its real path; a nested root reached without a link, or by a
+          link that the within mode allows, behaves as before.
+        tags: [system, security]
+        justification: |
+          The trust that the host's own path to a root is sound does not extend to a path that runs through content of
+          another root, which is the content the link modes guard against. A link planted inside the outer root
+          redirected the nested root outside every root, in both modes and both orders (FileScope issue 54). The
+          refusal fails the whole creation, so the grant never changes silently; naming the real path is the fix.
+        children:
+          - FileScope-Policy-NestedRoots
+        tests:
+          - FileScope_Contained_NestedRootThroughLink_CreationRefused
+          - FileScope_Contained_NestedRootWithoutLinks_ReadsListsAndGlobs
+          - FileScope_Contained_NestedFileRoot_ThroughLinkRefusedWithoutLinkRead
+          - FileScope_Contained_NestedRootThroughLinkInsideOuter_WithinOpensBlockRefuses
+
       - id: FileScope-System-SecurityLevels
         title: >-
           Every operation, and every kind of root (a folder or a single file), shall obey the security level the caller

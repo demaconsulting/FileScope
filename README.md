@@ -30,6 +30,10 @@ At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the cal
 default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
 either contained level.
 
+A root that lies inside another root of the scope is opened through that root under the same level, never by its own
+path: a link planted inside a root cannot redirect a root nested in it. A nested root that needs a link the level
+refuses is rejected when the scope is created; name its real path instead.
+
 Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
 redirect an operation. Every feature maps onto these levels; no feature adds its own exception.
 

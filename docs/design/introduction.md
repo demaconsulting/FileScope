@@ -134,6 +134,8 @@ agent:
   approval before implementation.
 - A capability may be narrower than a folder root (a file root is read-only) but never more permissive: a file root
   behaves exactly like a folder root that contains only that file.
+- The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
+  that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
 
 ## Software Structure
 
