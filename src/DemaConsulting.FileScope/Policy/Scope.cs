@@ -15,7 +15,9 @@ namespace DemaConsulting.FileScope;
 ///         relative to the folder already held without following links, and decides on the opened handle, so a link
 ///         created or swapped concurrently cannot redirect a read, a listing, a write, or a deletion outside the roots.
 ///         Changes are made relative to the verified folder handle: an output is written to a temporary file and renamed
-///         over its name in one step, so a link or hard link at the destination is replaced and never written through.
+///         over its name in one step, so the file is never written in place; a symbolic link or junction at the
+///         destination follows the link mode (see <see cref="WriteFile"/>), and a hard-linked destination is refused in
+///         the contained modes unless <see cref="ScopeOptions.AllowHardLinks"/> is set, and then only its name is replaced.
 ///     </para>
 ///     <para>
 ///         Each refusal is reported with a <see cref="PathFault"/>: the throwing forms raise <see cref="PathException"/>
@@ -299,7 +301,13 @@ public sealed class Scope : IDisposable, IResourceResolver
     /// </summary>
     /// <remarks>
     ///     An allowed check is not a promise: the entry is decided again on its handle when it is used. Never marked
-    ///     <see cref="PathDecision.ReducedGuarantees"/>, because nothing is opened.
+    ///     <see cref="PathDecision.ReducedGuarantees"/>, because nothing is opened. The check is lexical for a read and
+    ///     for a write alike, so it cannot see what the file system holds at the name: a symbolic link or junction at the
+    ///     name of a write is allowed here, and the write then follows the scope's link mode (refused at
+    ///     <see cref="LinkMode.Block"/>, the target replaced at <see cref="LinkMode.Within"/> when it is under a folder
+    ///     root, the name replaced at <see cref="LinkMode.Follow"/>), as is a hard-linked destination (refused unless
+    ///     <see cref="ScopeOptions.AllowHardLinks"/>). A write that must not be attempted without knowing that is made
+    ///     with the <c>Try</c> form, whose decision carries the refusal and changes nothing.
     /// </remarks>
     /// <param name="path">The path as written.</param>
     /// <param name="access">The access to decide on: <see cref="ScopeAccess.Read"/> or <see cref="ScopeAccess.Write"/>.</param>
@@ -944,11 +952,20 @@ public sealed class Scope : IDisposable, IResourceResolver
     /// <remarks>
     ///     The content is written to a temporary file in the destination folder (named by the stable pattern of
     ///     <see cref="IsTemporaryName"/>), flushed to storage, and renamed over the
-    ///     destination name in one step, so a link or hard link at the destination is replaced and never written through,
-    ///     and a killed run never leaves a partial file. On Linux and macOS the folder is flushed after the rename too, so
+    ///     destination name in one step, so the file is never written in place and a killed run never leaves a partial
+    ///     file. What a symbolic link or junction at the destination name means is the scope's link mode: it is replaced
+    ///     as a name at <see cref="LinkMode.Follow"/>, refused with <see cref="PathFault.LinkRefused"/> at
+    ///     <see cref="LinkMode.Block"/>, and at <see cref="LinkMode.Within"/> its target is replaced (the link stays)
+    ///     when the target is under a folder root of a scope that allows writing, in the target's own folder, which
+    ///     needs write access, and refused otherwise (<see cref="PathFault.OutsideRoots"/>, or
+    ///     <see cref="PathFault.Denied"/> for the file of a file root). In the contained modes a hard-linked destination
+    ///     is refused with <see cref="PathFault.HardLinkRefused"/> unless <see cref="ScopeOptions.AllowHardLinks"/>, and
+    ///     then only its name is replaced, so the other names keep the old content. On Linux and macOS the folder is
+    ///     flushed after the rename too, so
     ///     the new content survives a power loss; with <see cref="ScopeOptions.Durability"/> set to
     ///     <see cref="Durability.Relaxed"/> nothing is flushed (faster, still atomic, but after a power loss the
-    ///     destination may be empty, partial, or the old file). On Linux and macOS the permissions of a replaced file are kept,
+    ///     destination may be empty, partial, or the old file). On Linux and macOS the permissions of a replaced file (the
+    ///     target's, for a link) are kept,
     ///     except the setuid, setgid, and sticky bits, which are cleared.
     /// </remarks>
     /// <param name="path">The destination as written.</param>
@@ -1046,9 +1063,11 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     <para>
     ///         The returned stream writes a temporary file in the destination's folder (named by the stable pattern of
     ///         <see cref="IsTemporaryName"/>); <see cref="AtomicWriteStream.Commit"/>
-    ///         flushes it and replaces the destination in one step, with the guarantees of <see cref="WriteFile"/> (a link or
-    ///         hard link at the destination is replaced and never written through, permissions are kept on Linux and macOS)
-    ///         but without holding the whole content in memory. Disposing the stream without committing leaves the
+    ///         flushes it and replaces the destination in one step, with the guarantees of <see cref="WriteFile"/> (the
+    ///         destination is never written in place; a link at it follows the scope's link mode and a hard-linked
+    ///         destination is refused unless allowed, as there; permissions are kept on Linux and macOS)
+    ///         but without holding the whole content in memory. The target of a link is pinned when the stream is
+    ///         opened and the commit goes there even if the link is retargeted during a long write. Disposing the stream without committing leaves the
     ///         destination as it was, so an overwrite that fails midway never loses the previous content. Use it for large
     ///         outputs. The stream is write-only and not seekable (<see cref="Stream.CanSeek"/> is false; see
     ///         <see cref="AtomicWriteStream"/>): a writer that needs to seek builds the content in a
@@ -1210,9 +1229,11 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///         the written content too, flush the stream to storage (<see cref="FileStream.Flush(bool)"/> with true). With
     ///         <see cref="Durability.Relaxed"/> nothing is flushed at open. When durable, a folder flush that fails on
     ///         Linux and macOS throws <see cref="IOException"/> after the previous file was replaced; the new, empty file
-    ///         stays. Nothing is committed later. A symbolic link, junction, or hard link
-    ///         at the destination is replaced as a name and never written through: its target, and the other names of a
-    ///         hard-linked file, keep their content. An existing regular file keeps its permissions on Linux and macOS
+    ///         stays. Nothing is committed later. A symbolic link or junction at the destination follows the link mode as
+    ///         for <see cref="WriteFile"/> (refused at Block; at Within its target under a folder root is replaced at open
+    ///         and the link stays; replaced as a name at Follow), and a hard link is refused in the contained modes unless
+    ///         <see cref="ScopeOptions.AllowHardLinks"/> is set, and then has only its name replaced: the other names of a
+    ///         hard-linked file keep their content. An existing regular file keeps its permissions on Linux and macOS
     ///         (less the setuid, setgid, and sticky bits).
     ///     </para>
     ///     <para>

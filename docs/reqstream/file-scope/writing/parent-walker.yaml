@@ -106,3 +106,23 @@ sections:
                   - ParentWalker_Reach_FileRoot_Denied
                   - ParentWalker_ReachFolder_FileRoot_Denied
                   - ParentWalker_ReachFolder_ParentOfFileRoot_OutsideRoots
+
+              - id: FileScope-Writing-ParentWalker-ReachWriteTarget
+                title: >-
+                  The ParentWalker unit shall return, for a write, the folder and name that the write replaces: the
+                  result of the plain reach when the final name is not a link or does not exist, and in the follow mode
+                  always; when the final name is a link in a contained scope, the refusal of the PathWalker unit's
+                  resolution in the block mode (LinkRefused naming the link as written) and in the within mode the
+                  open folder and name of the link's target, releasing the link's own folder; creating folders only for
+                  the path the caller wrote and never from a link's text; refusing a target name that a written name
+                  would be refused (a trailing dot or space and a reserved device name under Windows rules); and, when
+                  asked, refusing with NetworkRefused a reach that ran with reduced guarantees before any change.
+                justification: |
+                  Decomposes FileScope-Writing-LinkAwareWrites (decision C13). The link decision is the walker's, the
+                  parent walker only chooses when to ask it, so a write at a link name is decided by the same walk as
+                  every read; the target's name comes from untrusted link text, so it gets the checks of a written name.
+                tests:
+                  - ParentWalker_ReachWriteTarget_NotALinkOrFollow_SameAsReach
+                  - ParentWalker_ReachWriteTarget_LinkAtName_FollowNameBlockRefusedWithinTarget
+                  - ParentWalker_ReachWriteTarget_DanglingLink_FoldersNeverCreatedFromLinkText
+                  - ParentWalker_ReachWriteTarget_TargetFolderReduced_MarkedOrRefusedUnreported

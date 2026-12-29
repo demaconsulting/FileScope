@@ -30,13 +30,13 @@ public partial class FileScopeTests
                 // Act
                 var error = Assert.Throws<PathAccessException>(() => Scope.Contained(tree.Base, roots, mode));
 
-                // Assert: the link is named at Block; the root and the fix are named in both modes
+                // Assert: the root, the link on its way (named at Within in the message only), and the fix are named
                 Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault);
                 Assert.Equal(inner, error.Input);
                 Assert.Equal(mode == LinkMode.Block ? tree.R("vendor") : null, error.LinkPath);
                 Assert.Contains(inner, error.Message);
                 Assert.Contains("name the root by its real path", error.Message);
-                Assert.True(mode == LinkMode.Within || error.Message.Contains($"'{tree.R("vendor")}'", StringComparison.Ordinal));
+                Assert.Contains($"'{tree.R("vendor")}'", error.Message);
             }
         }
     }

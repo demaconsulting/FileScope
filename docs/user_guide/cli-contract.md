@@ -34,7 +34,8 @@ The options behave as follows:
   refused when the run starts if `docs/shared` is reached through a link that the mode refuses (name the real path;
   see *Concepts*, *Nested Roots*).
 - A file named by `--allow-root` allows exactly that file and is always read-only: a write through it is refused with
-  `Denied` (*a file root is read-only; add a folder root to write*), so an output needs a folder root. A value that does
+  `Denied` (*a file root is read-only; add a folder root to write*), so an output needs a folder root; so is a write
+  through a link whose target is that file. A value that does
   not exist, or that is neither a regular file nor a folder, is refused before any input is read with `NotFound` (*pass
   an existing regular file or folder as a root*; see *Concepts*, *File Roots*).
 - With `within` or `block` and no `--allow-root`, the roots are the working directory and the folder of the
@@ -104,7 +105,12 @@ temporary folder, readable only by the current user on Linux and macOS, removed 
 
 - A missing parent folder of an output is created, also by an exclusive creation and a streaming write.
 - An output is written to a temporary file in the same folder and then moved over the destination in one step, so a
-  reader never sees a half-written file and a link or hard link at the destination is replaced, not written through. A
+  reader never sees a half-written file and the file is never written in place. A symbolic link or junction at the
+  output name follows the mode: `follow` replaces the link name (as before), `within` replaces the file the link names
+  when it is under an allowed folder root (the link stays, and the process needs write access to that file's folder),
+  and `block` refuses the write with `LinkRefused`. A hard-linked output is refused in `within` and `block` (the
+  shared contract has no switch to allow it, so a tool user has no opt-out) and has only its name replaced when the
+  host allows hard links. A
   streamed output (`Scope.Write`, `Scope.OpenWriteAtomic`) does the same and replaces the destination only when it is
   committed; a failed write leaves the old content.
 - In the contained modes, the output's folder is checked by walking it from a root, and the output must be under a root.

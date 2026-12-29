@@ -218,7 +218,7 @@ internal sealed class PathWalker
             }
         }
 
-        var walk = Walk(root, relative, intent, input, inputTrailing);
+        var walk = Walk(root, relative, intent, input, inputTrailing, toParent: false, out _);
         return walk.Handle is null
             ? WalkResult.Refused(walk.Decision)
             : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees, walk.Crossed, requestedFromListing: false);
@@ -246,7 +246,7 @@ internal sealed class PathWalker
         (FsHandle? Handle, HeldRoot? Root, PathDecision Decision, bool Crossed) walk;
         try
         {
-            walk = Walk(root, relative, intent, input, inputTrailing);
+            walk = Walk(root, relative, intent, input, inputTrailing, toParent: false, out _);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
@@ -261,6 +261,106 @@ internal sealed class PathWalker
 
         walk.Handle?.Dispose();
         return WalkResult.Refused(PathDecision.RefuseLink(input, linkPath: null));
+    }
+
+    /// <summary>
+    ///     Resolves the folder and the final name that a change to a name below a held root would be made at, following
+    ///     the link mode when that name is a link.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The resolve-to-parent-and-final-name mode of the walk. Every folder is opened one name at a time relative
+    ///         to the folder held before it, without following a link, exactly as <see cref="Resolve"/> does. The final
+    ///         name is not opened but looked at, relative to its held folder and without following it: when it is not a
+    ///         link (a file, a folder, or nothing yet) the folder that holds it is returned with the name, so the caller
+    ///         changes the name with one operation relative to that held handle. When it is a link, the mode decides: the
+    ///         block mode refuses it (<see cref="PathFault.LinkRefused"/>, naming the link in the caller's text), and the
+    ///         within mode reads it with <c>ReadLink</c> on the held folder, splices its target into the names still to
+    ///         walk (relative targets continue from the link's folder, <c>..</c> pops the held folders, absolute targets
+    ///         are mapped by text onto a root and restarted from that root's held handle), and loops on the new final
+    ///         name, so a chain of links is resolved by the same loop, bounded by <see cref="MaxLinks"/>, and a loop is
+    ///         refused. A target that lies under no root is <see cref="PathFault.OutsideRoots"/>; no folder is created
+    ///         from a link's text, so a dangling link resolves to a name that does not exist yet in a folder that does.
+    ///         A walk that ends with no name left (a link to <c>.</c>, <c>..</c>, or a root) is refused with
+    ///         <see cref="PathFault.NotRegularFile"/>. The kernel fast path is never used.
+    ///     </para>
+    ///     <para>
+    ///         The result is decided as a change: the scope must allow changes and the root the target was reached under
+    ///         must not be a file root (<see cref="AccessEvaluator.CheckChangeUnder"/>, so a link whose
+    ///         target is the file of a file root is <see cref="PathFault.Denied"/>), then the folder is decided on as
+    ///         the end of a walk is (locality, mount boundary, settled confirmation, real path under a root).
+    ///     </para>
+    /// </remarks>
+    /// <param name="root">The held root to start from.</param>
+    /// <param name="relative">The collapsed segments of the name below the root, ending with the name (no '.' or '..').</param>
+    /// <param name="input">The path as the caller wrote it, for decisions.</param>
+    /// <returns>
+    ///     The folder (owned by the caller), the final name that is not a link, the root they were reached under, and the
+    ///     allowed decision, marked <see cref="PathDecision.ReducedGuarantees"/> when a step ran with reduced guarantees;
+    ///     otherwise the refusal, with no handle left open.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public ParentWalk ResolveParent(HeldRoot root, IReadOnlyList<string> relative, string input)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(relative);
+        ArgumentNullException.ThrowIfNull(input);
+
+        if (relative.Count == 0)
+        {
+            return ParentWalk.Refused(PathDecision.Refuse(PathFault.NotRegularFile, input));
+        }
+
+        var walk = Walk(root, relative, OpenIntent.ReadFolder, input, inputTrailing: 0, toParent: true, out var name);
+        if (walk.Handle is null)
+        {
+            return ParentWalk.Refused(walk.Decision);
+        }
+
+        // The target is under a folder root of a scope that allows changes; the folder that holds a file root is not a
+        // grant of the file root, so a link to it is refused here and never written
+        var change = Evaluator.CheckChangeUnder(input, walk.Root);
+        if (!change.IsAllowed)
+        {
+            walk.Handle.Dispose();
+            return ParentWalk.Refused(change);
+        }
+
+        var decided = Decide(
+            walk.Handle,
+            walk.Root,
+            requested: null,
+            OpenIntent.ReadFolder,
+            input,
+            StartsReduced(root) || walk.Decision.ReducedGuarantees,
+            crossed: false,
+            requestedFromListing: false);
+        return decided.Handle is null
+            ? ParentWalk.Refused(decided.Decision)
+            : new ParentWalk(decided.Handle, name!, walk.Root, decided.Decision);
+    }
+
+    /// <summary>
+    ///     Reads the metadata of a name in a held folder without following a link, reporting a denial for the path as
+    ///     the caller wrote it.
+    /// </summary>
+    /// <param name="folder">The held folder.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The metadata, or <see langword="null"/> when the name does not exist.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown, naming the path as written, when reading the metadata is denied.</exception>
+    public ChildMetadata? StatName(FsHandle folder, string name, string input)
+    {
+        try
+        {
+            return Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system.", ex);
+        }
     }
 
     /// <summary>
@@ -677,10 +777,22 @@ internal sealed class PathWalker
     /// <param name="intent">What the caller will do with the final entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <param name="inputTrailing">How many written segments of <paramref name="input"/> follow the last of <paramref name="relative"/>.</param>
+    /// <param name="toParent">
+    ///     True to walk to the folder that holds the final name instead of opening it: the final name is looked at with
+    ///     <see cref="IFileSystemPrimitives.StatChild"/>, and a link there (and in every target the walk then meets) is
+    ///     resolved by the same loop, so a chain of links ends at the name that is not a link.
+    /// </param>
+    /// <param name="finalName">
+    ///     With <paramref name="toParent"/>, the final name that is not a link (it may not exist) when the walk succeeds;
+    ///     <see langword="null"/> otherwise.
+    /// </param>
     /// <returns>
-    ///     The final handle, the root it was reached under, and whether the final entry crossed onto another mount than
+    ///     The final handle (with <paramref name="toParent"/>, the folder that holds <paramref name="finalName"/>, which a
+    ///     root reached with no folder below it makes a reopened root handle), the root it was reached under, and whether
+    ///     the final entry crossed onto another mount than
     ///     the folder it was opened from (see <see cref="Crosses"/>), or a refusal (with
-    ///     <see cref="PathFault.MountCrossing"/> when a folder passed is on another local mount than its folder, and with
+    ///     <see cref="PathFault.MountCrossing"/> when a folder passed is on another local mount than its folder, with
+    ///     <see cref="PathFault.NotRegularFile"/> when a walk to a parent ends with no name left, and with
     ///     <see cref="PathFault.LinkRefused"/> naming the refused link in the caller's text when it is a written
     ///     component, see <see cref="PathDecision.LinkPath"/>); an
     ///     allowed decision is marked <see cref="PathDecision.ReducedGuarantees"/> when a folder passed is not local, or a
@@ -691,8 +803,11 @@ internal sealed class PathWalker
         IReadOnlyList<string> relative,
         OpenIntent intent,
         string input,
-        int inputTrailing)
+        int inputTrailing,
+        bool toParent,
+        out string? finalName)
     {
+        finalName = null;
         var root = start;
         var stack = new List<FsHandle>();
         var queue = new LinkedList<string>(relative);
@@ -737,7 +852,36 @@ internal sealed class PathWalker
                 // Open the single name relative to the folder held last, without following it
                 var folder = stack.Count == 0 ? root.Handle : stack[^1];
                 var last = queue.Count == 0;
-                var child = Primitives.OpenChild(folder, name, last ? intent : OpenIntent.ReadFolder);
+                ChildResult child;
+                if (toParent && last)
+                {
+                    // The final name of a walk to the folder of a change is looked at, never opened: whatever is not a
+                    // link (a file, a folder, or nothing yet) ends the walk at its folder, which the caller owns from
+                    // here; a link is resolved like any other, and its target's final name is looked at in turn
+                    if (StatName(folder, name, input) is not { Kind: EntryKind.Link })
+                    {
+                        FsHandle parent;
+                        if (stack.Count == 0)
+                        {
+                            parent = Primitives.ReopenDirectory(root.Handle);
+                        }
+                        else
+                        {
+                            parent = stack[^1];
+                            stack.RemoveAt(stack.Count - 1);
+                        }
+
+                        finalName = name;
+                        return (parent, root, PathDecision.Allow(input).WithReducedGuarantees(reduced), false);
+                    }
+
+                    child = new ChildResult(null, ChildStatus.Link);
+                }
+                else
+                {
+                    child = Primitives.OpenChild(folder, name, last ? intent : OpenIntent.ReadFolder);
+                }
+
                 switch (child.Status)
                 {
                     case ChildStatus.Opened when last:
@@ -830,7 +974,13 @@ internal sealed class PathWalker
             }
 
             // The walk ended on a folder reached through '.' or '..' segments of a link target, which was checked when
-            // it was passed (or is the root); the folder that holds a file root is not part of its grant
+            // it was passed (or is the root); the folder that holds a file root is not part of its grant. A walk to the
+            // folder of a change that ends with no name left (a link to '.', '..', or a root) has no entry to change
+            if (toParent)
+            {
+                return (null, null, PathDecision.Refuse(PathFault.NotRegularFile, input), false);
+            }
+
             if (stack.Count == 0)
             {
                 return root.IsFile
@@ -988,6 +1138,23 @@ internal sealed class PathWalker
             _ => null,
         };
     }
+}
+
+/// <summary>
+///     The folder that a change to a name is made in, open and decided on, with the name's final component.
+/// </summary>
+/// <param name="Folder">The open folder when allowed, owned by the caller; otherwise <see langword="null"/>.</param>
+/// <param name="Name">The final name, which is not a link, in <paramref name="Folder"/>; empty when refused.</param>
+/// <param name="Root">The root the folder was reached under when allowed; otherwise <see langword="null"/>.</param>
+/// <param name="Decision">The decision; an allowed decision is marked reduced when a step ran with reduced guarantees.</param>
+internal sealed record ParentWalk(FsHandle? Folder, string Name, HeldRoot? Root, PathDecision Decision)
+{
+    /// <summary>
+    ///     Creates a refused result.
+    /// </summary>
+    /// <param name="decision">The refusal.</param>
+    /// <returns>A result without a folder.</returns>
+    public static ParentWalk Refused(PathDecision decision) => new(null, string.Empty, null, decision);
 }
 
 /// <summary>

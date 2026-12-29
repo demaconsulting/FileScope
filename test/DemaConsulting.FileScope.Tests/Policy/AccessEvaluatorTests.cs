@@ -719,6 +719,75 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates the decision on the name a write replaces, from the name's metadata: a hard-linked file is refused with
+    ///     HardLinkRefused in both contained modes unless hard links are allowed; a link that is at the name now (it
+    ///     appeared after the target was reached) is refused as Changed in the contained modes; a new name, a single-link
+    ///     file, and a folder (the writer's own refusal) are allowed; and the follow mode makes no such decision.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWriteName_HardLinkLinkAppearedAndFollow_Decided()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var within = OpenOnTree(tree, LinkMode.Within, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+        var single = new ChildMetadata(EntryKind.File, new FileIdentity(1, 2), null, 1);
+        var hardLinked = single with { LinkCount = 2 };
+        var link = new ChildMetadata(EntryKind.Link, default, null, 1);
+        var folder = single with { Kind = EntryKind.Folder };
+
+        // Act / Assert
+        foreach (var scope in new[] { block, within })
+        {
+            var allowing = new AccessEvaluator(scope.Roots, allowHardLinks: true);
+            Assert.Equal(PathFault.HardLinkRefused, scope.Evaluator.CheckWriteName(hardLinked, "a.txt").Fault);
+            Assert.True(allowing.CheckWriteName(hardLinked, "a.txt").IsAllowed);
+            Assert.Equal(PathFault.Changed, scope.Evaluator.CheckWriteName(link, "a.txt").Fault);
+            Assert.Equal(PathFault.Changed, allowing.CheckWriteName(link, "a.txt").Fault);
+            Assert.True(scope.Evaluator.CheckWriteName(null, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckWriteName(single, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckWriteName(folder, "a.txt").IsAllowed);
+        }
+
+        Assert.True(follow.Evaluator.CheckWriteName(hardLinked, "a.txt").IsAllowed);
+        Assert.True(follow.Evaluator.CheckWriteName(link, "a.txt").IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckWriteName(single, null!));
+    }
+
+    /// <summary>
+    ///     Validates the change decision for a target whose root is known (a target reached through a link): a file root
+    ///     is refused with Denied and the hint to add a folder root, a folder root and the follow mode (no root) are
+    ///     allowed, and a read-only scope refuses every root.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("sub/x.txt");
+        using var scope = OpenOnTree(tree, LinkMode.Within, ["README.md", "sub"]);
+        var fileRoot = scope.Roots.Roots.Single(root => root.IsFile);
+        var folderRoot = scope.Roots.Roots.Single(root => !root.IsFile);
+        var readOnly = new AccessEvaluator(scope.Roots, readOnly: true);
+
+        // Act
+        var file = scope.Evaluator.CheckChangeUnder("link", fileRoot);
+        var folder = scope.Evaluator.CheckChangeUnder("link", folderRoot);
+        var noRoot = scope.Evaluator.CheckChangeUnder("link", null);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, file.Fault);
+        Assert.Contains("add a folder root to write", file.Message, StringComparison.Ordinal);
+        Assert.True(folder.IsAllowed);
+        Assert.True(noRoot.IsAllowed);
+        Assert.Equal(PathFault.Denied, readOnly.CheckChangeUnder("link", folderRoot).Fault);
+        Assert.Equal(PathFault.Denied, readOnly.CheckChangeUnder("link", null).Fault);
+    }
+
+    /// <summary>
     ///     Opens an evaluator over real roots of a tree.
     /// </summary>
     /// <param name="tree">The tree; its root is the base folder.</param>

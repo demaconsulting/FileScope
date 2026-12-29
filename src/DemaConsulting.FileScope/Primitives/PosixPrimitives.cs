@@ -807,14 +807,15 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     /// <remarks>
     ///     <c>fstatat</c> with <c>AT_SYMLINK_NOFOLLOW</c> (the derived <see cref="StatAt"/>): the identity is
-    ///     <c>(st_dev, st_ino)</c> as for <see cref="GetInfo"/>, and the permissions are <c>st_mode &amp; 07777</c>.
+    ///     <c>(st_dev, st_ino)</c> as for <see cref="GetInfo"/>, the permissions are <c>st_mode &amp; 07777</c>, and the
+    ///     link count is <c>st_nlink</c>.
     /// </remarks>
     public ChildMetadata? StatChild(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(name);
         return StatAt(folder, name) is { } stat
-            ? new ChildMetadata(KindOf(stat.Mode), new FileIdentity(stat.Device, stat.Inode), (UnixFileMode)(stat.Mode & PermissionMask))
+            ? new ChildMetadata(KindOf(stat.Mode), new FileIdentity(stat.Device, stat.Inode), (UnixFileMode)(stat.Mode & PermissionMask), stat.Links)
             : null;
     }
 

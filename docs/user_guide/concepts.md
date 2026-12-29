@@ -242,26 +242,61 @@ follows links.
 ## Hard Links and Outputs
 
 A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
-moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
-file, never written through, in every mode. A streaming write (`Scope.OpenWriteAtomic` and `Scope.Write`) works the same
-way: the data goes to a temporary file next to the destination, and `Commit()` flushes it to storage and replaces the
-destination in one step (see *Durability* below); disposing the stream without a commit discards the temporary file and
-leaves the old content intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are
-created. On Linux and macOS a replaced output keeps the permission bits of the file it replaces, even when the program
-cannot read that file, except the setuid, setgid, and sticky bits, which are cleared so new content never runs with the
-old file's owner or group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not available** in the current API)
-is meant for a tool that fixes a file in place (a `--fix` option): it will rewrite the file the link points to, after
-checking that the file has not changed since it was read. Until it exists, a fixer writes its result with `WriteFile` or
-`Write`, which replaces the name (a link at the name is replaced, not followed) and does not detect a change made after
-the read; see the threat model, residual risk R22. There is deliberately no stream that truncates a destination in
-place, because it would write through links and hard links. A log that must be in the file from the first flushed byte
-uses `Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the
-same temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
-through, and the returned write stream is a normal seekable one whose content survives a program crash (with the default
-durability on Linux and macOS the replaced name also survives a power loss; the written content then needs the caller's
-own `FileStream.Flush(true)`). The previous file survives a failed open that fails before the replacement; a `Changed`
-refusal after it means the previous file was already replaced. On Windows that stream holds delete access, so readers
-must open it with `FileShare.Delete` as well as read and write until it is disposed (see *Platform Notes*).
+moved over the destination in one step, so a file is never written in place. What a symbolic link or junction at the
+destination means is the link mode of the scope (decision C13 in the design; see *Writing to a Link* below), and a hard
+link at the destination is refused in `within` and `block` unless `AllowHardLinks` is set, and then only the name is
+replaced: the other names of the file keep the old content. A streaming write (`Scope.OpenWriteAtomic` and
+`Scope.Write`) works the same way: the data goes to a temporary file next to the destination, and `Commit()` flushes it
+to storage and replaces the destination in one step (see *Durability* below); disposing the stream without a commit
+discards the temporary file and leaves the old content intact. The missing parent folders of an output, of `CreateNew`,
+and of a streaming write are created. On Linux and macOS a replaced output keeps the permission bits of the file it
+replaces, even when the program cannot read that file, except the setuid, setgid, and sticky bits, which are cleared so
+new content never runs with the old file's owner or group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not
+available** in the current API) is meant for a tool that fixes a file in place (a `--fix` option): it will rewrite the
+file the link points to, after checking that the file has not changed since it was read. Until it exists, a fixer writes
+its result with `WriteFile` or `Write`, which replaces the name (and, at `within`, the target of a link at the name) and
+does not detect a change made after the read; see the threat model, residual risk R22. There is deliberately no stream
+that truncates a destination in place, because it would write in place, through links and hard links. A log that must be
+in the file from the first flushed byte uses `Scope.CreateOrReplace`, which does not truncate: it replaces the
+destination when the stream is opened, by the same temporary-file rename as `WriteFile`, with the same rules for a link
+or hard link at the name, and the returned write stream is a normal seekable one whose content survives a program crash
+(with the default durability on Linux and macOS the replaced name also survives a power loss; the written content then
+needs the caller's own `FileStream.Flush(true)`). The previous file survives a failed open that fails before the
+replacement; a `Changed` refusal after it means the previous file was already replaced. On Windows that stream holds
+delete access, so readers must open it with `FileShare.Delete` as well as read and write until it is disposed (see
+*Platform Notes*).
+
+### Writing to a Link
+
+A write puts content at a name, so a symbolic link or junction at that name is decided by the link mode, as for every
+other use of the path:
+
+- **`follow`** (and `Scope.Trusted()`): the link is replaced as a name, as before; the file it named is not changed.
+- **`within`**: the link is resolved without a race. When its target is a file under a **folder root** of a scope that
+  is not read-only, the target is replaced atomically and the link stays. Any other target is refused: `OutsideRoots`
+  (under no root), `Denied` (the file of a file root), `NotRegularFile` (a folder), `NotFound` (a missing folder; no
+  folder is ever created from a link's text). A dangling link creates its target when the target's folder exists.
+- **`block`**: the write is refused with `LinkRefused`, and `PathAccessException.LinkPath` names the link as you wrote
+  it. Nothing is created or changed.
+
+Consequences to know:
+
+- **Write access to the target's folder is needed.** The replacement is a temporary file and a rename in the folder of
+  the target, which can differ from the link's folder; a write through a link to a file in a folder the process cannot
+  write fails with `UnauthorizedAccessException`, where an in-place write would have succeeded.
+- **A crash leftover is in the target's folder.** A `.fs-*.tmp` left by a killed write through a link is beside the
+  target, so point `DeleteStaleTemporaries` at that folder.
+- The permission bits kept are the target's (the link is not changed). Ownership, access-control lists, extended
+  attributes, alternate data streams, and the creation time of the target are not preserved, as for any overwrite.
+- A stream (`OpenWriteAtomic`, `Write`) pins the target when it is opened; `CreateOrReplace` replaces the target when it
+  is opened.
+- `CreateNew` never follows a link at any level: any existing entry, a link included (even a dangling one), is `Exists`.
+  `Delete` removes the link itself at every level.
+- `Scope.Check(path, ScopeAccess.Write)` is lexical, as it is for a read: it does not look at the file system, so it
+  allows a link name and a hard-linked name that the write then refuses. An allowed check is not a promise; use the
+  `Try` form of the write to learn the outcome.
+- The follow mode is unchanged in this release. Whether it should write through links as well is an open question, so
+  a tool that must not follow a planted link at an output name needs `within` or `block` (see *Release Status*).
 
 ## Existence Checks
 

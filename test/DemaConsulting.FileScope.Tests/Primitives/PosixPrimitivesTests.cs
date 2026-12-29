@@ -255,9 +255,38 @@ public class PosixPrimitivesTests
         var missing = primitives.StatChild(root, "missing.txt");
 
         // Assert
-        Assert.Equal(new ChildMetadata(EntryKind.File, identity, UnixFileMode.None), locked);
+        Assert.Equal(new ChildMetadata(EntryKind.File, identity, UnixFileMode.None, 1), locked);
         Assert.Equal(EntryKind.Link, link?.Kind);
         Assert.Null(missing);
+    }
+
+    /// <summary>
+    ///     Validates that the link count of a name is the file's hard link count, read without opening the entry (Linux
+    ///     and macOS): one for a file, two once it has a second name, and the same count for both names.
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_StatChild_HardLinkedFile_ReportsLinkCount()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file, then a second name for it
+        using var tree = new TestTree();
+        tree.Write("one.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        var before = primitives.StatChild(root, "one.txt");
+        tree.HardLink("two.txt", tree.R("one.txt"));
+
+        // Act
+        var first = primitives.StatChild(root, "one.txt");
+        var second = primitives.StatChild(root, "two.txt");
+
+        // Assert
+        Assert.Equal(1, before?.LinkCount);
+        Assert.Equal(2, first?.LinkCount);
+        Assert.Equal(2, second?.LinkCount);
+        Assert.Equal(first?.Identity, second?.Identity);
     }
 
     /// <summary>

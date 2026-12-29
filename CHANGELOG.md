@@ -6,8 +6,12 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.4.0 (unreleased)
 
-A release that changes how a contained scope opens its roots. Nothing in the public API changes
-(`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` are untouched); what changes is which scopes are created.
+A release that changes how a contained scope opens its roots (issue 54) and what a write does at a name that is a link
+(issue 55). Nothing in the public API changes (`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` are untouched, and
+no `PathFault` value is added); what changes is which scopes are created, and what a write in a contained scope does at
+a symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) is
+unchanged in this release**: a link at a written name is replaced as a name, exactly as before. Whether Follow should
+write through links as well is an open owner question that this release does not settle.
 
 ### Behavior Changes in 0.4.0
 
@@ -35,17 +39,57 @@ A release that changes how a contained scope opens its roots. Nothing in the pub
   is used).
 - **Roots that cannot be opened through another root are refused with `InvalidOption`:** roots that lie inside each
   other by their real paths, and a root inside a file root. Name each root by its real path.
+- **A write follows the scope's link mode at the final name (issue 55, decision C13).** A write (`WriteFile`,
+  `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace`) at a name that is a symbolic link or junction used
+  to replace the name at every level. In the contained modes:
+  - **`Block` refuses it** with `LinkRefused`, naming the link as written (`PathAccessException.LinkPath`); nothing is
+    created or changed.
+  - **`Within` writes through the link to the target** when the target lies under a **folder root** of a scope that is
+    not read-only: the link is resolved without a race (every hop is a link read on a held folder handle, at most 40
+    links), the target is replaced atomically (a temporary file in the target's own folder, the target's permission bits
+    kept), and the link stays. Any other target is refused: `OutsideRoots` (under no root), `Denied` (the file of a file
+    root), `NotRegularFile` (a folder), `NotFound` (a missing folder; no folder is ever created from a link's text). A
+    dangling link creates its target when the target's folder exists. There is no per-root write flag.
+  - **A hard-linked name is refused** with `HardLinkRefused` at `Block` and at `Within` unless the scope sets
+    `AllowHardLinks` (the rule a read has, which applies at either contained level), and then only the name is replaced:
+    the other names of the file keep the old content. This was replaced as a name before; **a tool user has no
+    opt-out**, because the shared command-line contract has no `--allow-hard-links` switch.
+  - `Follow` and `Scope.Trusted()` are **unchanged**: the link (or hard link) is replaced as a name.
+  - `CreateNew` still refuses any existing entry, a link included (even a dangling one), with `Exists` at every level,
+    and `Delete` still removes the link itself. `Scope.Check(path, ScopeAccess.Write)` stays lexical, as for a read: it
+    allows a link name and a hard-linked name that the write then refuses, so an allowed check is not a promise.
+  - **Consequences.** Replacing a target needs write access to the target's **folder**, not only the file, so a write
+    through a link to a file in a folder the process cannot write fails with `UnauthorizedAccessException` where an
+    in-place write would have succeeded. A crash leftover `.fs-*.tmp` of a write through a link is in the target's
+    folder, which can differ from the link's folder (point `DeleteStaleTemporaries` at it). A stream pins its target
+    when it is opened. Ownership, access-control lists, extended attributes, alternate data streams, and the creation
+    time of the target are not preserved, as for any overwrite. Threat model R28 lists the residual risks.
 
-Effect on the consumers of FileScope:
+Effect on the consumers of FileScope (the follow level is unchanged in this release, so a consumer that uses only
+`Scope.Trusted()` is unaffected by the write changes):
 
-- **ApiMark 0.3.0**: VHDL read roots may be nested; only a link planted on the way, or a mount, is newly refused.
-- **PrintMark 0.2.1**: with `--file-access within` or `block`, `--allow-root docs --allow-root docs/shared` where
-  `docs/shared` is a link is refused when the scope is created (name the real path); needs documentation and a release
-  note.
+- **ApiMark 0.3.0**: its pages are written through a `Block` scope without `AllowHardLinks`: a symbolic link or junction
+  at a page path is now refused with `LinkRefused` (its `CreateMarkdown` message "is on its way" is wrong when
+  `LinkPath` is the page itself, so the wording needs a small change), and a hard-linked page is newly refused with
+  `HardLinkRefused` unless that scope sets `AllowHardLinks = true` (decide which; `OutputManifest` already does). Three
+  tests, `cli.md`, and `security.md` need updating. VHDL read roots may be nested; only a link planted on the way, or a
+  mount, is newly refused.
+- **PrintMark 0.2.1**: with `--file-access within` or `block`, a project output or content that is a link is refused by
+  `block` and replaced through to its target by `within`, and a hard-linked project output is newly refused (there is no
+  `--allow-hard-links` switch); `--allow-root docs --allow-root docs/shared` where `docs/shared` is a link is refused
+  when the scope is created (name the real path). The `follow` default is unchanged. Needs documentation
+  (`paths-and-file-access.md`, `library.md`, `print-mark-tool.md`) and a release note.
 - **CanvasNet**: `--allow-root` lists can be nested; a nested root reached through an in-root link is refused at
-  creation, and `MountCrossing` and `ShortName` can newly apply to a nested root; needs a release note.
-- **FileAssert 0.3.0, PdfKit 0.2.0, Ste100Mark, SbomMark 0.2.1, DocDown**: trusted (`Follow`) only, a single root, or no
-  FileScope source use: unaffected.
+  creation, and `MountCrossing` and `ShortName` can newly apply to a nested root. Its scopes are read-only resolvers and
+  its writes use `Follow` or its own publish step, so the write changes do not affect it. Needs a release note.
+- **FileAssert 0.3.0**: `Scope.Trusted()` only (`Follow`), no roots: unaffected. A symbolic link at `--results` or
+  `--log` is still replaced as a name; this changes only if Follow ever writes through links.
+- **PdfKit 0.2.0**: `Scope.Trusted()` only: unaffected now. Its test
+  `PdfFile_OutputIsSymbolicLinkToInput_RefusedAndSaveKeepsTarget` asserts that a symbolic link at the output is
+  replaced as a name; **it must be rewritten if Follow ever writes through links**, because then the input would be
+  overwritten after the refusal.
+- **SbomMark 0.2.1, Ste100Mark, DocDown**: a read-only single-root `Within` scope, trusted reads only, or no FileScope
+  source use: unaffected.
 
 ## 0.2.1 (unreleased)
 

@@ -76,6 +76,7 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Resources.cs"  # integration tests (referenced content)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.FileRoots.cs"  # integration tests (file roots)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.NestedRoots.cs"  # integration tests (nested roots)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.LinkWrites.cs"  # integration tests (link-aware writes)
 
   # FileScope-Design Review (one per system)
   - id: FileScope-Design

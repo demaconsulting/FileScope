@@ -219,6 +219,47 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the folder and name that a write is made at are resolved by the link mode through the evaluator
+    ///     and the walker together: Within resolves a link under the root to its target's folder and name, refuses one to
+    ///     the outside, and answers Denied for the file of a file root; Block refuses the link naming it; a hard-linked name
+    ///     is refused unless hard links are allowed; and Check stays lexical, allowing the link name.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied()
+    {
+        // Arrange: root/in -> root/real/t.txt, root/out -> outside/f.txt, root/via -> outside/secret.txt (a file root)
+        using var tree = new TestTree();
+        tree.Write("real/t.txt");
+        tree.SymbolicLink("in", tree.R("real/t.txt"));
+        tree.SymbolicLink("out", tree.O("f.txt"));
+        tree.SymbolicLink("via", tree.O("secret.txt"));
+        tree.HardLink("hard.txt", tree.O("secret.txt"));
+        using var within = tree.OpenRoots(LinkMode.Within, [tree.Root, tree.O("secret.txt")]);
+        using var block = tree.Open(LinkMode.Block);
+        var root = within.Roots.Roots[0];
+
+        // Act
+        var inside = within.Walker.ResolveParent(root, ["in"], "in");
+        var outside = within.Walker.ResolveParent(root, ["out"], "out");
+        var fileRoot = within.Walker.ResolveParent(root, ["via"], "via");
+        var blocked = block.Walker.ResolveParent(block.Roots.Roots[0], ["in"], "in");
+        var hardLinked = within.Writer.WriteFile("hard.txt", "X"u8, refuseReduced: false);
+        var check = new AccessEvaluator(within.Roots).CheckChangeUnder("in", root);
+
+        // Assert
+        Assert.True(inside.Decision.IsAllowed);
+        Assert.Equal("t.txt", inside.Name);
+        Assert.Equal(tree.R("real"), within.Roots.Primitives.GetRealPath(inside.Folder!));
+        Assert.Equal(PathFault.OutsideRoots, outside.Decision.Fault);
+        Assert.Equal(PathFault.Denied, fileRoot.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, blocked.Decision.Fault);
+        Assert.Equal("in", blocked.Decision.LinkPath);
+        Assert.Equal(PathFault.HardLinkRefused, hardLinked.Fault);
+        Assert.True(check.IsAllowed);
+        inside.Folder!.Dispose();
+    }
+
+    /// <summary>
     ///     Validates that a file with two hard links is refused for reading.
     /// </summary>
     [Fact]

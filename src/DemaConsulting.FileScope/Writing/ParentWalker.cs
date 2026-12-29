@@ -146,6 +146,94 @@ internal sealed class ParentWalker
     }
 
     /// <summary>
+    ///     Reaches the folder and the final name that a write of a target path replaces, following the scope's link mode
+    ///     when the target's name is a link.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A write replaces a name, so what a link at the target's name means is the scope's link mode (decision C13).
+    ///         In order: <see cref="Reach"/>, which creates the folders of the path the caller wrote and decides on them
+    ///         as for any change; in the follow mode that result is returned as it is (a link at the final name is
+    ///         replaced as a name, the trusted mode's behavior), and so is the result for a final name that is not a link
+    ///         or does not exist. A link at the final name, read with <see cref="IFileSystemPrimitives.StatChild"/>
+    ///         relative to the verified folder and without following it, is resolved with
+    ///         <see cref="PathWalker.ResolveParent"/>: the block mode refuses it (<see cref="PathFault.LinkRefused"/>,
+    ///         naming it), and the within mode walks its target from held handles and returns the target's folder and
+    ///         name, provided the target lies under a folder root of the scope (<see cref="PathFault.OutsideRoots"/>
+    ///         otherwise, and <see cref="PathFault.Denied"/> for the file of a file root). The link stays: the caller
+    ///         replaces the target's name. Folders are never created from a link's text, so <c>createMissing</c> applies
+    ///         only to the folders of the written path; the final name that the walk ends at must pass the same lexical
+    ///         name rules as a written one (<see cref="FinalNameFault"/>), because its text came from a link.
+    ///     </para>
+    ///     <para>
+    ///         The folder of the link is released before the target's is returned, so the caller owns exactly one folder.
+    ///         <see cref="ParentResult.Requested"/> is empty for a target reached through a link: the callers of a write
+    ///         do not need it.
+    ///     </para>
+    /// </remarks>
+    /// <param name="path">The target path as the caller wrote it. Must not be null.</param>
+    /// <param name="createMissing">True to create the missing folders of the written path.</param>
+    /// <param name="refuseReduced">
+    ///     True to refuse, with <see cref="PathFault.NetworkRefused"/>, a reach that ran with reduced guarantees, before
+    ///     any folder is created in a folder reached with reduced guarantees and before any change is made at a target.
+    /// </param>
+    /// <returns>
+    ///     The open folder (owned by the caller) and the name to replace with the allowed decision, marked
+    ///     <see cref="PathDecision.ReducedGuarantees"/> when any walk ran with reduced guarantees, together with the root
+    ///     the folder was reached under; or the refusal, with no handle left open.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a walk, a creation, or reading the name's metadata.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public ParentResult ReachWriteTarget(string path, bool createMissing, bool refuseReduced)
+    {
+        var parent = Reach(path, createMissing, refuseReduced);
+        if (!parent.Decision.IsAllowed || !Roots.IsContained)
+        {
+            return parent;
+        }
+
+        // Only a link at the final name is resolved: any other entry, or none, is changed where it stands
+        bool isLink;
+        try
+        {
+            isLink = Walker.StatName(parent.Folder!, parent.Name, path) is { Kind: EntryKind.Link };
+        }
+        catch
+        {
+            parent.Dispose();
+            throw;
+        }
+
+        if (!isLink)
+        {
+            return parent;
+        }
+
+        // The link's own folder is released whatever the outcome: the caller owns only the target's
+        using (parent)
+        {
+            // The link is decided by the mode: refused at Block, walked from held handles at Within
+            var target = Walker.ResolveParent(parent.Root!, parent.Requested, path);
+            if (!target.Decision.IsAllowed)
+            {
+                return ParentResult.Refused(target.Decision);
+            }
+
+            var nameFault = FinalNameFault(target.Name);
+            var reduced = target.Decision.ReducedGuarantees || parent.Decision.ReducedGuarantees;
+            if (nameFault == PathFault.None && !(refuseReduced && reduced))
+            {
+                return new ParentResult(target.Folder, target.Name, target.Decision.WithReducedGuarantees(reduced)) { Root = target.Root };
+            }
+
+            target.Folder!.Dispose();
+            return ParentResult.Refused(
+                nameFault != PathFault.None ? PathDecision.Refuse(nameFault, path) : PathDecision.RefuseUnreported(path));
+        }
+    }
+
+    /// <summary>
     ///     Reaches a folder that is itself the target of an operation (not the parent of a final name) and returns it
     ///     open.
     /// </summary>

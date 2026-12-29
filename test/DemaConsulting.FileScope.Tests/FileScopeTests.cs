@@ -124,7 +124,7 @@ public partial class FileScopeTests
     /// <summary>
     ///     Validates the crash-safe log workflow end to end: an existing log is replaced when the log stream is opened
     ///     (visible while writing, without a commit), a failed open keeps the previous log, and a hard link at the log
-    ///     name is replaced as a name, never written through.
+    ///     name is refused without <c>AllowHardLinks</c> and, with it, replaced as a name, never written through.
     /// </summary>
     [Fact]
     public void FileScope_CreateOrReplace_ExistingLogAndFailedOpen_ReplacedAtOpenOrPreviousKept()
@@ -135,9 +135,11 @@ public partial class FileScopeTests
         tree.Write("d/x.txt");
         tree.HardLink("linked.log", tree.O("secret.txt"));
         var before = tree.OutsideSnapshot();
-        using var scope = tree.OpenScope(LinkMode.Block);
+        using var scope = tree.OpenScope(LinkMode.Block, allowHardLinks: true);
+        using var strict = tree.OpenScope(LinkMode.Block);
 
         // Act
+        var refused = strict.TryCreateOrReplace("linked.log", out var refusedStream, out var refusedDecision);
         using (var stream = scope.CreateOrReplace("run.log"))
         using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)) { AutoFlush = true })
         {
@@ -152,6 +154,9 @@ public partial class FileScopeTests
         }
 
         // Assert
+        Assert.False(refused);
+        Assert.Null(refusedStream);
+        Assert.Equal(PathFault.HardLinkRefused, refusedDecision.Fault);
         Assert.False(failed);
         Assert.Null(failedStream);
         Assert.Equal(PathFault.NotRegularFile, failedDecision.Fault);
@@ -1459,33 +1464,47 @@ public partial class FileScopeTests
 
     /// <summary>
     ///     Validates atomic outputs in every link mode: missing parent folders are created, an existing file is replaced
-    ///     whole, a hard link to the outside at the destination is replaced and never written through, and no temporary
-    ///     file is left behind.
+    ///     whole, no temporary file is left behind, and a hard link to the outside at the destination is never written
+    ///     through: its name is replaced in the follow mode and, with hard links allowed, in the contained modes, and
+    ///     refused with HardLinkRefused in the contained modes otherwise.
     /// </summary>
     [Fact]
-    public void FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough()
+    public void FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
-            // Arrange
-            using var tree = new TestTree();
-            tree.Write("existing.txt", "A LONGER OLD CONTENT");
-            tree.HardLink("hl.txt", tree.O("secret.txt"));
-            var before = tree.OutsideSnapshot();
-            using var scope = tree.OpenScope(mode);
+            foreach (var allow in new[] { false, true })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("existing.txt", "A LONGER OLD CONTENT");
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.OpenScope(mode, allowHardLinks: allow);
 
-            // Act
-            scope.WriteAllText("new/deeper/f.txt", "NEW");
-            scope.WriteAllText("existing.txt", "SHORT");
-            scope.WriteFile("hl.txt", "REPLACED"u8);
+                // Act
+                scope.WriteAllText("new/deeper/f.txt", "NEW");
+                scope.WriteAllText("existing.txt", "SHORT");
+                var replaced = scope.TryWriteFile("hl.txt", "REPLACED"u8, out var decision);
 
-            // Assert
-            Assert.Equal("NEW", File.ReadAllText(tree.R("new/deeper/f.txt")));
-            Assert.Equal("SHORT", File.ReadAllText(tree.R("existing.txt")));
-            Assert.Equal("REPLACED", File.ReadAllText(tree.R("hl.txt")));
-            Assert.Equal(before, tree.OutsideSnapshot());
-            Assert.Empty(Directory.GetFiles(tree.Root, "*.tmp", SearchOption.AllDirectories));
-            Assert.Equal(1, scope.GetInfo("hl.txt").LinkCount);
+                // Assert
+                Assert.Equal("NEW", File.ReadAllText(tree.R("new/deeper/f.txt")));
+                Assert.Equal("SHORT", File.ReadAllText(tree.R("existing.txt")));
+                Assert.Equal(before, tree.OutsideSnapshot());
+                Assert.Empty(Directory.GetFiles(tree.Root, "*.tmp", SearchOption.AllDirectories));
+                if (mode == LinkMode.Follow || allow)
+                {
+                    Assert.True(replaced, $"{mode}/allow={allow}");
+                    Assert.Equal("REPLACED", File.ReadAllText(tree.R("hl.txt")));
+                    Assert.Equal(1, scope.GetInfo("hl.txt").LinkCount);
+                }
+                else
+                {
+                    Assert.False(replaced);
+                    Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+                    Assert.Equal(TestTree.Secret, File.ReadAllText(tree.R("hl.txt")));
+                }
+            }
         }
     }
 

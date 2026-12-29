@@ -140,10 +140,40 @@ public class WindowsPrimitivesTests
         var missing = primitives.StatChild(root, "missing.txt");
 
         // Assert: attribute reads ignore sharing, so even an exclusively held file is inspected; Windows keeps no bits
-        Assert.Equal(new ChildMetadata(EntryKind.File, identity, null), file1);
+        Assert.Equal(new ChildMetadata(EntryKind.File, identity, null, 1), file1);
         Assert.Equal(EntryKind.Folder, folder?.Kind);
         Assert.Equal(EntryKind.Link, junction?.Kind);
         Assert.Null(missing);
+    }
+
+    /// <summary>
+    ///     Validates that the link count of a name is the file's hard link count (the <c>nNumberOfLinks</c> of the
+    ///     by-handle information), read with an attribute-only open: one for a file, two once it has a second name, even
+    ///     while another process holds the file open without sharing.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_StatChild_HardLinkedFile_ReportsLinkCount()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: a file, then a second name for it, the file held open without any sharing
+        using var tree = new TestTree();
+        tree.Write("one.txt");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        var before = primitives.StatChild(root, "one.txt");
+        tree.HardLink("two.txt", tree.R("one.txt"));
+        using var held = new FileStream(tree.R("one.txt"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        // Act
+        var first = primitives.StatChild(root, "one.txt");
+        var second = primitives.StatChild(root, "two.txt");
+
+        // Assert
+        Assert.Equal(1, before?.LinkCount);
+        Assert.Equal(2, first?.LinkCount);
+        Assert.Equal(2, second?.LinkCount);
+        Assert.Equal(first?.Identity, second?.Identity);
     }
 
     /// <summary>

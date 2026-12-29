@@ -6,7 +6,8 @@
 target of a change and returns it as a verified open handle with the target's final name, creating missing folders when
 asked. A change made by path resolves the path again at the moment of the change, so a folder replaced by a link in
 between would redirect it; every change of the Writing subsystem is therefore made relative to the handle this unit
-returns.
+returns. A write follows the link mode at its final name through `ReachWriteTarget`, which returns the target's folder
+and name (see below).
 
 #### Data Model
 
@@ -57,6 +58,29 @@ unit holds no other state and is thread-safe while the walker's root set is open
    so a refused reach creates nothing inside a reduced folder. The parameter has no default, so no caller can forget
    it.
 
+**`ReachWriteTarget(string path, bool createMissing, bool refuseReduced)`** (requirement
+`FileScope-Writing-ParentWalker-ReachWriteTarget`, decision C13) reaches the folder and the final name that a write
+replaces, following the scope's link mode when the final name is a link:
+
+1. `Reach(path, createMissing, refuseReduced)`, which creates the missing folders of the path the caller wrote and
+   decides on them as for any change; a refusal is returned. In the follow mode that result is returned as it is (a link
+   at the final name is replaced as a name, the trusted mode's behavior).
+2. Read the final name with `StatChild` relative to the verified folder, never following it (a denial throws
+   `UnauthorizedAccessException` naming the path as written). A name that is not a link, or does not exist, is changed
+   where it stands: the result of step 1 is returned.
+3. A link: `PathWalker.ResolveParent(parent.Root, parent.Requested, path)` decides by the link mode: Block refuses it
+   with `LinkRefused` naming the link as written; Within walks it from held handles and returns the folder and name of
+   its target, provided the target lies under a folder root of a scope that allows changes (`OutsideRoots`, `Denied` for
+   the file of a file root, `NotRegularFile`, `NotFound`, or the 40-link `LinkRefused` otherwise). The link's own folder
+   is released, so the caller owns exactly one folder. No folder is created from a link's text: `createMissing` applies
+   only to step 1.
+4. The target's name comes from untrusted link text, so it must pass the same lexical rule as a written final name (step
+   3 of `Reach`: a trailing dot or space is `InvalidName`, a reserved device name `ReservedName`, under the Windows
+   rules), and with `refuseReduced` a result that ran with reduced guarantees (the link's folder or the target walk) is
+   refused with `RefuseUnreported` before any change.
+5. Return a `ParentResult` for the target with the `Root` it was reached under; `Requested` is empty, because the writes
+   do not open the final name with `OpenChild`.
+
 **`ReachFolder(string path, bool refuseReduced)`** (requirement `FileScope-Writing-ParentWalker-ReachFolder`, issue 32)
 reaches a folder that is itself the target, for an operation on its entries (the stale-temporary cleanup):
 
@@ -80,12 +104,14 @@ not return is closed, also on exceptions.
 
 #### Dependencies
 
-- **Policy** - `PathWalker` (`CheckPath`, `Resolve`, `OpenFollowing`), and through it `RootSet` and `AccessEvaluator`;
+- **Policy** - `PathWalker` (`CheckPath`, `Resolve`, `ResolveParent`, `StatName`, `OpenFollowing`), and through it
+  `RootSet` and `AccessEvaluator`;
   `Durability` (ScopeOptions), which decides whether the parent of every created folder is flushed.
 - **Paths** - `ResolvedPath`, `PathDecision`, `PathFault`, `PortableName.IsReserved`.
-- **Primitives** - `CreateFolder`, `FlushFolder`, and `FsHandle`.
+- **Primitives** - `CreateFolder`, `FlushFolder`, `StatChild`, and `FsHandle`.
 
 #### Callers
 
-`OutputWriter`, for every write, exclusive creation, and deletion (including the empty-folder and conditional
-deletions) through `Reach`, and for the stale-temporary cleanup through `ReachFolder`.
+`OutputWriter`, for every write (`WriteFile`, `OpenWriteAtomic`, `OpenReplace`) through `ReachWriteTarget`, for every
+exclusive creation and deletion (including the empty-folder and conditional deletions) through `Reach`, and for the
+stale-temporary cleanup through `ReachFolder`; `TreeDeleter` through `Reach`.

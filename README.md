@@ -28,7 +28,19 @@ You choose one of three security levels, and each level is fixed:
 
 At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
 default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
-either contained level.
+either contained level, to reads and to writes alike.
+
+A write is made at a name, and a symbolic link or junction at that name means what the level says:
+
+| Level | A write at a name that is a link |
+| --- | --- |
+| 1. Anything goes | The link is replaced as a name (unchanged) |
+| 2. I have links but stay under my roots | The target is replaced if it is under a folder root; else refused |
+| 3. Trust nothing (default) | Refused |
+
+At level 2 the link is resolved without a race, the link stays, and a write never lands outside the roots. A hard-linked
+name is never written in place: it is refused at levels 2 and 3 unless `AllowHardLinks`, and then only its name is
+replaced.
 
 A root that lies inside another root of the scope is opened through that root under the same level, never by its own
 path: a link planted inside a root cannot redirect a root nested in it. A nested root that needs a link the level
@@ -42,14 +54,15 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
 - 🧭 **Path Model**: Join, normalize, and resolve against an explicit base, never the working directory
 - 🔗 **Link Policy**: Choose how symbolic links and junctions are treated: `follow`, `within`, or `block`
 - 🔒 **Race-Safe Containment**: Contained scopes check the handle they opened, not the path text
-- 💾 **Atomic Outputs**: Writes replace the destination in one step, never through a link or hard link, and create
+- 💾 **Atomic Outputs**: Writes replace the destination in one step, never in place, follow your link level at a link
+  name, and create
   missing folders
 - 🌊 **Streaming Atomic Writes**: `OpenWriteAtomic` and `Write` stream large outputs; the old content stays until commit
 - 📝 **Crash-Safe Log Stream**: `CreateOrReplace` replaces the destination when it is opened and returns a normal
   write stream, so entries written one by one survive a crash
 - ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
   folders
-- 🪢 **Hard-Link Refusal**: Contained scopes won't read or report on a hard-linked file unless allowed
+- 🪢 **Hard-Link Refusal**: Contained scopes won't read, report on, or write a hard-linked file unless allowed
 - 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file; it is read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report

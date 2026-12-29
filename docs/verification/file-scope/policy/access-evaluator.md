@@ -166,3 +166,14 @@ by `AllowHardLinks` as in a folder root:
   a folder root, with a writable and a read-only evaluator; a path under a folder root (also one that contains the file
   root's file) is allowed when writable and `Denied` when read-only; an unresolved path is decided by the read-only
   rule alone.
+
+**FileScope-Policy-AccessEvaluator-WriteName** - the name a write replaces, and the change decision for a target whose
+root is known (decision C13):
+
+- `AccessEvaluator_CheckWriteName_HardLinkLinkAppearedAndFollow_Decided` - in both contained modes a file with two links
+  is refused with `HardLinkRefused` and allowed when hard links are allowed, a link at the name is refused with
+  `Changed` (also when hard links are allowed), and a new name, a single-link file, and a folder are allowed; the follow
+  mode allows a hard-linked file and a link; a null input throws `ArgumentNullException`.
+- `AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided` - the file root is `Denied` with the hint to
+  add a folder root, a folder root and the follow mode (no root) are allowed, and a read-only evaluator refuses every
+  root and no root.

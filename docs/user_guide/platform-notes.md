@@ -21,6 +21,16 @@ they skip. The privilege rule is documented only.
 is under a root. A volume mounted inside a root is a junction-like mount point and is refused the same way (see
 *Concepts*, *Mount Boundaries*). Covered.
 
+**Writing through a link.** A write at a link name follows the link mode on every platform (see *Concepts*, *Writing to
+a Link*). A junction is a link to a folder, so a write at a junction name is refused in `block` and, in `within`, is
+refused as `NotRegularFile` (a folder) or `OutsideRoots`; a symbolic link to a file is the case that is replaced
+through. The replacement is a temporary file and a rename in the **target's folder**, so the process needs write access
+to that folder, not only to the file (a deliberate consequence of never writing in place), and a crash leftover
+`.fs-*.tmp` is in the target's folder. A hard link is counted by the file's `nNumberOfLinks`. The ownership,
+access-control list, alternate data streams, and creation time of the replaced target are not preserved. The junction
+cases are covered on a default account; the symbolic-link cases run on CI (administrator) and skip on a default
+developer account.
+
 **Sharing of a replace-at-open stream.** The stream that `Scope.CreateOrReplace` returns holds delete access on
 Windows, so the file cannot be replaced or deleted while the stream is open. Another process, and a read through the
 same scope, can open it for reading only when its share mode includes `FileShare.Delete` in addition to read and
@@ -97,6 +107,14 @@ owner or group. This works even when the program cannot read the old file; if th
 the permissions, the write throws `UnauthorizedAccessException` and changes nothing. Covered: the writing tests check
 that the permissions are kept, including for an unreadable destination, and that the special bits are cleared (the
 latter with injected metadata, on every platform).
+
+**Writing through a link.** At `within` a write at a symbolic-link name replaces the link's target (a file under a
+folder root) and keeps the link; the temporary file and the rename are in the **target's folder**, which needs write
+access (a write through a link to a file in a folder the process cannot write fails with `UnauthorizedAccessException`,
+where an in-place write would have succeeded), and the permission bits kept are the target's. A crash leftover
+`.fs-*.tmp` is in the target's folder, so point `DeleteStaleTemporaries` at it. A hard-linked name is detected by
+`st_nlink` read from the name without opening it. Covered: the link tests run on Ubuntu and macOS in CI, where
+symbolic links need no privilege.
 
 **Mount crossing.** In the contained modes a folder or file on another mounted local file system inside a root is
 refused with `MountCrossing`, also when reduced guarantees are accepted, unless the mounted folder is itself a root. On

@@ -24,12 +24,38 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-AtomicReplace`:
   - `OutputWriter_WriteFile_NewThenExisting_ReplacedWholeWithoutTemporaries` - in every mode a new output and a shorter
     replacement leave exactly the new content and no temporary file.
-  - `OutputWriter_WriteFile_HardLinkAtDestination_ReplacedNeverWrittenThrough` - a hard link to an outside file is
-    replaced in every mode; the outside file is unchanged.
-  - `OutputWriter_WriteFile_SymbolicLinkAtDestination_ReplacedAsName` - a symbolic link to an outside file becomes a
-    regular file in every mode; the outside file is unchanged.
+  - `OutputWriter_WriteFile_HardLinkAtDestination_PerModeAndAllowHardLinks` - a hard link to an outside file is replaced
+    as a name in the follow mode and, with hard links allowed, in the contained modes (the outside file, the other name,
+    keeps its content), and refused with `HardLinkRefused` in the contained modes otherwise, leaving the file as it was;
+    the outside file is unchanged.
+  - `OutputWriter_WriteFile_SymbolicLinkToOutsideAtDestination_PerMode` - a symbolic link to an outside file becomes a
+    regular file at Follow, is refused naming the link (`LinkRefused`, `LinkPath` the path as written) at Block and as
+    `OutsideRoots` at Within; the outside files are unchanged.
   - `OutputWriter_WriteFile_FolderAtDestination_RefusedNotRegularFile` - a folder at the destination is refused and
     kept.
+- `FileScope-Writing-OutputWriter-WriteTarget` (decision C13; symbolic-link tests are skipped without the privilege on
+  Windows):
+  - `OutputWriter_WriteFile_SymbolicLinkToInsideAtDestination_PerMode` - `latest.txt` linked to `real/v1.txt`: Follow
+    replaces the link name and keeps the target; Within replaces the target atomically and keeps the link; Block refuses
+    naming the link; no temporary file remains.
+  - `OutputWriter_WriteFile_FolderLinkAtDestination_PerMode` (no privilege needed) - a link to a folder is replaced as a
+    name at Follow, refused at Block, and at Within refused as `NotRegularFile` (a folder under the root) or
+    `OutsideRoots`; the folders keep their files.
+  - `OutputWriter_WriteFile_LinkChainRelativeAndLoop_ResolvedFromHeldHandlesOrRefused` - at Within a chain of three
+    links, a relative link whose `..` pops a held folder, and an absolute link replace the target and every link stays;
+    a loop is refused with `LinkRefused` and changes nothing.
+  - `OutputWriter_WriteFile_DanglingLink_TargetCreatedOrRefusedWithoutFolders` - a dangling link whose folder exists
+    creates its target, one whose folder is missing is `NotFound` and creates no folder.
+  - `OutputWriter_WriteFile_LinkToFileRoot_DeniedNothingChanged` - a link whose target is the file of a file root is
+    refused with `Denied` and the file and link are unchanged.
+  - `OutputWriter_WriteFile_ThroughLink_TargetPermissionsKeptTemporaryInTargetFolder` (Linux and macOS) - a write
+    through a link keeps the target's mode, leaves the link as it was, and creates the temporary file in the target's
+    folder, not the link's.
+  - `OutputWriter_WriteFile_LinkToHardLinkedTarget_RefusedUnlessAllowedThenNameReplaced` - a link whose target has a
+    second name is refused with `HardLinkRefused`; with hard links allowed the target's name is replaced, the other name
+    keeps the old content, and the link stays.
+  - `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` - an exclusive creation at a link to a folder and at a
+    dangling link is refused with `Exists` in every mode and creates nothing at the target.
 - `FileScope-Writing-OutputWriter-Cleanup`:
   - `OutputWriter_WriteFile_ReplaceFails_TemporaryRemovedDestinationKept` - an injected failure at the replacement
     propagates, the destination keeps its old content, no temporary file remains, and no handle leaks.
@@ -111,7 +137,7 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-CreateNew`:
   - `OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists` - in every mode a new file in a missing folder is
     created and written through the stream; an existing file and a folder link are refused with `Exists`; nothing
-    changes outside.
+    changes outside. `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` - see *WriteTarget*.
 - `FileScope-Writing-OutputWriter-Delete`:
   - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept` - in every mode a file and a folder link are
     removed, a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`, and the outside is unchanged.
@@ -136,10 +162,12 @@ no temporary file remains after success or failure, and every refusal carries th
     from the confirmation on Linux and macOS, means the previous file was already replaced.)
   - `OutputWriter_OpenReplace_TemporaryCreateFails_DestinationKept` - a failure to create the temporary file keeps the
     previous log (the regression of an open that truncated the previous file before it knew it could write).
-  - `OutputWriter_OpenReplace_HardLinkAtDestination_ReplacedNeverWrittenThrough` - a hard link to an outside file at the
-    destination is replaced as a name in every mode; the outside file keeps its content.
-  - `OutputWriter_OpenReplace_SymbolicLinkAtDestination_ReplacedAsName` - a symbolic link to an outside file becomes a
-    regular file in every mode; the link target is unchanged.
+  - `OutputWriter_OpenReplace_HardLinkAtDestination_PerModeAndAllowHardLinks` - a hard link to an outside file at the
+    destination is refused with `HardLinkRefused` in the contained modes unless hard links are allowed, and is replaced
+    as a name otherwise (and in the follow mode); the outside file keeps its content.
+  - `OutputWriter_OpenReplace_SymbolicLinkAtDestination_PerMode` - links to a file under the root and to an outside
+    file: Follow replaces both link names (the targets keep their content), Within replaces the inside target at open
+    and keeps the link and refuses the outside link (`OutsideRoots`), Block refuses both (`LinkRefused`).
   - `OutputWriter_OpenReplace_FolderAtDestination_RefusedNotRegularFile` - a folder at the destination is refused with
     `NotRegularFile`, kept, and leaves no temporary file.
   - `OutputWriter_OpenReplace_ExistingFile_PermissionsKept` (Linux and macOS) - a replaced file keeps its permissions.

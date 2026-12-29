@@ -37,6 +37,14 @@ Version* records the criteria that were met for the stable release. The checked-
 user-facing record of each release (the API policy, platform support, known limitations, and adopter evidence); this
 report is the generated list of changes.
 
+## Behavior Changes in 0.4.0
+
+Release 0.4.0 changes two behaviors of the contained scopes without changing the public API: a root inside another root
+is opened through that root under the link mode (issue 54), and a write follows the scope's link mode at its final
+name, with the hard-link rule extended to written names (issue 55); the follow level is unchanged. The generated list
+above names the changes by pull request; the consumer-facing description of each change, what it breaks, and the fix
+are in the section *Behavior Changes in 0.4.0* of `CHANGELOG.md`.
+
 ## Audience
 
 This document is intended for:

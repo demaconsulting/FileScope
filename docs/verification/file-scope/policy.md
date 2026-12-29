@@ -82,7 +82,8 @@ Each requirement is followed by the test that verifies it.
   forced, an absolute link target inside the root is mapped and read, a target outside is refused with `OutsideRoots`,
   and a link loop is refused with `LinkRefused`.
 - **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadRefused`: a file hard-linked to an outside
-  file is refused with `HardLinkRefused` for reading. The refusal of a file whose opened
+  file is refused with `HardLinkRefused` for reading. A write at a hard-linked name is refused by the same rule (see
+  *WriteLinkResolution* below and the *AccessEvaluator* unit). The refusal of a file whose opened
   name was removed after the open is verified by the unit tests of *AccessEvaluator* and *PathWalker*.
   `PolicySubsystem_HardLinks_MetadataRefused`: the metadata of the same file is refused with `HardLinkRefused` by
   `TryGetInfo` (within) and `Exists` (block, throwing `PathAccessException`), and reported with a link count of 2 when
@@ -156,5 +157,12 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-FileRootReadOnly** - `PolicySubsystem_FileRoots_FileRootReadOnly`: a write, a deletion, and a
   tree deletion through a file root are refused with `Denied`, `Check` for a write agrees, the file is unchanged, and a
   write under a folder root of the same scope works.
+- **FileScope-Policy-WriteLinkResolution** -
+  `PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied` (needs symbolic links, skipped
+  without the privilege on Windows): through the evaluator and the walker together, Within resolves a link under the
+  root to the folder and name of its target, refuses a link to the outside with `OutsideRoots` and a link to the file of
+  a file root with `Denied` (the same test is linked to *FileRootReadOnly*), Block refuses the link naming it, a
+  hard-linked name is refused with `HardLinkRefused` unless hard links are allowed, and the lexical change decision
+  allows the link name.
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

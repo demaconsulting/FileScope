@@ -399,15 +399,16 @@ internal interface IFileSystemPrimitives
     void SetPermissions(FsHandle handle, UnixFileMode mode);
 
     /// <summary>
-    ///     Reads the kind, identity, and permission bits of a name in an open folder without opening the entry for
-    ///     reading and without following a link at the name.
+    ///     Reads the kind, identity, permission bits, and link count of a name in an open folder without opening the entry
+    ///     for reading and without following a link at the name.
     /// </summary>
     /// <remarks>
     ///     An output's destination is inspected before it is replaced and confirmed after: opening it for reading would
     ///     fail for a file the process may not read (mode 0200 or 0000) and make it look like a new name, so its
     ///     permissions would be lost. Linux and macOS read the name's metadata with <c>fstatat</c> and
     ///     <c>AT_SYMLINK_NOFOLLOW</c>, which needs only search permission on the folder; Windows opens the name with
-    ///     <c>FILE_READ_ATTRIBUTES</c> only, which no sharing mode refuses.
+    ///     <c>FILE_READ_ATTRIBUTES</c> only, which no sharing mode refuses. The link count lets a write refuse a
+    ///     hard-linked destination as a read does; the name-based fallback cannot read it and reports one.
     /// </remarks>
     /// <param name="folder">The open folder.</param>
     /// <param name="name">A single name without separators.</param>
@@ -849,7 +850,11 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
 ///     for a handle of it (the name-based fallback derives it from the real path and reports none for a link).
 /// </param>
 /// <param name="Permissions">The permission bits on Linux and macOS; <see langword="null"/> on Windows.</param>
-internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions);
+/// <param name="LinkCount">
+///     The number of names the entry has (its hard link count); one for a link, a folder's own count is not meaningful
+///     here, and the name-based fallback cannot read it and reports one (threat model R11).
+/// </param>
+internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions, long LinkCount);
 
 /// <summary>
 ///     One entry of a folder listing.

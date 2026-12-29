@@ -112,6 +112,25 @@ Each requirement is followed by the tests that verify it.
 - `PathWalker_TryOpen_LinkLoop_RefusedAfterBudget` - two folder links pointing at each other are refused with
   `LinkRefused` on the native rows (the managed row may report the loop as not found).
 
+**FileScope-Policy-PathWalker-ResolveParent** - the folder and final name of a change (decision C13; the symbolic-link
+tests are skipped without the privilege on Windows):
+
+- `PathWalker_ResolveParent_FileMissingAndRegular_ReturnsFolderAndName` - in both contained modes a regular file, a
+  name that does not exist, and a name directly below the root return the held folder (a reopened root handle for the
+  last), the name, and the root; exactly those folder handles are open until the caller disposes them.
+- `PathWalker_ResolveParent_LinkChainRelativeAndAbsoluteAndDotDot_ResolvedFromHeldHandles` - at Within a chain of three
+  links ending in an absolute target, and a relative link whose `..` segments pop held folders, return the folder `real`
+  and the name `t.txt` under the root, with only the returned folders open.
+- `PathWalker_ResolveParent_LinkToOutsideLoopRootOrMissingFolder_Refused` - at Within a link to an outside file is
+  `OutsideRoots`, a loop is `LinkRefused` naming the first link, a link to the root, to `.`, or to a parent folder is
+  `NotRegularFile`, a link through a missing folder is `NotFound` and creates nothing, and the root itself (no segment)
+  is `NotRegularFile`; no handle is left open.
+- `PathWalker_ResolveParent_BlockLinkAndFileRootTarget_RefusedLinkOrDenied` - Block refuses a link at the final name
+  with `LinkRefused` naming it, and Within refuses a link whose target is the file of a file root with `Denied`, with
+  no folder returned.
+- `ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside` (in the *Scope* unit) - the retarget
+  at the link read and the swap of the target's folder change nothing outside the roots.
+
 **FileScope-Policy-PathWalker-PostCheck** - the opened handle is decided on and closed when refused:
 
 - `PathWalker_TryOpen_HardLinkToOutside_RefusedUnlessAllowed` - a hard link to an outside file is refused with

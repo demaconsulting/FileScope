@@ -78,17 +78,67 @@ internal sealed class AccessEvaluator
     /// <param name="resolved">The path resolved against the base folder, or <see langword="null"/> when not resolvable.</param>
     /// <returns>Refused with <see cref="PathFault.Denied"/> for a read-only scope or a file root; allowed otherwise.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
-    public PathDecision CheckChange(string input, ResolvedPath? resolved)
+    public PathDecision CheckChange(string input, ResolvedPath? resolved) =>
+        CheckChangeUnder(input, resolved is not null && Roots.IsContained ? Roots.RootFor(resolved)?.Root : null);
+
+    /// <summary>
+    ///     Decides whether the scope's access rules allow a change to a target in a folder reached under a root,
+    ///     including the rule that a file root is read-only.
+    /// </summary>
+    /// <remarks>
+    ///     The decision of <see cref="CheckChange(string, ResolvedPath?)"/> for a target whose root is already known,
+    ///     which a target reached through a link is: the root the link's target was reached under, not the root of the
+    ///     written path, so a link inside a folder root whose target is the file of a file root is
+    ///     <see cref="PathFault.Denied"/> and never written.
+    /// </remarks>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="root">The root the target was reached under, or <see langword="null"/> in the follow mode.</param>
+    /// <returns>Refused with <see cref="PathFault.Denied"/> for a read-only scope or a file root; allowed otherwise.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckChangeUnder(string input, HeldRoot? root)
     {
         var decision = CheckChange(input);
-        if (!decision.IsAllowed || resolved is null || !Roots.IsContained)
-        {
-            return decision;
-        }
-
-        return Roots.RootFor(resolved) is { Root.IsFile: true }
+        return decision.IsAllowed && root is { IsFile: true }
             ? PathDecision.Refuse(PathFault.Denied, input, FileRootReadOnlyHint)
             : decision;
+    }
+
+    /// <summary>
+    ///     Decides whether the entry that a name to be replaced holds may be replaced, from the name's metadata.
+    /// </summary>
+    /// <remarks>
+    ///     A write replaces the name, never the file in place. A hard-linked file, which can be a file outside every
+    ///     root, is refused with <see cref="PathFault.HardLinkRefused"/> in the contained modes unless hard links are
+    ///     allowed, as a read of it is: the write would read the metadata of that file (the permissions it keeps) and
+    ///     silently break its share. With hard links allowed the name is replaced and the other names keep the old
+    ///     content. This is a policy decision, not a boundary: a hard link added after it only gets its name replaced,
+    ///     in a folder already verified. A link at the name is decided before, when the target is reached
+    ///     (<see cref="PathWalker.ResolveParent"/>); one that is there now appeared after that and is refused as
+    ///     <see cref="PathFault.Changed"/>, as every change between a decision and its use is. A folder or other entry
+    ///     is the caller's refusal (<see cref="PathFault.NotRegularFile"/>), not decided here. The follow mode makes no
+    ///     such decision.
+    /// </remarks>
+    /// <param name="existing">The metadata of the name without following a link, or <see langword="null"/> for a new name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.HardLinkRefused"/> or <see cref="PathFault.Changed"/> as above; allowed
+    ///     otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckWriteName(ChildMetadata? existing, string input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (!Roots.IsContained || existing is null)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        return existing.Kind switch
+        {
+            EntryKind.Link => PathDecision.Refuse(PathFault.Changed, input),
+            EntryKind.File when existing.LinkCount > 1 && !AllowHardLinks => PathDecision.Refuse(PathFault.HardLinkRefused, input),
+            _ => PathDecision.Allow(input),
+        };
     }
 
     /// <summary>

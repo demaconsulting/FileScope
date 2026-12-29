@@ -11,7 +11,7 @@ package FileScope_AccessEvaluator {
     private import SoftwareItemMetadata::*;
 
     part def AccessEvaluator {
-        doc /* Decides whether a written path, a link met by a walk (refused in block mode naming its written path), an opened entry (including a file inspected for a conditional deletion, decided as a read; an entry reached through a file root must be a regular file), and a change (refused for a file root) are allowed under the scope's link mode, roots, and access. */
+        doc /* Decides whether a written path, a link met by a walk (refused in block mode naming its written path), an opened entry (including a file inspected for a conditional deletion, decided as a read; an entry reached through a file root must be a regular file), a change (refused for a file root, including a link's target that is the file of a file root, and for a read-only scope), and the name a write replaces (a hard-linked file refused unless hard links are allowed, a link that appeared after the target was reached refused as changed) are allowed under the scope's link mode, roots, and access. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs");

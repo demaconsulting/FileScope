@@ -458,6 +458,161 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that resolving the folder and final name of a change that is not a link returns the folder held open
+    ///     (a reopened root handle when the name is directly below the root) and the name, whether or not the name exists,
+    ///     in both contained modes, and that the caller owns exactly that one handle.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_FileMissingAndRegular_ReturnsFolderAndName()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/b/file.txt");
+            tree.Write("top.txt");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            using var scope = tree.Open(mode, primitives);
+            var root = scope.Roots.Roots[0];
+
+            // Act
+            var nested = scope.Walker.ResolveParent(root, ["a", "b", "file.txt"], "a/b/file.txt");
+            var missing = scope.Walker.ResolveParent(root, ["a", "b", "missing.txt"], "a/b/missing.txt");
+            var top = scope.Walker.ResolveParent(root, ["top.txt"], "top.txt");
+            var leaked = primitives.Leaked(root.Handle);
+
+            // Assert
+            Assert.True(nested.Decision.IsAllowed, mode.ToString());
+            Assert.Equal("file.txt", nested.Name);
+            Assert.Same(root, nested.Root);
+            Assert.Equal(tree.R("a/b"), primitives.GetRealPath(nested.Folder!));
+            Assert.Equal("missing.txt", missing.Name);
+            Assert.Equal(tree.R("a/b"), primitives.GetRealPath(missing.Folder!));
+            Assert.Equal("top.txt", top.Name);
+            Assert.Equal(tree.Root, primitives.GetRealPath(top.Folder!));
+            Assert.NotSame(root.Handle, top.Folder);
+            Assert.Equal(3, leaked.Count);
+            nested.Folder!.Dispose();
+            missing.Folder!.Dispose();
+            top.Folder!.Dispose();
+            Assert.Empty(primitives.Leaked(root.Handle));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that at Within a link at the final name is resolved from held handles and the loop ends at the name
+    ///     that is not a link: a chain of three links, a relative link whose '..' pops a held folder, and an absolute
+    ///     link mapped onto the root, each return the target's folder and name under the root, and every handle but the
+    ///     returned folder is closed.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_LinkChainRelativeAndAbsoluteAndDotDot_ResolvedFromHeldHandles()
+    {
+        // Arrange: a -> b -> c -> real/t.txt (absolute); deep/x/up -> ../../real/t.txt (relative with ..)
+        using var tree = new TestTree();
+        tree.Write("real/t.txt");
+        tree.Folder("deep/x");
+        tree.SymbolicLink("c", tree.R("real/t.txt"));
+        tree.SymbolicLink("b", tree.R("c"));
+        tree.SymbolicLink("a", tree.R("b"));
+        tree.SymbolicLink("deep/x/up", "../../real/t.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives, useKernelFastPath: false);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var chain = scope.Walker.ResolveParent(root, ["a"], "a");
+        var relative = scope.Walker.ResolveParent(root, ["deep", "x", "up"], "deep/x/up");
+
+        // Assert
+        Assert.True(chain.Decision.IsAllowed);
+        Assert.Equal("t.txt", chain.Name);
+        Assert.Equal(tree.R("real"), primitives.GetRealPath(chain.Folder!));
+        Assert.Same(root, chain.Root);
+        Assert.True(relative.Decision.IsAllowed);
+        Assert.Equal("t.txt", relative.Name);
+        Assert.Equal(tree.R("real"), primitives.GetRealPath(relative.Folder!));
+        Assert.Equal(2, primitives.Leaked(root.Handle).Count);
+        chain.Folder!.Dispose();
+        relative.Folder!.Dispose();
+        Assert.Empty(primitives.Leaked(root.Handle));
+    }
+
+    /// <summary>
+    ///     Validates the refusals of resolving a link at Within: a link to the outside is OutsideRoots, a link loop is
+    ///     LinkRefused after the 40-link budget naming the first link, a link that ends on the root, on '.', or on a
+    ///     folder above is NotRegularFile (there is no name left to change), a link through a missing folder is
+    ///     NotFound, and no handle is left open and nothing is created.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_LinkToOutsideLoopRootOrMissingFolder_Refused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("sub");
+        tree.SymbolicLink("out", tree.O("f.txt"));
+        tree.SymbolicLink("x", tree.R("y"));
+        tree.SymbolicLink("y", tree.R("x"));
+        tree.SymbolicLink("to-root", tree.Root, folder: true);
+        tree.SymbolicLink("to-dot", ".", folder: true);
+        tree.SymbolicLink("sub/to-up", "..", folder: true);
+        tree.SymbolicLink("gone", tree.R("missing/new.txt"));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var outside = scope.Walker.ResolveParent(root, ["out"], "out");
+        var loop = scope.Walker.ResolveParent(root, ["x"], "x");
+        var toRoot = scope.Walker.ResolveParent(root, ["to-root"], "to-root");
+        var toDot = scope.Walker.ResolveParent(root, ["to-dot"], "to-dot");
+        var toUp = scope.Walker.ResolveParent(root, ["sub", "to-up"], "sub/to-up");
+        var gone = scope.Walker.ResolveParent(root, ["gone"], "gone");
+        var empty = scope.Walker.ResolveParent(root, [], ".");
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, outside.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, loop.Decision.Fault);
+        Assert.Equal("x", loop.Decision.LinkPath);
+        Assert.Equal(PathFault.NotRegularFile, toRoot.Decision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, toDot.Decision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, toUp.Decision.Fault);
+        Assert.Equal(PathFault.NotFound, gone.Decision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, empty.Decision.Fault);
+        Assert.All(new[] { outside, loop, toRoot, toDot, toUp, gone, empty }, result => Assert.Null(result.Folder));
+        Assert.Empty(primitives.Leaked(root.Handle));
+        Assert.False(Directory.Exists(tree.R("missing")));
+    }
+
+    /// <summary>
+    ///     Validates that Block refuses a link at the final name (and a link anywhere on the way) with LinkRefused naming
+    ///     the link as written, and that a link to a file of a file root is returned as the file root's folder decided as
+    ///     a change, so it is Denied and never returned for writing.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_BlockLinkAndFileRootTarget_RefusedLinkOrDenied()
+    {
+        // Arrange: root/latest -> root/real.txt; root/via -> the outside file, which is a file root of the second scope
+        using var tree = new TestTree();
+        tree.Write("real.txt");
+        tree.SymbolicLink("latest", tree.R("real.txt"));
+        tree.SymbolicLink("via", tree.O("secret.txt"));
+        using var block = tree.Open(LinkMode.Block);
+        using var within = tree.OpenRoots(LinkMode.Within, [tree.Root, tree.O("secret.txt")]);
+
+        // Act
+        var blocked = block.Walker.ResolveParent(block.Roots.Roots[0], ["latest"], "latest");
+        var denied = within.Walker.ResolveParent(within.Roots.Roots[0], ["via"], "via");
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, blocked.Decision.Fault);
+        Assert.Equal("latest", blocked.Decision.LinkPath);
+        Assert.Null(blocked.Folder);
+        Assert.Equal(PathFault.Denied, denied.Decision.Fault);
+        Assert.Null(denied.Folder);
+    }
+
+    /// <summary>
     ///     Validates that Open throws the refusal's exception and returns the handle when allowed.
     /// </summary>
     [Fact]

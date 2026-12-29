@@ -110,8 +110,8 @@ operation opens an entry outside the folder it was given.
     new content as a regular file, the temporary name is gone, and the outside files are unchanged.
 - `FileScope-Primitives-NameMetadata`:
   - `PrimitivesSubsystem_StatChild_FileAndLink_MetadataWithoutFollowing` - on the platform primitives, the metadata of
-    a file name reports `File` and the identity of the file's opened handle, and a folder link is reported as `Link`
-    without being followed.
+    a file name reports `File`, the identity of the file's opened handle, and a link count of one, and a folder link is
+    reported as `Link` without being followed.
 - `FileScope-Primitives-DeleteBeneath`:
   - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` - a file and a folder link are removed
     (the link's target and its files are kept), a folder is reported as `IsFolder` and kept, and a missing name is

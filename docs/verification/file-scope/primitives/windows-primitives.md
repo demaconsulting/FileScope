@@ -142,7 +142,10 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity` - a file held open by another stream without
     any sharing is reported as `File` with the identity of its opened handle and no permission bits, because the
     attribute-only open is refused by no sharing mode; a folder is `Folder`, a junction is `Link` and is not followed,
-    and a missing name is `null`.
+    and a missing name is `null`; the link count is one.
+  - `WindowsPrimitives_StatChild_HardLinkedFile_ReportsLinkCount` (Windows) - a file reports a link count of one, and of
+    two (for both names, with the same identity) once it has a second name, also while another stream holds it open
+    without any sharing.
 - `FileScope-Primitives-WindowsPrimitives-Flush`:
   - `WindowsPrimitives_FlushFileAndFolder_HeldHandles_SucceedFolderUnchanged` (Windows) - a created file is flushed
     through its handle and keeps its content, and the folder flush returns without changing the folder's entries.

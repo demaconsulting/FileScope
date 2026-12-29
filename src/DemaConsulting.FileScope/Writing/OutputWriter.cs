@@ -12,14 +12,19 @@ namespace DemaConsulting.FileScope;
 ///     names, and a run killed midway leaves a truncated output. An output is therefore written to a new temporary file
 ///     created exclusively in the destination folder, flushed to storage (with <see cref="Durability.Durable"/>, the
 ///     default), and then renamed over the destination name in one step, after which the folder itself is flushed where
-///     the platform allows it, so a link or hard link at the destination is replaced as a name and its target is never
-///     written. With <see cref="Durability.Relaxed"/> nothing is flushed and the replacement is still one step. Every
+///     the platform allows it, so no file is ever written in place and a hard link at the destination only has its name
+///     replaced. What a symbolic link or junction at the written name means is the scope's link mode (decision C13): the
+///     follow mode replaces the name, the block mode refuses it, and the within mode replaces the link's target, which
+///     must lie under a folder root, in the target's own folder, so the link stays
+///     (<see cref="ParentWalker.ReachWriteTarget"/>). With <see cref="Durability.Relaxed"/> nothing is flushed and the
+///     replacement is still one step. Every
 ///     step is relative to the folder handle that <see cref="ParentWalker"/> verified, so no name is resolved by path
 ///     after the decision. Decisions are returned, not thrown; operating-system errors that are not decisions propagate.
 ///     Thread-safe while the scope's root set is open; concurrent writes of one destination each replace it whole.
 ///     <see cref="OpenReplace"/> applies the same destination handling at open time, for an output written entry by
 ///     entry. When durable, it and <see cref="CreateNew"/> flush the folder after their change too, so the name survives
-///     a power loss; their content is the caller's to flush.
+///     a power loss; their content is the caller's to flush. <see cref="CreateNew"/> never follows a link: it refuses
+///     any existing entry, a link included.
 /// </remarks>
 internal sealed class OutputWriter
 {
@@ -100,8 +105,11 @@ internal sealed class OutputWriter
     ///     Writes an output file atomically, creating its missing folders.
     /// </summary>
     /// <remarks>
-    ///     In order: reach the destination folder with missing folders created; refuse a folder or a special file at the
-    ///     destination (<see cref="PathFault.NotRegularFile"/>), keeping the permissions of a regular file there on Linux
+    ///     In order: reach the destination folder with missing folders created and resolve a link at the destination name
+    ///     by the scope's link mode (<see cref="ParentWalker.ReachWriteTarget"/>: refused at Block, the target's folder
+    ///     and name at Within, the name itself at Follow); refuse a folder or a special file at the
+    ///     destination (<see cref="PathFault.NotRegularFile"/>) and, in the contained modes, a hard-linked file unless
+    ///     the scope allows hard links (<see cref="PathFault.HardLinkRefused"/>), keeping the permissions of a regular file there on Linux
     ///     and macOS, except the setuid, setgid, and sticky bits, which are cleared, read from the name's metadata without
     ///     opening it, so they are kept even for a file the process may
     ///     not read; create a temporary file of the stable pattern <c>.fs-&lt;12 lowercase hex digits&gt;.tmp</c> (see
@@ -113,8 +121,10 @@ internal sealed class OutputWriter
     ///     opened names are not
     ///     pinned and identities come from handles, confirm from the destination name's metadata, without following a
     ///     link, that it now holds the written file. On any
-    ///     failure before the replacement the temporary name is removed. A link or hard link at the destination is
-    ///     replaced as a name; its target is never written.
+    ///     failure before the replacement the temporary name is removed. The file is never written in place: a hard link
+    ///     (allowed) only has its name replaced and its other names keep the old content, and a link at the Within
+    ///     destination stays while its target is replaced; the temporary file is in the target's folder, which needs
+    ///     write access.
     /// </remarks>
     /// <param name="path">The destination as the caller wrote it. Must not be null.</param>
     /// <param name="content">The complete new content.</param>
@@ -142,7 +152,7 @@ internal sealed class OutputWriter
     /// </exception>
     public PathDecision WriteFile(string path, ReadOnlySpan<byte> content, bool refuseReduced)
     {
-        using var parent = Parents.Reach(path, createMissing: true, refuseReduced);
+        using var parent = Parents.ReachWriteTarget(path, createMissing: true, refuseReduced);
         if (!parent.Decision.IsAllowed)
         {
             return parent.Decision;
@@ -240,7 +250,7 @@ internal sealed class OutputWriter
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     public (AtomicWriteStream? Stream, PathDecision Decision) OpenWriteAtomic(string path, bool refuseReduced)
     {
-        var parent = Parents.Reach(path, createMissing: true, refuseReduced);
+        var parent = Parents.ReachWriteTarget(path, createMissing: true, refuseReduced);
         if (!parent.Decision.IsAllowed)
         {
             return (null, parent.Decision);
@@ -288,8 +298,10 @@ internal sealed class OutputWriter
     ///     the temporary name, keeps the previous file, and propagates. Where opened names are not pinned and identities
     ///     come from handles, the destination is then confirmed to hold the new file; that confirmation follows the
     ///     replacement, so a <see cref="PathFault.Changed"/> refusal from it means the previous file was already replaced.
-    ///     A link or hard link at the
-    ///     destination is replaced as a name; its target, and the other names of a hard-linked file, are never written.
+    ///     A link at the
+    ///     destination follows the scope's link mode as for <see cref="WriteFile"/> (the target is replaced at Within and
+    ///     the link stays), and a hard-linked destination is refused in the contained modes unless the scope allows hard
+    ///     links, in which case its name is replaced and the other names keep the old content; the file is never written.
     ///     Nothing is published later: the content is in the destination from the first flushed byte, so it survives a
     ///     program crash or a missed dispose. When the scope is durable (the default), the folder is flushed after the
     ///     replacement at open (on Linux and macOS; a no-op on Windows and the name-based fallback), so the replaced name
@@ -315,7 +327,7 @@ internal sealed class OutputWriter
     /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     public (Stream? Stream, PathDecision Decision) OpenReplace(string path, bool refuseReduced)
     {
-        using var parent = Parents.Reach(path, createMissing: true, refuseReduced);
+        using var parent = Parents.ReachWriteTarget(path, createMissing: true, refuseReduced);
         if (!parent.Decision.IsAllowed)
         {
             return (null, parent.Decision);
@@ -1010,14 +1022,19 @@ internal sealed class OutputWriter
     ///     access-control list), which must not make an existing file look like a new name: it would be replaced with
     ///     default permissions. The metadata needs only search permission on the folder. A denial of the metadata itself
     ///     fails the write before anything is created; it never falls back to default permissions for an existing file.
+    ///     The name is the target's (<see cref="ParentWalker.ReachWriteTarget"/> has resolved a link at the written
+    ///     name), so the permissions kept are the target's, and a hard-linked file is refused in the contained modes
+    ///     unless the scope allows hard links (<see cref="AccessEvaluator.CheckWriteName"/>).
     /// </remarks>
     /// <param name="folder">The verified folder.</param>
     /// <param name="name">The destination name.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
-    ///     Refused with <see cref="PathFault.NotRegularFile"/> for a folder or a special file; otherwise allowed, with the
+    ///     Refused with <see cref="PathFault.NotRegularFile"/> for a folder or a special file,
+    ///     <see cref="PathFault.HardLinkRefused"/> for a hard-linked file the scope does not allow, and
+    ///     <see cref="PathFault.Changed"/> for a link that appeared in a contained scope; otherwise allowed, with the
     ///     permission bits of a regular file to keep (Linux and macOS) less the setuid, setgid, and sticky bits, or
-    ///     <see langword="null"/> for a new name, a link, or on Windows.
+    ///     <see langword="null"/> for a new name, a link in the follow mode, or on Windows.
     /// </returns>
     /// <exception cref="UnauthorizedAccessException">
     ///     Thrown, naming the path as written, when the operating system denies reading the destination's metadata.
@@ -1028,17 +1045,18 @@ internal sealed class OutputWriter
     /// </exception>
     private (PathDecision Decision, UnixFileMode? Permissions) InspectDestination(FsHandle folder, string name, string input)
     {
-        ChildMetadata? existing;
-        try
+        var existing = StatChildOrDenied(folder, name, input);
+
+        // A hard-linked file is refused as a read refuses it, unless hard links are allowed; a link that is there now
+        // appeared after the target was reached and is refused as changed (the contained modes only)
+        var allowed = Parents.Walker.Evaluator.CheckWriteName(existing, input);
+        if (!allowed.IsAllowed)
         {
-            existing = Primitives.StatChild(folder, name);
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            throw Denied(input, ex);
+            return (allowed, null);
         }
 
-        // A new name or a link is replaced as a name: the new file gets default permissions
+        // A new name is created with default permissions, and so is a link in the follow mode, which replaces it as a
+        // name; a contained scope never gets here with a link, which ReachWriteTarget resolved or refused
         if (existing is null || existing.Kind == EntryKind.Link)
         {
             return (PathDecision.Allow(input), null);

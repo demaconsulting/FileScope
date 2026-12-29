@@ -109,6 +109,140 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates that reaching the target of a write is the plain reach for everything that is not a link: a regular
+    ///     file and a name that does not exist return the same folder, name, root, and segments as the plain reach in every
+    ///     mode, and a missing folder of the written path is created.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_NotALinkOrFollow_SameAsReach()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/a/file.txt exists
+            using var tree = new TestTree();
+            tree.Write("a/file.txt");
+            using var scope = tree.Open(mode);
+            var primitives = scope.Roots.Primitives;
+
+            // Act
+            using var file = scope.Parents.ReachWriteTarget("a/file.txt", createMissing: true, refuseReduced: false);
+            using var missing = scope.Parents.ReachWriteTarget("a/new.txt", createMissing: true, refuseReduced: false);
+            using var created = scope.Parents.ReachWriteTarget("made/deeper/f.txt", createMissing: true, refuseReduced: false);
+            using var plain = scope.Parents.Reach("a/file.txt", createMissing: true, refuseReduced: false);
+
+            // Assert
+            Assert.Equal(tree.R("a"), primitives.GetRealPath(file.Folder!));
+            Assert.Equal("file.txt", file.Name);
+            Assert.Equal(plain.Requested, file.Requested);
+            Assert.Same(plain.Root, file.Root);
+            Assert.Equal("new.txt", missing.Name);
+            Assert.Equal(tree.R("made/deeper"), primitives.GetRealPath(created.Folder!));
+            Assert.True(Directory.Exists(tree.R("made/deeper")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link at the final name of a write is decided by the link mode: the follow mode returns the
+    ///     link's own folder and name (the name is replaced), the block mode refuses it naming the link as written, and the
+    ///     within mode returns the folder and name of the link's target, under the same root, while the link's own folder
+    ///     is released, so that exactly one folder handle stays open.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_LinkAtName_FollowNameBlockRefusedWithinTarget()
+    {
+        // Arrange: root/links/latest -> root/real/v1.txt
+        using var tree = new TestTree();
+        tree.Write("real/v1.txt");
+        tree.SymbolicLink("links/latest", tree.R("real/v1.txt"));
+        var follow = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var contained = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var followScope = tree.Open(LinkMode.Follow, follow);
+        using var block = tree.Open(LinkMode.Block, contained);
+        using var within = tree.Open(LinkMode.Within, contained);
+
+        // Act
+        using var followed = followScope.Parents.ReachWriteTarget("links/latest", createMissing: true, refuseReduced: false);
+        using var blocked = block.Parents.ReachWriteTarget("links/latest", createMissing: true, refuseReduced: false);
+        var withinTarget = within.Parents.ReachWriteTarget("links/latest", createMissing: true, refuseReduced: false);
+        var open = contained.Leaked(within.Roots.Roots[0].Handle, block.Roots.Roots[0].Handle);
+        var folder = withinTarget.Folder!;
+
+        // Assert
+        Assert.Equal(tree.R("links"), followScope.Roots.Primitives.GetRealPath(followed.Folder!));
+        Assert.Equal("latest", followed.Name);
+        Assert.Equal(PathFault.LinkRefused, blocked.Decision.Fault);
+        Assert.Equal("links/latest", blocked.Decision.LinkPath);
+        Assert.Null(blocked.Folder);
+        Assert.True(withinTarget.Decision.IsAllowed);
+        Assert.Equal("v1.txt", withinTarget.Name);
+        Assert.Same(within.Roots.Roots[0], withinTarget.Root);
+        Assert.Equal(tree.R("real"), within.Roots.Primitives.GetRealPath(folder));
+        Assert.Equal([folder], open);
+        withinTarget.Dispose();
+    }
+
+    /// <summary>
+    ///     Validates that a folder is created only for the path the caller wrote and never from a link's text: a missing
+    ///     folder of the written path is created even when the name is a link, a dangling link whose folder is missing is
+    ///     refused with NotFound without creating that folder, and a dangling link whose folder exists resolves to the
+    ///     name that does not exist yet.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_DanglingLink_FoldersNeverCreatedFromLinkText()
+    {
+        // Arrange: root/real exists; root/ok -> root/real/new.txt, root/gone -> root/missing/deeper/new.txt (both dangling)
+        using var tree = new TestTree();
+        tree.Folder("real");
+        tree.SymbolicLink("ok", tree.R("real/new.txt"));
+        tree.SymbolicLink("gone", tree.R("missing/deeper/new.txt"));
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        using var ok = scope.Parents.ReachWriteTarget("ok", createMissing: true, refuseReduced: false);
+        using var gone = scope.Parents.ReachWriteTarget("gone", createMissing: true, refuseReduced: false);
+        using var written = scope.Parents.ReachWriteTarget("made/f.txt", createMissing: true, refuseReduced: false);
+
+        // Assert
+        Assert.True(ok.Decision.IsAllowed);
+        Assert.Equal("new.txt", ok.Name);
+        Assert.Equal(tree.R("real"), scope.Roots.Primitives.GetRealPath(ok.Folder!));
+        Assert.Equal(PathFault.NotFound, gone.Decision.Fault);
+        Assert.False(Directory.Exists(tree.R("missing")));
+        Assert.True(written.Decision.IsAllowed);
+        Assert.True(Directory.Exists(tree.R("made")));
+    }
+
+    /// <summary>
+    ///     Validates that a target reached through a link in a folder that is not on a known local file system is reported
+    ///     as a reduced reach when the scope accepted reduced guarantees, and is refused with NetworkRefused before any
+    ///     change when the caller cannot report it.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_TargetFolderReduced_MarkedOrRefusedUnreported()
+    {
+        // Arrange: root/latest -> root/real/v1.txt, with root/real reported as on a network file system
+        using var tree = new TestTree();
+        tree.Write("real/v1.txt");
+        tree.SymbolicLink("latest", tree.R("real/v1.txt"));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapLocality = (real, locality) => real is not null && real.StartsWith(tree.R("real"), StringComparison.Ordinal) ? FileSystemLocality.Network : locality,
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives, acceptReducedGuarantees: true);
+
+        // Act
+        using var reported = scope.Parents.ReachWriteTarget("latest", createMissing: true, refuseReduced: false);
+        using var refused = scope.Parents.ReachWriteTarget("latest", createMissing: true, refuseReduced: true);
+
+        // Assert
+        Assert.True(reported.Decision.IsAllowed);
+        Assert.True(reported.Decision.ReducedGuarantees);
+        Assert.Equal(PathFault.NetworkRefused, refused.Decision.Fault);
+        Assert.Null(refused.Folder);
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle, reported.Folder!));
+    }
+
+    /// <summary>
     ///     Validates that a link in the folders of a change's target is refused in the block mode naming the caller's
     ///     text through the link, whether the link is the parent itself, a folder above a missing parent, or met while
     ///     the missing folders are created.

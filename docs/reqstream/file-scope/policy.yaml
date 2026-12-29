@@ -117,17 +117,20 @@ sections:
           - id: FileScope-Policy-FileRootReadOnly
             title: >-
               The Policy subsystem shall refuse every change of a file root, in every form and whether or not the scope
-              is read-only, with the Denied fault, including the check that accesses nothing, and refuse every other
-              path as outside the roots.
+              is read-only, with the Denied fault, including the check that accesses nothing and a change through a link
+              whose target is the file of a file root, and refuse every other path as outside the roots.
             justification: |
               Decomposes FileScope-System-FileRootReadOnly. The decision is made where the change reaches the folder
-              that holds the file, and again by the access check, so the two agree.
+              that holds the file, and again by the access check, so the two agree; a write through a link is decided
+              for the root its target was reached under (decision C13).
             children:
               - FileScope-Policy-AccessEvaluator-FileRootChange
+              - FileScope-Policy-AccessEvaluator-WriteName
               - FileScope-Policy-Scope-FileRootReadOnly
               - FileScope-Writing-ParentWalker-FileRoot
             tests:
               - PolicySubsystem_FileRoots_FileRootReadOnly
+              - PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied
 
           - id: FileScope-Policy-LocalFileSystems
             title: >-
@@ -208,18 +211,43 @@ sections:
             tests:
               - PolicySubsystem_LinkResolution_MappedRefusedAndLoop
 
+          - id: FileScope-Policy-WriteLinkResolution
+            title: >-
+              In the within and block modes the Policy subsystem shall resolve the folder and final name that a change
+              is made at when the final name is a link: refuse it with the LinkRefused fault naming the link in the
+              block mode, and in the within mode walk its target from held handles (a chain of links, relative targets
+              with parent segments, absolute targets mapped onto a root, at most 40 links) to the folder and name of
+              the target, refusing a target under no root with OutsideRoots, a target under a file root or in a
+              read-only scope with Denied, and a walk with no name left with NotRegularFile, never creating a folder
+              from a link's text, and shall refuse with HardLinkRefused a hard-linked file that a write would replace
+              unless hard links are allowed.
+            justification: |
+              Decomposes FileScope-System-LinkAwareWrites (decision C13). The resolution is the same walk every read
+              uses, in its resolve-to-parent-and-final-name mode, so a write cannot be decided more weakly than a read,
+              and the result is one held folder handle and one name, so the change that follows is one operation relative
+              to it. Scope.Check stays lexical, so an allowed check is not a promise.
+            children:
+              - FileScope-Policy-PathWalker-ResolveParent
+              - FileScope-Policy-AccessEvaluator-WriteName
+              - FileScope-Policy-Scope-WriteLinks
+            tests:
+              - PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied
+
           - id: FileScope-Policy-HardLinks
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
               existing file with more than one hard link when it is opened for reading, for its facts (metadata and
-              existence), or for a conditional deletion, and with the Changed fault a file whose opened name was removed
-              after it was opened.
+              existence), for a conditional deletion, or as the name a write would replace, unless hard links are
+              allowed, and with the Changed fault a file whose opened name was removed after it was opened.
             justification: |
               Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
               after the open drops its link count to one, so a removed name is refused as well. The facts of a
-              hard-linked file are those of the file it names, so they are refused like its content.
+              hard-linked file are those of the file it names, so they are refused like its content. A write reads the
+              permissions of the file it replaces and breaks its share, so the name it replaces is refused by the same
+              link count (decision C13).
             children:
               - FileScope-Policy-AccessEvaluator-HardLinks
+              - FileScope-Policy-AccessEvaluator-WriteName
               - FileScope-Policy-AccessEvaluator-Unverified
               - FileScope-Policy-AccessEvaluator-Unchanged
               - FileScope-Policy-AccessEvaluator-SingleLink

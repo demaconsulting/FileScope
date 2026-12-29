@@ -76,6 +76,30 @@ sections:
                 tests:
                   - PathWalker_TryOpen_LinkLoop_RefusedAfterBudget
 
+              - id: FileScope-Policy-PathWalker-ResolveParent
+                title: >-
+                  In the contained modes the PathWalker unit shall resolve the folder and final name of a change from a
+                  held root without opening the final name: a name that is not a link, or does not exist, returns its
+                  held folder (a reopened root handle directly below the root) and the name; a link is refused with
+                  LinkRefused naming the link in the block mode and, in the within mode, resolved by the same link loop as
+                  a read (chains, relative targets with parent segments popping held folders, absolute targets mapped onto
+                  a root, 40 links) to the folder and name of the target, refusing a target under no root with
+                  OutsideRoots, the file of a file root with Denied, a walk with no name left or a root with
+                  NotRegularFile, and a missing folder with NotFound without creating anything, and leaving no handle open
+                  but the returned folder; a link retargeted at the read of the link or the folder of the target swapped
+                  for a link shall change nothing outside the roots.
+                justification: |
+                  Decomposes FileScope-Policy-WriteLinkResolution (decision C13). The audit's resolve-to-parent mode: the
+                  final name is looked at with a metadata query relative to a held folder and never opened, so the walk
+                  ends with one verified folder and one name for one operation relative to it, and every hop is a link read
+                  on a held folder, so the only thing a race changes is which in-root name is the target (threat model R28).
+                tests:
+                  - PathWalker_ResolveParent_FileMissingAndRegular_ReturnsFolderAndName
+                  - PathWalker_ResolveParent_LinkChainRelativeAndAbsoluteAndDotDot_ResolvedFromHeldHandles
+                  - PathWalker_ResolveParent_LinkToOutsideLoopRootOrMissingFolder_Refused
+                  - PathWalker_ResolveParent_BlockLinkAndFileRootTarget_RefusedLinkOrDenied
+                  - ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside
+
               - id: FileScope-Policy-PathWalker-PostCheck
                 title: >-
                   The PathWalker unit shall decide on the opened handle's facts and real path, observed on the handle

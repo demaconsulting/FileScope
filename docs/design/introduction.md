@@ -31,7 +31,9 @@ their tests one consistent, safe way to work with the file system.
 > additions). The 0.2.1 release adds, additively, the resource resolver of the new Resources subsystem (issue 47):
 > `IResourceResolver`, implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the
 > decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
-> appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. Every API in this document
+> appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release changes
+> behavior without changing the public API: a root inside another root is opened through it under the link mode (issue
+> 54), and a write follows the scope's link mode at the final name (issue 55, decision C13). Every API in this document
 > that is not listed above is planned (see *Implementation Plan*), and a
 > planned API, including deny patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
 > in the threat model.
@@ -122,7 +124,19 @@ fixed (the threat model's *Design Invariants* section states the same):
 
 At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
 default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
-either contained level.
+either contained level, to reads and to writes alike.
+
+A write is made at a name, and a symbolic link or junction at that name means what the level says:
+
+| Level | A write at a name that is a link |
+| --- | --- |
+| 1. Anything goes | The link is replaced as a name (unchanged) |
+| 2. I have links but stay under my roots | The target is replaced if it is under a folder root; else refused |
+| 3. Trust nothing (default) | Refused |
+
+At level 2 the link is resolved without a race, the link stays, and a write never lands outside the roots. A hard-linked
+name is never written in place: it is refused at levels 2 and 3 unless `AllowHardLinks`, and then only its name is
+replaced.
 
 Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
 redirect an operation. Every feature maps onto these levels; no feature adds its own exception. For a contributor or an
@@ -136,6 +150,11 @@ agent:
   behaves exactly like a folder root that contains only that file.
 - The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
   that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
+- An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
+  the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
+  any existing entry. These are the only three ways a link name is treated (decision C13).
+- There is no per-root write flag: a write reaches only a folder root of a scope that is not read-only, so "a root that
+  permits writing" never means more than that.
 
 ## Software Structure
 
@@ -220,21 +239,25 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
   to the repository root.
 - **C9 - Command-line versus configuration patterns**: Command-line patterns replace configuration includes;
   configuration excludes still apply, except to literal names.
-- **C10 - Outputs that are links**: Generated outputs replace a link or hard link; in-place fixers rewrite the resolved
-  target with change detection. Replace-at-open (`Scope.CreateOrReplace`, 0.1.0-beta.4) replaces the name when the file
-  is opened and so follows the same rule; nothing truncates a file in place.
+- **C10 - Outputs that are links** (superseded by C13 on 2026-12-29; kept as recorded): Generated outputs replace a link
+  or hard link; in-place fixers rewrite the resolved target with change detection. Replace-at-open
+  (`Scope.CreateOrReplace`, 0.1.0-beta.4) replaces the name when the file is opened and so follows the same rule;
+  nothing truncates a file in place. C13 keeps "nothing truncates a file in place" and changes what a link at the
+  written name means in the contained modes.
 - **C11 - Environment variables**: `${VAR}` with `$${` escape, undefined or empty is an error, only in documented keys;
   refused for paths in contained modes.
 - **C12 - Shared link-policy option**: `--file-access follow|within|block` with repeatable `--allow-root`; see below.
+- **C13 - Writes land at the resolved target** (2026-12-29; supersedes C10): A write follows the scope's link mode at
+  the final name; the rules and their reasons are below. Follow is unchanged.
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
 - **D2 - Hard links in contained modes**: Reading or reporting the metadata or existence of a file with more than one
-  hard link is refused; the planned in-place rewrite will refuse it too.
+  hard link is refused; so is writing it, as decision C13 states; the planned in-place rewrite will refuse it too.
 - **D3 - Target frameworks**: `net10.0;net11.0` at the start, `net8.0;net9.0;net10.0;net11.0` since 0.1.0-beta.3; see
   below.
 - **D4 to D7**: CodeQL `cs/path-combine`, fail closed, internal primitives, and requirements with their
   implementation; see below.
 
-The reasons for C1 to C12 are recorded in the path-handling audit (see *References*).
+The reasons for C1 to C12 are recorded in the path-handling audit (see *References*); C13 states its own.
 
 ### C12 - Shared Link-Policy Option
 
@@ -243,6 +266,53 @@ Every DEMA Consulting tool that reads, lists, or writes files named by its user 
 `within`. DictionaryMark's shipped values `any`, `roots`, `no-symlinks`, and `roots,no-symlinks` are accepted as
 aliases (`follow`, `within`, `block`, `block`) for one major version. The name was already shipped by DictionaryMark and
 CanvasNet, so keeping it breaks nobody, and each mode is a single word.
+
+### C13 - Writes Land at the Resolved Target
+
+Decided by the owner on 2026-12-29, on the issue "Writes follow the scope's link mode at the final name" (#55). It
+supersedes decision C10, whose rule was that a link or hard link at a written name is replaced as a name at every level.
+C10 stays recorded above; what follows is the rule that applies from 0.4.0.
+
+A write puts content at a name, so a symbolic link or junction at that name is decided by the scope's link mode like
+every other use of a path's content:
+
+- **Block**: the write is refused with `LinkRefused`, naming the link as written (`LinkPath`); nothing is created or
+  changed.
+- **Within**: the link is resolved without a race, from held folder handles (every hop is a link read relative to a held
+  folder, the target text is walked again from a held root or folder handle, `..` returns to a held handle, an absolute
+  target is mapped by text onto a root, at most 40 links, a loop is refused). When the target lies under a **folder
+  root** of a scope that is not read-only, the target is replaced atomically, by a temporary file in the target's own
+  folder with the target's permissions kept as for any overwrite, and the link stays. Any other target is refused:
+  `OutsideRoots` for a target under no root, `Denied` for the file of a file root, `NotRegularFile` for a folder or
+  when no name is left, `NotFound` for a missing folder. A dangling link creates its target when the target's folder
+  exists; no folder is ever created from a link's text. There is no per-root write flag: "a root that permits writing"
+  means a folder root of a scope that is not read-only.
+- **Follow** (and `Scope.Trusted()`): unchanged, the link is replaced as a name, exactly as C10 said. Whether Follow
+  should write through links as well is an open owner question, not part of this decision.
+- **Hard links**: a file with more than one link at the written name (after link resolution) is refused with
+  `HardLinkRefused` in the contained modes unless `AllowHardLinks`, the rule every read already has (D2), which applies
+  at either contained level. With `AllowHardLinks` the **name** is replaced (copy on write): the other names keep the
+  old content. A file is never written in place at any level, which is what C10 forbade and still does. At Follow a hard
+  link is replaced as a name, as before.
+- **Three link-name operations only**: an operation that uses the content of a name (`WriteFile`, `OpenWriteAtomic`,
+  `OpenReplace`) is governed by the link mode as above; an operation whose definition is the entry (`Delete`, which
+  removes the link itself at every level) acts on the entry; an exclusive creation (`CreateNew`) never follows a link
+  and refuses any existing entry, a link included, with `Exists` at every level.
+- **`Scope.Check(path, ScopeAccess.Write)` stays lexical** (no file-system access, as for a read): it cannot see a link
+  or a hard link at the name, so an allowed check is not a promise, and the write decides. A test pins this.
+- **Streams pin the target when they are opened** (`OpenWriteAtomic`, `Write`); the commit goes there even when the link
+  is retargeted during a long write. `CreateOrReplace` replaces the target at open.
+
+Why: the link such as `latest` should keep naming the newest file, which is what a write through it means to its user;
+Block's promise is that no operation uses a link, and replacing a link silently was a surprise that differed from every
+other operation; and the write grants no new reach, because at Within every write still lands under a folder root that
+already permitted writing the same path directly, and at Block it is stricter. Hard links are refused by default for the
+reason D2 gives for reads: the write reads the metadata of a file that may lie outside every root and silently breaks
+its share. Consequences, all documented in the user guide: replacing needs write access to the target's **folder**, not
+only the file; a crash leftover `.fs-*.tmp` is in the target's folder, which can differ from the link's folder;
+ownership, access-control lists, extended attributes, alternate data streams, and the creation time of the target are
+not preserved, as for any overwrite; and a link retargeted between its resolution and the rename only changes which
+in-root name is replaced, never whether the write stays under a root (threat model R28).
 
 ### D1 - Central Type Name
 
@@ -259,8 +329,9 @@ file that may lie outside every root; a scope option (`AllowHardLinks`) lets a h
 trees allow it. A listing reports only the names and kinds the folder records, so a hard link is listed as a file and
 no metadata of the linked file is read. The TOCTOU spike confirmed
 that a hard link inside a root reads outside data on all three operating systems and that only the link count reveals
-it; refusal by link count held in every race. Generated outputs are unaffected: atomic replacement replaces the name and
-never writes through a hard link.
+it; refusal by link count held in every race. Writing a hard-linked name is refused for the same reason unless the scope
+allows hard links (decision C13), and then only the name is replaced: atomic replacement never writes through a hard
+link.
 
 ### D3 - Target Frameworks
 

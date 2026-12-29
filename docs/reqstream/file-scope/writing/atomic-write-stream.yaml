@@ -17,15 +17,16 @@ sections:
                   On commit the AtomicWriteStream unit shall flush the streamed content to storage (and, after the
                   replacement, the folder) unless the scope's durability is relaxed, and replace the
                   destination name with the temporary file in one step, so the destination holds the complete content,
-                  replacing a file, symbolic link, or hard link there as a name and never writing through it, and, on
+                  replacing a file there (a symbolic link in the follow mode as a name, and a hard link, when hard links are
+                  allowed, by name only) and never writing in place, and, on
                   Linux and macOS, keeping the permission bits of a replaced file.
                 justification: |
                   A large output is written in pieces without being held in memory, and a reader never sees a partial
-                  file; replacing the name never writes through a link or a hard link (decision C10). The flushes make
-                  the result survive a power loss unless the caller relaxed the durability (issue 33).
+                  file; replacing the name never writes in place through a link or a hard link (decisions C10 and C13). The
+                  flushes make the result survive a power loss unless the caller relaxed the durability (issue 33).
                 tests:
                   - AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries
-                  - AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough
+                  - AtomicWriteStream_Commit_HardLinkAtDestination_PerModeAndAllowHardLinks
                   - AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole
                   - AtomicWriteStream_Commit_Durable_FlushesFileThenFolder
                   - AtomicWriteStream_Commit_Relaxed_ReplacedWithoutFlushes
@@ -53,7 +54,7 @@ sections:
                   second commit, and refuses a commit after disposal.
                 justification: |
                   A stream that could be read, seeked, or truncated would reintroduce the in-place overwrite that
-                  writes through links and leaves truncated outputs (decision C10).
+                  writes through links and leaves truncated outputs (decision C10, kept by C13).
                 tests:
                   - AtomicWriteStream_Contract_WriteOnlyNotSeekableCommitIdempotent
                   - AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole
@@ -80,3 +81,18 @@ sections:
                 tests:
                   - AtomicWriteStream_Open_FolderAtDestinationAndMissingFolders_RefusedAndCreated
                   - AtomicWriteStream_Open_ReadOnlyScope_Refused
+
+              - id: FileScope-Writing-AtomicWriteStream-PinnedTarget
+                title: >-
+                  The AtomicWriteStream unit shall be opened at the destination's target as the scope's link mode decides
+                  it (refused at Block with LinkRefused when the destination is a link, the folder and name of the link's
+                  target under a folder root at Within, a hard-linked destination refused unless hard links are allowed),
+                  own the target's verified folder handle from the open, and commit there even when the link is retargeted
+                  after the open, leaving the link in place and creating no temporary file or change at Block.
+                justification: |
+                  Decomposes FileScope-Writing-LinkAwareWrites (decision C13): a stream is linearized at open. A long
+                  write must not be redirected by a link that changes while it runs, and the commit is one rename in the
+                  folder the stream already holds (threat model R28).
+                tests:
+                  - AtomicWriteStream_Commit_LinkRetargetedAfterOpen_CommitsToPinnedTarget
+                  - AtomicWriteStream_Commit_HardLinkAtDestination_PerModeAndAllowHardLinks

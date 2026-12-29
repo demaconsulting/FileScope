@@ -149,6 +149,34 @@ parent of a change's target, see *ParentWalker*):
    this marker is the only report that a given operation crossed a file system mounted inside a local root (threat
    model R15).
 
+**`ResolveParent(HeldRoot root, IReadOnlyList<string> relative, string input)`** (requirement
+`FileScope-Policy-PathWalker-ResolveParent`, decision C13) resolves the folder and the final name that a change to a
+name below a held root is made at, following the link mode when that name is a link. It is the
+resolve-to-parent-and-final-name mode of the same walk (`Walk` with `toParent`), so nothing about links is decided
+twice. It returns a `ParentWalk` (`Folder`, `Name`, `Root`, `Decision`): the folder is open and owned by the caller, or
+the refusal comes with no handle.
+
+1. No segment (the root itself) is refused with `NotRegularFile`.
+2. Walk as step 3 of `Resolve`, but at the last queued name do not open it: look at it with `StatChild` relative to the
+   held folder (`StatName`, a denial throws `UnauthorizedAccessException` naming the input). A name that is not a link,
+   or does not exist, ends the walk: the folder is the top of the held stack (ownership moves to the caller) or, when
+   the walk is still directly below the root, a reopened root handle, and the name is the final name. The kernel fast
+   path is never used.
+3. A link goes through the common link block (step 4 and 5 of `Resolve`: `CheckLink`, which refuses at Block with
+   `LinkRefused` naming the link, `ReadLink`, the 40-link budget with the loop refusal, and the splice into the
+   remaining names). The loop continues on the new final name, so a chain of links is resolved by the same loop, `..`
+   pops the held stack, and an absolute target restarts from the root it maps onto. A walk that ends with no name left
+   (a link to `.`, `..`, or a root) is refused with `NotRegularFile`. A target whose folder is missing is `NotFound`:
+   no folder is ever created from link text.
+4. Decide on the result as a change: `AccessEvaluator.CheckChangeUnder(input, root)` refuses a read-only scope and the
+   folder of a file root (`Denied`, so a link whose target is the file of a file root is never written), then the folder
+   is decided on as the end of a walk is (`Decide`: locality, mount boundary, settled confirmation, real path under a
+   root), marked reduced when the root or a step was.
+
+Every hop is a link read on a folder handle the walk holds, every folder is opened relative to the folder before it
+without following a link, and the result is one held folder and one name, so a caller that changes the name with one
+operation relative to that handle cannot be redirected by anything done to the paths afterwards (threat model R28).
+
 **`OpenChild(folder, root, requested, name, intent, input, requestedFromListing = true)`** - opens one name relative to
 a held folder with the primitives' no-follow `OpenChild`, computes `Crosses` against the held folder, and decides on the
 opened entry with the same `Decide` step as the end of a walk
@@ -182,7 +210,8 @@ handle. Null arguments throw `ArgumentNullException`.
 - `RootSet`, `HeldRoot`, and `AccessEvaluator`.
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
   conversion of `PathErrors`.
-- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetLocality`,
+- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `StatChild` (the final name of
+  `ResolveParent`), `TryKernelResolve`, `GetInfo`, `GetLocality`,
   `GetMountId`, `GetRealPath`, `OpenedNamesPinned`, `PinsOpenedName`, and `SynchronizeFolder`. On Windows held folder
   handles are opened without delete sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the
   `*at` calls never re-resolve a path.
@@ -190,5 +219,6 @@ handle. Null arguments throw `ArgumentNullException`.
 #### Callers
 
 The `Scope` facade (reads, listings, metadata, and `Check`) and the Writing subsystem's `ParentWalker` (the folders of
-every change) call it, and so does the Traversal subsystem: `GlobEnumerator` opens literal patterns and bases with
-`TryOpen`, and `TreeWalker` opens listed names with `OpenChild` and resolves links with `Resolve` and `OpenFollowing`.
+every change, and `ResolveParent` for the target of a write at a link name) call it, and so does the Traversal
+subsystem: `GlobEnumerator` opens literal patterns and bases with `TryOpen`, and `TreeWalker` opens listed names with
+`OpenChild` and resolves links with `Resolve` and `OpenFollowing`.

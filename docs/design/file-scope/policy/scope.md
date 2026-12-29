@@ -84,7 +84,11 @@ operating-system handles (it has no roots), so disposing it is optional: a tool 
 undefined `ScopeAccess` value with `ArgumentOutOfRangeException` (an argument error, not a decision, so it can never be
 decided as a read in a read-only scope), runs `PathWalker.CheckPath` and, for `Write`, `AccessEvaluator.CheckChange`
 (with the resolved path, so a path under a file root is refused with `Denied` whether or not the scope is read-only),
-never marking a decision reduced.
+never marking a decision reduced. `Check` is lexical for a write exactly as for a read (requirement
+`FileScope-Policy-Scope-WriteLinks`): it cannot see a link or a hard link at the name, so a link name that the write
+refuses at Block (or resolves at Within) and a hard-linked name that the write refuses without `AllowHardLinks` are
+`Allowed` by `Check`, and an allowed check is not a promise. The one write refusal it makes without I/O is the
+read-only rule (a read-only scope and a file root, `Denied`).
 
 **File roots** (FileScope issue 51; requirements `FileScope-Policy-Scope-FileRoots` and
 `FileScope-Policy-Scope-FileRootReadOnly`) - no operation adds a decision for a file root: a file root is a folder root
@@ -193,12 +197,13 @@ number removed when the folder was cleaned up, also when nothing was old enough,
 `RefusesUnreported`.
 
 **Replace at open** (requirement `FileScope-Policy-Scope-ReplaceAtOpen`) - `TryCreateOrReplace` runs `TryReplace`:
-`CheckChange` (read-only scope, link mode, roots), then `OutputWriter.OpenReplace(path, refuseReduced)` (see
+`CheckChange` (read-only scope, roots), then `OutputWriter.OpenReplace(path, refuseReduced)` (see
 *OutputWriter*), and returns the write-only, seekable stream with the decision (marked reduced when the replacement
 ran with reduced guarantees). `CreateOrReplace` throws the refusal's exception and passes `refuseReduced` set to
 `RefusesUnreported`, so a bare stream, which cannot report a reduction, is refused with `NetworkRefused` before any
-change. The destination is replaced when it is opened (a link or hard link at the name is replaced as a name), so this
-is not in-place truncation (decision C10).
+change. The destination is replaced when it is opened (a link at the name follows the link mode: refused at Block, its
+target replaced at Within with the link kept, the name replaced at Follow; a hard-linked name is refused unless
+`AllowHardLinks`, and then only its name is replaced), so this is not in-place truncation (decision C13).
 
 **Streaming write** - `TryOpenWriteAtomic` returns the `AtomicWriteStream` of `OutputWriter.OpenWriteAtomic` (see
 *AtomicWriteStream*) and `OpenWriteAtomic` throws the refusal's exception. The stream is write-only and not seekable

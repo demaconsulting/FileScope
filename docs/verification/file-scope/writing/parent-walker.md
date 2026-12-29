@@ -69,3 +69,18 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_ReachFolder_ParentOfFileRoot_OutsideRoots` - the folder that holds the file root, and the folder
     above it, are `OutsideRoots` (also with a folder root next to the file root), while the folder root itself is
     reached.
+- `FileScope-Writing-ParentWalker-ReachWriteTarget` (decision C13; the symbolic-link tests are skipped without the
+  privilege on Windows):
+  - `ParentWalker_ReachWriteTarget_NotALinkOrFollow_SameAsReach` - in every link mode a regular file and a name that
+    does not exist return the same folder, name, root, and segments as the plain reach, and the missing folders of a
+    written path are created.
+  - `ParentWalker_ReachWriteTarget_LinkAtName_FollowNameBlockRefusedWithinTarget` - with `links/latest` a symbolic link
+    to `real/v1.txt`, the follow mode returns the link's own folder and name, the block mode refuses it with
+    `LinkRefused` and `LinkPath` the path as written, and the within mode returns the folder `real` and the name
+    `v1.txt` under the same root, with exactly one folder handle left open (the link's own folder is released).
+  - `ParentWalker_ReachWriteTarget_DanglingLink_FoldersNeverCreatedFromLinkText` - a dangling link whose target folder
+    exists resolves to that folder and the missing name, one whose folder is missing is `NotFound` and no folder is
+    created, while a missing folder of the written path is still created.
+  - `ParentWalker_ReachWriteTarget_TargetFolderReduced_MarkedOrRefusedUnreported` - a target folder reported on a
+    network file system, with reduced guarantees accepted, is returned marked reduced, and is refused with
+    `NetworkRefused` and no handle when the caller cannot report it.

@@ -35,36 +35,53 @@ public class OutputWriterTests
     }
 
     /// <summary>
-    ///     Validates that a hard link to an outside file at the destination is replaced as a name in every link mode, so
-    ///     the outside file is never written.
+    ///     Validates that a hard-linked destination is decided per level and never written through: the follow mode
+    ///     replaces the name; the within and block modes refuse it with HardLinkRefused unless the scope allows hard
+    ///     links, in which case (in every mode) the name is replaced, so the outside file, the other name, keeps its
+    ///     content and stays a regular file with its own name.
     /// </summary>
     [Fact]
-    public void OutputWriter_WriteFile_HardLinkAtDestination_ReplacedNeverWrittenThrough()
+    public void OutputWriter_WriteFile_HardLinkAtDestination_PerModeAndAllowHardLinks()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
-            // Arrange: root/hl.txt is a second name of outside/secret.txt
-            using var tree = new TestTree();
-            tree.HardLink("hl.txt", tree.O("secret.txt"));
-            var before = tree.OutsideSnapshot();
-            using var scope = tree.Open(mode);
+            foreach (var allow in new[] { false, true })
+            {
+                // Arrange: root/hl.txt is a second name of outside/secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.Open(mode, allowHardLinks: allow);
 
-            // Act
-            var decision = scope.Writer.WriteFile("hl.txt", "NEW"u8, refuseReduced: false);
+                // Act
+                var decision = scope.Writer.WriteFile("hl.txt", "NEW"u8, refuseReduced: false);
 
-            // Assert
-            Assert.True(decision.IsAllowed, mode.ToString());
-            Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
-            Assert.Equal(before, tree.OutsideSnapshot());
+                // Assert
+                var label = $"{mode}/allow={allow}";
+                Assert.Equal(before, tree.OutsideSnapshot());
+                Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+                if (mode == LinkMode.Follow || allow)
+                {
+                    Assert.True(decision.IsAllowed, label);
+                    Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
+                }
+                else
+                {
+                    Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+                    Assert.Equal(TestTree.Secret, File.ReadAllText(tree.R("hl.txt")));
+                }
+            }
         }
     }
 
     /// <summary>
-    ///     Validates that a symbolic link to an outside file at the destination is replaced by a regular file in every link
-    ///     mode, so the outside file is never written.
+    ///     Validates that a symbolic link to an outside file at the destination is decided per level: the follow mode
+    ///     replaces the name by a regular file (the outside file is never written); the block mode refuses it naming the
+    ///     link as written; the within mode refuses it because its target is under no root. In every case the outside
+    ///     files keep their content.
     /// </summary>
     [Fact]
-    public void OutputWriter_WriteFile_SymbolicLinkAtDestination_ReplacedAsName()
+    public void OutputWriter_WriteFile_SymbolicLinkToOutsideAtDestination_PerMode()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
@@ -78,10 +95,304 @@ public class OutputWriterTests
             var decision = scope.Writer.WriteFile("sl.txt", "NEW"u8, refuseReduced: false);
 
             // Assert
-            Assert.True(decision.IsAllowed, mode.ToString());
-            Assert.Null(new FileInfo(tree.R("sl.txt")).LinkTarget);
-            Assert.Equal("NEW", File.ReadAllText(tree.R("sl.txt")));
             Assert.Equal(before, tree.OutsideSnapshot());
+            if (mode == LinkMode.Follow)
+            {
+                Assert.True(decision.IsAllowed);
+                Assert.Null(new FileInfo(tree.R("sl.txt")).LinkTarget);
+                Assert.Equal("NEW", File.ReadAllText(tree.R("sl.txt")));
+            }
+            else
+            {
+                Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, decision.Fault);
+                Assert.Equal(mode == LinkMode.Block ? "sl.txt" : null, decision.LinkPath);
+                Assert.NotNull(new FileInfo(tree.R("sl.txt")).LinkTarget);
+            }
+
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link to a file inside the root at the destination is decided per level: the follow
+    ///     mode replaces the link name (the target keeps its content); the block mode refuses it; the within mode
+    ///     replaces the target atomically and the link stays.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_SymbolicLinkToInsideAtDestination_PerMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/latest.txt is a symbolic link to root/real/v1.txt
+            using var tree = new TestTree();
+            tree.Write("real/v1.txt", "V1");
+            tree.SymbolicLink("latest.txt", tree.R("real/v1.txt"));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var decision = scope.Writer.WriteFile("latest.txt", "V2"u8, refuseReduced: false);
+
+            // Assert
+            switch (mode)
+            {
+                case LinkMode.Follow:
+                    Assert.True(decision.IsAllowed);
+                    Assert.Null(new FileInfo(tree.R("latest.txt")).LinkTarget);
+                    Assert.Equal("V2", File.ReadAllText(tree.R("latest.txt")));
+                    Assert.Equal("V1", File.ReadAllText(tree.R("real/v1.txt")));
+                    break;
+                case LinkMode.Within:
+                    Assert.True(decision.IsAllowed);
+                    Assert.NotNull(new FileInfo(tree.R("latest.txt")).LinkTarget);
+                    Assert.Equal("V2", File.ReadAllText(tree.R("real/v1.txt")));
+                    Assert.Equal("V2", File.ReadAllText(tree.R("latest.txt")));
+                    break;
+                default:
+                    Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                    Assert.Equal("latest.txt", decision.LinkPath);
+                    Assert.Equal("V1", File.ReadAllText(tree.R("real/v1.txt")));
+                    Assert.NotNull(new FileInfo(tree.R("latest.txt")).LinkTarget);
+                    break;
+            }
+
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link to a folder (a junction on Windows, a symbolic link elsewhere; no privilege needed) at
+    ///     the destination is decided per level: the follow mode replaces the link name; the block mode refuses it naming
+    ///     the link; the within mode refuses it as not a regular file when it names a folder under the root and as
+    ///     outside the roots when it names the outside folder; the folders and their files keep their content.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_FolderLinkAtDestination_PerMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/in is a link to root/real, root/out a link to the outside folder
+            using var tree = new TestTree();
+            tree.Write("real/keep.txt", "KEEP");
+            tree.FolderLink("in", tree.R("real"));
+            tree.FolderLink("out", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var inside = scope.Writer.WriteFile("in", "NEW"u8, refuseReduced: false);
+            var outside = scope.Writer.WriteFile("out", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.Equal(before, tree.OutsideSnapshot());
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("real/keep.txt")));
+            switch (mode)
+            {
+                case LinkMode.Follow:
+                    Assert.True(inside.IsAllowed);
+                    Assert.True(outside.IsAllowed);
+                    Assert.Equal("NEW", File.ReadAllText(tree.R("in")));
+                    break;
+                case LinkMode.Within:
+                    Assert.Equal(PathFault.NotRegularFile, inside.Fault);
+                    Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+                    Assert.True(Directory.Exists(tree.R("in")));
+                    break;
+                default:
+                    Assert.Equal(PathFault.LinkRefused, inside.Fault);
+                    Assert.Equal("in", inside.LinkPath);
+                    Assert.Equal(PathFault.LinkRefused, outside.Fault);
+                    Assert.True(Directory.Exists(tree.R("in")));
+                    break;
+            }
+
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link whose target the walk reaches only through a chain of links, a relative link with '..',
+    ///     and an absolute link is resolved from held handles at Within (the target is replaced and every link stays),
+    ///     and that a chain that loops is refused with LinkRefused and changes nothing.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_LinkChainRelativeAndLoop_ResolvedFromHeldHandlesOrRefused()
+    {
+        // Arrange: a -> b -> c -> real/t.txt (absolute), sub/up -> ../real/t.txt (relative with ..), x <-> y loop
+        using var tree = new TestTree();
+        tree.Write("real/t.txt", "OLD");
+        tree.Folder("sub");
+        tree.SymbolicLink("c", tree.R("real/t.txt"));
+        tree.SymbolicLink("b", tree.R("c"));
+        tree.SymbolicLink("a", tree.R("b"));
+        tree.SymbolicLink("sub/up", "../real/t.txt");
+        tree.SymbolicLink("x", tree.R("y"));
+        tree.SymbolicLink("y", tree.R("x"));
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var chain = scope.Writer.WriteFile("a", "VIA-CHAIN"u8, refuseReduced: false);
+        var chainRead = File.ReadAllText(tree.R("real/t.txt"));
+        var relative = scope.Writer.WriteFile("sub/up", "VIA-RELATIVE"u8, refuseReduced: false);
+        var loop = scope.Writer.WriteFile("x", "LOOP"u8, refuseReduced: false);
+
+        // Assert
+        Assert.True(chain.IsAllowed);
+        Assert.Equal("VIA-CHAIN", chainRead);
+        Assert.True(relative.IsAllowed);
+        Assert.Equal("VIA-RELATIVE", File.ReadAllText(tree.R("real/t.txt")));
+        Assert.All(new[] { "a", "b", "c", "sub/up", "x", "y" }, name => Assert.NotNull(new FileInfo(tree.R(name)).LinkTarget));
+        Assert.Equal(PathFault.LinkRefused, loop.Fault);
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+    }
+
+    /// <summary>
+    ///     Validates that a dangling link at Within creates its target when the target's folder exists (the link stays),
+    ///     and that a dangling link whose folder is missing is refused with NotFound and creates no folder from the
+    ///     link's text.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_DanglingLink_TargetCreatedOrRefusedWithoutFolders()
+    {
+        // Arrange: ok -> real/new.txt (real exists), gone -> missing/deeper/new.txt (missing does not)
+        using var tree = new TestTree();
+        tree.Folder("real");
+        tree.SymbolicLink("ok", tree.R("real/new.txt"));
+        tree.SymbolicLink("gone", tree.R("missing/deeper/new.txt"));
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var created = scope.Writer.WriteFile("ok", "CREATED"u8, refuseReduced: false);
+        var refused = scope.Writer.WriteFile("gone", "NOPE"u8, refuseReduced: false);
+
+        // Assert
+        Assert.True(created.IsAllowed);
+        Assert.Equal("CREATED", File.ReadAllText(tree.R("real/new.txt")));
+        Assert.NotNull(new FileInfo(tree.R("ok")).LinkTarget);
+        Assert.Equal(PathFault.NotFound, refused.Fault);
+        Assert.False(Directory.Exists(tree.R("missing")));
+    }
+
+    /// <summary>
+    ///     Validates that a link at Within whose target is the file of a file root is refused with Denied (a file root
+    ///     is read-only), and that a link to a file under a folder root of the same scope is written.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_LinkToFileRoot_DeniedNothingChanged()
+    {
+        // Arrange: roots are the tree's root folder and the outside file; root/via -> that outside file
+        using var tree = new TestTree();
+        tree.SymbolicLink("via", tree.O("secret.txt"));
+        var before = tree.OutsideSnapshot();
+        using var scope = tree.OpenRoots(LinkMode.Within, [tree.Root, tree.O("secret.txt")]);
+
+        // Act
+        var decision = scope.Writer.WriteFile("via", "NEW"u8, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, decision.Fault);
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.NotNull(new FileInfo(tree.R("via")).LinkTarget);
+    }
+
+    /// <summary>
+    ///     Validates that a write through a link at Within keeps the permission bits of the target, not of the link, and
+    ///     leaves the link as it was, and that the temporary file is created in the target's folder (Linux and macOS).
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OutputWriter_WriteFile_ThroughLink_TargetPermissionsKeptTemporaryInTargetFolder()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "permission bits are Linux and macOS only");
+
+        // Arrange: root/links/latest -> root/real/v1.txt with mode 0640
+        using var tree = new TestTree();
+        tree.Write("real/v1.txt", "V1");
+        tree.SymbolicLink("links/latest", tree.R("real/v1.txt"));
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        File.SetUnixFileMode(tree.R("real/v1.txt"), mode);
+        var temporaries = new List<string>();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            Before = (operation, name) =>
+            {
+                if (operation == PrimitiveOperation.FlushFile && name is not null)
+                {
+                    temporaries.Add(name);
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives);
+
+        // Act
+        var decision = scope.Writer.WriteFile("links/latest", "V2"u8, refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal("V2", File.ReadAllText(tree.R("real/v1.txt")));
+        Assert.Equal(mode, File.GetUnixFileMode(tree.R("real/v1.txt")));
+        Assert.NotNull(new FileInfo(tree.R("links/latest")).LinkTarget);
+        Assert.Equal([tree.R("real")], temporaries.Select(Path.GetDirectoryName));
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+    }
+
+    /// <summary>
+    ///     Validates that a link at Within to a hard-linked target is refused unless the scope allows hard links, and
+    ///     with it the target's name is replaced (copy on write) while the other name keeps the old content and the link
+    ///     stays.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_LinkToHardLinkedTarget_RefusedUnlessAllowedThenNameReplaced()
+    {
+        foreach (var allow in new[] { false, true })
+        {
+            // Arrange: root/via -> root/real.txt, which has a second name root/other.txt
+            using var tree = new TestTree();
+            tree.Write("real.txt", "OLD");
+            tree.HardLink("other.txt", tree.R("real.txt"));
+            tree.SymbolicLink("via", tree.R("real.txt"));
+            using var scope = tree.Open(LinkMode.Within, allowHardLinks: allow);
+
+            // Act
+            var decision = scope.Writer.WriteFile("via", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            Assert.Equal(allow, decision.IsAllowed);
+            Assert.Equal(allow ? "NEW" : "OLD", File.ReadAllText(tree.R("real.txt")));
+            Assert.Equal("OLD", File.ReadAllText(tree.R("other.txt")));
+            Assert.NotNull(new FileInfo(tree.R("via")).LinkTarget);
+            if (!allow)
+            {
+                Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an exclusive creation never follows a link: any entry at the name, a link included (dangling
+    ///     or not), is refused with Exists in every mode, and nothing is created or changed.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/link is a link to a folder inside, root/dangling a link to a missing file
+            using var tree = new TestTree();
+            tree.Folder("real");
+            tree.FolderLink("link", tree.R("real"));
+            tree.SymbolicLink("dangling", tree.R("real/new.txt"));
+            using var scope = tree.Open(mode);
+
+            // Act
+            var (stream, decision) = scope.Writer.CreateNew("link", refuseReduced: false);
+            var (danglingStream, danglingDecision) = scope.Writer.CreateNew("dangling", refuseReduced: false);
+
+            // Assert
+            Assert.Null(stream);
+            Assert.Null(danglingStream);
+            Assert.Equal(PathFault.Exists, decision.Fault);
+            Assert.Equal(PathFault.Exists, danglingDecision.Fault);
+            Assert.False(File.Exists(tree.R("real/new.txt")));
         }
     }
 
@@ -1110,61 +1421,104 @@ public class OutputWriterTests
     }
 
     /// <summary>
-    ///     Validates that a hard link to an outside file at the destination is replaced as a name in every link mode, so
-    ///     the outside file, the other name, keeps its content while the new file is written.
+    ///     Validates that replace-at-open decides a hard-linked destination as a write does: the follow mode replaces the
+    ///     name; the within and block modes refuse it unless the scope allows hard links, in which case the name is
+    ///     replaced and the outside file, the other name, keeps its content.
     /// </summary>
     [Fact]
-    public void OutputWriter_OpenReplace_HardLinkAtDestination_ReplacedNeverWrittenThrough()
+    public void OutputWriter_OpenReplace_HardLinkAtDestination_PerModeAndAllowHardLinks()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
-            // Arrange: root/hl.txt is a second name of outside/secret.txt
-            using var tree = new TestTree();
-            tree.HardLink("hl.txt", tree.O("secret.txt"));
-            var before = tree.OutsideSnapshot();
-            using var scope = tree.Open(mode);
-
-            // Act
-            var (stream, decision) = scope.Writer.OpenReplace("hl.txt", refuseReduced: false);
-            using (stream)
+            foreach (var allow in new[] { false, true })
             {
-                stream?.Write("NEW"u8);
-            }
+                // Arrange: root/hl.txt is a second name of outside/secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.Open(mode, allowHardLinks: allow);
 
-            // Assert
-            Assert.True(decision.IsAllowed, mode.ToString());
-            Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
-            Assert.Equal(before, tree.OutsideSnapshot());
+                // Act
+                var (stream, decision) = scope.Writer.OpenReplace("hl.txt", refuseReduced: false);
+                using (stream)
+                {
+                    stream?.Write("NEW"u8);
+                }
+
+                // Assert
+                var label = $"{mode}/allow={allow}";
+                Assert.Equal(before, tree.OutsideSnapshot());
+                if (mode == LinkMode.Follow || allow)
+                {
+                    Assert.True(decision.IsAllowed, label);
+                    Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
+                }
+                else
+                {
+                    Assert.Null(stream);
+                    Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+                    Assert.Equal(TestTree.Secret, File.ReadAllText(tree.R("hl.txt")));
+                }
+            }
         }
     }
 
     /// <summary>
-    ///     Validates that a symbolic link to an outside file at the destination is replaced by a regular file in every
-    ///     link mode, so the link target keeps its content.
+    ///     Validates that replace-at-open decides a symbolic link at the destination per level: the follow mode replaces
+    ///     the link name (the target keeps its content); the block mode refuses it; the within mode replaces the
+    ///     target of a link under the root at open and the link stays, and refuses a link to the outside.
     /// </summary>
     [Fact]
-    public void OutputWriter_OpenReplace_SymbolicLinkAtDestination_ReplacedAsName()
+    public void OutputWriter_OpenReplace_SymbolicLinkAtDestination_PerMode()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
-            // Arrange: root/sl.txt is a symbolic link to outside/secret.txt
+            // Arrange: root/latest.log is a symbolic link to root/real/v1.log, root/out.log one to outside/secret.txt
             using var tree = new TestTree();
-            tree.SymbolicLink("sl.txt", tree.O("secret.txt"));
+            tree.Write("real/v1.log", "V1");
+            tree.SymbolicLink("latest.log", tree.R("real/v1.log"));
+            tree.SymbolicLink("out.log", tree.O("secret.txt"));
             var before = tree.OutsideSnapshot();
             using var scope = tree.Open(mode);
 
             // Act
-            var (stream, decision) = scope.Writer.OpenReplace("sl.txt", refuseReduced: false);
-            using (stream)
+            var (inside, insideDecision) = scope.Writer.OpenReplace("latest.log", refuseReduced: false);
+            using (inside)
             {
-                stream?.Write("NEW"u8);
+                inside?.Write("V2"u8);
+            }
+
+            var (outside, outsideDecision) = scope.Writer.OpenReplace("out.log", refuseReduced: false);
+            using (outside)
+            {
+                outside?.Write("NEW"u8);
             }
 
             // Assert
-            Assert.True(decision.IsAllowed, mode.ToString());
-            Assert.Null(new FileInfo(tree.R("sl.txt")).LinkTarget);
-            Assert.Equal("NEW", File.ReadAllText(tree.R("sl.txt")));
             Assert.Equal(before, tree.OutsideSnapshot());
+            switch (mode)
+            {
+                case LinkMode.Follow:
+                    Assert.True(insideDecision.IsAllowed);
+                    Assert.True(outsideDecision.IsAllowed);
+                    Assert.Null(new FileInfo(tree.R("latest.log")).LinkTarget);
+                    Assert.Null(new FileInfo(tree.R("out.log")).LinkTarget);
+                    Assert.Equal("V1", File.ReadAllText(tree.R("real/v1.log")));
+                    break;
+                case LinkMode.Within:
+                    Assert.True(insideDecision.IsAllowed);
+                    Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
+                    Assert.NotNull(new FileInfo(tree.R("latest.log")).LinkTarget);
+                    Assert.Equal("V2", File.ReadAllText(tree.R("real/v1.log")));
+                    break;
+                default:
+                    Assert.Equal(PathFault.LinkRefused, insideDecision.Fault);
+                    Assert.Equal(PathFault.LinkRefused, outsideDecision.Fault);
+                    Assert.Equal("V1", File.ReadAllText(tree.R("real/v1.log")));
+                    break;
+            }
+
+            Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
         }
     }
 

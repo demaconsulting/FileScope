@@ -18,7 +18,7 @@ sections:
               to storage, and replace the destination name with it in one step, removing the temporary file when
               any step fails.
             justification: |
-              Decomposes FileScope-System-AtomicOutputs (decision C10).
+              Decomposes FileScope-System-AtomicOutputs (decision C10; refined by C13).
             children:
               - FileScope-Writing-OutputWriter-AtomicReplace
               - FileScope-Writing-OutputWriter-Cleanup
@@ -26,7 +26,7 @@ sections:
               - FileScope-Writing-OutputWriter-SpecialBitsCleared
               - FileScope-Writing-OutputWriter-NameBasedFallback
             tests:
-              - WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole
+              - WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWholeOrRefused
               - "ubuntu@WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept"
               - "macos@WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept"
 
@@ -172,8 +172,8 @@ sections:
               folder and replace the destination in one step only when the write is committed, leaving the destination
               as it was, and no temporary file, when the stream is disposed without a commit.
             justification: |
-              Decomposes FileScope-System-AtomicOutputs for outputs too large to hold in memory (decision C10;
-              issue 11). This stream is not seekable and does not truncate the destination in place; a log written
+              Decomposes FileScope-System-AtomicOutputs for outputs too large to hold in memory (decisions C10 and
+              C13; issue 11). This stream is not seekable and does not truncate the destination in place; a log written
               entry by entry uses the replace-at-open stream (FileScope-Writing-ReplaceAtOpen).
             children:
               - FileScope-Writing-AtomicWriteStream-Commit
@@ -188,16 +188,35 @@ sections:
           - id: FileScope-Writing-ReplaceAtOpen
             title: >-
               The Writing subsystem shall replace a destination when a stream to it is opened, with the destination
-              handling of an atomic write (a link or hard link at the name replaced as a name and never written
-              through, the previous file kept when the open fails before the replacement), so that what is written is in
-              the destination from the first flushed byte.
+              handling of an atomic write (a hard-linked name refused unless hard links are allowed and then only its
+              name replaced, a link at the name decided by the link mode, the previous file kept when the open fails
+              before the replacement), so that what is written is in the destination from the first flushed byte.
             justification: |
               Decomposes FileScope-System-ReplaceAtOpen (issue 13): a log written entry by entry must survive a
-              crash. The stream never truncates a file in place (decision C10).
+              crash. The stream never truncates a file in place (decisions C10 and C13).
             children:
               - FileScope-Writing-OutputWriter-OpenReplace
             tests:
-              - WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_ReplacedNeverWrittenThrough
+              - WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_PerModeNeverWrittenThrough
+
+          - id: FileScope-Writing-LinkAwareWrites
+            title: >-
+              The Writing subsystem shall reach the folder and name that a write replaces by the scope's link mode when
+              the written name is a link, create no folder from a link's text, replace in that folder atomically with the
+              target's permissions kept (the temporary file and the rename are in the target's folder), refuse a
+              hard-linked name unless hard links are allowed and then replace only the name, pin the target of a streamed
+              write when it is opened, and keep refusing any existing entry, a link included, for an exclusive creation.
+            justification: |
+              Decomposes FileScope-System-LinkAwareWrites (decision C13). The writer asks the parent walker for the
+              write target, so every write form (whole, streamed, replace-at-open) decides a link name the same way, and
+              the exclusive creation and the deletions, which are not writes of content, keep their own link rules.
+            children:
+              - FileScope-Writing-ParentWalker-ReachWriteTarget
+              - FileScope-Writing-OutputWriter-WriteTarget
+              - FileScope-Writing-AtomicWriteStream-PinnedTarget
+            tests:
+              - WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_PerModeNeverWrittenThrough
+              - WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWholeOrRefused
 
           - id: FileScope-Writing-ScratchHelpers
             title: >-

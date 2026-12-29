@@ -231,20 +231,21 @@ sections:
         title: >-
           Every operation, and every kind of root (a folder or a single file), shall obey the security level the caller
           selected - Scope.Trusted / LinkMode.Follow; Contained with LinkMode.Within; or Contained with LinkMode.Block,
-          the default - where, in both contained levels, hard links are refused unless AllowHardLinks is set, with no
-          per-feature exception.
+          the default - where, in both contained levels, hard links are refused (for reads and for writes) unless
+          AllowHardLinks is set, and a write at a link name follows the level, with no per-feature exception.
         tags: [system, security]
         justification: |
           FileScope is a security library: a caller chooses one of three levels and must be able to rely on it. A
           feature that adds its own exception (a root kind that is exempt from the link mode or from the hard-link
           rule) makes the choice unreliable, so every feature maps onto these levels (see the design's *Design
-          Invariants*; FileScope issue 51).
+          Invariants*; FileScope issues 51 and 55).
         tests:
           - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
           - FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile
           - FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode
           - FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed
+          - FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName
 
       - id: FileScope-System-FileRoots
         title: >-
@@ -268,17 +269,20 @@ sections:
       - id: FileScope-System-FileRootReadOnly
         title: >-
           In the contained link modes the library shall refuse every write, creation, replacement, and deletion through
-          a file root with the Denied fault, whether or not the scope is read-only.
+          a file root with the Denied fault, whether or not the scope is read-only, including a write through a link
+          whose target is the file of a file root.
         tags: [system, security]
         justification: |
           Every write of the library is an atomic replacement through a temporary sibling or an exclusive creation in
           the folder that holds the target, which would put files other than the granted one into the grant. A caller
           that needs to write adds a folder root (FileScope issue 51). This narrows what a file root can do; it
-          relaxes no rule.
+          relaxes no rule. A link inside a folder root that names the file of a file root must not turn the file root
+          into a write target (FileScope issue 55).
         children:
           - FileScope-Policy-FileRootReadOnly
         tests:
           - FileScope_Contained_FileRoot_WritesDenied
+          - FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged
 
       - id: FileScope-System-RaceSafeReads
         title: >-
@@ -303,13 +307,15 @@ sections:
         title: >-
           In the contained link modes the library shall create, write, and delete files by walking from an allowed root
           one folder at a time on open handles and changing names only relative to the verified folder, so that a
-          folder replaced by a link during the walk is refused.
+          folder replaced by a link during the walk is refused, and a link retargeted during a write through it never
+          makes the write leave the roots.
         tags: [system, security]
         justification: |
           A link planted in the parent chain of an output redirects the write outside the boundary
           (AgentKit diagram save_as). Handle-relative creation, replacement, and deletion remove the window
           between check and use; deletion is included because a redirected deletion is as harmful as a
-          redirected write.
+          redirected write. A write through a link resolves the link on held handles and renames in the target's
+          verified folder, so a retargeted link changes only which in-root name is replaced (threat model R28).
         children:
           - FileScope-Policy-LinkResolution
           - FileScope-Primitives-BeneathWalk
@@ -320,6 +326,8 @@ sections:
         tests:
           - FileScope_ContainedWrite_FolderLinkToOutside_RefusedNothingChanged
           - FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside
+          - ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside
+          - ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside
 
       - id: FileScope-System-HardLinks
         title: >-
@@ -336,9 +344,11 @@ sections:
           relies on the local kernel's folder lock and link counts, so it holds only on the local file systems that
           FileScope-System-LocalFileSystems admits (threat model residual risk R15). The metadata of such a file
           (size, times, link count) and its existence are those of the outside file too, so they leak through the
-          inside link as well and are refused like its content (owner decision on the review of pull request 6). No
-          public operation rewrites a file in place yet; the planned in-place rewrite will be required to refuse such a
-          file when it is added.
+          inside link as well and are refused like its content (owner decision on the review of pull request 6). A
+          write replaces the name and never the file in place, but it reads the metadata of the file it replaces and
+          silently breaks its share, so the same refusal applies to a hard-linked name that a write would replace,
+          unless the caller allowed hard links (FileScope-System-LinkAwareWrites). No public operation rewrites a file
+          in place; the planned in-place rewrite will be required to refuse such a file when it is added.
         children:
           - FileScope-Policy-HardLinks
           - FileScope-Primitives-FileFacts
@@ -729,16 +739,18 @@ sections:
           - FileScope-Glob-Prune
         tests:
           - FileScope_Glob_MaxDepth_DeeperFoldersReported
+
       - id: FileScope-System-AtomicOutputs
         title: >-
           The library shall write an output file by creating missing parent folders, writing a new temporary file
-          in the destination folder, and replacing the destination in one step, so that a link or hard link at
-          the destination is replaced and never written through.
+          in the destination folder, and replacing the destination in one step, so that the file is never written in
+          place and a hard link at the destination has only its name replaced.
         tags: [system]
         justification: |
           Report writers in every tool overwrite in place and so write through links and hard links, and a
           killed run leaves half-written files (decision C10; SpdxTool B9). What survives a power loss is
-          FileScope-System-Durability.
+          FileScope-System-Durability; what a symbolic link or junction at the destination means is
+          FileScope-System-LinkAwareWrites (decision C13).
         children:
           - FileScope-Writing-AtomicReplace
           - FileScope-Writing-CreateParents
@@ -746,8 +758,42 @@ sections:
           - FileScope-Primitives-RenameBeneath
           - FileScope-Primitives-NameMetadata
         tests:
-          - FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough
+          - FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough
           - FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged
+
+      - id: FileScope-System-LinkAwareWrites
+        title: >-
+          A write (WriteFile, WriteAllText, Write, OpenWriteAtomic, and CreateOrReplace) to a name that is a symbolic
+          link or junction shall follow the scope's link mode: in the block mode it shall be refused with the
+          LinkRefused fault naming the link; in the within mode the link shall be resolved on held handles and, when
+          its target lies under a folder root of a scope that is not read-only, the target shall be replaced
+          atomically in its own folder with its permissions kept and the link left in place, and any other target
+          shall be refused (OutsideRoots, Denied for the file of a file root, NotRegularFile for a folder, NotFound
+          for a missing folder, which shall never be created from the link's text); in the follow mode (and for
+          Scope.Trusted) the link shall be replaced as a name, as before. In the contained modes a write to a name
+          that has more than one hard link shall be refused with the HardLinkRefused fault unless the scope allows hard
+          links, and then only the name shall be replaced. An exclusive creation shall refuse any existing entry,
+          including a link, with Exists at every level, and Scope.Check shall stay lexical for a write.
+        tags: [system, security]
+        justification: |
+          A write puts content at a name, so the link mode that decides every other use of a path's content decides it
+          too (decision C13, FileScope issue 55): the link such as latest keeps naming the newest file at the
+          within level, the block level keeps its promise that no operation uses a link, and the follow level is
+          unchanged. No new reach is granted: at the within level every write still lands under a folder root that
+          already permitted writing the same path directly, and at the block level it is stricter. A hard-linked name
+          is refused for the reason a read of it is (decision D2), and never written in place. The link is resolved
+          from held handles and the replacement is one rename in the target's verified folder, so a retargeted link
+          changes only which in-root name is replaced (threat model R28).
+        children:
+          - FileScope-Policy-WriteLinkResolution
+          - FileScope-Writing-LinkAwareWrites
+        tests:
+          - FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName
+          - FileScope_FollowWrite_SymbolicLinkAtName_ReplacedAsNameTargetKept
+          - FileScope_ContainedWrite_FolderLinkAtName_BlockRefusesWithinRefusesTargetKind
+          - FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged
+          - FileScope_CreateNew_LinkAtName_ExistsAtEveryLevel
+          - FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough
 
       - id: FileScope-System-Durability
         title: >-
@@ -934,13 +980,14 @@ sections:
       - id: FileScope-System-ReplaceAtOpen
         title: >-
           The library shall offer a stream for an output written entry by entry that replaces the destination when it
-          is opened, keeping the previous file when the open fails before the replacement and never writing through a
-          link or hard link.
+          is opened, keeping the previous file when the open fails before the replacement and never writing the file in
+          place (a link at the destination follows the link mode and a hard-linked destination has only its name
+          replaced, see FileScope-System-LinkAwareWrites).
         tags: [system]
         justification: |
           A log must be in its file from the first flushed byte so it survives a crash, and an open that fails must
-          not lose the previous log; an in-place truncating open writes through links and hard links (decision C10;
-          issue 13, PdfKit feedback).
+          not lose the previous log; an in-place truncating open writes through links and hard links (decisions C10
+          and C13; issue 13, PdfKit feedback).
         children:
           - FileScope-Writing-ReplaceAtOpen
           - FileScope-Policy-Scope-ReplaceAtOpen

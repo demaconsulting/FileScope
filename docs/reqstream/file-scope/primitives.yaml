@@ -212,13 +212,14 @@ sections:
 
           - id: FileScope-Primitives-NameMetadata
             title: >-
-              The Primitives subsystem shall report the kind, identity, and permission bits of a name in an open folder
-              without opening the entry for reading and without following a link, and shall report a denial of that
-              metadata as an access denial rather than as a missing name.
+              The Primitives subsystem shall report the kind, identity, permission bits, and link count of a name in an
+              open folder without opening the entry for reading and without following a link, and shall report a denial
+              of that metadata as an access denial rather than as a missing name.
             justification: |
               Decomposes FileScope-System-AtomicOutputs: an output's destination is inspected before it is replaced
               (to keep its permissions or refuse a folder) and confirmed after; opening it for reading fails for a
-              file the process may not read, which made it look like a new name (review of pull request 6).
+              file the process may not read, which made it look like a new name (review of pull request 6). The link
+              count lets a write refuse a hard-linked destination as a read does (FileScope-System-LinkAwareWrites).
             children:
               - FileScope-Primitives-PosixPrimitives-NameMetadata
               - FileScope-Primitives-WindowsPrimitives-NameMetadata

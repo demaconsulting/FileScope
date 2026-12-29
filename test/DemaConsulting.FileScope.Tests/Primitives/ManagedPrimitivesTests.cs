@@ -353,12 +353,37 @@ public class ManagedPrimitivesTests
         Assert.Equal(identity, file1?.Identity);
         Assert.Equal(OperatingSystem.IsWindows(), file1?.Permissions is null);
         Assert.Equal(EntryKind.Folder, folder?.Kind);
+        Assert.Equal(1, file1?.LinkCount);
         Assert.Null(missing);
         if (tree.Scratch.CanCreateLink(LinkKind.SymbolicLinkFile, out _))
         {
             tree.SymbolicLink("l", tree.O("secret.txt"));
             Assert.Equal(EntryKind.Link, primitives.StatChild(root, "l")?.Kind);
         }
+    }
+
+    /// <summary>
+    ///     Validates that the name-based metadata of a hard-linked file reports a link count of one, because System.IO
+    ///     exposes no link count (a documented reduced guarantee, threat model R11), while the native primitives see two.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_StatChild_HardLinkedFile_ReportsOne()
+    {
+        // Arrange: a file with a second name
+        using var tree = new TestTree();
+        tree.Write("f.txt");
+        tree.HardLink("g.txt", tree.R("f.txt"));
+        var native = FileSystemPrimitives.ForCurrentPlatform();
+        using var nativeRoot = native.OpenRoot(tree.Root);
+        using var managedRoot = ManagedPrimitives.Instance.OpenRoot(tree.Root);
+
+        // Act
+        var nativeCount = native.StatChild(nativeRoot, "f.txt")?.LinkCount;
+        var managedCount = ManagedPrimitives.Instance.StatChild(managedRoot, "f.txt")?.LinkCount;
+
+        // Assert
+        Assert.Equal(2, nativeCount);
+        Assert.Equal(1, managedCount);
     }
 
     /// <summary>

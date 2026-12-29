@@ -100,7 +100,8 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   allowed root or to the outside); `FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode` - a file root written as a
   link is refused in the block mode and read in the within mode only when it resolves inside an allowed root;
   `FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed` - a hard-linked file root is refused unless hard
-  links are allowed.
+  links are allowed. `FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName` - the
+  write at a link name follows the selected level (see *LinkAwareWrites*).
 - **FileRoots**: `FileScope_Contained_FileRoot_ReadsOnlyThatFile` - a scope whose root is one file reads exactly that
   file in the within and block modes, lists its real path as its root, and reports its metadata;
   `FileScope_Contained_FileRoot_SiblingsParentAndPrefixRefused` - a sibling, a name that starts with the file's name,
@@ -110,7 +111,8 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   now has the name is read.
 - **FileRootReadOnly**: `FileScope_Contained_FileRoot_WritesDenied` - a write, an exclusive creation, and a deletion of
   the file root are refused with `Denied`, the check for a write agrees, a sibling is `OutsideRoots`, and the file and
-  its folder are unchanged.
+  its folder are unchanged; `FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged` - a write
+  through a link whose target is the file of a file root is refused with `Denied` (see *LinkAwareWrites*).
 - **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal` and
   `FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal` swap the final name or its parent folder
   for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name
@@ -127,7 +129,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside` runs a real attacker that keeps swapping the
   folder `swap` with a link to the outside, which holds a file of the same name, while a within scope writes, deletes,
   and creates `swap/f.txt` in a loop; the outside is never changed. The deterministic injection at each step of a
-  write, a creation, and a deletion is verified by the `ScopeRace` tests of the *Scope* unit.
+  write, a creation, and a deletion is verified by the `ScopeRace` tests of the *Scope* unit, which include a link
+  retargeted to the outside and a target folder swapped for a link during a write through a link at Within, and a link
+  planted at the final name between the two looks at it.
 - **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused` and
   `FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside`, which removes the inside name of a hard
   link to an outside file at each hook point of a contained read (before the kernel fast path, before the name is
@@ -137,7 +141,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   operating system; the reduced-guarantee fallback has no link count, which the requirement excludes and the
   ManagedPrimitives facts scenario pins. `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused` is not
   linked to the requirement: it drives the walker's internal write intent, which no public operation uses yet, and
-  keeps the refusal in place for the planned in-place rewrite.
+  keeps the refusal in place for the planned in-place rewrite. A write at a hard-linked name is refused by the same rule
+  (`FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough`, see *AtomicOutputs*), which is
+  linked to the requirement through *LinkAwareWrites*.
   `FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused` - in the within mode `GetInfo` and `Exists` of a
   file hard-linked to an outside file throw `PathAccessException` with `HardLinkRefused`, so the size, times, and link
   count of the outside file are not disclosed. Before the fix (this pull request, review of pull request 6) both
@@ -287,11 +293,28 @@ safety only, and report their outcome counts.
 
 ### Writing
 
-- **AtomicOutputs**: `FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough` - in every link mode a write
-  creates missing parent folders, replaces a longer existing file whole, and replaces a hard link to an outside file
-  with a new file of one link, leaving the outside unchanged and no temporary file behind.
-  `FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged` - the trusted scope on the name-based fallback and
-  a contained scope switched to it write new and existing outputs without `Changed`; the contained write is reduced.
+- **AtomicOutputs**: `FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough` - in every link
+  mode, with and without hard links allowed, a write creates missing parent folders and replaces a longer existing file
+  whole; a hard link to an outside file at the destination is replaced as a name in the follow mode and, with hard links
+  allowed, in the contained modes (the outside file keeps its content and a new file of one link takes the name), and
+  refused with `HardLinkRefused` in the contained modes otherwise, leaving the outside unchanged and no temporary file
+  behind. `FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged` - the trusted scope on the name-based
+  fallback and a contained scope switched to it write new and existing outputs without `Changed`; the contained write is
+  reduced.
+- **LinkAwareWrites** (issue 55, decision C13; symbolic-link tests are skipped without the privilege on Windows):
+  `FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName` - with `latest.txt` a
+  symbolic link to `releases/v1.txt`, Block refuses the write naming the link and changes nothing, Within replaces the
+  target and keeps the link, and Follow replaces the link name and keeps the target;
+  `FileScope_FollowWrite_SymbolicLinkAtName_ReplacedAsNameTargetKept` - pins the unchanged Follow level for the
+  streamed, whole, and replace-at-open forms, with the outside files kept;
+  `FileScope_ContainedWrite_FolderLinkAtName_BlockRefusesWithinRefusesTargetKind` - with a link that needs no privilege,
+  Block refuses it naming the link and Within refuses a folder target (`NotRegularFile`) and an outside target
+  (`OutsideRoots`);
+  `FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged` - a link to an outside file, to
+  the file of a file root (`Denied`), through a folder link to the outside, and a dangling link whose folder is missing
+  (`NotFound`, no folder created) change nothing;
+  `FileScope_CreateNew_LinkAtName_ExistsAtEveryLevel` - an exclusive creation at a dangling link is `Exists` at every
+  level and creates nothing at the target.
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry**: `FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept` - in every link mode a file is deleted
@@ -326,7 +349,7 @@ safety only, and report their outcome counts.
   crash-safe log workflow end to end: an existing log is replaced when the log stream is opened (its entries are
   visible while writing, without a commit; the test reads through a share that allows deletion, because on Windows the
   stream's handle holds delete access), a failed open keeps the previous log, and a hard link at the log name is
-  replaced as a name, never written through.
+  refused without `AllowHardLinks` (`HardLinkRefused`) and, with it, replaced as a name, never written through.
 - **TryExistence**: `FileScope_TryFileExists_RefusedAndMissingPaths_FalseWithDecision` - the non-throwing existence
   checks answer a missing file, a folder, and a file, and report a refused path as not answered with the fault instead
   of throwing.

@@ -62,7 +62,19 @@ fixed:
 
 At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
 default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
-either contained level.
+either contained level, to reads and to writes alike.
+
+A write is made at a name, and a symbolic link or junction at that name means what the level says:
+
+| Level | A write at a name that is a link |
+| --- | --- |
+| 1. Anything goes | The link is replaced as a name (unchanged) |
+| 2. I have links but stay under my roots | The target is replaced if it is under a folder root; else refused |
+| 3. Trust nothing (default) | Refused |
+
+At level 2 the link is resolved without a race, the link stays, and a write never lands outside the roots. A hard-linked
+name is never written in place: it is refused at levels 2 and 3 unless `AllowHardLinks`, and then only its name is
+replaced.
 
 Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
 redirect an operation. Every feature maps onto these levels; no feature adds its own exception. For a contributor or an
@@ -75,6 +87,11 @@ agent this means:
 - A capability may be narrower than a folder root (a file root is read-only) but never more permissive.
 - The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
   that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
+- An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
+  the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
+  any existing entry. These are the only three ways a link name is treated (decision C13).
+- There is no per-root write flag: a write reaches only a folder root of a scope that is not read-only, so "a root that
+  permits writing" never means more than that.
 
 ## Attacker Capabilities
 
@@ -122,7 +139,7 @@ R22 state what remains.
 | T1 | Not mitigated (no boundary) | Decision on the opened handle; handle-relative walks | Same as within |
 | T2 | Followed | Allowed only if the final target is under a root | Refused anywhere at or below a root |
 | T3 | Followed; cycle-safe | Same rule as symbolic links; a mount refused (R3) | Refused |
-| T4 | Outputs replace, never write through | Refused for reads and metadata queries | Same as within |
+| T4 | Outputs replace, never in place | Refused for reads, queries, and writes | Same as within |
 | T5 | Accepted | Refused | Refused |
 | T6 | Refused | Refused | Refused |
 | T7 | Normalized; device, drive- or root-relative refused | Same; network refused (R15) | Same as within |
@@ -132,6 +149,11 @@ R22 state what remains.
 | T11 | Refused where a regular file is expected | Same | Same |
 | T12 | Allowed | Refused unless reduced guarantees are accepted (R15) | Same as within |
 | T13 | **Not mitigated** (R22) | **Not mitigated** (R22) | **Not mitigated** (R22) |
+
+For writes (decision C13): at a link name (T2, T3) Follow replaces the name, Within resolves the link on held handles
+and replaces the target when it is under a folder root (the link stays), and Block refuses; at a hard-linked name (T4)
+Within and Block refuse the write unless `AllowHardLinks`, and then only the name is replaced, at every level never in
+place (R28).
 
 ### Decisions on Handles
 
@@ -152,24 +174,32 @@ actually opened, never on path text alone.
   from a root's handle), so the walk can only reach entries under a root. The final operation (exclusive create, rename,
   delete) is performed relative to the last folder handle, so no name is ever resolved twice. An output is written to a
   new temporary file created exclusively in that folder, flushed to disk (unless the caller chose relaxed durability,
-  R25), and renamed over the destination name relative
-  to the same handle; the temporary file is owner-only when it replaces an existing file, and it is removed when the
-  write fails. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename the
-  destination is opened again relative to the folder handle and its identity must be the temporary file's, or the write
-  is reported as `Changed` (R17). Missing folders are created exclusively and then opened and checked like every other
-  folder of the walk. A deletion removes a link itself, never its target, and refuses a folder. The deletion of an empty
-  folder (`Scope.DeleteEmptyFolder`) is one operating-system call on the name relative to the held parent (`unlinkat`
-  with `AT_REMOVEDIR`, or the deletion disposition of a handle opened on the entry without following it), which never
-  follows a link and fails for a folder with entries, so the kind, emptiness, and link decision adds no residual; a link
-  at the name is refused and kept. The preceding check that the folder is not a held root is a separate call on Linux
-  and macOS (R23). A
-  conditional deletion (`Scope.DeleteIf`) opens the file relative to the held parent without following a link, decides
-  on it as a read, lets the caller inspect it through that handle, and deletes it only when it is unchanged and its name
-  still holds it; on Windows the handle shares reading only and the deletion is set on it, and on Linux and macOS the
-  last check precedes `unlinkat` by a window (R23). The stale-temporary cleanup (`Scope.DeleteStaleTemporaries`)
-  reaches its folder the same way, considers only direct entries that are regular files of the stable temporary-name
-  pattern, decides on each opened without following a link, and removes each relative to the held folder only while
-  its name still holds that file (R24).
+  R25), and renamed over the destination name relative to the same handle; the temporary file is owner-only when it
+  replaces an existing file, and it is removed when the write fails. A link at the destination name is decided by the
+  link mode (decision C13): Follow replaces the name, Block refuses the write, and Within resolves the link on held
+  handles only: the link's target text is read relative to the folder handle the walk holds, spliced into the names
+  still to walk, and walked again from a held handle (a relative target from the folder of the link, `..` back to a held
+  handle, an absolute target from the handle of the root it maps onto by text), looping on the new final name until it
+  is not a link (at most 40 links, a loop refused). The final name is looked at with a metadata query relative to its
+  held folder, never opened, so the walk ends with one folder handle and one name, the target's, and a target under no
+  folder root, or in a folder that is not on the mount of the walk, is refused; no folder is created from a link's text.
+  The write is then the ordinary one at that folder and name, so the link stays and the target is replaced. A
+  hard-linked destination is refused unless the scope allows hard links (R4), a decision made from the same metadata
+  query. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename the destination
+  is opened again relative to the folder handle and its identity must be the temporary file's, or the write is reported
+  as `Changed` (R17). Missing folders are created exclusively and then opened and checked like every other folder of the
+  walk, for the path the caller wrote only. A deletion removes a link itself, never its target, and refuses a folder.
+  The deletion of an empty folder (`Scope.DeleteEmptyFolder`) is one operating-system call on the name relative to the
+  held parent (`unlinkat` with `AT_REMOVEDIR`, or the deletion disposition of a handle opened on the entry without
+  following it), which never follows a link and fails for a folder with entries, so the kind, emptiness, and link
+  decision adds no residual; a link at the name is refused and kept. The preceding check that the folder is not a held
+  root is a separate call on Linux and macOS (R23). A conditional deletion (`Scope.DeleteIf`) opens the file relative to
+  the held parent without following a link, decides on it as a read, lets the caller inspect it through that handle, and
+  deletes it only when it is unchanged and its name still holds it; on Windows the handle shares reading only and the
+  deletion is set on it, and on Linux and macOS the last check precedes `unlinkat` by a window (R23). The
+  stale-temporary cleanup (`Scope.DeleteStaleTemporaries`) reaches its folder the same way, considers only direct
+  entries that are regular files of the stable temporary-name pattern, decides on each opened without following a link,
+  and removes each relative to the held folder only while its name still holds that file (R24).
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
 - **Globs** (`Scope.Glob`) open each pattern's literal base through the same walk as a read, then list each folder
@@ -243,7 +273,8 @@ its own (see *Design Invariants*):
   is `MountCrossing`. Reduced guarantees, locality, and the fail-closed checks apply unchanged.
 - **Writes.** A file root is read-only (`Denied`, for every change operation, also from `Scope.Check`): a capability
   limit, never a relaxation. Every write of the library is an atomic replacement through a temporary sibling or an
-  exclusive creation in the folder that holds the target, which would put other files into the grant. A caller that must
+  exclusive creation in the folder that holds the target, which would put other files into the grant. A write through a
+  link whose target is the file of a file root is `Denied` too. A caller that must
   write adds a folder root.
 - **No enumeration.** The folder that holds a file root is never listed, globbed, or opened by any other name, nor
   reached through a link at the file's name (a link to the folder is `OutsideRoots`).
@@ -340,21 +371,25 @@ Per platform:
 
 A hard link cannot be told apart from the original name, and it may name a file outside the roots. In the contained
 modes FileScope refuses to read a file whose link count is greater than one, and to report its metadata or existence
-(the planned in-place rewrite will refuse it too), because the size, times, and link count of the linked file would
-leak through the inside name.
-A listing reports only the names and kinds the folder records, so a hard link is listed as a file and nothing of the
-linked file is read. Outputs are never
-written through: an output is written to a new file and renamed over the destination name, which replaces the name and
-leaves every other name of the old file untouched. Creating a hard link to a file needs write access to that file on
-Windows and, with `protected_hardlinks` enabled (the default on major distributions), ownership or read and write
-access on Linux. **On macOS** `link(2)` needs only search access along the source path and write access to the
-destination folder: no ownership of the file and no access to it. An attacker who can write inside a root can
-therefore plant a hard link to any file on the same volume whose path they can traverse, including files they cannot
-read, which the host then reads with its own rights. On macOS it is the link-count refusal, the change stamp, and the
-name confirmation that protect the host, not a restriction on creating the link. Removing the inside name after the
-open would hide the second link, so a file whose opened name was removed is refused as changed (see *Between the Open
-and the Decision*). The refusal needs the link count of the open handle, which the managed fallback cannot read: with
-reduced guarantees accepted it does not apply (R11).
+(the planned in-place rewrite will refuse it too), because the size, times, and link count of the linked file would leak
+through the inside name. A listing reports only the names and kinds the folder records, so a hard link is listed as a
+file and nothing of the linked file is read. Outputs are never written in place: an output is written to a new file and
+renamed over the destination name, which replaces the name and leaves every other name of the old file untouched. A
+write at a hard-linked name is also refused in the contained modes unless `AllowHardLinks` is set (decision C13), by the
+same link-count decision as a read, taken from the name's metadata (no open); the write would otherwise read the
+permissions of, and silently break the share with, a file that may lie outside every root. It is a policy decision, not
+a boundary: a hard link added after it only gets its name replaced, in a folder already verified, so it is a correctness
+residual of the same class as R23 (R28). The managed fallback cannot read the link count, so with reduced guarantees
+accepted it does not apply (R11). Creating a hard link to a file needs write access to that file on Windows and, with
+`protected_hardlinks` enabled (the default on major distributions), ownership or read and write access on Linux. **On
+macOS** `link(2)` needs only search access along the source path and write access to the destination folder: no
+ownership of the file and no access to it. An attacker who can write inside a root can therefore plant a hard link to
+any file on the same volume whose path they can traverse, including files they cannot read, which the host then reads
+with its own rights. On macOS it is the link-count refusal, the change stamp, and the name confirmation that protect the
+host, not a restriction on creating the link. Removing the inside name after the open would hide the second link, so a
+file whose opened name was removed is refused as changed (see *Between the Open and the Decision*). The refusal needs
+the link count of the open handle, which the managed fallback cannot read: with reduced guarantees accepted it does not
+apply (R11).
 
 Folder hard links are a different hazard, because neither the link count nor the real path can reveal them. Linux
 refuses `link(2)` on a folder on every file system (`vfs_link` returns `EPERM`), and NTFS, ReFS, and APFS support hard
@@ -448,17 +483,19 @@ there is no command line to inject into.
   refused when it is opened. The follow mode trusts mounts as it trusts links (R1). Without `HandleMount` (the
   name-based fallback) mounts cannot be compared; such a scope exists only with the opt-in and reports no race safety
   (R11). The cost is two mount queries per opened entry (one `statx` each on Linux).
-- **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read or
-  metadata query checks the link count of the handle it opened, so a later one is refused too; a read of a single-link
-  file is safe.
-- **R5 - Replaced outputs lose their own access-control lists.** Replacing an output creates a new file. On Windows
-  the destination's access-control list is not kept: the new file inherits its folder's. On Linux and macOS the
+- **R4 - Hard links planted later.** A hard link to a file outside the roots can be planted after a read. Each read,
+  metadata query, or write checks the link count of the handle or name it inspected, so a later one is refused too; a
+  read of a single-link file is safe, and a hard link planted after a write was decided only gets its name replaced
+  (R28).
+- **R5 - Replaced outputs lose their own access-control lists.** Replacing an output creates a new file. On Windows the
+  destination's access-control list is not kept: the new file inherits its folder's. On Linux and macOS the
   destination's permission bits are kept, read from the name's metadata without opening it, so they are kept also for a
   destination the host cannot read (mode 0200 or 0000); an existing file never receives default permissions, and a
   denial of its metadata fails the write. The setuid, setgid, and sticky bits are not kept: they are cleared on the new
   file, as the kernel clears the set-ID bits when a non-root process writes a file, so new content never runs with the
-  replaced file's owner or group privileges. Ownership, access-control lists, and extended attributes are not kept.
-  Outputs are generated files. The planned `ReplaceInPlace` (not provided in 0.1.0 or 0.2.0) is specified to keep the
+  replaced file's owner or group privileges. Ownership, access-control lists, and extended attributes are not kept. For
+  a write through a link at Within the replaced file is the link's target, whose permission bits are kept (R28). Outputs
+  are generated files. The planned `ReplaceInPlace` (not provided in 0.1.0 or 0.2.0) is specified to keep the
   permissions of a file that is fixed in place; until it exists, no FileScope operation rewrites a file in place.
 - **R6 - Large trees.** A walk over a very large tree can take a long time or return many results. Hosts should bound
   result counts and can bound the walk with `GlobOptions.MaxDepth` (each folder not entered is reported); patterns
@@ -614,13 +651,15 @@ there is no command line to inject into.
   than a listing; the follow mode opens no files.
 - **R20 - Replace-at-open.** `Scope.CreateOrReplace` replaces the destination name when the file is opened, through the
   same verified-folder write path as `WriteFile` (reach, inspect the destination, exclusive temporary file, rename
-  relative to the folder handle, and the POSIX identity confirmation of R17), so it adds no new threat. A link or hard
-  link at the destination is replaced as a name and its target is never written. A crash between creating the temporary
-  file and replacing the name can leave an empty temporary file of the stable pattern beside the destination, as an
-  atomic write can; it never replaces or changes the destination and is benign, and `Scope.DeleteStaleTemporaries`
-  removes it once it is old enough (R24). On Windows the open stream holds delete access, so while it
-  is open the destination cannot be replaced or deleted and another process can read it only with `FileShare.Delete`
-  (the availability trade of R9).
+  relative to the folder handle, and the POSIX identity confirmation of R17), so it adds no new threat. A link at the
+  destination follows the link mode as for `WriteFile` (the target is replaced at open and the link stays at Within, the
+  link is refused at Block, the name is replaced at Follow), and a hard-linked destination is refused unless allowed
+  (decision C13). A crash between creating the temporary file and replacing the name can leave an empty temporary file
+  of the stable pattern beside the destination, as an atomic write can; when the write went through a link, the leftover
+  is in the target's folder, which can differ from the link's folder (R28); it never replaces or changes the destination
+  and is benign, and `Scope.DeleteStaleTemporaries` removes it once it is old enough (R24), per folder. On Windows the
+  open stream holds delete access, so while it is open the destination cannot be replaced or deleted and another process
+  can read it only with `FileShare.Delete` (the availability trade of R9).
 - **R21 - No deny patterns in 0.1.0 or 0.2.0 (T5, T8).** The approved design excludes subtrees of a root, such as `.git`
   or a secret store, with deny patterns matched against the on-disk names of opened entries. `ScopeOptions.DenyPatterns`
   is **planned and does not exist**, so no subtree of a root can be excluded: FileScope keeps a caller inside the roots
@@ -646,13 +685,13 @@ there is no command line to inject into.
 - **R22 - No content-change protection in 0.1.0 or 0.2.0 (T13).** The approved design rewrites a file in place with
   `Scope.ReplaceInPlace` and refuses the write with `Changed` when the content differs from what the tool read.
   `ReplaceInPlace` is **planned and does not exist**, and no other operation compares content: `WriteFile`, `Write`,
-  `OpenWriteAtomic`, and `CreateOrReplace` replace the destination name atomically (a link or hard link at the
-  destination is replaced as a name, never written through), but they do not notice that another process changed the
-  destination after the caller read it. A fixer that reads a file, transforms it, and writes it back therefore
-  overwrites a change made in between without a report. The exposure is lost updates, not an escape: the write still
-  happens only under the roots. A tool that needs the protection must detect the change itself, for example by
-  comparing a hash or `ScopedEntryInfo.LastWriteTimeUtc` and `Length` read just before the write (which narrows the
-  window and does not close it), or by writing to a new output instead of replacing its input.
+  `OpenWriteAtomic`, and `CreateOrReplace` replace the destination name atomically (a hard link at the destination is
+  only replaced as a name and a link is resolved or refused by the link mode, never written in place), but they do not
+  notice that another process changed the destination after the caller read it. A fixer that reads a file, transforms
+  it, and writes it back therefore overwrites a change made in between without a report. The exposure is lost updates,
+  not an escape: the write still happens only under the roots. A tool that needs the protection must detect the change
+  itself, for example by comparing a hash or `ScopedEntryInfo.LastWriteTimeUtc` and `Length` read just before the write
+  (which narrows the window and does not close it), or by writing to a new output instead of replacing its input.
 - **R23 - Deletion by name after a check on Linux and macOS (a correctness residual, not a security one).**
   `Scope.DeleteIf` opens the file relative to the held parent folder with `openat` and `O_NOFOLLOW`, lets the caller's
   predicate inspect it through that descriptor, requires `fstat` of the descriptor to be unchanged afterwards (size,
@@ -742,6 +781,30 @@ there is no command line to inject into.
   with `InvalidOption` (fail closed; a host that writes such roots names each by its real path). **The outer roots are
   the host's own:** the paths of roots that are not inside another root stay trusted, because the host wrote them (a
   write access to their ancestors before the scope is created is out of scope).
+- **R28 - Writes through links (FileScope issue 55, decision C13).** A write at a name that is a link follows the link
+  mode; the controls are in *Decisions on Handles* (writes). The residuals are deliberate. **The retarget race is a
+  correctness residual, not an escape:** every hop reads the link on a held folder handle, the target text is walked
+  again from held handles, and the last step is one rename relative to the final folder handle, so a link retargeted (or
+  replaced by a file) between its resolution and the rename changes only which in-root name is replaced (the previous
+  target, or the old rule's result, the name replaced where it stands), never whether the write stays under a root;
+  changing a link in a folder needs write access to that folder already, so it gives no privilege amplification, and the
+  class is the one of R23. A stream (`OpenWriteAtomic`, `Write`) pins its target when it is opened and a commit goes
+  there even if the link is retargeted meanwhile; `CreateOrReplace` replaces the target at open. **A link that appears
+  at the name after it was looked at** is refused as `Changed` in the contained modes when the name's metadata is read
+  again, and a hard link added after the same read only gets its name replaced (a policy decision, not a boundary, see
+  *Hard Links*). **The target's folder needs write access:** replacing the target means creating the temporary file and
+  renaming in its folder, so a write through a link to a file in a folder the process cannot write fails with
+  `UnauthorizedAccessException` where an in-place write would have succeeded; this is the price of never truncating in
+  place and is not worked around. **A crash leftover is in the target's folder:** the temporary `.fs-*.tmp` of a write
+  through a link is created beside the target, which can be another folder than the link's, so
+  `Scope.DeleteStaleTemporaries` must be pointed at the target's folder (R24 is per folder). **Metadata is the target's
+  and the old rule's:** the permission bits kept are the target's (the link's own bits are not changed), setuid, setgid,
+  and sticky bits are cleared, and ownership, access-control lists, extended attributes, alternate data streams, and the
+  creation time are not preserved, as for any overwrite (R5). **A target name comes from untrusted link text:** it must
+  pass the lexical name rules of a written name (a trailing dot or space and reserved device names are refused under the
+  Windows rules). **`Scope.Check` is lexical:** it allows a link name and a hard-linked name that the write then
+  refuses, so an allowed check is not a promise (T1). **The follow mode is unchanged:** a link at a written name is
+  replaced as a name, and whether Follow should write through links is an open owner question.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

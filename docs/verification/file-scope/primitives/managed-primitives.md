@@ -72,7 +72,9 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
 - `FileScope-Primitives-ManagedPrimitives-NameMetadata`:
   - `ManagedPrimitives_StatChild_FileLinkMissing_Kinds` - a file is `File` with the identity the managed facts report
     and permission bits outside Windows only, a folder is `Folder`, a symbolic link (where one can be created) is
-    `Link`, and a missing name is `null`.
+    `Link`, and a missing name is `null`; the link count is one.
+  - `ManagedPrimitives_StatChild_HardLinkedFile_ReportsOne` - a file with a second name is reported with a link count of
+    one (System.IO exposes none, threat model R11), where the native primitives report two.
 - `FileScope-Primitives-ManagedPrimitives-Flush`:
   - `ManagedPrimitives_FlushFileAndFolder_CreatedFile_FlushedFolderUnchanged` - a file created by path is flushed
     through its handle and keeps its content, and the folder flush returns without changing the folder.

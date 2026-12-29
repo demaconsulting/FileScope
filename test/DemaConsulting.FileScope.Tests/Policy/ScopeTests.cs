@@ -496,34 +496,132 @@ public class ScopeTests
 
     /// <summary>
     ///     Validates writing in every mode: text and bytes are written with missing folders created, an existing file is
-    ///     replaced whole, a hard link to the outside at the destination is replaced without writing the outside file, and
-    ///     the written text has no byte-order mark.
+    ///     replaced whole, the written text has no byte-order mark, and a hard link to the outside at the destination is
+    ///     decided per level: replaced as a name in the follow mode, refused with HardLinkRefused in the within and block
+    ///     modes unless hard links are allowed, and then replaced as a name, never writing the outside file.
     /// </summary>
     [Fact]
-    public void Scope_Write_NewExistingAndHardLinked_ReplacedPerMode()
+    public void Scope_Write_NewExistingAndHardLinked_ReplacedOrRefusedPerMode()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
-            // Arrange
-            using var tree = new TestTree();
-            tree.Write("old.txt", "OLD-CONTENT");
-            tree.HardLink("hl.txt", tree.O("secret.txt"));
-            var before = tree.OutsideSnapshot();
-            using var scope = tree.OpenScope(mode);
+            foreach (var allow in new[] { false, true })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("old.txt", "OLD-CONTENT");
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.OpenScope(mode, allowHardLinks: allow);
 
-            // Act
-            scope.WriteAllText("new/deep/report.txt", "REPORT");
-            scope.WriteFile("old.txt", "NEW"u8);
-            var replaced = scope.TryWriteAllText("hl.txt", "MINE", out var decision);
+                // Act
+                scope.WriteAllText("new/deep/report.txt", "REPORT");
+                scope.WriteFile("old.txt", "NEW"u8);
+                var replaced = scope.TryWriteAllText("hl.txt", "MINE", out var decision);
 
-            // Assert
-            Assert.Equal("REPORT"u8.ToArray(), File.ReadAllBytes(tree.R("new/deep/report.txt")));
-            Assert.Equal("NEW", File.ReadAllText(tree.R("old.txt")));
-            Assert.True(replaced, mode.ToString());
-            Assert.False(decision.ReducedGuarantees);
-            Assert.Equal("MINE", File.ReadAllText(tree.R("hl.txt")));
-            Assert.Equal(before, tree.OutsideSnapshot());
+                // Assert
+                var label = $"{mode}/allow={allow}";
+                Assert.Equal("REPORT"u8.ToArray(), File.ReadAllBytes(tree.R("new/deep/report.txt")));
+                Assert.Equal("NEW", File.ReadAllText(tree.R("old.txt")));
+                Assert.Equal(before, tree.OutsideSnapshot());
+                Assert.False(decision.ReducedGuarantees);
+                if (mode == LinkMode.Follow || allow)
+                {
+                    Assert.True(replaced, label);
+                    Assert.Equal("MINE", File.ReadAllText(tree.R("hl.txt")));
+                }
+                else
+                {
+                    Assert.False(replaced, label);
+                    Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+                    Assert.Equal(PathFault.HardLinkRefused, Assert.Throws<PathAccessException>(() => scope.WriteAllText("hl.txt", "MINE")).Fault);
+                    Assert.Equal(TestTree.Secret, File.ReadAllText(tree.R("hl.txt")));
+                }
+            }
         }
+    }
+
+    /// <summary>
+    ///     Validates that a link at the name of a write is decided by the link mode through the public write forms: a
+    ///     link to the outside is replaced as a name at Follow, refused naming the link at Block, and refused as outside
+    ///     the roots at Within; a link under the root has its target replaced at Within with the link kept and is refused
+    ///     at Block; the throwing forms carry the same fault and message as the decision; a read-only scope refuses
+    ///     before anything is resolved.
+    /// </summary>
+    [Fact]
+    public void Scope_Write_LinkAtDestination_AppliedPerMode()
+    {
+        // Arrange: root/in -> root/real/t.txt, root/out -> outside/secret.txt
+        using var tree = new TestTree();
+        tree.Write("real/t.txt", "OLD");
+        tree.SymbolicLink("in", tree.R("real/t.txt"));
+        tree.SymbolicLink("out", tree.O("secret.txt"));
+        var before = tree.OutsideSnapshot();
+        using var follow = tree.OpenScope(LinkMode.Follow);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
+        using var readOnly = tree.OpenScope(LinkMode.Within, readOnly: true);
+
+        // Act
+        var blockOut = block.TryWriteAllText("out", "X", out var blockOutDecision);
+        var blockError = Assert.Throws<PathAccessException>(() => block.WriteAllText("out", "X"));
+        var withinOut = within.TryWriteAllText("out", "X", out var withinOutDecision);
+        var readOnlyIn = readOnly.TryWriteAllText("in", "X", out var readOnlyDecision);
+        var blockIn = block.TryWriteAllText("in", "X", out var blockInDecision);
+        var untouched = File.ReadAllText(tree.R("real/t.txt"));
+        var withinIn = within.TryWriteAllText("in", "WITHIN", out _);
+        var withinResult = File.ReadAllText(tree.R("real/t.txt"));
+        var followOut = follow.TryWriteAllText("out", "FOLLOW", out _);
+
+        // Assert
+        Assert.False(blockOut);
+        Assert.Equal(PathFault.LinkRefused, blockOutDecision.Fault);
+        Assert.Equal("out", blockOutDecision.LinkPath);
+        Assert.Equal(blockOutDecision.Message, blockError.Message);
+        Assert.False(withinOut);
+        Assert.Equal(PathFault.OutsideRoots, withinOutDecision.Fault);
+        Assert.False(readOnlyIn);
+        Assert.Equal(PathFault.Denied, readOnlyDecision.Fault);
+        Assert.False(blockIn);
+        Assert.Equal(PathFault.LinkRefused, blockInDecision.Fault);
+        Assert.Equal("OLD", untouched);
+        Assert.True(withinIn);
+        Assert.Equal("WITHIN", withinResult);
+        Assert.NotNull(new FileInfo(tree.R("in")).LinkTarget);
+        Assert.True(followOut);
+        Assert.Null(new FileInfo(tree.R("out")).LinkTarget);
+        Assert.Equal("FOLLOW", File.ReadAllText(tree.R("out")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that Check is lexical for a write and does not look at what the file system holds: a link name is
+    ///     allowed by Check in every mode even where the write itself is refused (Block), a hard-linked name is allowed
+    ///     by Check even where the write is refused, and Check refuses what needs no I/O (a read-only scope).
+    /// </summary>
+    [Fact]
+    public void Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed()
+    {
+        // Arrange: root/in -> root/real.txt, root/hl.txt is a second name of outside/secret.txt
+        using var tree = new TestTree();
+        tree.Write("real.txt");
+        tree.SymbolicLink("in", tree.R("real.txt"));
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var block = tree.OpenScope(LinkMode.Block);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var readOnly = tree.OpenScope(LinkMode.Block, readOnly: true);
+
+        // Act
+        var checks = new[] { block, within }
+            .SelectMany(scope => new[] { "in", "hl.txt" }.Select(name => scope.Check(name, ScopeAccess.Write)))
+            .ToList();
+        var blockWrite = block.TryWriteAllText("in", "X", out var writeDecision);
+
+        // Assert
+        Assert.All(checks, decision => Assert.True(decision.IsAllowed));
+        Assert.False(blockWrite);
+        Assert.Equal(PathFault.LinkRefused, writeDecision.Fault);
+        Assert.Equal(PathFault.Denied, readOnly.Check("in", ScopeAccess.Write).Fault);
     }
 
     /// <summary>

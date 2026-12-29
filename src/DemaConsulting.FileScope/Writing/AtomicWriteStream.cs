@@ -9,12 +9,18 @@ namespace DemaConsulting.FileScope;
 /// <remarks>
 ///     <para>
 ///         This is the streaming form of <see cref="Scope.WriteFile"/>: a large output is written in pieces instead of
-///         being held whole in memory. The temporary file is created exclusively in the destination's folder, which the
-///         scope has verified. <see cref="Commit"/> flushes the content to storage (unless the scope's
+///         being held whole in memory. The temporary file is created exclusively in the folder that holds the
+///         destination's target, which the scope has verified. <see cref="Commit"/> flushes the content to storage (unless the scope's
 ///         <see cref="ScopeOptions.Durability"/> is <see cref="Durability.Relaxed"/>) and then replaces the destination name
-///         with the temporary name in one step, so a reader never sees a partial file, a symbolic link, junction, or hard
-///         link at the destination is replaced as a name and its target is never written, and on Linux and macOS the
-///         permissions of a replaced file are kept (except the setuid, setgid, and sticky bits, which are cleared). If
+///         with the temporary name in one step, so a reader never sees a partial file, the file is never written in place,
+///         and on Linux and macOS the
+///         permissions of a replaced file are kept (except the setuid, setgid, and sticky bits, which are cleared). A
+///         symbolic link or junction at the destination follows the scope's link mode as for <see cref="Scope.WriteFile"/>
+///         (replaced as a name at <see cref="LinkMode.Follow"/>, refused when the stream is opened at
+///         <see cref="LinkMode.Block"/>, and at <see cref="LinkMode.Within"/> its target under a folder root is what the
+///         commit replaces, the link staying); the target is pinned when the stream is opened, so a link retargeted
+///         during the write does not change where the commit goes. A hard-linked destination is refused when the stream
+///         is opened unless <see cref="ScopeOptions.AllowHardLinks"/>, and then only its name is replaced. If
 ///         opening, writing, or committing fails, or the stream is disposed without a commit, the temporary file is
 ///         removed and the previous content of the destination is intact.
 ///     </para>

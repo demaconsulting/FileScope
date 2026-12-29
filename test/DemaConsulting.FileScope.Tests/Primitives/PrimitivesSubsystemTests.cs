@@ -194,6 +194,7 @@ public class PrimitivesSubsystemTests
         // Assert
         Assert.Equal(EntryKind.File, file1?.Kind);
         Assert.Equal(identity, file1?.Identity);
+        Assert.Equal(1, file1?.LinkCount);
         Assert.Equal(EntryKind.Link, link?.Kind);
     }
 

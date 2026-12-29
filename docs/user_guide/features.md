@@ -10,14 +10,15 @@ reference in the package's `api/` folder documents the members.
 - **FS-FEAT-002**: Link policy: symbolic links and junctions are treated as `follow`, `within`, or `block`, as the scope
   chooses
 - **FS-FEAT-003**: Race-safe containment: contained scopes decide on the handle they opened, not on the path text
-- **FS-FEAT-004**: Atomic outputs: `WriteFile` and `WriteAllText` replace the destination in one step, never through a
-  link or hard link, and create missing folders
+- **FS-FEAT-004**: Atomic outputs: `WriteFile` and `WriteAllText` replace the destination in one step, never in place,
+  follow the link mode at a link name (refused in `block`, the target replaced in `within`, the name replaced in
+  `follow`), refuse a hard-linked name in the contained modes unless allowed, and create missing folders
 - **FS-FEAT-005**: Streaming atomic outputs: `OpenWriteAtomic` and `Write` stream into a temporary file and replace the
   destination on commit; a failure leaves the old content
 - **FS-FEAT-006**: Exclusive creation: `CreateNew` fails when the name exists, with no check-then-write gap, and creates
   missing folders
-- **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, report on, or compare a hard-linked file
-  unless `AllowHardLinks` is set
+- **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, report on, compare, or write a hard-linked file
+  unless `AllowHardLinks` is set (a write then replaces only the name)
 - **FS-FEAT-008**: Fail closed: contained scopes refuse a platform without race-safe operations and network or unknown
   file systems unless `AcceptReducedGuarantees` is set
 - **FS-FEAT-009**: Reduced-guarantee reports: with that opt-in, no operation loses a guarantee without a report
@@ -50,7 +51,8 @@ reference in the package's `api/` folder documents the members.
 - **FS-FEAT-025**: Target frameworks: `net8.0`, `net9.0`, `net10.0`, and `net11.0`, with no runtime package dependencies
 - **FS-FEAT-026**: Platforms: Windows, Linux, and macOS, with the differences listed in *Platform Notes*
 - **FS-FEAT-027**: Crash-safe log stream: `CreateOrReplace` replaces the destination when it is opened (the previous
-  file survives a failed open, a link or hard link at the name is replaced and never written through) and returns a
+  file survives a failed open, a link at the name follows the link mode as for `WriteFile`, a hard link has only its
+  name replaced or is refused in the contained modes unless allowed, and nothing is written in place) and returns a
   normal write stream, so entries written one by one survive a crash
 - **FS-FEAT-028**: Non-throwing existence checks: `TryExists`, `TryFileExists`, and `TryFolderExists` answer `false`
   with the fault for an invalid or refused path instead of throwing

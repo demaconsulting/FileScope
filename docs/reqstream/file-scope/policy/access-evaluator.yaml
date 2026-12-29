@@ -207,3 +207,21 @@ sections:
                   narrows a file root and relaxes no rule.
                 tests:
                   - AccessEvaluator_CheckChange_FileRoot_Denied
+
+              - id: FileScope-Policy-AccessEvaluator-WriteName
+                title: >-
+                  The AccessEvaluator unit shall decide the name a write replaces from the name's metadata: in the
+                  contained modes refuse with HardLinkRefused a file with more than one hard link unless hard links are
+                  allowed, and with Changed a link that is at the name after the target was reached, and allow a new name,
+                  a single-link file, and a folder (refused by the writer); in the follow mode allow every name; and
+                  decide a change to a target whose root is known (the root the target of a link was reached under) with
+                  Denied for a file root and for a read-only scope, and allowed for a folder root.
+                justification: |
+                  Decomposes FileScope-Policy-WriteLinkResolution and FileScope-Policy-HardLinks (decision C13). The
+                  decision uses the metadata query that needs no open, so it works for a file the process cannot read, and
+                  it is policy, not a boundary: a hard link added after it only gets its name replaced in a verified
+                  folder (threat model R28). The root of a link's target, not the root of the written path, decides
+                  whether the target is a file root.
+                tests:
+                  - AccessEvaluator_CheckWriteName_HardLinkLinkAppearedAndFollow_Decided
+                  - AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided

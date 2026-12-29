@@ -39,11 +39,14 @@ omitted.
   `AccessEvaluator.CheckLink(string, string?)`, `AccessEvaluator.CheckLocality(FileSystemLocality, string)`,
   `AccessEvaluator.CheckMount(bool, FileSystemLocality, string)`, `RootSet.IsRoot(FileIdentity)`,
   `AccessEvaluator.CheckUnchanged(EntryFacts, EntryFacts, string)`, `AccessEvaluator.CheckChange(string)` and
-  `AccessEvaluator.CheckChange(string, ResolvedPath?)`,
+  `AccessEvaluator.CheckChange(string, ResolvedPath?)`, `AccessEvaluator.CheckChangeUnder(string, HeldRoot?)`,
+  `AccessEvaluator.CheckWriteName(ChildMetadata?, string)`,
   `AccessEvaluator.ReliesOnSingleLink(EntryFacts, OpenIntent)`, and
   `AccessEvaluator.CheckOpened(EntryFacts, string?, HeldRoot?, IReadOnlyList<string>?, OpenIntent, string)`; and
   `PathWalker.TryOpen(path, intent)`, `PathWalker.Open(path, intent)`, `PathWalker.CheckPath(path)`,
-  `PathWalker.OpenFollowing(resolved, intent, input)`, `PathWalker.Resolve(root, relative, intent, input)`, and
+  `PathWalker.OpenFollowing(resolved, intent, input)`, `PathWalker.Resolve(root, relative, intent, input)`,
+  `PathWalker.ResolveParent(root, relative, input)` (the folder and final name of a write at a link name, decision
+  C13), and
   `PathWalker.OpenChild(folder, root, requested, name, intent, input, requestedFromListing)`, which Writing and
   Traversal use to reach entries.
 - **Consumes** Paths (parsing, normalization, identity, faults), the primitives, and Writing (`ParentWalker`,

@@ -107,12 +107,13 @@ sections:
                 title: >-
                   The ManagedPrimitives unit shall report the kind, path-derived identity, and (outside Windows)
                   permission bits of a name by joined path, a link as a link without following it, and a missing name as
-                  absent.
+                  absent, with a link count of one because System.IO exposes none.
                 justification: |
                   The name-based fallback offers the same inspection as the native primitives, with the reduced
-                  guarantees of every name-based check (threat model R11).
+                  guarantees of every name-based check (threat model R11): a hard-linked destination is not refused there.
                 tests:
                   - ManagedPrimitives_StatChild_FileLinkMissing_Kinds
+                  - ManagedPrimitives_StatChild_HardLinkedFile_ReportsOne
 
               - id: FileScope-Primitives-ManagedPrimitives-Flush
                 title: >-

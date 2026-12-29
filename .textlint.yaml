@@ -137,6 +137,8 @@ words:
   - rootfd
   - renameat
   - renamex
+  - retarget
+  - retargeted
   - seccomp
   - SETFL
   - smbfs
