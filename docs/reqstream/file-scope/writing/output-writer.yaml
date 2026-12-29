@@ -14,17 +14,63 @@ sections:
               - id: FileScope-Writing-OutputWriter-AtomicReplace
                 title: >-
                   The OutputWriter unit shall write an output to a temporary file created exclusively in the verified
-                  destination folder, write and flush it through its handle, and replace the destination name with it in
-                  one step, replacing a file, a symbolic link, or a hard link there as a name and refusing a folder or
-                  special file with the NotRegularFile fault.
+                  folder of the destination, write and flush it through its handle, and replace the destination name with
+                  it in one step, replacing a file there (a hard-linked file, when hard links are allowed, by name only,
+                  so its other names keep the old content, and a symbolic link in the follow mode as a name) and refusing
+                  a folder or special file with the NotRegularFile fault, so that a file is never written in place.
                 justification: |
-                  Replacing the name never writes through a link or a hard link, and a killed run never leaves a
-                  partial output.
+                  Replacing the name never writes in place through a link or a hard link, and a killed run never leaves a
+                  partial output. What a link at the name means in the contained modes is
+                  FileScope-Writing-OutputWriter-WriteTarget (decision C13).
                 tests:
                   - OutputWriter_WriteFile_NewThenExisting_ReplacedWholeWithoutTemporaries
-                  - OutputWriter_WriteFile_HardLinkAtDestination_ReplacedNeverWrittenThrough
-                  - OutputWriter_WriteFile_SymbolicLinkAtDestination_ReplacedAsName
+                  - OutputWriter_WriteFile_HardLinkAtDestination_PerModeAndAllowHardLinks
+                  - OutputWriter_WriteFile_SymbolicLinkToOutsideAtDestination_PerMode
                   - OutputWriter_WriteFile_FolderAtDestination_RefusedNotRegularFile
+
+              - id: FileScope-Writing-OutputWriter-WriteTarget
+                title: >-
+                  The OutputWriter unit shall make every write (whole, streamed, and replace-at-open) at the folder and
+                  name that the ParentWalker unit reaches for a write: in the block mode refuse a symbolic link or junction
+                  at the name with the LinkRefused fault naming it, in the within mode replace the target of a link under a
+                  folder root atomically with the link kept (and refuse a target outside the roots, under a file root, or a
+                  folder), create the target of a dangling link in its existing folder, never create a folder from a
+                  link's text, keep the permission bits of the target and not of the link on Linux and macOS, create the
+                  temporary file in the target's folder, and in the follow mode replace the link as a name; refuse in the
+                  contained modes a hard-linked name unless hard links are allowed and a link that appeared after the
+                  target was reached with the Changed fault; and refuse with the Exists fault any existing entry, a link
+                  included, for an exclusive creation.
+                justification: |
+                  Decomposes FileScope-Writing-LinkAwareWrites (decision C13). The writer decides nothing about a link
+                  itself: it takes the folder and name from the parent walker and inspects that name from its metadata,
+                  so the three write forms cannot disagree, and the temporary file and the rename are in the one verified
+                  folder of the target.
+                tests:
+                  - OutputWriter_WriteFile_SymbolicLinkToInsideAtDestination_PerMode
+                  - OutputWriter_WriteFile_FolderLinkAtDestination_PerMode
+                  - OutputWriter_WriteFile_LinkChainRelativeAndLoop_ResolvedFromHeldHandlesOrRefused
+                  - OutputWriter_WriteFile_DanglingLink_TargetCreatedOrRefusedWithoutFolders
+                  - OutputWriter_WriteFile_LinkToFileRoot_DeniedNothingChanged
+                  - "ubuntu@OutputWriter_WriteFile_ThroughLink_TargetPermissionsKeptTemporaryInTargetFolder"
+                  - "macos@OutputWriter_WriteFile_ThroughLink_TargetPermissionsKeptTemporaryInTargetFolder"
+                  - OutputWriter_WriteFile_LinkToHardLinkedTarget_RefusedUnlessAllowedThenNameReplaced
+                  - OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode
+                  - OutputWriter_OpenReplace_HardLinkAtDestination_PerModeAndAllowHardLinks
+                  - OutputWriter_OpenReplace_SymbolicLinkAtDestination_PerMode
+
+              - id: FileScope-Writing-OutputWriter-Precedence
+                title: >-
+                  The OutputWriter unit shall decide a write or an exclusive creation in a fixed order, so that the first
+                  fault in the order is the one reported: the refusal of the ParentWalker unit (its gates, then the first
+                  fault of the walk, then the rule of the final name, a link at the name included); then the rule of the
+                  target's name (a hard-linked name unless hard links are allowed; a folder or special file); and, for an
+                  exclusive creation, the existing entry (Exists) only after the walk was clean.
+                justification: |
+                  Decomposes FileScope-Writing-FaultPrecedence. A name that is refused for its own reason must not hide
+                  a folder that is refused first, and the existing entry that an exclusive creation meets is judged only
+                  for a name that the walk reached (FileScope issue 55).
+                tests:
+                  - OutputWriter_Write_SeveralFaults_WalkThenFinalNameThenOperation
 
               - id: FileScope-Writing-OutputWriter-Cleanup
                 title: >-
@@ -113,6 +159,8 @@ sections:
                   One exclusive creation without a separate existence check cannot lose a race to another process.
                 tests:
                   - OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists
+                  - OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode
+                  - OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode
 
               - id: FileScope-Writing-OutputWriter-Delete
                 title: >-
@@ -273,22 +321,24 @@ sections:
                   The OutputWriter unit shall replace a destination at open time by creating a temporary file
                   exclusively in the verified destination folder (creating missing folders), keeping an existing
                   file's permissions on Linux and macOS, renaming it over the destination name at once, and returning
-                  a write-only stream that owns the new file's handle; it shall replace a symbolic link, junction, or
-                  hard link at the destination as a name, never writing through it, refuse a folder or special file
+                  a write-only stream that owns the new file's handle; it shall decide the destination as a write does (a
+                  hard-linked name refused unless hard links are allowed and then replaced by name only, a symbolic link
+                  or junction at the name refused at Block, its target replaced at Within with the link kept, and
+                  replaced as a name at Follow), never writing in place, refuse a folder or special file
                   with the NotRegularFile fault, and, when any step before the replacement fails, remove the temporary
                   file, keep the previous destination, and let the failure propagate.
                 justification: |
                   A log written entry by entry must be in the destination from its first flushed byte, so it survives a
                   crash, while an open that fails must not lose the previous log; the destination handling is that of
-                  the atomic write (FileScope-Writing-OutputWriter-AtomicReplace), so no link or hard link is ever
-                  written through (decision C10 of the design stays true: nothing truncates a file in place).
+                  the atomic write (FileScope-Writing-OutputWriter-AtomicReplace and -WriteTarget), so no file is ever
+                  written in place (decision C10 of the design stays true: nothing truncates a file in place).
                 tests:
                   - OutputWriter_OpenReplace_NewAndExisting_EmptyFileVisibleAtOpenNoTemporaries
                   - OutputWriter_OpenReplace_WrittenNotDisposed_ContentVisibleAfterFlush
                   - OutputWriter_OpenReplace_ReplaceFails_TemporaryRemovedDestinationKept
                   - OutputWriter_OpenReplace_TemporaryCreateFails_DestinationKept
-                  - OutputWriter_OpenReplace_HardLinkAtDestination_ReplacedNeverWrittenThrough
-                  - OutputWriter_OpenReplace_SymbolicLinkAtDestination_ReplacedAsName
+                  - OutputWriter_OpenReplace_HardLinkAtDestination_PerModeAndAllowHardLinks
+                  - OutputWriter_OpenReplace_SymbolicLinkAtDestination_PerMode
                   - OutputWriter_OpenReplace_FolderAtDestination_RefusedNotRegularFile
                   - "ubuntu@OutputWriter_OpenReplace_ExistingFile_PermissionsKept"
                   - "macos@OutputWriter_OpenReplace_ExistingFile_PermissionsKept"

@@ -113,6 +113,102 @@ public class ScopeRaceTests
     }
 
     /// <summary>
+    ///     Validates that a link retargeted to an outside file at each step of a write through it at Within (before the
+    ///     link is read, before the temporary file is created, before the replacement) is refused or written to the
+    ///     in-root target that was verified, never outside, and that the target's folder swapped for a link to the
+    ///     outside at those steps is written in the folder that was verified (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside()
+    {
+        var hooks = new (PrimitiveOperation Operation, string? Argument)[]
+        {
+            (PrimitiveOperation.ReadLink, "latest"), (PrimitiveOperation.CreateFile, null), (PrimitiveOperation.ReplaceName, null),
+        };
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var swapFolder in new[] { false, true })
+            {
+                foreach (var hook in hooks)
+                {
+                    // Arrange: root/latest -> root/real/v1.txt; at the hook the link is retargeted to the outside file,
+                    // or root/real is moved away and replaced by a link to the outside
+                    using var tree = new TestTree();
+                    tree.Write("real/v1.txt", "V1");
+                    tree.SymbolicLink("latest", tree.R("real/v1.txt"));
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(LinkMode.Within, primitives, fast);
+                    Arm(primitives, hook, () =>
+                    {
+                        if (swapFolder)
+                        {
+                            SwapForLink(tree, "real");
+                        }
+                        else
+                        {
+                            File.Delete(tree.R("latest"));
+                            tree.SymbolicLink("latest", tree.O("secret.txt"));
+                        }
+                    });
+
+                    // Act
+                    var outcome = scope.WriteOutcome("latest", "W");
+
+                    // Assert
+                    var label = $"{name}/swapFolder={swapFolder} at {hook.Operation}({hook.Argument}): {outcome}";
+                    _output.WriteLine(label);
+                    Assert.Contains(outcome, SafeOutcomes);
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link to the outside planted at the final name just before a write is refused (Block, Within)
+    ///     or replaced as a name (Follow) and never written through (deterministic race injection): the final name is
+    ///     looked at once before the temporary file is created and decided again when its metadata is inspected.
+    /// </summary>
+    [Fact]
+    public void ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // Arrange: root/out.txt exists; at the first inspection of its name it becomes a link to the outside file
+                using var tree = new TestTree();
+                tree.Write("out.txt", "OLD");
+                var before = tree.OutsideSnapshot();
+                var primitives = new FaultInjectingPrimitives(platform);
+                using var scope = tree.OpenScope(mode, primitives, fast);
+                var armed = true;
+                primitives.After = (operation, argument) =>
+                {
+                    if (armed && operation == PrimitiveOperation.StatChild && argument == "out.txt")
+                    {
+                        armed = false;
+                        File.Delete(tree.R("out.txt"));
+                        tree.SymbolicLink("out.txt", tree.O("secret.txt"));
+                    }
+                };
+
+                // Act
+                var outcome = scope.WriteOutcome("out.txt", "W");
+
+                // Assert: a link that appears after the name was looked at is refused when the name is inspected
+                var label = $"{name}/{mode}: {outcome}";
+                _output.WriteLine(label);
+                Assert.Contains(outcome, SafeOutcomes);
+                Assert.Equal(before, tree.OutsideSnapshot());
+                Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that a link to the outside planted at the final name just before an exclusive creation is reported as
     ///     existing and never followed (deterministic race injection).
     /// </summary>

@@ -25,8 +25,10 @@ failure; a file outside the roots is never written; and every refusal carries th
 - `FileScope-Writing-AtomicWriteStream-Commit`:
   - `AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries` - in every link mode a longer existing
     file is replaced whole by the streamed content and only the destination remains in the folder.
-  - `AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough` - in every link mode a hard link to an
-    outside file is replaced by a new file; the outside file is unchanged.
+  - `AtomicWriteStream_Commit_HardLinkAtDestination_PerModeAndAllowHardLinks` - in every link mode, with and without
+    hard links allowed, a hard link to an outside file at the destination is replaced as a name in the follow mode and,
+    with hard links allowed, in the contained modes, and refused with `HardLinkRefused` otherwise; the outside file is
+    unchanged and no temporary file remains.
   - `AtomicWriteStream_Write_LargeAndOddSizedPieces_ContentWhole` - a stream larger than its buffer, written as
     odd-sized pieces, one large piece, and a single byte, arrives whole; `Length` and `Position` report the bytes
     written.
@@ -65,3 +67,10 @@ failure; a file outside the roots is never written; and every refusal carries th
   - `AtomicWriteStream_Open_FolderAtDestinationAndMissingFolders_RefusedAndCreated` - a folder at the destination is
     refused with `NotRegularFile` and no stream; missing folders on the way are created; no temporary file remains.
   - `AtomicWriteStream_Open_ReadOnlyScope_Refused` - a read-only scope refuses the open and creates no folder.
+- `FileScope-Writing-AtomicWriteStream-PinnedTarget` (decision C13; skipped without the symbolic-link privilege on
+  Windows):
+  - `AtomicWriteStream_Commit_LinkRetargetedAfterOpen_CommitsToPinnedTarget` - with `latest` a link to `real/v1.txt`, a
+    Within stream opened through it keeps committing to `v1.txt` after the link is replaced by one to `real/v2.txt`
+    during the write (`v2.txt` is untouched and the link stays), and a Block scope refuses the open with `LinkRefused`
+    and no stream. `AtomicWriteStream_Commit_HardLinkAtDestination_PerModeAndAllowHardLinks` (above) covers the
+    hard-link refusal at open.

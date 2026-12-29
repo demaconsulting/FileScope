@@ -197,8 +197,8 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
-    ///     Validates that within mode walks link targets from held handles: an absolute target is mapped onto a root,
-    ///     a target naming no root is refused, and a link loop is refused.
+    ///     Validates that within mode walks link targets from held handles: an absolute target is walked by names and
+    ///     lands under a root, a target naming no root is refused, and a link loop is refused.
     /// </summary>
     [Fact]
     public void PolicySubsystem_LinkResolution_MappedRefusedAndLoop()
@@ -216,6 +216,111 @@ public class PolicySubsystemTests
         Assert.Equal("read:INSIDE", within.Outcome("alias/f.txt"));
         Assert.Equal("refused:OutsideRoots", within.Outcome("escape/f.txt"));
         Assert.Equal("refused:LinkRefused", within.Outcome("loop1/f.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that an absolute link target lands under a root by the identity of the folders it stands in, through
+    ///     the root set, the walker, and the evaluator together: a link whose target is spelled through an alias of the
+    ///     root is followed at Within, a link to a sibling whose name starts with the root's name and a link to the
+    ///     outside folder are refused with OutsideRoots, and Block refuses the link.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_LinkTargets_AliasOfRootLandsSiblingAndOutsideRefused()
+    {
+        // Arrange: alias-of-root links to the root, whose via-alias link names root/real through the alias
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        var alias = Path.Join(tree.Base, "alias-of-root");
+        var sibling = tree.Root + "2";
+        Directory.CreateDirectory(sibling);
+        File.WriteAllText(Path.Join(sibling, "f.txt"), TestTree.Secret);
+        TestTree.CreateFolderLinkToLink(alias, tree.Root);
+        TestTree.CreateFolderLinkToLink(tree.R("via-alias"), Path.Join(alias, "real"));
+        TestTree.CreateFolderLinkToLink(tree.R("via-sibling"), sibling);
+        TestTree.CreateFolderLinkToLink(tree.R("via-outside"), tree.Outside);
+        using var within = tree.Open(LinkMode.Within, useKernelFastPath: false);
+        using var block = tree.Open(LinkMode.Block, useKernelFastPath: false);
+
+        // Act / Assert
+        Assert.Equal("read:INSIDE", within.Outcome("via-alias/f.txt"));
+        Assert.Equal("refused:OutsideRoots", within.Outcome("via-sibling/f.txt"));
+        Assert.Equal("refused:OutsideRoots", within.Outcome("via-outside/f.txt"));
+        Assert.Equal("refused:LinkRefused", block.Outcome("via-alias/f.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that the folder and name that a write is made at are resolved by the link mode through the evaluator
+    ///     and the walker together: Within resolves a link under the root to its target's folder and name, refuses one to
+    ///     the outside, and answers Denied for the file of a file root; Block refuses the link naming it; a hard-linked name
+    ///     is refused unless hard links are allowed; and Check stays lexical, allowing the link name.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied()
+    {
+        // Arrange: root/in -> root/real/t.txt, root/out -> outside/f.txt, root/via -> outside/secret.txt (a file root)
+        using var tree = new TestTree();
+        tree.Write("real/t.txt");
+        tree.SymbolicLink("in", tree.R("real/t.txt"));
+        tree.SymbolicLink("out", tree.O("f.txt"));
+        tree.SymbolicLink("via", tree.O("secret.txt"));
+        tree.HardLink("hard.txt", tree.O("secret.txt"));
+        using var within = tree.OpenRoots(LinkMode.Within, [tree.Root, tree.O("secret.txt")]);
+        using var block = tree.Open(LinkMode.Block);
+        var root = within.Roots.Roots[0];
+
+        // Act
+        var inside = within.Walker.ResolveParent(root, ["in"], "in");
+        var outside = within.Walker.ResolveParent(root, ["out"], "out");
+        var fileRoot = within.Walker.ResolveParent(root, ["via"], "via");
+        var blocked = block.Walker.ResolveParent(block.Roots.Roots[0], ["in"], "in");
+        var hardLinked = within.Writer.WriteFile("hard.txt", "X"u8, refuseReduced: false);
+        var check = new AccessEvaluator(within.Roots).CheckChangeUnder("in", root);
+
+        // Assert
+        Assert.True(inside.Decision.IsAllowed);
+        Assert.Equal("t.txt", inside.Name);
+        Assert.Equal(tree.R("real"), within.Roots.Primitives.GetRealPath(inside.Folder!));
+        Assert.Equal(PathFault.OutsideRoots, outside.Decision.Fault);
+        Assert.Equal(PathFault.Denied, fileRoot.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, blocked.Decision.Fault);
+        Assert.Equal("in", blocked.Decision.LinkPath);
+        Assert.Equal(PathFault.HardLinkRefused, hardLinked.Fault);
+        Assert.True(check.IsAllowed);
+        inside.Folder!.Dispose();
+    }
+
+    /// <summary>
+    ///     Validates the order of the decisions of a write through the evaluator and the walker together: the read-only
+    ///     gate is the evaluator's and needs no walk (Denied for a path that a walk would refuse), the walk's first fault
+    ///     (a folder link on the way) is reported before the rule of the final name, and the rule of a hard-linked final
+    ///     name is decided only when the walk is clean.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins()
+    {
+        // Arrange: root/esc is a link to the outside folder, which holds secret.txt, also a second name root/hl.txt
+        using var tree = new TestTree();
+        tree.FolderLink("esc", tree.Outside);
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var within = tree.Open(LinkMode.Within);
+        using var block = tree.Open(LinkMode.Block);
+        var root = within.Roots.Roots[0];
+
+        // Act
+        var gate = new AccessEvaluator(within.Roots, readOnly: true).CheckChangeUnder("esc/secret.txt", root);
+        var walkWithin = within.Walker.ResolveParent(root, ["esc", "secret.txt"], "esc/secret.txt");
+        var walkBlock = block.Walker.ResolveParent(block.Roots.Roots[0], ["esc", "secret.txt"], "esc/secret.txt");
+        var clean = within.Walker.ResolveParent(root, ["hl.txt"], "hl.txt");
+        var name = within.Roots.Primitives.StatChild(clean.Folder!, clean.Name);
+        var finalName = within.Walker.Evaluator.CheckWriteName(name, "hl.txt");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, gate.Fault);
+        Assert.Equal(PathFault.OutsideRoots, walkWithin.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, walkBlock.Decision.Fault);
+        Assert.True(clean.Decision.IsAllowed);
+        Assert.Equal(PathFault.HardLinkRefused, finalName.Fault);
+        clean.Folder!.Dispose();
     }
 
     /// <summary>
@@ -813,6 +918,68 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates through the whole subsystem that a file root grants the file itself, by file identity: after the
+    ///     file is replaced by another file under the same name, both the read and the existence checks refuse it with
+    ///     OutsideRoots in both contained modes, while the lexical check still allows the name (it cannot see the file
+    ///     system) and a folder root of the same scope that holds the name reads the new file.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileRoots_ReplacedFileRefusedByIdentity()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("holder/README.md", "ROOT-FILE");
+            tree.Write("shared/x.txt", "X");
+            using var scope = tree.OpenScopeRoots(mode, ["holder/README.md", "shared"]);
+            File.Delete(tree.R("holder/README.md"));
+            File.WriteAllText(tree.R("holder/README.md"), "NEW-FILE");
+
+            // Act
+            var read = scope.TryReadAllText("holder/README.md", out _, out var readDecision);
+            var exists = scope.TryFileExists("holder/README.md", out _, out var existsDecision);
+            var check = scope.Check("holder/README.md", ScopeAccess.Read);
+
+            // Assert
+            Assert.False(read);
+            Assert.Equal(PathFault.OutsideRoots, readDecision.Fault);
+            Assert.False(exists);
+            Assert.Equal(PathFault.OutsideRoots, existsDecision.Fault);
+            Assert.True(check.IsAllowed);
+            Assert.Equal("X", scope.ReadAllText("shared/x.txt"));
+        }
+    }
+
+    /// <summary>
+    ///     Validates through the whole subsystem that the roots of a scope below a folder the process may search but not
+    ///     read (Linux and macOS 13 and later) are created and used: both folder roots read, in both contained modes.
+    ///     Skipped on Windows, as root, and before macOS 13.
+    /// </summary>
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX permission bits");
+        Assert.SkipWhen(OperatingSystem.IsMacOS() && !OperatingSystem.IsMacOSVersionAtLeast(13), "macOS before 13 has no search-only open");
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("anc/r1/f.txt", "ONE");
+            tree.Write("anc/r2/g.txt", "TWO");
+            using var searchOnly = tree.MakeSearchOnly("anc");
+            Assert.SkipWhen(TestTree.CanList(tree.R("anc")), "the process can read the folder anyway (running as root)");
+
+            // Act
+            using var scope = tree.OpenScopeRoots(mode, [tree.R("anc/r1"), tree.R("anc/r2")]);
+
+            // Assert
+            Assert.Equal(["ONE", "TWO"], [scope.ReadAllText(tree.R("anc/r1/f.txt")), scope.ReadAllText(tree.R("anc/r2/g.txt"))]);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a file root is read-only through the whole subsystem: every change of the file is refused with
     ///     Denied (the no-I/O check as well), nothing is changed, and a folder root next to it is still writable.
     /// </summary>
@@ -891,6 +1058,69 @@ public class PolicySubsystemTests
         Assert.Equal("ROOT-FILE", hardText);
         Assert.False(movedRead);
         Assert.Equal(PathFault.NotFound, movedDecision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the Policy subsystem holds a root nested inside another root to the link mode: with a link planted
+    ///     inside the outer root on the way to the inner root, creating the scope is refused, in both contained modes and
+    ///     both orders, and a nested root without a link reads, so root, walker, and evaluator agree on one grant.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation()
+    {
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            // Arrange: root/vendor is a link to outside, which holds styles/secret.txt; root/sub/inner holds f.txt
+            using var tree = new TestTree();
+            tree.FolderLink("vendor", tree.Outside);
+            Directory.CreateDirectory(tree.O("styles"));
+            File.WriteAllText(tree.O("styles/secret.txt"), TestTree.Secret);
+            tree.Write("sub/inner/f.txt");
+            var planted = tree.R("vendor/styles");
+            var plain = tree.R("sub/inner");
+
+            // Act
+            var refused = new[] { new[] { tree.Root, planted }, new[] { planted, tree.Root } }
+                .Select(roots => Assert.Throws<PathAccessException>(() => tree.OpenRoots(mode, roots)))
+                .ToList();
+            using var scope = tree.OpenRoots(mode, [tree.Root, plain]);
+
+            // Assert
+            Assert.All(refused, error => Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault));
+            Assert.Equal("read:INSIDE", scope.Outcome(plain + Path.DirectorySeparatorChar + "f.txt"));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the Policy subsystem decides which root is nested by the file system and not by spelling: with a
+    ///     link planted inside the outer root, a root that reaches it through an alias link to the outer root is refused
+    ///     at creation in both contained modes and both orders, and the same root without a planted link is read
+    ///     through the alias, so root, walker, and evaluator agree on one grant whatever the roots are spelled as.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity()
+    {
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            // Arrange: root/vendor is a link to outside; alias is a link to root, outside it; root/sub holds f.txt
+            using var tree = new TestTree();
+            tree.FolderLink("vendor", tree.Outside);
+            tree.Write("sub/f.txt");
+            var alias = Path.Join(tree.Base, "alias");
+            TestTree.CreateFolderLink(alias, tree.Root);
+            var planted = Path.Join(alias, "vendor");
+            var plain = Path.Join(alias, "sub");
+
+            // Act
+            var refused = new[] { new[] { tree.Root, planted }, new[] { planted, tree.Root } }
+                .Select(roots => Assert.Throws<PathAccessException>(() => tree.OpenRoots(mode, roots)))
+                .ToList();
+            using var scope = tree.OpenRoots(mode, [tree.Root, plain]);
+
+            // Assert
+            Assert.All(refused, error => Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault));
+            Assert.Equal("read:INSIDE", scope.Outcome(plain + Path.DirectorySeparatorChar + "f.txt"));
+        }
     }
 
     /// <summary>

@@ -132,11 +132,41 @@ sections:
                 justification: |
                   The facade is the only public entry to the Writing subsystem.
                 tests:
-                  - Scope_Write_NewExistingAndHardLinked_ReplacedPerMode
+                  - Scope_Write_NewExistingAndHardLinked_ReplacedOrRefusedPerMode
                   - Scope_Write_FolderLinkToOutside_AppliedPerMode
                   - Scope_Write_NameBasedFallback_WrittenAndReported
                   - Scope_CreateNew_NewExistingAndLink_CreatedOrExists
                   - Scope_Delete_FileLinkFolderMissing_PerMode
+
+              - id: FileScope-Policy-Scope-WriteLinks
+                title: >-
+                  The Scope unit shall apply the link mode to a write at a link name through every write form (the
+                  throwing and decision-returning forms of the atomic, streamed, and replace-at-open writes): refuse the
+                  link at Block, replace its target at Within when under a folder root with the link kept, replace the name
+                  at Follow, refuse a hard-linked name in the contained modes unless hard links are allowed, and keep
+                  Check lexical for a write, so that it allows a link name and a hard-linked name that the write then
+                  refuses and refuses only what needs no file-system access (a read-only scope, a file root).
+                justification: |
+                  Decomposes FileScope-Policy-WriteLinkResolution (decision C13). Check promises no file-system access,
+                  as it does for a read, so it cannot see a link at the name and its allowance is not a promise; the
+                  Try forms report the refusal the write makes, with the same fault and message as the throwing form.
+                tests:
+                  - Scope_Write_LinkAtDestination_AppliedPerMode
+                  - Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed
+
+              - id: FileScope-Policy-Scope-FaultPrecedence
+                title: >-
+                  The Scope unit shall report the faults of a write in a fixed order: the path's own text and position
+                  under the roots, then the read-only gate with the Denied fault (before anything is walked, whatever a
+                  link on the way or a hard-linked name would say), then the first fault of the walk, then the rule of
+                  the final name; and Check shall report the first two and allow what only the walk or the name would
+                  refuse.
+                justification: |
+                  Decomposes FileScope-Policy-FaultPrecedence. The facade makes the gate decision itself before it hands
+                  the path to the Writing subsystem, so a read-only scope never reaches a walk (FileScope issue 55).
+                tests:
+                  - Scope_Write_SeveralFaults_TextThenReadOnlyGateThenWalkThenName
+                  - Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged
 
               - id: FileScope-Policy-Scope-TrustedFactory
                 title: >-
@@ -189,7 +219,8 @@ sections:
                   bare stream cannot report it, and returning a write-only stream.
                 justification: |
                   A log written entry by entry must survive a crash and must not be lost when it cannot be opened
-                  (issue 13); a hard link or link at the name is replaced as a name, never written through.
+                  (issue 13); a hard link at the name is refused unless allowed and then has only its name replaced, and a
+                  link follows the link mode (decision C13).
                 tests:
                   - Scope_CreateOrReplace_LogWrittenEntryByEntry_PreviousReplacedAtOpenAndVisibleWhileWriting
                   - Scope_CreateOrReplace_ReadOnlyOutsideRootsAndLinkBlocked_RefusedPreviousKept
@@ -237,12 +268,13 @@ sections:
                   that truncates the destination in place.
                 justification: |
                   Large outputs are written in pieces without losing the previous content when the write fails
-                  (issue 11); a stream that truncates the destination writes through links and hard links (decision
-                  C10). A log written entry by entry uses the replace-at-open stream
-                  (FileScope-Policy-Scope-ReplaceAtOpen).
+                  (issue 11); a stream that truncates the destination writes in place, through links and hard links
+                  (decision C10, kept by C13). A log written entry by entry uses the replace-at-open stream
+                  (FileScope-Policy-Scope-ReplaceAtOpen). The target of a link is pinned when the stream is opened.
                 tests:
                   - AtomicWriteStream_Write_CallbackThrows_OldContentIntact
-                  - AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough
+                  - AtomicWriteStream_Commit_HardLinkAtDestination_PerModeAndAllowHardLinks
+                  - AtomicWriteStream_Commit_LinkRetargetedAfterOpen_CommitsToPinnedTarget
                   - AtomicWriteStream_Open_ReadOnlyScope_Refused
 
               - id: FileScope-Policy-Scope-DeleteTree
@@ -388,6 +420,7 @@ sections:
                 tests:
                   - Scope_TryForms_SameFaultAndMessageAsThrowingForms
                   - Scope_CheckAndResolve_LexicalOnly
+                  - Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed
 
               - id: FileScope-Policy-Scope-Dispose
                 title: >-
@@ -411,6 +444,8 @@ sections:
                   - ScopeRace_WriteFile_ParentSwappedAtEachStep_NeverWritesOutside
                   - ScopeRace_CreateOrReplace_FolderSwappedForLinkToOutside_NothingOutsideChanged
                   - ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed
+                  - ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside
+                  - ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside
                   - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside

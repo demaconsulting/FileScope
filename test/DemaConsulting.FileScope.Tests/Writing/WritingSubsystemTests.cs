@@ -9,25 +9,31 @@ namespace DemaConsulting.FileScope.Tests.Writing;
 public class WritingSubsystemTests
 {
     /// <summary>
-    ///     Validates that an output replaces its destination whole in one step, including a destination that is a hard
-    ///     link to an outside file, leaving no temporary file and never writing the outside file.
+    ///     Validates that an output replaces its destination whole in one step, leaving no temporary file and never
+    ///     writing the outside file: a destination that is a hard link to an outside file is refused at Block, and with
+    ///     hard links allowed its name is replaced and the outside file keeps its content.
     /// </summary>
     [Fact]
-    public void WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole()
+    public void WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWholeOrRefused()
     {
         // Arrange: root/f.txt exists; root/hl.txt is a second name of outside/secret.txt
         using var tree = new TestTree();
         tree.Write("f.txt", "OLD-AND-LONGER");
         tree.HardLink("hl.txt", tree.O("secret.txt"));
         var before = tree.OutsideSnapshot();
-        using var scope = tree.Open(LinkMode.Block);
+        using var strict = tree.Open(LinkMode.Block);
+        using var lenient = tree.Open(LinkMode.Block, allowHardLinks: true);
 
         // Act
-        var existing = scope.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
-        var hardLinked = scope.Writer.WriteFile("hl.txt", "NEW"u8, refuseReduced: false);
+        var existing = strict.Writer.WriteFile("f.txt", "NEW"u8, refuseReduced: false);
+        var refused = strict.Writer.WriteFile("hl.txt", "NEW"u8, refuseReduced: false);
+        var contentAfterRefusal = File.ReadAllText(tree.R("hl.txt"));
+        var hardLinked = lenient.Writer.WriteFile("hl.txt", "NEW"u8, refuseReduced: false);
 
         // Assert
         Assert.True(existing.IsAllowed);
+        Assert.Equal(PathFault.HardLinkRefused, refused.Fault);
+        Assert.Equal(TestTree.Secret, contentAfterRefusal);
         Assert.True(hardLinked.IsAllowed);
         Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
         Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
@@ -36,41 +42,56 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
-    ///     Validates that a replacement stream replaces a destination that is a hard link to an outside file (and a
-    ///     symbolic link where links can be created) as a name, through the parent walker and the output writer, so the
-    ///     outside file is never written and the written content is in the destination.
+    ///     Validates replace-at-open through the parent walker and the output writer: a hard-linked destination is
+    ///     refused unless allowed and then replaced as a name; a symbolic link at the destination is refused at Block, a
+    ///     link to the outside is refused at Within, and a link to a file under the root has its target replaced at
+    ///     Within with the link kept, and the content is in the destination as soon as it is written. The outside file is
+    ///     never written.
     /// </summary>
     [Fact]
-    public void WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_ReplacedNeverWrittenThrough()
+    public void WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_PerModeNeverWrittenThrough()
     {
-        // Arrange: root/hl.txt is a second name of outside/secret.txt; root/sl.txt links to outside/f.txt
+        // Arrange: root/hl.txt is a second name of outside/secret.txt; root/sl.txt links to outside/f.txt; root/in.txt
+        // links to root/real.txt
         using var tree = new TestTree();
         tree.HardLink("hl.txt", tree.O("secret.txt"));
-        var withLink = tree.Scratch.CanCreateLink(LinkKind.SymbolicLinkFile, out _);
-        if (withLink)
-        {
-            tree.SymbolicLink("sl.txt", tree.O("f.txt"));
-        }
-
+        tree.Write("real.txt", "REAL");
+        tree.SymbolicLink("sl.txt", tree.O("f.txt"));
+        tree.SymbolicLink("in.txt", tree.R("real.txt"));
         var before = tree.OutsideSnapshot();
-        using var scope = tree.Open(LinkMode.Block);
+        using var block = tree.Open(LinkMode.Block, allowHardLinks: true);
+        using var within = tree.Open(LinkMode.Within);
 
         // Act
-        foreach (var name in withLink ? new[] { "hl.txt", "sl.txt" } : ["hl.txt"])
+        var withinHardLinked = within.Writer.OpenReplace("hl.txt", refuseReduced: false);
+        var hardLinkedAllowed = block.Writer.OpenReplace("hl.txt", refuseReduced: false);
+        using (hardLinkedAllowed.Stream)
         {
-            var (stream, decision) = scope.Writer.OpenReplace(name, refuseReduced: false);
-            using (stream)
-            {
-                stream!.Write("LOG"u8);
+            hardLinkedAllowed.Stream!.Write("LOG"u8);
+            hardLinkedAllowed.Stream.Flush();
 
-                // Assert: allowed, and the content is in the destination as soon as it is written
-                Assert.True(decision.IsAllowed, name);
-                stream.Flush();
-                Assert.Equal("LOG", ScopeTestExtensions.ReadShared(tree.R(name)));
-            }
+            // Assert: replaced at open, and the content is in the destination as soon as it is written
+            Assert.True(hardLinkedAllowed.Decision.IsAllowed);
+            Assert.Equal("LOG", ScopeTestExtensions.ReadShared(tree.R("hl.txt")));
+        }
+
+        var blockLink = block.Writer.OpenReplace("in.txt", refuseReduced: false);
+        var withinOutside = within.Writer.OpenReplace("sl.txt", refuseReduced: false);
+        var withinInside = within.Writer.OpenReplace("in.txt", refuseReduced: false);
+        using (withinInside.Stream)
+        {
+            withinInside.Stream!.Write("LOG2"u8);
+            withinInside.Stream.Flush();
+            Assert.Equal("LOG2", ScopeTestExtensions.ReadShared(tree.R("real.txt")));
         }
 
         // Assert
+        Assert.Equal(PathFault.HardLinkRefused, withinHardLinked.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, blockLink.Decision.Fault);
+        Assert.Equal(PathFault.OutsideRoots, withinOutside.Decision.Fault);
+        Assert.True(withinInside.Decision.IsAllowed);
+        Assert.NotNull(new FileInfo(tree.R("in.txt")).LinkTarget);
+        Assert.NotNull(new FileInfo(tree.R("sl.txt")).LinkTarget);
         Assert.Equal(before, tree.OutsideSnapshot());
         Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
     }
@@ -238,6 +259,45 @@ public class WritingSubsystemTests
         Assert.Equal(PathFault.LinkRefused, created.Fault);
         Assert.Equal(before, tree.OutsideSnapshot());
         Assert.False(Directory.Exists(tree.O("new")));
+    }
+
+    /// <summary>
+    ///     Validates the order in which the subsystem reports several faults of one change: the gate on the root's
+    ///     file-system class (before anything is walked), then the first fault of the walk, then the rule of the final
+    ///     name (a hard-linked name), then the operation's own check (Exists).
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins()
+    {
+        // Arrange: root/esc is a link to the outside folder, whose secret.txt is also the hard-linked root/hl.txt; the
+        // root is reported on a network file system in one of the scopes
+        using var tree = new TestTree();
+        tree.FolderLink("esc", tree.Outside);
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        tree.Write("existing.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                real is not null && real.StartsWith(tree.Root, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Network : locality,
+        };
+        using var reducedRoot = tree.Open(LinkMode.Block, primitives, acceptReducedGuarantees: true);
+        using var block = tree.Open(LinkMode.Block);
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        var (_, gate) = reducedRoot.Writer.CreateNew("esc/secret.txt", refuseReduced: true);
+        var (_, walk) = block.Writer.CreateNew("esc/secret.txt", refuseReduced: false);
+        var finalName = block.Writer.WriteFile("hl.txt", "X"u8, refuseReduced: false);
+        var (_, operation) = block.Writer.CreateNew("existing.txt", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, gate.Fault);
+        Assert.Equal(PathFault.LinkRefused, walk.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, finalName.Fault);
+        Assert.Equal(PathFault.Exists, operation.Fault);
+        Assert.Equal(before, tree.OutsideSnapshot());
     }
 
     /// <summary>

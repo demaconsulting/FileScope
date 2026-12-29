@@ -21,6 +21,16 @@ they skip. The privilege rule is documented only.
 is under a root. A volume mounted inside a root is a junction-like mount point and is refused the same way (see
 *Concepts*, *Mount Boundaries*). Covered.
 
+**Writing through a link.** A write at a link name follows the link mode on every platform (see *Concepts*, *Writing to
+a Link*). A junction is a link to a folder, so a write at a junction name is refused in `block` and, in `within`, is
+refused as `NotRegularFile` (a folder) or `OutsideRoots`; a symbolic link to a file is the case that is replaced
+through. The replacement is a temporary file and a rename in the **target's folder**, so the process needs write access
+to that folder, not only to the file (a deliberate consequence of never writing in place), and a crash leftover
+`.fs-*.tmp` is in the target's folder. A hard link is counted by the file's `nNumberOfLinks`. The ownership,
+access-control list, alternate data streams, and creation time of the replaced target are not preserved. The junction
+cases are covered on a default account; the symbolic-link cases run on CI (administrator) and skip on a default
+developer account.
+
 **Sharing of a replace-at-open stream.** The stream that `Scope.CreateOrReplace` returns holds delete access on
 Windows, so the file cannot be replaced or deleted while the stream is open. Another process, and a read through the
 same scope, can open it for reading only when its share mode includes `FileShare.Delete` in addition to read and
@@ -52,8 +62,9 @@ tested on Windows.
 **Names of a file root.** On Windows a file as the root of a contained scope (see *Concepts*, *File Roots*) has one
 name: the 8.3 short name (`README~1.MD`), an alternate data stream (`README.md:stream`), and a trailing dot or space are
 refused before any I/O (`ShortName`, `AlternateStream`, `InvalidName`), as in a folder root, and names are compared
-ignoring case, so `readme.md` names the same file as `README.md` and is allowed. A file root written with a short name
-is itself refused with `ShortName` when the scope is created.
+ignoring case, so `readme.md` names the same file as `README.md` and is allowed. (In a folder that is case-sensitive,
+the file's identity decides: a different file `readme.md` is refused, see *Linux and macOS*.) A file root written with a
+short name is itself refused with `ShortName` when the scope is created.
 
 **A file root holds its folder open.** On Windows the scope keeps the folder that holds a file root open until it is
 disposed, so that folder cannot be renamed or deleted meanwhile, as for a folder root. A file root is read-only on every
@@ -98,6 +109,14 @@ the permissions, the write throws `UnauthorizedAccessException` and changes noth
 that the permissions are kept, including for an unreadable destination, and that the special bits are cleared (the
 latter with injected metadata, on every platform).
 
+**Writing through a link.** At `within` a write at a symbolic-link name replaces the link's target (a file under a
+folder root) and keeps the link; the temporary file and the rename are in the **target's folder**, which needs write
+access (a write through a link to a file in a folder the process cannot write fails with `UnauthorizedAccessException`,
+where an in-place write would have succeeded), and the permission bits kept are the target's. A crash leftover
+`.fs-*.tmp` is in the target's folder, so point `DeleteStaleTemporaries` at it. A hard-linked name is detected by
+`st_nlink` read from the name without opening it. Covered: the link tests run on Ubuntu and macOS in CI, where
+symbolic links need no privilege.
+
 **Mount crossing.** In the contained modes a folder or file on another mounted local file system inside a root is
 refused with `MountCrossing`, also when reduced guarantees are accepted, unless the mounted folder is itself a root. On
 macOS the System and Data volumes are joined by firmlinks, so use a folder on the Data volume as a root. Covered where
@@ -108,9 +127,23 @@ mounts, which every Linux runner has, are covered through the file-system classi
 FileScope compares paths ignoring case on Windows and macOS and exactly on Linux, and `PathIdentity` normalizes Unicode
 for the case-insensitive rule, so a composed and a decomposed spelling of one name are the same path. Covered by the
 `PathIdentity` and glob tests on every platform; the behavior of a real case-sensitive APFS volume is documented only.
-For a file as the root of a contained scope (see *Concepts*, *File Roots*) the same rule decides which names are the
-file: on macOS `readme.md` names the same file as `README.md` and is allowed, while on Linux it is a different file
-and is `OutsideRoots`, and a different file whose name differs only by case is never read.
+For a file as the root of a contained scope (see *Concepts*, *File Roots*) the same rule only chooses which written
+names are looked at: on macOS `readme.md` names the same file as `README.md` and is allowed, while on Linux it is a
+different file and is `OutsideRoots`. What a file root grants is the file itself, found by its file identity, so a
+different file whose name differs only by case is `OutsideRoots` wherever the folder tells them apart (a case-sensitive
+APFS volume, or a case-sensitive Windows folder), whatever the platform's rule says. Covered on Linux, and on Windows in
+a folder made case-sensitive with the Windows folder attribute for it, where that is permitted (the test skips
+otherwise); a case-sensitive macOS volume is documented only.
+
+**Folders that are only searchable.** With more than one folder root, or an absolute link target at `within`, FileScope
+walks the path to the roots by names (see *Concepts*, *Nested Roots*). A folder on that path that the process may search
+but not read (mode 711 for another user, `--x`) is passed: the walk opens it only to look names up in it, read links in
+it, and read its identity, so after the read is denied it retries with a search-only open (`O_PATH` on Linux; `O_SEARCH`
+on macOS 13 and later) and never lists or reads through that handle. **macOS before 13 has no search-only open, so there
+such a folder refuses the scope with `InvalidOption`** (a root that is a single folder is not walked and is not
+affected); grant the folder that holds the roots, or make the folders readable. Covered by tests that skip as root and
+before macOS 13: run on Ubuntu; the macOS open follows the headers of XNU (macOS 13 and later) and has not been run on a
+Mac by its author, so the same tests run on macOS in CI.
 
 **macOS hard links.** The real path of a file with more than one hard link can name any of its links on macOS, so two
 hard links of one file may report the same `FinalPath` (and the answer can vary between runs). Compare identities with

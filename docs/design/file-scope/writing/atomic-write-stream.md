@@ -6,9 +6,14 @@
 atomic write: a write-only stream over a temporary file next to the destination, which a commit publishes as the
 destination in one step and which disposal without a commit discards. A large output is written in pieces instead of
 being held whole in memory, and an overwrite that fails midway never loses the previous content. The stream replaces the
-name, so a symbolic link, junction, or hard link at the destination is replaced as a name and its target is never
-written. There is deliberately no stream that truncates the destination in place and no public `Move` or `Replace`
-(decision C10).
+name and never writes a file in place. What a symbolic link or junction at the destination means is the scope's link
+mode (decision C13): it is replaced as a name at Follow, the open is refused at Block, and at Within the stream's
+temporary file is created in the folder of the link's target and the commit replaces the target, so the link stays. The
+target is **pinned when the stream is opened** ("linearized at open"): the stream owns the target's verified folder
+handle, so a link retargeted during a long write does not change where the commit goes. A hard-linked destination is
+refused at open in the contained modes unless the scope allows hard links, and then only its name is replaced. There is
+deliberately no stream that truncates the destination in place and no public `Move` or `Replace` (decision C10, whose
+reason C13 keeps for in-place writes).
 
 #### Data Model
 
@@ -28,7 +33,8 @@ folder handle and the temporary file handle until it is committed or disposed. I
 
 The temporary file is named by the stable pattern `.fs-<12 lowercase hex digits>.tmp` (see *OutputWriter*), created
 exclusively in the destination's verified folder by
-`OutputWriter.OpenWriteAtomic` (see *OutputWriter*), owner-only when it will receive an existing file's permissions.
+`OutputWriter.OpenWriteAtomic` (see *OutputWriter*) in the folder of the destination's target (the link's target at
+Within), owner-only when it will receive an existing file's permissions.
 
 #### Key Methods
 
@@ -69,7 +75,8 @@ handle. The previous content of the destination is intact. Disposing a committed
 #### Error Handling
 
 Refusals at open are decisions of `Scope.TryOpenWriteAtomic` (a folder at the destination is `NotRegularFile`, a
-read-only scope is `Denied`, and so on, with nothing created). After the stream exists, operating-system errors
+read-only scope is `Denied`, a link at Block is `LinkRefused`, a hard-linked destination is `HardLinkRefused` unless
+allowed, and so on, with nothing created). After the stream exists, operating-system errors
 propagate unchanged: `IOException` for a full disk or, on Windows, a destination another process holds open without
 sharing deletion; `UnauthorizedAccessException` for a read-only destination on Windows. In every failure, and in every
 disposal without a commit, the temporary file is removed and the destination keeps its old content. On Windows the

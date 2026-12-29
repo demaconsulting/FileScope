@@ -32,9 +32,10 @@ refusal carries the expected `PathFault`.
 ### Test Scenarios
 
 - `FileScope-Writing-AtomicReplace`:
-  - `WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWhole` - in block mode an existing file
-    and a hard link to an outside file are replaced with the new content, no `.fs-*.tmp` file remains, and the outside
-    file is unchanged.
+  - `WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWholeOrRefused` - in block mode an
+    existing file is replaced with the new content; a hard link to an outside file is refused with `HardLinkRefused`
+    (content unchanged) and, with hard links allowed, has its name replaced; no `.fs-*.tmp` file remains, and the
+    outside file is unchanged.
   - `WritingSubsystem_AtomicReplace_UnreadableDestination_PermissionsKept` (Linux and macOS) - in within mode an output
     with mode 0200 in a subfolder is replaced with the new content, keeps mode 0200, is confirmed as written, and leaves
     no `.fs-*.tmp` file.
@@ -48,6 +49,13 @@ refusal carries the expected `PathFault`.
 - `FileScope-Writing-CreateNew`:
   - `WritingSubsystem_CreateNew_ExistingNameOrLink_Exists` - an existing file and a folder link at the name are refused
     with `Exists`; a new name is created.
+- `FileScope-Writing-FaultPrecedence` (decision C14, rule G7):
+  - `WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins` - with the whole root reported on a
+    network file system (reduced guarantees accepted), an exclusive creation through `root/esc` (a folder link to the
+    outside) that cannot report a reduction is `NetworkRefused` (the gate) before the link; on a normal root it is
+    `LinkRefused` (the walk); a write to the hard-linked `hl.txt` is `HardLinkRefused` (the rule of the final name), an
+    exclusive creation at an existing name is `Exists` (the operation's own check), and the outside is unchanged.
+    Without the change the first case reports `LinkRefused` and the test fails.
 - `FileScope-Writing-DeleteEntry`:
   - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept` - a folder link and a file are deleted; the
     folder is empty afterwards and the outside folder is unchanged.
@@ -81,11 +89,16 @@ refusal carries the expected `PathFault`.
   - `FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept` (system test) - a scratch workspace is
     written through its scope, checked, and disposed with a folder link and a hard link inside it; nothing is left and
     the link target is intact.
-- `FileScope-Writing-ReplaceAtOpen`:
-  - `WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_ReplacedNeverWrittenThrough` - a replacement stream over a
-    hard link to an outside file (and a symbolic link where links can be created) replaces it as a name through the
-    parent walker and the output writer; the outside file is never written and the written content is in the
-    destination.
+- `FileScope-Writing-ReplaceAtOpen` and `FileScope-Writing-LinkAwareWrites`:
+  - `WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_PerModeNeverWrittenThrough` - through the parent walker and
+    the output writer, a replacement stream over a hard link to an outside file is refused at Within and, with hard
+    links allowed at Block, replaces the name; a symbolic link is refused at Block, a link to the outside is refused at
+    Within (`OutsideRoots`), and a link to a file under the root has its target replaced at Within with the link kept,
+    the content being in the destination as soon as it is written; the outside file is never written.
+- `FileScope-Writing-LinkAwareWrites` (the same two scenarios): `WritingSubsystem_AtomicReplace_...` pins the hard-link
+  rule of the atomic write at Block, and `WritingSubsystem_ReplaceAtOpen_...` the link modes of replace-at-open; the
+  unit scenarios of *ParentWalker*, *OutputWriter*, and *AtomicWriteStream* cover the resolution of chains, relative and
+  absolute links, dangling links, file roots, permissions, and the pinned target of a stream.
 - `FileScope-Writing-ScratchHelpers`:
   - `WritingSubsystem_ScratchHelpers_NestedFileAndFolder_Created` - the scratch workspace writes a nested file and
     creates a folder through the Writing units and returns full paths.

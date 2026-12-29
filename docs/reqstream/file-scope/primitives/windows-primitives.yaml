@@ -225,15 +225,18 @@ sections:
 
               - id: FileScope-Primitives-WindowsPrimitives-NameMetadata
                 title: >-
-                  On Windows the WindowsPrimitives unit shall report the kind and identity of a name relative to an open
+                  On Windows the WindowsPrimitives unit shall report the kind, identity, and link count (the
+                  nNumberOfLinks of the by-handle information) of a name relative to an open
                   folder by opening it with FILE_READ_ATTRIBUTES and FILE_OPEN_REPARSE_POINT only, reporting a junction
                   or symbolic link as a link, a missing name as absent, an access denial as such, and no permission
                   bits.
                 justification: |
                   An attribute-only open is refused by no sharing mode and needs no read access, so a destination that
-                  denies reading or is held without sharing is still inspected as the existing file it is.
+                  denies reading or is held without sharing is still inspected as the existing file it is, with the
+                  link count a write needs to refuse a hard-linked destination.
                 tests:
                   - "windows@WindowsPrimitives_StatChild_FileFolderLinkMissing_KindsAndIdentity"
+                  - "windows@WindowsPrimitives_StatChild_HardLinkedFile_ReportsLinkCount"
 
               - id: FileScope-Primitives-WindowsPrimitives-Flush
                 title: >-

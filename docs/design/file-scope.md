@@ -329,10 +329,11 @@ is `AlternateStream`) before anything is written, while `PathOf` keeps the porta
 `TryExists`, `TryFileExists`, and `TryFolderExists` answer an existence question without throwing: a missing entry is a
 successful answer (`exists` false), and any other refusal returns false with the refusal as the decision.
 
-Replace-at-open is offered (`CreateOrReplace`): it replaces the destination name when the file is opened, so a link or
-hard link at the name is replaced as a name and never written through. There is deliberately no stream that truncates
-the destination in place and no public `Move` or `Replace` (decision C10): they write through links and hard links and
-leave a truncated output when the run is killed.
+Replace-at-open is offered (`CreateOrReplace`): it replaces the destination name when the file is opened, so a hard link
+at the name has only its name replaced and a symbolic link or junction at the name follows the scope's link mode
+(decision C13). There is deliberately no stream that truncates the destination in place and no public `Move` or
+`Replace` (decision C10, whose reason holds for in-place writes): they write in place and leave a truncated output when
+the run is killed.
 
 ### Primitives
 
@@ -576,8 +577,12 @@ scope):
 1. **Input**: the destination path and content.
 2. **Decision**: lexical and pre-checks as for a read, and the read-only rule (`Denied`).
 3. **Reach**: `ParentWalker` walks to the destination folder through `PathWalker`, creating missing folders
-   exclusively and holding each folder handle.
-4. **Write**: `OutputWriter` creates a temporary file exclusively in that folder, writes it, and (durable, the default)
+   exclusively and holding each folder handle. When the destination name is a link, the link mode decides (decision
+   C13): Block refuses the write, Within resolves the link on held handles and continues with the folder and name of
+   its target when that is under a folder root (any other target is refused), and Follow keeps the link's own folder
+   and name, so the name is replaced.
+4. **Write**: `OutputWriter` inspects the name (a hard-linked file is refused in the contained modes unless allowed),
+   creates a temporary file exclusively in that folder, writes it, and (durable, the default)
    flushes it to disk.
 5. **Replace**: the temporary file's name replaces the destination name relative to the folder handle; when durable,
    the folder is flushed on Linux and macOS (`fsync`, `F_FULLFSYNC` on macOS) so the rename survives a power loss; on
@@ -617,7 +622,8 @@ then replaces the destination name with the still-empty temporary file at once a
 as a write-only, seekable stream; nothing is committed later, so the content is in the destination from the first
 flushed byte, and a failure before the replacement removes the temporary file and keeps the previous destination. When
 durable, the folder is flushed after the replacement (Linux and macOS), so the replaced name survives a power loss; the
-content is the caller's to flush. A link or hard link at the name is replaced as a name.
+content is the caller's to flush. A link at the name follows the link mode as for a write (decision C13); a hard link
+has only its name replaced, or is refused in the contained modes unless allowed.
 
 **Streaming write** (`Scope.OpenWriteAtomic`, `Scope.Write`) runs the decision, reach, and temporary-file steps of the
 output write and returns an `AtomicWriteStream`; the content is written to the temporary file in pieces, and the commit

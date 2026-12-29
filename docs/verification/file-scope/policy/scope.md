@@ -133,12 +133,25 @@ Each requirement is followed by the tests that verify it.
 
 **FileScope-Policy-Scope-Write** - changes are made in the verified folder:
 
-- `Scope_Write_NewExistingAndHardLinked_ReplacedPerMode` - text and bytes are written with missing folders created, an
-  existing file is replaced whole, a hard link to the outside at the destination is replaced without writing the
-  outside file, and text has no byte-order mark, in every mode.
+- `Scope_Write_NewExistingAndHardLinked_ReplacedOrRefusedPerMode` - text and bytes are written with missing folders
+  created, an existing file is replaced whole, and text has no byte-order mark, in every mode; a hard link to the
+  outside at the destination is replaced as a name in the follow mode and, with hard links allowed, in the contained
+  modes, and refused with `HardLinkRefused` (the decision and the throwing form) in the contained modes otherwise, never
+  writing the outside file.
 - `Scope_Write_FolderLinkToOutside_AppliedPerMode` - a write through a folder link to the outside is refused with
   `OutsideRoots` (within) and `LinkRefused` (block) with nothing written outside; the follow mode writes where the link
   leads.
+
+**FileScope-Policy-Scope-WriteLinks** - a write at a link name follows the link mode, and `Check` stays lexical
+(symbolic-link tests are skipped without the privilege on Windows):
+
+- `Scope_Write_LinkAtDestination_AppliedPerMode` - with `in` a link to `real/t.txt` and `out` one to an outside file,
+  Block refuses both naming the link (the throwing form has the decision's message), Within refuses `out`
+  (`OutsideRoots`) and replaces `t.txt` through `in` with the link kept, a read-only scope refuses with `Denied`, and
+  Follow replaces the link name `out` and keeps the outside file.
+- `Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed` - `Check(path, Write)` allows a link name and a
+  hard-linked name in both contained modes (the file system is not looked at) while the write itself is refused at
+  Block, and a read-only scope's check is `Denied`.
 - `Scope_Write_NameBasedFallback_WrittenAndReported` - the trusted scope on the name-based fallback (what
   `Scope.Trusted` builds without native primitives) and a contained scope that opted in write text and bytes with
   missing folders created; the plain forms do not throw, `TryWriteAllText` is allowed and reduced only in the contained
@@ -147,6 +160,16 @@ Each requirement is followed by the tests that verify it.
   missing folders), and an existing file or a link at the name is refused with `Exists`, in every mode.
 - `Scope_Delete_FileLinkFolderMissing_PerMode` - a file and a link to the outside are deleted (the target kept), a
   folder is refused with `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
+
+**FileScope-Policy-Scope-FaultPrecedence** (decision C14, rule G7; needs no privilege):
+
+- `Scope_Write_SeveralFaults_TextThenReadOnlyGateThenWalkThenName` - with `root/esc` a folder link to the outside folder
+  and `root/hl.txt` a hard-linked name: a read-only scope reports `OutsideRoots` for `../outside/new.txt` (the text of
+  the path comes first) and `Denied` for `esc/secret.txt` and for `hl.txt` (the gate, before any walk); a scope that is
+  not read-only reports the walk's fault for `esc/secret.txt` (`OutsideRoots` at Within, `LinkRefused` at Block) and
+  `HardLinkRefused` for `hl.txt`; `Check(path, Write)` reports the first two (`OutsideRoots`, `Denied`) and allows what
+  only the walk or the name would refuse.
+- `Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged` - the file-root gate, see *FileRootReadOnly*.
 
 **FileScope-Policy-Scope-TryExistence** - existence is answered without an exception:
 
@@ -223,8 +246,11 @@ Each requirement is followed by the tests that verify it.
 that open the stream through the scope (see its verification design):
 
 - `AtomicWriteStream_Write_CallbackThrows_OldContentIntact` - a callback that throws leaves the old content.
-- `AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough` - `Write` replaces a hard link to an
-  outside file in every link mode and the outside is unchanged.
+- `AtomicWriteStream_Commit_HardLinkAtDestination_PerModeAndAllowHardLinks` - `Write` replaces a hard link to an
+  outside file as a name in the follow mode and, with hard links allowed, in the contained modes, and refuses it with
+  `HardLinkRefused` otherwise; the outside is unchanged.
+- `AtomicWriteStream_Commit_LinkRetargetedAfterOpen_CommitsToPinnedTarget` - a streamed write through a link at Within
+  commits to the target pinned at open when the link is retargeted meanwhile, and Block refuses the open.
 - `AtomicWriteStream_Open_ReadOnlyScope_Refused` - a read-only scope refuses the open before any change.
 
 **FileScope-Policy-Scope-DeleteTree** - a tree is deleted through the verified folders:
@@ -326,7 +352,8 @@ that open the stream through the scope (see its verification design):
   `TryFileExists`, `TryFolderExists`, `TryDeleteEmptyFolder`, and `TryDeleteIf`, reports the fault and message of the
   exception of its throwing form.
 - `Scope_CheckAndResolve_LexicalOnly` - `Check` decides on the form and the roots without I/O and is never marked
-  reduced, and `Resolve` resolves against the base folder.
+  reduced, and `Resolve` resolves against the base folder; `Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed`
+  pins that this holds for a write at a link name and at a hard-linked name (see *WriteLinks*).
 
 **FileScope-Policy-Scope-Dispose** - disposal releases the roots:
 
@@ -358,6 +385,13 @@ tests of the Resources subsystem's *ScopeResolution* unit, which reach it throug
   in the verified folder, never outside.
 - `ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed` - a link planted at the final name just before the
   creation is reported as `Exists` and never followed.
+- `ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside` - a write through a symbolic link at
+  Within, with the link retargeted to an outside file or the target's folder moved away and replaced by a link to the
+  outside, before the link is read, before the temporary file is created, and before the replacement, is refused or
+  written in the verified in-root target, never outside (deterministic race injection).
+- `ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside` - a link to the outside planted at the
+  final name between the look at the name and the inspection of its metadata is refused as `Changed` in both contained
+  modes and never written through.
 - `ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - a final name swapped for a link is removed as
   the link, and a parent folder swapped for a link never makes the deletion reach outside.
 - `ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - an empty folder swapped for a

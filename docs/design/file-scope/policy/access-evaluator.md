@@ -35,7 +35,9 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
 
 **`CheckChange(string input)`** - the access rule for a write, a creation, or a deletion: refused with `Denied` (and the
 hint to use a scope that allows writing) when `ReadOnly` is set, in every link mode; allowed otherwise. `Scope` asks it
-before any I/O of a change and for `Check(path, ScopeAccess.Write)`.
+before any I/O of a change and for `Check(path, ScopeAccess.Write)`. It is a **gate** (decision C14, rule G7): it needs
+no walk, so a read-only scope refuses a change whatever a link on the way or at the name, or a hard-linked name, would
+say; there is no per-root read-only flag (rule G4), only this scope-wide flag and the file-root limit below.
 
 **`CheckChange(string input, ResolvedPath? resolved)`** - the same, plus the capability limit that a file root is
 read-only: a path that is under a file root (and under no folder root) is refused with `Denied` (hint: "a file root is
@@ -43,7 +45,24 @@ read-only; add a folder root to write") in the contained modes whether or not `R
 accesses nothing agrees with the change operations. Every change this library makes is an atomic replacement through a
 temporary sibling or an exclusive creation in the folder that holds the target, which would put other files into the
 grant. The limit narrows what a file root can do and never relaxes a rule. `ParentWalker` asks it where a change would
-reach the folder of a file root, and `Scope.Check` for a write.
+reach the folder of a file root, and `Scope.Check` for a write (a lexical decision: it cannot see a link or a hard link
+at the name, so an allowed check is not a promise and the write decides, decision C13).
+
+**`CheckChangeUnder(string input, HeldRoot? root)`** (requirement `FileScope-Policy-AccessEvaluator-WriteName`) - the
+same decision for a target whose root is already known, which a target reached through a link is: the root the link's
+target was reached under, not the root of the written path. A read-only scope is `Denied`; so is a file root (the hint
+above), so a link inside a folder root whose target is the file of a file root is never written. `CheckChange(input,
+resolved)` delegates to it with the root of the resolved path. `PathWalker.ResolveParent` asks it.
+
+**`CheckWriteName(ChildMetadata? existing, string input)`** (requirement `FileScope-Policy-AccessEvaluator-WriteName`) -
+the decision on the name a write replaces, from the name's metadata (a `StatChild`, no open, so it works for a file the
+process cannot read): in the follow mode, and for a name that does not exist, allowed; a regular file whose link count
+is above one is refused with `HardLinkRefused` unless `AllowHardLinks`, the rule a read has, which applies at either
+contained level, and to the target of a write through a link as to a written name (decision C14, rule G8); a link that
+is at the name now is refused with `Changed`, because the link decision was made when the
+target was reached (`ResolveParent`) and a link that appeared after it is a change between a decision and its use; a
+folder or other entry is allowed here and refused by the writer as `NotRegularFile`. It is a policy decision, not a
+boundary: a hard link added after it only gets its name replaced, in a folder already verified (threat model R28).
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
@@ -97,6 +116,9 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
    accepts any kind. An entry reached through a file root (`walkRoot` is a file root) must be a regular file whatever
    the intent (`NotRegularFile`): a folder that replaced the file after the scope was created is never opened through
    it, so its entries are not disclosed, while a link at the file's name keeps the link-mode result decided by the walk.
+   It must also be the file the root was created with, by identity (`EntryFacts.Identity` against
+   `HeldRoot.LeafIdentity`): another entry that has the name (the file replaced, or a different file whose name differs
+   only by case in a folder that tells them apart) is refused with `OutsideRoots`, with a hint that names the cause.
 2. In the follow mode, allow.
 3. The file system must be local (`CheckLocality` of `EntryFacts.Locality`), refused with `NetworkRefused` otherwise
    unless reduced guarantees were accepted; it is decided first so that a file system that is not trusted is never
@@ -137,11 +159,13 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 - `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`).
 - **Paths** - `PathSyntax`, `PathNormalizer` (`FaultOf`, `CollapseSegments`), `PathIdentity`, `FsPath`, `IdentityRules`,
   `PathDecision`, `PathFault`, and `PathHazards`.
-- **Primitives** - `EntryFacts` (including `NameRemoved`, `ChangeStamp`, and `Locality`), `FileSystemLocality`,
-  `FileIdentity`, `EntryKind`, and `OpenIntent`.
+- **Primitives** - `EntryFacts` (including `NameRemoved`, `ChangeStamp`, and `Locality`), `ChildMetadata` (its `Kind`
+  and `LinkCount`, for `CheckWriteName`), `FileSystemLocality`, `FileIdentity`, `EntryKind`, and `OpenIntent`.
 
 #### Callers
 
-`PathWalker` calls the walk decisions; `Scope` calls `CheckChange`. `ParentWalker` and `OutputWriter` reach entries
+`PathWalker` calls the walk decisions and `CheckChangeUnder` (in `ResolveParent`); `Scope` calls `CheckChange`.
+`OutputWriter` calls `CheckWriteName` (through `PathWalker.Evaluator`) when it inspects a destination.
+`ParentWalker` and `OutputWriter` reach entries
 through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call
 `CheckListing` and `CheckLink` for the folders and links they meet.

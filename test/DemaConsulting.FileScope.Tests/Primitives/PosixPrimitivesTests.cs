@@ -82,6 +82,63 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a folder the process may search but not read is refused for reading and opened for search only
+    ///     by <c>OpenFolderToSearch</c> (<c>O_PATH</c> on Linux, <c>O_SEARCH</c> on macOS 13 and later). The folder has
+    ///     mode 311, so for its owner (the test process) it is <c>-wx</c>, which denies reading exactly as 711 does for
+    ///     another user (an owner always gets the owner permissions). The search-only handle serves what a walk by names needs: its facts, a name opened relative to it, and a link
+    ///     read relative to it; a folder that can be read is opened as for reading and a file, a link, and a missing
+    ///     name are reported as <c>OpenChild</c> reports them. Skipped on Windows, when the process can read the folder
+    ///     anyway (running as root), and on macOS before 13.
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_OpenFolderToSearch_ReadDeniedSearchAllowed_OpensForSearchOnly()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+        Assert.SkipWhen(OperatingSystem.IsMacOS() && !OperatingSystem.IsMacOSVersionAtLeast(13), "macOS before 13 has no search-only open");
+
+        // Arrange: root/sub is 711 and holds inner/ and a link to it; root/plain can be read; root/f.txt is a file
+        using var tree = new TestTree();
+        tree.Write("sub/inner/x.txt");
+        tree.Write("plain/y.txt");
+        tree.Write("f.txt");
+        tree.SymbolicLink("sub/inner-link", "inner", folder: true);
+        tree.SymbolicLink("link", tree.O("f.txt"));
+        var sub = tree.R("sub");
+        using var searchOnly = tree.MakeSearchOnly("sub");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        var read = primitives.OpenChild(root, "sub", OpenIntent.ReadFolder);
+        read.Handle?.Dispose();
+        Assert.SkipUnless(read.Status == ChildStatus.AccessDenied && !TestTree.CanList(sub), "the process can read the folder anyway (running as root)");
+
+        // Act
+        var search = primitives.OpenFolderToSearch(root, "sub");
+        using var searchHandle = search.Handle;
+        var facts = primitives.GetInfo(searchHandle!);
+        var inner = primitives.OpenChild(searchHandle!, "inner", OpenIntent.ReadFolder);
+        inner.Handle?.Dispose();
+        var link = primitives.ReadLink(searchHandle!, "inner-link");
+        var plain = primitives.OpenFolderToSearch(root, "plain");
+        var listed = plain.Handle is null ? new List<string>() : primitives.ListNames(plain.Handle).Select(entry => entry.Name).ToList();
+        plain.Handle?.Dispose();
+        var file = primitives.OpenFolderToSearch(root, "f.txt");
+        var symbolic = primitives.OpenFolderToSearch(root, "link");
+        var missing = primitives.OpenFolderToSearch(root, "missing");
+
+        // Assert
+        Assert.Equal(ChildStatus.Opened, search.Status);
+        Assert.Equal(EntryKind.Folder, facts.Kind);
+        Assert.Equal(ChildStatus.Opened, inner.Status);
+        Assert.Equal("inner", link);
+        Assert.Equal(ChildStatus.Opened, plain.Status);
+        Assert.Equal(["y.txt"], listed);
+        Assert.Equal(ChildStatus.NotDirectory, file.Status);
+        Assert.Equal(ChildStatus.Link, symbolic.Status);
+        Assert.Equal(ChildStatus.NotFound, missing.Status);
+    }
+
+    /// <summary>
     ///     Validates that a file opened with the folder intent is reported as not a folder, and a missing name as
     ///     not found.
     /// </summary>
@@ -255,9 +312,38 @@ public class PosixPrimitivesTests
         var missing = primitives.StatChild(root, "missing.txt");
 
         // Assert
-        Assert.Equal(new ChildMetadata(EntryKind.File, identity, UnixFileMode.None), locked);
+        Assert.Equal(new ChildMetadata(EntryKind.File, identity, UnixFileMode.None, 1), locked);
         Assert.Equal(EntryKind.Link, link?.Kind);
         Assert.Null(missing);
+    }
+
+    /// <summary>
+    ///     Validates that the link count of a name is the file's hard link count, read without opening the entry (Linux
+    ///     and macOS): one for a file, two once it has a second name, and the same count for both names.
+    /// </summary>
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void PosixPrimitives_StatChild_HardLinkedFile_ReportsLinkCount()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a file, then a second name for it
+        using var tree = new TestTree();
+        tree.Write("one.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        var before = primitives.StatChild(root, "one.txt");
+        tree.HardLink("two.txt", tree.R("one.txt"));
+
+        // Act
+        var first = primitives.StatChild(root, "one.txt");
+        var second = primitives.StatChild(root, "two.txt");
+
+        // Assert
+        Assert.Equal(1, before?.LinkCount);
+        Assert.Equal(2, first?.LinkCount);
+        Assert.Equal(2, second?.LinkCount);
+        Assert.Equal(first?.Identity, second?.Identity);
     }
 
     /// <summary>

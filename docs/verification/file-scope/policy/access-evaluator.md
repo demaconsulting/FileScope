@@ -160,9 +160,27 @@ by `AllowHardLinks` as in a folder root:
   root, for reading and for its facts, is refused with `HardLinkRefused` in both modes, and allowed with the hard-link
   option.
 
+**FileScope-Policy-AccessEvaluator-FileRootIdentity** - an entry opened under a file root must be the file itself:
+
+- `AccessEvaluator_CheckOpened_FileRootEntryOfAnotherIdentity_OutsideRoots` - over a file root in both contained modes
+  and for every intent that opens a file (read, facts, rewrite, deletion), an entry with the identity captured for the
+  root is decided as any file is, and an entry with another identity is refused with `OutsideRoots` and the hint that
+  names the cause (another file); under a folder root the same facts are allowed.
+
 **FileScope-Policy-AccessEvaluator-FileRootChange** - a file root is read-only:
 
 - `AccessEvaluator_CheckChange_FileRoot_Denied` - the change of a file root is refused with `Denied` and the hint to add
   a folder root, with a writable and a read-only evaluator; a path under a folder root (also one that contains the file
   root's file) is allowed when writable and `Denied` when read-only; an unresolved path is decided by the read-only
   rule alone.
+
+**FileScope-Policy-AccessEvaluator-WriteName** - the name a write replaces, and the change decision for a target whose
+root is known (decision C13):
+
+- `AccessEvaluator_CheckWriteName_HardLinkLinkAppearedAndFollow_Decided` - in both contained modes a file with two links
+  is refused with `HardLinkRefused` and allowed when hard links are allowed, a link at the name is refused with
+  `Changed` (also when hard links are allowed), and a new name, a single-link file, and a folder are allowed; the follow
+  mode allows a hard-linked file and a link; a null input throws `ArgumentNullException`.
+- `AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided` - the file root is `Denied` with the hint to
+  add a folder root, a folder root and the follow mode (no root) are allowed, and a read-only evaluator refuses every
+  root and no root.

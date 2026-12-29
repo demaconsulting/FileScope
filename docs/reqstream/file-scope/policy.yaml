@@ -60,6 +60,58 @@ sections:
             tests:
               - PolicySubsystem_Roots_RootThroughLinkAndMissingRoot
 
+          - id: FileScope-Policy-NestedRoots
+            title: >-
+              In the within and block modes the Policy subsystem shall open a root that lies inside another root of the
+              same scope through that root under the scope's link mode, whatever order the roots are given in, and
+              refuse the creation of the scope when a link on the way is refused by the mode (LinkRefused in the block
+              mode, OutsideRoots in the within mode), or the nested root is on another mount, with a message that names
+              the root and the link on its way and says to name the root by its real path.
+            justification: |
+              Decomposes FileScope-System-NestedRoots. The root set opens the roots; the walker and the evaluator decide
+              every step of the way, so one set of rules covers a nested root and every later access.
+            children:
+              - FileScope-Policy-RootSet-Nested
+              - FileScope-Policy-RootSet-NestedOrder
+              - FileScope-Policy-RootSet-NestedCycle
+              - FileScope-Policy-RootSet-NestedFileRoot
+              - FileScope-Policy-RootSet-NestedWalk
+            tests:
+              - PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation
+
+          - id: FileScope-Policy-NestedRootsIdentity
+            title: >-
+              In the within and block modes the Policy subsystem shall decide which root of a scope lies inside which by
+              the file-system identity of the folders the path of each root passes, never by how the roots are spelled,
+              and refuse the creation of the scope for a root whose path cannot be walked to decide it.
+            justification: |
+              Decomposes FileScope-System-NestedRootsIdentity. A decision by spelling is escaped by any other spelling of
+              the outer root; the root set asks the file system, and the walker and the evaluator then decide every step
+              below the outer root, so one grant results whatever the roots are written as.
+            children:
+              - FileScope-Policy-RootSet-NestedIdentity
+              - FileScope-Policy-RootSet-NestedUntraceable
+            tests:
+              - PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity
+
+          - id: FileScope-Policy-LinkTargetsByIdentity
+            title: >-
+              In the within mode the Policy subsystem shall decide which root an absolute link target lands under by
+              the file-system identity of the folders its path stands in, walking it name by name from its file-system
+              root and continuing from the held handle of the root whose folder it first stands in, never by comparing
+              the text of the target with the text of a root, and refuse with the OutsideRoots fault a target that lands
+              under no root or cannot be walked by names.
+            justification: |
+              Decomposes FileScope-System-LinkTargetsByIdentity. A decision by spelling is escaped by any other spelling
+              of a root; the root set asks the file system by the walk that decides nesting, and the walker then
+              decides every step below the root from its held handle, so one grant results whatever the target is
+              written as.
+            children:
+              - FileScope-Policy-RootSet-Land
+              - FileScope-Policy-PathWalker-AbsoluteTarget
+            tests:
+              - PolicySubsystem_LinkTargets_AliasOfRootLandsSiblingAndOutsideRefused
+
           - id: FileScope-Policy-ContainmentCheck
             title: >-
               In the within and block modes the Policy subsystem shall refuse a path with the OutsideRoots fault when
@@ -96,20 +148,57 @@ sections:
               - PolicySubsystem_FileRoots_ExactFileReadableSiblingsRefused
               - PolicySubsystem_FileRoots_LinkAndHardLinkFollowTheSelectedLevel
 
+          - id: FileScope-Policy-FileRootByIdentity
+            title: >-
+              In the within and block modes the Policy subsystem shall grant a file root exactly the file it was created
+              with, by its file identity, and refuse with the OutsideRoots fault any other file that has its name (the
+              file replaced after the scope was created, or a file whose name differs only by case in a folder that
+              tells case apart), whatever the platform's rule for names says and whether the file is reached by a
+              written path or through an absolute link target.
+            justification: |
+              Decomposes FileScope-System-FileRootByIdentity. A name compared with a rule for names that differs from the
+              folder's admits another file; the root set captures the identity of the file and keeps its inode from being
+              reused, the walker opens the name from the held folder, and the evaluator confirms the file on the opened
+              handle, so the grant is the file whatever the names say.
+            children:
+              - FileScope-Policy-RootSet-FileRootIdentity
+              - FileScope-Policy-AccessEvaluator-FileRootIdentity
+              - FileScope-Policy-PathWalker-FileRootIdentity
+            tests:
+              - PolicySubsystem_FileRoots_ReplacedFileRefusedByIdentity
+
+          - id: FileScope-Policy-SearchOnlyAncestors
+            title: >-
+              In the within and block modes the Policy subsystem shall create a scope whose roots lie below a folder that
+              the process may search but not read, and land an absolute link target through such a folder, on Linux and
+              on macOS 13 and later, because the walk by names that decides the roots needs only to look names up.
+            justification: |
+              Decomposes FileScope-System-SearchOnlyAncestors. The cost of deciding nesting by identity was that every
+              folder above a root had to be readable; searching is all the walk needs, and the primitives open such a
+              folder for search only when reading is denied.
+            children:
+              - FileScope-Policy-RootSet-SearchOnlyWalk
+            tests:
+              - "ubuntu@PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead"
+              - "macos@PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead"
+
           - id: FileScope-Policy-FileRootReadOnly
             title: >-
               The Policy subsystem shall refuse every change of a file root, in every form and whether or not the scope
-              is read-only, with the Denied fault, including the check that accesses nothing, and refuse every other
-              path as outside the roots.
+              is read-only, with the Denied fault, including the check that accesses nothing and a change through a link
+              whose target is the file of a file root, and refuse every other path as outside the roots.
             justification: |
               Decomposes FileScope-System-FileRootReadOnly. The decision is made where the change reaches the folder
-              that holds the file, and again by the access check, so the two agree.
+              that holds the file, and again by the access check, so the two agree; a write through a link is decided
+              for the root its target was reached under (decision C13).
             children:
               - FileScope-Policy-AccessEvaluator-FileRootChange
+              - FileScope-Policy-AccessEvaluator-WriteName
               - FileScope-Policy-Scope-FileRootReadOnly
               - FileScope-Writing-ParentWalker-FileRoot
             tests:
               - PolicySubsystem_FileRoots_FileRootReadOnly
+              - PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied
 
           - id: FileScope-Policy-LocalFileSystems
             title: >-
@@ -177,12 +266,12 @@ sections:
           - id: FileScope-Policy-LinkResolution
             title: >-
               In the within mode the Policy subsystem shall follow a link only by walking its target from a held
-              folder handle, mapping an absolute target onto a root and refusing it when it names no root, and shall
-              refuse a walk that follows more than 40 links.
+              folder handle, landing an absolute target under a root by identity and refusing it when it lands under no
+              root, and shall refuse a walk that follows more than 40 links.
             justification: |
               Decomposes FileScope-System-RaceSafeReads and FileScope-System-RaceSafeWrites. The TOCTOU spike
-              proved this walk on Windows, Linux, and macOS; a mismatched spelling causes a false refusal, never
-              an escape.
+              proved this walk on Windows, Linux, and macOS; a target that cannot be shown to be under a root causes a
+              false refusal, never an escape.
             children:
               - FileScope-Policy-PathWalker-Within
               - FileScope-Policy-PathWalker-LinkLimit
@@ -190,18 +279,46 @@ sections:
             tests:
               - PolicySubsystem_LinkResolution_MappedRefusedAndLoop
 
+          - id: FileScope-Policy-WriteLinkResolution
+            title: >-
+              In the within and block modes the Policy subsystem shall resolve the folder and final name that a change
+              is made at when the final name is a link: refuse it with the LinkRefused fault naming the link in the
+              block mode, and in the within mode walk its target from held handles (a chain of links, relative targets
+              with parent segments, absolute targets landed under a root by identity, at most 40 links) to the folder and name of
+              the target, refusing a target under no root with OutsideRoots, a target under a file root or in a
+              read-only scope with Denied, and a walk with no name left with NotRegularFile, never creating a folder
+              from a link's text, and shall refuse with HardLinkRefused a hard-linked file that a write would replace
+              unless hard links are allowed.
+            justification: |
+              Decomposes the link-write requirements FileScope-System-LinkWriteBlock, FileScope-System-LinkWriteWithin,
+              FileScope-System-LinkWriteWithinRefusals, FileScope-System-LinkWriteHardLink,
+              FileScope-System-LinkWriteFollow, and FileScope-System-CheckWriteLexical (decision C13). The resolution is
+              the same walk every read
+              uses, in its resolve-to-parent-and-final-name mode, so a write cannot be decided more weakly than a read,
+              and the result is one held folder handle and one name, so the change that follows is one operation relative
+              to it. Scope.Check stays lexical, so an allowed check is not a promise.
+            children:
+              - FileScope-Policy-PathWalker-ResolveParent
+              - FileScope-Policy-AccessEvaluator-WriteName
+              - FileScope-Policy-Scope-WriteLinks
+            tests:
+              - PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied
+
           - id: FileScope-Policy-HardLinks
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
               existing file with more than one hard link when it is opened for reading, for its facts (metadata and
-              existence), or for a conditional deletion, and with the Changed fault a file whose opened name was removed
-              after it was opened.
+              existence), for a conditional deletion, or as the name a write would replace, unless hard links are
+              allowed, and with the Changed fault a file whose opened name was removed after it was opened.
             justification: |
               Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
               after the open drops its link count to one, so a removed name is refused as well. The facts of a
-              hard-linked file are those of the file it names, so they are refused like its content.
+              hard-linked file are those of the file it names, so they are refused like its content. A write reads the
+              permissions of the file it replaces and breaks its share, so the name it replaces is refused by the same
+              link count (decision C13).
             children:
               - FileScope-Policy-AccessEvaluator-HardLinks
+              - FileScope-Policy-AccessEvaluator-WriteName
               - FileScope-Policy-AccessEvaluator-Unverified
               - FileScope-Policy-AccessEvaluator-Unchanged
               - FileScope-Policy-AccessEvaluator-SingleLink
@@ -290,6 +407,22 @@ sections:
               - FileScope-Policy-Scope-CheckAccess
             tests:
               - PolicySubsystem_AccessRules_ReadOnlyRefusesChanges
+
+          - id: FileScope-Policy-FaultPrecedence
+            title: >-
+              The Policy subsystem shall decide the gates of a change before it walks anything (the path's own text and
+              position under the roots, then a read-only scope and a file root with the Denied fault), report the first
+              fault met on the walk before the rule of the final name (a hard-linked name, and a link at the name), and
+              keep Check, which walks nothing, to the gates.
+            justification: |
+              Decomposes FileScope-System-FaultPrecedence (FileScope issue 55). A gate needs no file system, so a refused
+              scope or root is reported whatever the path holds, and the rules of a name are judged only for a path the
+              walk reached; Check promises no file-system access, so it reports the gates and allows what only the walk
+              or the name would refuse.
+            children:
+              - FileScope-Policy-Scope-FaultPrecedence
+            tests:
+              - PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins
 
           - id: FileScope-Policy-TryForms
             title: >-

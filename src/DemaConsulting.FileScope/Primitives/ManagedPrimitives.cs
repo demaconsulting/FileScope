@@ -539,7 +539,9 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     /// <inheritdoc/>
     /// <remarks>
     ///     Name based, like every operation here: a link is reported without its identity, and any other entry with the
-    ///     identity derived from its real path and, outside Windows, its permission bits read by path.
+    ///     identity derived from its real path and, outside Windows, its permission bits read by path. The link count is
+    ///     not readable by path, so it is reported as one (threat model R11): a hard-linked destination is not refused
+    ///     here, a limit the reduced guarantees of this fallback already state.
     /// </remarks>
     public ChildMetadata? StatChild(FsHandle folder, string name)
     {
@@ -550,7 +552,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
         if (info.LinkTarget is not null)
         {
-            return new ChildMetadata(EntryKind.Link, default, null);
+            return new ChildMetadata(EntryKind.Link, default, null, 1);
         }
 
         if (!info.Exists)
@@ -564,7 +566,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
             permissions = File.GetUnixFileMode(path);
         }
 
-        return new ChildMetadata(KindOf(path), IdentityOf(path), permissions);
+        return new ChildMetadata(KindOf(path), IdentityOf(path), permissions, 1);
     }
 
     /// <summary>

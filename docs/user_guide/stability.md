@@ -175,6 +175,35 @@ default arm. This is the case the policy below already announces, and the fix is
 that already has a default arm, is not affected, and the source and binary compatibility of every existing member is
 unchanged.
 
+**Behavior changes in 0.4.0 (unreleased): nested roots, writes at link names, link targets, and file roots.** The public
+API does not change: `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` stay as they are, and no `PathFault` value is
+added. Four behaviors change, all on the contained (`within` and `block`) levels and none reaching anything outside the
+roots; the follow level is unchanged. (1) A root inside another root of the same scope is opened through that root under
+the link mode (issue 54): a root named through a link inside another root is refused when the scope is created, so
+`Scope.Contained` and `Scope.Create` throw where they used to succeed; name the real path. (2) A write follows the
+scope's link mode at its final name (issue 55, decision C13): `block` refuses a symbolic link or junction at a written
+name (`LinkRefused`), `within` replaces the link's target when it lies under a folder root of a scope that is not
+read-only (and refuses any other target), and a hard-linked name is refused with `HardLinkRefused` in both contained
+modes unless `AllowHardLinks`. A tool that wrote through a `block` or `within` scope to a name that is a link, or to a
+hard-linked file, now gets a refusal, or a target replaced, where it used to get a replaced name; and replacing a target
+needs write access to the target's folder. (3) An absolute link target at `within` lands under the root whose folder it
+stands in, by file identity, not by comparing its text with the root's spelling: a link whose target is spelled through
+an alias of a root, with a short name, or in another form that names the root is now followed where 0.3.0 refused it
+with `OutsideRoots`, and a target must now be walkable by names (every folder on its path above the root searchable by
+the process; a folder that denies reading but allows searching is passed on Linux and macOS 13 and later, and still
+refuses on macOS before 13). (4) A file root grants the file it was created with, by file identity, not its name: a
+different file whose name differs only by case in a folder that tells case apart, and a file that replaced the root's
+file after the scope was created, are now `OutsideRoots` where they were read (a host that grants a file that is
+replaced while the scope lives creates the scope again or grants its folder). `Follow` and `Scope.Trusted()` write
+exactly as before (a link at the written name is replaced as a name, and a link to a folder on the way is followed like
+any path, so a level-1 write can land outside a folder you think of as your own); the owner decided on 2026-12-29
+(comment on issue 55) that they keep replacing the name and never write through it at the final name. **Decision C14
+(2026-12-29)** also fixes which refusal is reported when several apply (the gates, then the first fault of the walk,
+then the rule of the final name, then the operation's own check; implemented in this release). It further decides, **for
+a later step that is not in effect in this release**, that `Delete` of a link at `block` will be refused and that
+`Delete` or `Move` of a hard-linked name will need `AllowHardLinks`: this release does not change `Delete` and has no
+`Move`. `CHANGELOG.md` lists the changes per consumer.
+
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
 `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
 `UndefinedVariable` and `InvalidOption` already exist (`InvalidOption` is raised by `Scope.Create`); `UndefinedVariable`
@@ -243,6 +272,9 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   asynchronous form are not provided. A file as a root of a contained scope (issue 51), a behavior addition with no API
   change: a root that used to fail with `NotFound` because it was a file now behaves as a folder root that contains only
   that file, read-only. The release moves the 0.2.1 declarations to the shipped files.
+- **0.4.0 (unreleased)**: behavior changes with no API change: nested roots are opened through their outer root under
+  the link mode (issue 54), and a write follows the scope's link mode at its final name in `within` and `block` (issue
+  55); the follow level is unchanged. See *Behavior changes in 0.4.0* above and `CHANGELOG.md`.
 
-`CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, and 0.2.1 content; the
+`CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, 0.2.1, and 0.4.0 content; the
 generated build notes of each release list its changes in detail.

@@ -671,18 +671,53 @@ public class AccessEvaluatorTests
         tree.Write("README.md");
         using var block = OpenOnTree(tree, LinkMode.Block, ["README.md"]);
         using var within = OpenOnTree(tree, LinkMode.Within, ["README.md"]);
-        var linked = File1 with { LinkCount = 3 };
 
         // Act / Assert
         foreach (var scope in new[] { block, within })
         {
             var root = scope.Roots.Roots[0];
+            var linked = File1 with { LinkCount = 3, Identity = root.LeafIdentity!.Value };
             var allowing = new AccessEvaluator(scope.Roots, allowHardLinks: true);
             foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.Facts })
             {
                 Assert.Equal(PathFault.HardLinkRefused, scope.CheckOpened(linked, root.AllowedPath, root, ["README.md"], intent, "README.md").Fault);
                 Assert.True(allowing.CheckOpened(linked, root.AllowedPath, root, ["README.md"], intent, "README.md").IsAllowed);
             }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an entry opened under a file root is inside the root only if it is the file the root was created
+    ///     with, by identity: the same identity is decided as any file is, another identity (a file that replaced it, or a
+    ///     different file whose name differs only by case) is refused with OutsideRoots and the hint that names the
+    ///     cause, for every intent, in both contained modes; a folder root has no such pin.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckOpened_FileRootEntryOfAnotherIdentity_OutsideRoots()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        using var block = OpenOnTree(tree, LinkMode.Block, ["README.md"]);
+        using var within = OpenOnTree(tree, LinkMode.Within, ["README.md"]);
+        using var folder = OpenOnTree(tree, LinkMode.Within, ["."]);
+
+        // Act / Assert
+        foreach (var scope in new[] { block, within })
+        {
+            var root = scope.Roots.Roots[0];
+            var sameIdentity = root.LeafIdentity!.Value;
+            var same = File1 with { Identity = sameIdentity };
+            var other = File1 with { Identity = new FileIdentity(sameIdentity.Volume + 1, sameIdentity.FileId) };
+            foreach (var intent in new[] { OpenIntent.ReadFile, OpenIntent.Facts, OpenIntent.WriteFile, OpenIntent.DeleteFile })
+            {
+                Assert.True(scope.CheckOpened(same, root.AllowedPath, root, ["README.md"], intent, "README.md").IsAllowed);
+                var refused = scope.CheckOpened(other, root.AllowedPath, root, ["README.md"], intent, "README.md");
+                Assert.Equal(PathFault.OutsideRoots, refused.Fault);
+                Assert.Contains("another file", refused.Hint, StringComparison.Ordinal);
+            }
+
+            Assert.True(folder.CheckOpened(other, folder.Roots.Roots[0].AllowedPath + "/README.md", folder.Roots.Roots[0], ["README.md"], OpenIntent.ReadFile, "README.md").IsAllowed);
         }
     }
 
@@ -716,6 +751,75 @@ public class AccessEvaluatorTests
         Assert.True(inFolderAndFile.IsAllowed);
         Assert.Equal(PathFault.Denied, readOnlyFolder.Fault);
         Assert.True(unresolved.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates the decision on the name a write replaces, from the name's metadata: a hard-linked file is refused with
+    ///     HardLinkRefused in both contained modes unless hard links are allowed; a link that is at the name now (it
+    ///     appeared after the target was reached) is refused as Changed in the contained modes; a new name, a single-link
+    ///     file, and a folder (the writer's own refusal) are allowed; and the follow mode makes no such decision.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWriteName_HardLinkLinkAppearedAndFollow_Decided()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var within = OpenOnTree(tree, LinkMode.Within, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+        var single = new ChildMetadata(EntryKind.File, new FileIdentity(1, 2), null, 1);
+        var hardLinked = single with { LinkCount = 2 };
+        var link = new ChildMetadata(EntryKind.Link, default, null, 1);
+        var folder = single with { Kind = EntryKind.Folder };
+
+        // Act / Assert
+        foreach (var scope in new[] { block, within })
+        {
+            var allowing = new AccessEvaluator(scope.Roots, allowHardLinks: true);
+            Assert.Equal(PathFault.HardLinkRefused, scope.Evaluator.CheckWriteName(hardLinked, "a.txt").Fault);
+            Assert.True(allowing.CheckWriteName(hardLinked, "a.txt").IsAllowed);
+            Assert.Equal(PathFault.Changed, scope.Evaluator.CheckWriteName(link, "a.txt").Fault);
+            Assert.Equal(PathFault.Changed, allowing.CheckWriteName(link, "a.txt").Fault);
+            Assert.True(scope.Evaluator.CheckWriteName(null, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckWriteName(single, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckWriteName(folder, "a.txt").IsAllowed);
+        }
+
+        Assert.True(follow.Evaluator.CheckWriteName(hardLinked, "a.txt").IsAllowed);
+        Assert.True(follow.Evaluator.CheckWriteName(link, "a.txt").IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckWriteName(single, null!));
+    }
+
+    /// <summary>
+    ///     Validates the change decision for a target whose root is known (a target reached through a link): a file root
+    ///     is refused with Denied and the hint to add a folder root, a folder root and the follow mode (no root) are
+    ///     allowed, and a read-only scope refuses every root.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("sub/x.txt");
+        using var scope = OpenOnTree(tree, LinkMode.Within, ["README.md", "sub"]);
+        var fileRoot = scope.Roots.Roots.Single(root => root.IsFile);
+        var folderRoot = scope.Roots.Roots.Single(root => !root.IsFile);
+        var readOnly = new AccessEvaluator(scope.Roots, readOnly: true);
+
+        // Act
+        var file = scope.Evaluator.CheckChangeUnder("link", fileRoot);
+        var folder = scope.Evaluator.CheckChangeUnder("link", folderRoot);
+        var noRoot = scope.Evaluator.CheckChangeUnder("link", null);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, file.Fault);
+        Assert.Contains("add a folder root to write", file.Message, StringComparison.Ordinal);
+        Assert.True(folder.IsAllowed);
+        Assert.True(noRoot.IsAllowed);
+        Assert.Equal(PathFault.Denied, readOnly.CheckChangeUnder("link", folderRoot).Fault);
+        Assert.Equal(PathFault.Denied, readOnly.CheckChangeUnder("link", null).Fault);
     }
 
     /// <summary>

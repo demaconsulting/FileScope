@@ -98,16 +98,54 @@ Each requirement is followed by the tests that verify it.
 **FileScope-Policy-PathWalker-Within** - links are followed only by walking their targets:
 
 - `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - the same inside link is followed in within mode
-  (absolute target mapped onto the root).
+  (absolute target landed under the root).
 - `PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused` - a relative file link to `../real/f.txt` is read,
   a relative folder link to `../../outside` is refused with `OutsideRoots`, and block mode refuses the file link.
 - `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` - a name that is classified as a link but never yields a
   target is refused with `Changed` after the retries.
+- `PathWalker_TryOpen_FolderLinkToOutsideAtWithin_MessageNamesLinkNotTarget` - a folder link to the outside is refused
+  with `OutsideRoots` whose `LinkPath` is null and whose message names the link as the caller wrote it
+  (`escape`) and never the link's target.
+
+**FileScope-Policy-PathWalker-AbsoluteTarget** - an absolute target lands under a root by identity, never by text (each
+test fails on the text mapping of 0.3.0 and passes on the identity walk):
+
+- `PathWalker_TryOpen_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText` - with every native primitive set, a
+  link whose target is spelled through an alias of the root is read at Within, a link to the root itself lands with no
+  name left, a link to the sibling `root2` (a name that starts with the root's name) and a link to the outside folder
+  are refused with `OutsideRoots`, and Block refuses the link. (The sibling and outside refusals pass on the text
+  mapping too, as pins.)
+- `PathWalker_ResolveParent_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText` - for a change, a link at the
+  final name (reported by the primitives, so no privilege is needed) whose target is spelled through an alias of the
+  root resolves to the target's folder and name under the root, a link to the sibling is refused with `OutsideRoots`
+  with no folder returned, and only the returned folder is open until the caller disposes it.
+- `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` and `PathWalker_TryOpen_LinkLoop_RefusedAfterBudget` -
+  also listed above: an absolute target spelled as the root's path is followed, and a loop of absolute targets is
+  refused after the link budget (pins).
 
 **FileScope-Policy-PathWalker-LinkLimit** - a link loop ends in a refusal:
 
 - `PathWalker_TryOpen_LinkLoop_RefusedAfterBudget` - two folder links pointing at each other are refused with
   `LinkRefused` on the native rows (the managed row may report the loop as not found).
+
+**FileScope-Policy-PathWalker-ResolveParent** - the folder and final name of a change (decision C13; the symbolic-link
+tests are skipped without the privilege on Windows):
+
+- `PathWalker_ResolveParent_FileMissingAndRegular_ReturnsFolderAndName` - in both contained modes a regular file, a
+  name that does not exist, and a name directly below the root return the held folder (a reopened root handle for the
+  last), the name, and the root; exactly those folder handles are open until the caller disposes them.
+- `PathWalker_ResolveParent_LinkChainRelativeAndAbsoluteAndDotDot_ResolvedFromHeldHandles` - at Within a chain of three
+  links ending in an absolute target, and a relative link whose `..` segments pop held folders, return the folder `real`
+  and the name `t.txt` under the root, with only the returned folders open.
+- `PathWalker_ResolveParent_LinkToOutsideLoopRootOrMissingFolder_Refused` - at Within a link to an outside file is
+  `OutsideRoots`, a loop is `LinkRefused` naming the first link, a link to the root, to `.`, or to a parent folder is
+  `NotRegularFile`, a link through a missing folder is `NotFound` and creates nothing, and the root itself (no segment)
+  is `NotRegularFile`; no handle is left open.
+- `PathWalker_ResolveParent_BlockLinkAndFileRootTarget_RefusedLinkOrDenied` - Block refuses a link at the final name
+  with `LinkRefused` naming it, and Within refuses a link whose target is the file of a file root with `Denied`, with
+  no folder returned.
+- `ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside` (in the *Scope* unit) - the retarget
+  at the link read and the swap of the target's folder change nothing outside the roots.
 
 **FileScope-Policy-PathWalker-PostCheck** - the opened handle is decided on and closed when refused:
 
@@ -400,8 +438,9 @@ link, hard-link, and reduced-guarantee rules:
 - `PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed` - over every row, the file root is read and its facts queried in
   both contained modes, written relative, absolute, and with `.` and `..` segments that collapse onto it.
 - `PathWalker_TryOpen_FileRoot_FolderIntent_NotFound` - the file root opened as a folder is `NotFound` with no handle.
-- `PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName` - after the file is deleted and another file is
-  created at its name, the read returns the new content, as through a folder root (native rows).
+- `PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity` - after the file is moved away and another file is
+  created at its name, the read and a facts open are `OutsideRoots` with no handle (native rows, both modes); after the
+  original is moved back, it is read again.
 - `PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent` - after the file is deleted and a folder
   with an entry is created at its name, a read, a folder open, and a facts open are all `NotRegularFile` with no handle
   in both contained modes (native rows).
@@ -437,13 +476,25 @@ link, hard-link, and reduced-guarantee rules:
   or a refusal, the outside folder is unchanged, and a swap before the name is opened is `LinkRefused` in the block mode
   and `OutsideRoots` in the within mode.
 
+**FileScope-Policy-PathWalker-FileRootIdentity** - a file root grants the file, never whatever has its name:
+
+- `PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity` (above) - the replaced file is refused.
+- `PathWalker_TryOpen_FileRootDistinctFileDifferingByCase_RefusedDirectAndByTarget` (Ubuntu; Windows in a folder made
+  case-sensitive with the Windows folder attribute for it, where that is permitted, skipped otherwise) - with
+  `holder/secret` as the root and another file `holder/SECRET`, the file is read and the other file is `OutsideRoots` by
+  a written path, and a walk from the root's held handle that an absolute link target would continue (`RootAt` for the
+  folder's identity with the name `SECRET`) is refused with `OutsideRoots` and no handle. On Linux this passes on the
+  old text rule too (the rule is case-sensitive there, a pin); on a case-sensitive Windows folder it read the other file
+  before the change.
+
 **FileScope-Policy-PathWalker-FileRootNoSiblings** - nothing but the file is ever opened:
 
 - `PathWalker_TryOpen_FileRoot_SiblingPrefixParentTraversalAndChild_Refused` - over every row and both modes, siblings,
   names that start with the file's name, the folders, a path below the file, traversal forms, and absolute spellings of
   them are `OutsideRoots`, with canary files never read.
 - `PathWalker_TryOpen_FileRootCaseVariant_FollowsPlatformRule` - a case variant is read where the file system ignores
-  case and `OutsideRoots` elsewhere, where a different file named by the variant is never read.
+  case and `OutsideRoots` elsewhere, where a different file named by the variant is never read (the rule for names only
+  selects what is looked at; see *FileRootIdentity*).
 - `PathWalker_TryOpen_FileRootShortNameAlternateStreamTrailingDot_RefusedOnWindows` (Windows only, linked with the
   `windows@` source filter) - `README~1.MD`, `README.md:secret`, and a trailing dot or space are refused with
   `ShortName`, `AlternateStream`, and `InvalidName`.

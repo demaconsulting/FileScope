@@ -110,7 +110,7 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
     public long ModifyStamp { get; init; }   // modification time in nanoseconds (Linux, macOS), else zero
 }
 
-internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions); // null on Windows
+internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions, long LinkCount); // permissions null on Windows; link count one on the name-based fallback
 
 internal sealed record DirectoryEntry(string Name, EntryKind Kind)
 {
@@ -182,15 +182,15 @@ The write side changes one name relative to an open folder handle and never foll
 | Name metadata | `NtCreateFile`, `FILE_READ_ATTRIBUTES` | `fstatat`, `AT_SYMLINK_NOFOLLOW` | `FileSystemInfo` |
 
 An existing name, including a symbolic link (even a dangling one) or a junction, makes a creation report `Exists`. A
-replacement replaces the destination as a name, so a link or hard link there is unlinked and its target is never
-written. `DeleteTreeEntry` is the single removal step of the tree deletion in the Writing subsystem: unlike
-`DeleteChild` it also removes a folder that is not a link, reporting `IsFolder` and removing nothing while the folder
-still has entries, and on Windows its deletion ignores the read-only attribute
+replacement replaces the destination as a name, so a hard link there is unlinked and its other names keep their content,
+and a link there is replaced as a name; which name a write replaces, for a link at the written name, is decided above
+the primitives (decision C13). `DeleteTreeEntry` is the single removal step of the tree deletion in the Writing
+subsystem: unlike `DeleteChild` it also removes a folder that is not a link, reporting `IsFolder` and removing nothing
+while the folder still has entries, and on Windows its deletion ignores the read-only attribute
 (`FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE`), because only entries inside the tree being deleted are touched and
 nothing is followed; a link is always removed as the link. Windows renames and deletes the open handle itself, so the
-decision and the change use one object; Linux and
-macOS rename the source by name relative to the folder descriptor, so the Writing subsystem confirms afterwards that
-the destination is the file it wrote.
+decision and the change use one object; Linux and macOS rename the source by name relative to the folder descriptor, so
+the Writing subsystem confirms afterwards that the destination is the file it wrote.
 
 `DeleteEmptyFolder` is the safe non-recursive removal of a folder: it removes the name only when the operating system
 finds a folder that is not a link and has no entries, decided on the entry in the same step as the removal (`unlinkat`

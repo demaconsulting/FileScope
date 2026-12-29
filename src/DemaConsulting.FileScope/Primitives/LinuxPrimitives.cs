@@ -25,6 +25,9 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     /// <summary>The statx system call number on Arm64 (include/uapi/asm-generic/unistd.h).</summary>
     private const long StatxSyscallArm64 = 291;
 
+    /// <summary>Open a descriptor for path operations only, never for reading (O_PATH, include/uapi/asm-generic/fcntl.h).</summary>
+    private const int OPath = 0x200000;
+
     /// <summary>Operate on the descriptor itself when the path is empty (AT_EMPTY_PATH, include/uapi/linux/fcntl.h).</summary>
     private const int AtEmptyPath = 0x1000;
 
@@ -175,6 +178,15 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
 
     /// <inheritdoc/>
     protected override int OCloExec => 0x80000;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>O_PATH</c> (<c>0x200000</c>, the same on x64 and Arm64): the descriptor needs no permission on the folder
+    ///     itself, only search permission on the folder that holds its name. <c>O_DIRECTORY</c> and <c>O_NOFOLLOW</c> are
+    ///     honored with it. The descriptor allows <c>fstat</c>, <c>fstatfs</c> (Linux 3.12), and the <c>*at</c> calls
+    ///     relative to it, which is all a walk by names does with it.
+    /// </remarks>
+    protected override int? SearchOnlyFlags => OPath | ODirectory | ONoFollow | OCloExec;
 
     /// <inheritdoc/>
     protected override int ONonBlock => 0x800;

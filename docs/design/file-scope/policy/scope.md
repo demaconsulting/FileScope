@@ -84,14 +84,20 @@ operating-system handles (it has no roots), so disposing it is optional: a tool 
 undefined `ScopeAccess` value with `ArgumentOutOfRangeException` (an argument error, not a decision, so it can never be
 decided as a read in a read-only scope), runs `PathWalker.CheckPath` and, for `Write`, `AccessEvaluator.CheckChange`
 (with the resolved path, so a path under a file root is refused with `Denied` whether or not the scope is read-only),
-never marking a decision reduced.
+never marking a decision reduced. `Check` is lexical for a write exactly as for a read (requirement
+`FileScope-Policy-Scope-WriteLinks`): it cannot see a link or a hard link at the name, so a link name that the write
+refuses at Block (or resolves at Within) and a hard-linked name that the write refuses without `AllowHardLinks` are
+`Allowed` by `Check`, and an allowed check is not a promise. The one write refusal it makes without I/O is the
+read-only rule (a read-only scope and a file root, `Denied`).
 
 **File roots** (FileScope issue 51; requirements `FileScope-Policy-Scope-FileRoots` and
 `FileScope-Policy-Scope-FileRootReadOnly`) - no operation adds a decision for a file root: a file root is a folder root
 that contains only that file, so reads, existence, metadata, real-path, and same-file queries on the file go through
 `PathWalker.TryOpen`, a literal glob selects the file, and everything else in the file's folder is outside the roots
-(`List(".")` and a wildcard glob that needs the folder are `OutsideRoots`). `Roots` lists the file's path. Every change
-goes through `ParentWalker`, which refuses a file root with `Denied` before reaching any folder.
+(`List(".")` and a wildcard glob that needs the folder are `OutsideRoots`). The file is the one the root was created
+with, by file identity (a different file that has the name is `OutsideRoots`, see *AccessEvaluator*). `Roots` lists the
+file's path. Every change goes through `ParentWalker`, which refuses a file root with `Denied` before reaching any
+folder.
 
 **Reads** - `TryOpenRead` runs `PathWalker.TryOpen(path, ReadFile)` and wraps the opened handle's stream in a
 `ScopedFile` (final path: the handle's real path, or the resolved path in the follow mode when none is reported). The
@@ -162,7 +168,11 @@ from the path, so hard links are not recognized there.
 **Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryRemoveEmptyFolder`,
 `TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, and `TryRemoveTree` refuse a read-only scope with `Denied` (after the
 lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced`
-flag. `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
+flag. The read-only refusal is a gate (decision C14, rule G7, the Policy design's *Fault Precedence*): it follows the
+path's own text and position under the roots, which need no scope state, and comes before any walk, so a link on the way
+or at the name, or a hard-linked name, never changes it; `Check(path, ScopeAccess.Write)` decides these gates and
+nothing that needs a walk. A write-through target is a root of this scope under a scope that is not read-only (rule
+G4). `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
 `TryDelete`, `TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteStaleTemporaries`, `TryOpenWriteAtomic`, and
 `TryDeleteTree` pass `false`.
 
@@ -193,12 +203,13 @@ number removed when the folder was cleaned up, also when nothing was old enough,
 `RefusesUnreported`.
 
 **Replace at open** (requirement `FileScope-Policy-Scope-ReplaceAtOpen`) - `TryCreateOrReplace` runs `TryReplace`:
-`CheckChange` (read-only scope, link mode, roots), then `OutputWriter.OpenReplace(path, refuseReduced)` (see
+`CheckChange` (read-only scope, roots), then `OutputWriter.OpenReplace(path, refuseReduced)` (see
 *OutputWriter*), and returns the write-only, seekable stream with the decision (marked reduced when the replacement
 ran with reduced guarantees). `CreateOrReplace` throws the refusal's exception and passes `refuseReduced` set to
 `RefusesUnreported`, so a bare stream, which cannot report a reduction, is refused with `NetworkRefused` before any
-change. The destination is replaced when it is opened (a link or hard link at the name is replaced as a name), so this
-is not in-place truncation (decision C10).
+change. The destination is replaced when it is opened (a link at the name follows the link mode: refused at Block, its
+target replaced at Within with the link kept, the name replaced at Follow; a hard-linked name is refused unless
+`AllowHardLinks`, and then only its name is replaced), so this is not in-place truncation (decision C13).
 
 **Streaming write** - `TryOpenWriteAtomic` returns the `AtomicWriteStream` of `OutputWriter.OpenWriteAtomic` (see
 *AtomicWriteStream*) and `OpenWriteAtomic` throws the refusal's exception. The stream is write-only and not seekable

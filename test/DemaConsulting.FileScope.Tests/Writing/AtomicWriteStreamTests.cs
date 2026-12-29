@@ -149,27 +149,79 @@ public class AtomicWriteStreamTests
     }
 
     /// <summary>
-    ///     Validates that a hard link and a symbolic link at the destination are replaced as names and the outside file
-    ///     they name is never written.
+    ///     Validates that a hard-linked destination of a streaming write is decided per level, as for a whole-file write
+    ///     (refused with HardLinkRefused in the contained modes unless allowed, nothing opened; otherwise the name is
+    ///     replaced at commit) and the outside file they name is never written.
     /// </summary>
     [Fact]
-    public void AtomicWriteStream_Commit_HardLinkAtDestination_ReplacedNeverWrittenThrough()
+    public void AtomicWriteStream_Commit_HardLinkAtDestination_PerModeAndAllowHardLinks()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
-            // Arrange: root/hl.txt is a second name of outside/secret.txt
-            using var tree = new TestTree();
-            tree.HardLink("hl.txt", tree.O("secret.txt"));
-            var before = tree.OutsideSnapshot();
-            using var scope = tree.OpenScope(mode, allowHardLinks: false);
+            foreach (var allow in new[] { false, true })
+            {
+                // Arrange: root/hl.txt is a second name of outside/secret.txt
+                using var tree = new TestTree();
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.OpenScope(mode, allowHardLinks: allow);
 
-            // Act
-            scope.Write("hl.txt", stream => stream.Write("NEW"u8));
+                // Act
+                var opened = scope.TryWrite("hl.txt", stream => stream.Write("NEW"u8), out var decision);
 
-            // Assert
-            Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
-            Assert.Equal(before, tree.OutsideSnapshot());
+                // Assert
+                Assert.Equal(before, tree.OutsideSnapshot());
+                if (mode == LinkMode.Follow || allow)
+                {
+                    Assert.True(opened, $"{mode}/allow={allow}");
+                    Assert.Equal("NEW", File.ReadAllText(tree.R("hl.txt")));
+                }
+                else
+                {
+                    Assert.False(opened);
+                    Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+                    Assert.Equal(TestTree.Secret, File.ReadAllText(tree.R("hl.txt")));
+                }
+
+                Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp"));
+            }
         }
+    }
+
+    /// <summary>
+    ///     Validates that a streaming write through a link at Within pins the target when the stream is opened: the link
+    ///     retargeted during the write changes nothing about where the commit goes, the new link target is untouched, and
+    ///     the link stays; at Block the open is refused with LinkRefused and nothing is created.
+    /// </summary>
+    [Fact]
+    public void AtomicWriteStream_Commit_LinkRetargetedAfterOpen_CommitsToPinnedTarget()
+    {
+        // Arrange: root/latest -> root/real/v1.txt; root/real/v2.txt exists
+        using var tree = new TestTree();
+        tree.Write("real/v1.txt", "V1");
+        tree.Write("real/v2.txt", "V2");
+        tree.SymbolicLink("latest", tree.R("real/v1.txt"));
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var refused = block.TryOpenWriteAtomic("latest", out var refusedStream, out var refusedDecision);
+        using (var stream = within.OpenWriteAtomic("latest"))
+        {
+            stream.Write("NEW"u8);
+            File.Delete(tree.R("latest"));
+            tree.SymbolicLink("latest", tree.R("real/v2.txt"));
+            stream.Commit();
+        }
+
+        // Assert
+        Assert.False(refused);
+        Assert.Null(refusedStream);
+        Assert.Equal(PathFault.LinkRefused, refusedDecision.Fault);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("real/v1.txt")));
+        Assert.Equal("V2", File.ReadAllText(tree.R("real/v2.txt")));
+        Assert.NotNull(new FileInfo(tree.R("latest")).LinkTarget);
+        Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
     }
 
     /// <summary>

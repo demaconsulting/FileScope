@@ -56,15 +56,40 @@ sections:
               - id: FileScope-Policy-PathWalker-Within
                 title: >-
                   In within mode the PathWalker unit shall walk a link's target from the held folder handle, continue
-                  a relative target from the link's folder, map an absolute target onto a root, refuse a target that
-                  names no root with OutsideRoots, and refuse a name that keeps changing between a link and a non-link
+                  a relative target from the link's folder, land an absolute target under a root by identity (see
+                  FileScope-Policy-PathWalker-AbsoluteTarget), refuse a target that
+                  lands under no root with OutsideRoots (naming the link of the caller's text in the message, never its
+                  target), and refuse a name that keeps changing between a link and a non-link
                   with Changed.
                 justification: |
                   Links are followed only by walking their targets, so every step stays under a held handle.
                 tests:
                   - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
+                  - PathWalker_TryOpen_FolderLinkToOutsideAtWithin_MessageNamesLinkNotTarget
                   - PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused
                   - PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged
+
+              - id: FileScope-Policy-PathWalker-AbsoluteTarget
+                title: >-
+                  In within mode the PathWalker unit shall land an absolute link target under a root by the file-system
+                  identity of the folders the target's path stands in, never by comparing the text of the target with the
+                  text of a root: it shall walk the target by names from its file-system root (reading the links on its
+                  way against the same limit of 40 links as the rest of the walk), continue from the held handle of the
+                  root whose folder the walk first stands in with the names still to be walked, and refuse with
+                  OutsideRoots a target that lands under no root, that cannot be walked by names (a network, device, or
+                  volume form), or that stands in a root only by a name that is not the root's, whatever the target is
+                  spelled as (a case variant, a short name, an extended form, an alias of a root or of a folder above it,
+                  a trailing dot or space, a sibling named like a root).
+                justification: |
+                  A decision by comparing spelling is escaped by any other spelling of a root, so the unit asks the file
+                  system; the walk continues from a handle held since the scope was created, so the target can only select
+                  an entry under a root and the walk stays free of races. Decomposes
+                  FileScope-Policy-LinkTargetsByIdentity.
+                tests:
+                  - PathWalker_TryOpen_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText
+                  - PathWalker_ResolveParent_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText
+                  - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
+                  - PathWalker_TryOpen_LinkLoop_RefusedAfterBudget
 
               - id: FileScope-Policy-PathWalker-LinkLimit
                 title: >-
@@ -73,6 +98,30 @@ sections:
                   A link loop must end in a refusal, not a hang.
                 tests:
                   - PathWalker_TryOpen_LinkLoop_RefusedAfterBudget
+
+              - id: FileScope-Policy-PathWalker-ResolveParent
+                title: >-
+                  In the contained modes the PathWalker unit shall resolve the folder and final name of a change from a
+                  held root without opening the final name: a name that is not a link, or does not exist, returns its
+                  held folder (a reopened root handle directly below the root) and the name; a link is refused with
+                  LinkRefused naming the link in the block mode and, in the within mode, resolved by the same link loop as
+                  a read (chains, relative targets with parent segments popping held folders, absolute targets landed under
+                  a root, 40 links) to the folder and name of the target, refusing a target under no root with
+                  OutsideRoots, the file of a file root with Denied, a walk with no name left or a root with
+                  NotRegularFile, and a missing folder with NotFound without creating anything, and leaving no handle open
+                  but the returned folder; a link retargeted at the read of the link or the folder of the target swapped
+                  for a link shall change nothing outside the roots.
+                justification: |
+                  Decomposes FileScope-Policy-WriteLinkResolution (decision C13). The audit's resolve-to-parent mode: the
+                  final name is looked at with a metadata query relative to a held folder and never opened, so the walk
+                  ends with one verified folder and one name for one operation relative to it, and every hop is a link read
+                  on a held folder, so the only thing a race changes is which in-root name is the target (threat model R28).
+                tests:
+                  - PathWalker_ResolveParent_FileMissingAndRegular_ReturnsFolderAndName
+                  - PathWalker_ResolveParent_LinkChainRelativeAndAbsoluteAndDotDot_ResolvedFromHeldHandles
+                  - PathWalker_ResolveParent_LinkToOutsideLoopRootOrMissingFolder_Refused
+                  - PathWalker_ResolveParent_BlockLinkAndFileRootTarget_RefusedLinkOrDenied
+                  - ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside
 
               - id: FileScope-Policy-PathWalker-PostCheck
                 title: >-
@@ -293,7 +342,6 @@ sections:
                 tests:
                   - PathWalker_TryOpen_FileRoot_ReadAndFacts_Allowed
                   - PathWalker_TryOpen_FileRoot_FolderIntent_NotFound
-                  - PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName
                   - PathWalker_TryOpen_FileRootReplacedByFolder_NotRegularFileForEveryIntent
                   - PathWalker_TryOpen_FileRootReplacedBySymlink_LinkRefused
                   - PathWalker_TryOpen_FileRootReplacedByLinkToItsFolder_Refused
@@ -306,6 +354,21 @@ sections:
                   - PathWalker_TryOpen_LinkInFolderRootToFileRoot_WithinAllowedBlockRefused
                   - PathWalker_TryOpen_MixedRoots_FolderRootBehaviorUnchanged
                   - PathWalkerRace_FileRootLeafSwappedForLinkAtEachHook_RefusedOrOriginal
+
+              - id: FileScope-Policy-PathWalker-FileRootIdentity
+                title: >-
+                  The PathWalker unit shall refuse with the OutsideRoots fault any entry opened below a file root that is
+                  not the file the root was created with, in both contained modes: a file that replaced it under the same
+                  name, and a different file whose name differs only by case in a folder that tells case apart, both for a
+                  path walked from the root and for a name below the root's folder that an absolute link target landed
+                  on, while the file itself, also after it was moved away and back, is still opened.
+                justification: |
+                  The walk from a file root's held folder opens the name, and the decision on the opened handle confirms
+                  the file by identity, so no rule for names can admit another file (FileScope issue 51, review of
+                  2026-12-29).
+                tests:
+                  - PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity
+                  - "ubuntu@PathWalker_TryOpen_FileRootDistinctFileDifferingByCase_RefusedDirectAndByTarget"
 
               - id: FileScope-Policy-PathWalker-FileRootNoSiblings
                 title: >-

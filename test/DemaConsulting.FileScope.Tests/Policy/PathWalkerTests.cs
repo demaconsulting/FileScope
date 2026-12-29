@@ -41,6 +41,29 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a Within refusal of a link that leads outside the roots names the link of the caller's own text
+    ///     in its message (never the link's target), by the hint only: the decision's LinkPath stays null.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FolderLinkToOutsideAtWithin_MessageNamesLinkNotTarget()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("escape", tree.Outside);
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var result = scope.Walker.TryOpen("escape/f.txt", OpenIntent.ReadFile);
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, result.Decision.Fault);
+        Assert.Null(result.Decision.LinkPath);
+        Assert.Contains("'escape'", result.Decision.Message);
+        Assert.Contains("leads outside the allowed roots", result.Decision.Message);
+        Assert.DoesNotContain(tree.Outside, result.Decision.Message);
+    }
+
+    /// <summary>
     ///     Validates that a folder link (absolute target) to a folder inside the root is walked in within mode and
     ///     refused in block mode.
     /// </summary>
@@ -55,6 +78,98 @@ public class PathWalkerTests
         // Act / Assert
         ExpectEveryRow(tree, LinkMode.Within, "alias/f.txt", "read:INSIDE");
         ExpectEveryRow(tree, LinkMode.Block, "alias/f.txt", "refused:LinkRefused");
+    }
+
+    /// <summary>
+    ///     Validates that an absolute target is walked by names and lands under a root by the identity of the folder it
+    ///     stands in, with every native primitive set: a target spelled through an alias of the root lands under the
+    ///     root, a target that is the root itself lands with no name left, a sibling whose name starts with the root's
+    ///     name and the outside folder land nowhere (OutsideRoots), and Block refuses the link.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText()
+    {
+        // Arrange: alias-of-root links to the root; root/via-* name root/real, the root, root2, and outside
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        var alias = Path.Join(tree.Base, "alias-of-root");
+        var sibling = tree.Root + "2";
+        Directory.CreateDirectory(sibling);
+        File.WriteAllText(Path.Join(sibling, "f.txt"), TestTree.Secret);
+        TestTree.CreateFolderLinkToLink(alias, tree.Root);
+        TestTree.CreateFolderLinkToLink(tree.R("via-alias"), Path.Join(alias, "real"));
+        TestTree.CreateFolderLinkToLink(tree.R("via-root"), tree.Root);
+        TestTree.CreateFolderLinkToLink(tree.R("via-sibling"), sibling);
+        TestTree.CreateFolderLinkToLink(tree.R("via-outside"), tree.Outside);
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            using var within = tree.Open(LinkMode.Within, primitives, fast);
+            using var block = tree.Open(LinkMode.Block, primitives, fast);
+
+            // Act
+            var outcomes = new[]
+            {
+                within.Outcome("via-alias/f.txt"),
+                within.Outcome("via-root/real/f.txt"),
+                within.Outcome("via-sibling/f.txt"),
+                within.Outcome("via-outside/f.txt"),
+                block.Outcome("via-alias/f.txt"),
+            };
+
+            // Assert
+            Assert.True(
+                outcomes.SequenceEqual(["read:INSIDE", "read:INSIDE", "refused:OutsideRoots", "refused:OutsideRoots", "refused:LinkRefused"]),
+                $"{name}: {string.Join(", ", outcomes)}");
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link at the final name of a change (reported by the primitives, so no privilege is needed)
+    ///     whose absolute target is spelled through an alias of the root resolves to the target's folder and name under
+    ///     the root, and one whose target is the sibling that starts with the root's name is refused with OutsideRoots,
+    ///     with no handle left open.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText()
+    {
+        // Arrange: root/latest and root/other are plain files that the primitives report as links
+        using var tree = new TestTree();
+        tree.Write("real/t.txt");
+        tree.Write("latest");
+        tree.Write("other");
+        var alias = Path.Join(tree.Base, "alias-of-root");
+        var sibling = tree.Root + "2";
+        Directory.CreateDirectory(sibling);
+        File.WriteAllText(Path.Join(sibling, "t.txt"), TestTree.Secret);
+        TestTree.CreateFolderLinkToLink(alias, tree.Root);
+        var stored = new Dictionary<string, string>
+        {
+            ["latest"] = Path.Join(alias, "real", "t.txt"),
+            ["other"] = Path.Join(sibling, "t.txt"),
+        };
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapStatChild = (name, metadata) => stored.ContainsKey(name) && metadata is not null ? metadata with { Kind = EntryKind.Link } : metadata,
+            MapReadLink = (name, target) => stored.TryGetValue(name, out var text) ? text : target,
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives, useKernelFastPath: false);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var viaAlias = scope.Walker.ResolveParent(root, ["latest"], "latest");
+        var viaSibling = scope.Walker.ResolveParent(root, ["other"], "other");
+
+        // Assert
+        Assert.True(viaAlias.Decision.IsAllowed);
+        Assert.Equal("t.txt", viaAlias.Name);
+        Assert.Same(root, viaAlias.Root);
+        Assert.Equal(tree.R("real"), primitives.GetRealPath(viaAlias.Folder!));
+        Assert.Equal(PathFault.OutsideRoots, viaSibling.Decision.Fault);
+        Assert.Null(viaSibling.Folder);
+        Assert.Single(primitives.Leaked(root.Handle));
+        viaAlias.Folder!.Dispose();
+        Assert.Empty(primitives.Leaked(root.Handle));
     }
 
     /// <summary>
@@ -432,6 +547,161 @@ public class PathWalkerTests
                 Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle));
             }
         }
+    }
+
+    /// <summary>
+    ///     Validates that resolving the folder and final name of a change that is not a link returns the folder held open
+    ///     (a reopened root handle when the name is directly below the root) and the name, whether or not the name exists,
+    ///     in both contained modes, and that the caller owns exactly that one handle.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_FileMissingAndRegular_ReturnsFolderAndName()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/b/file.txt");
+            tree.Write("top.txt");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            using var scope = tree.Open(mode, primitives);
+            var root = scope.Roots.Roots[0];
+
+            // Act
+            var nested = scope.Walker.ResolveParent(root, ["a", "b", "file.txt"], "a/b/file.txt");
+            var missing = scope.Walker.ResolveParent(root, ["a", "b", "missing.txt"], "a/b/missing.txt");
+            var top = scope.Walker.ResolveParent(root, ["top.txt"], "top.txt");
+            var leaked = primitives.Leaked(root.Handle);
+
+            // Assert
+            Assert.True(nested.Decision.IsAllowed, mode.ToString());
+            Assert.Equal("file.txt", nested.Name);
+            Assert.Same(root, nested.Root);
+            Assert.Equal(tree.R("a/b"), primitives.GetRealPath(nested.Folder!));
+            Assert.Equal("missing.txt", missing.Name);
+            Assert.Equal(tree.R("a/b"), primitives.GetRealPath(missing.Folder!));
+            Assert.Equal("top.txt", top.Name);
+            Assert.Equal(tree.Root, primitives.GetRealPath(top.Folder!));
+            Assert.NotSame(root.Handle, top.Folder);
+            Assert.Equal(3, leaked.Count);
+            nested.Folder!.Dispose();
+            missing.Folder!.Dispose();
+            top.Folder!.Dispose();
+            Assert.Empty(primitives.Leaked(root.Handle));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that at Within a link at the final name is resolved from held handles and the loop ends at the name
+    ///     that is not a link: a chain of three links, a relative link whose '..' pops a held folder, and an absolute
+    ///     link that lands under the root, each return the target's folder and name under the root, and every handle but the
+    ///     returned folder is closed.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_LinkChainRelativeAndAbsoluteAndDotDot_ResolvedFromHeldHandles()
+    {
+        // Arrange: a -> b -> c -> real/t.txt (absolute); deep/x/up -> ../../real/t.txt (relative with ..)
+        using var tree = new TestTree();
+        tree.Write("real/t.txt");
+        tree.Folder("deep/x");
+        tree.SymbolicLink("c", tree.R("real/t.txt"));
+        tree.SymbolicLink("b", tree.R("c"));
+        tree.SymbolicLink("a", tree.R("b"));
+        tree.SymbolicLink("deep/x/up", "../../real/t.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives, useKernelFastPath: false);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var chain = scope.Walker.ResolveParent(root, ["a"], "a");
+        var relative = scope.Walker.ResolveParent(root, ["deep", "x", "up"], "deep/x/up");
+
+        // Assert
+        Assert.True(chain.Decision.IsAllowed);
+        Assert.Equal("t.txt", chain.Name);
+        Assert.Equal(tree.R("real"), primitives.GetRealPath(chain.Folder!));
+        Assert.Same(root, chain.Root);
+        Assert.True(relative.Decision.IsAllowed);
+        Assert.Equal("t.txt", relative.Name);
+        Assert.Equal(tree.R("real"), primitives.GetRealPath(relative.Folder!));
+        Assert.Equal(2, primitives.Leaked(root.Handle).Count);
+        chain.Folder!.Dispose();
+        relative.Folder!.Dispose();
+        Assert.Empty(primitives.Leaked(root.Handle));
+    }
+
+    /// <summary>
+    ///     Validates the refusals of resolving a link at Within: a link to the outside is OutsideRoots, a link loop is
+    ///     LinkRefused after the 40-link budget naming the first link, a link that ends on the root, on '.', or on a
+    ///     folder above is NotRegularFile (there is no name left to change), a link through a missing folder is
+    ///     NotFound, and no handle is left open and nothing is created.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_LinkToOutsideLoopRootOrMissingFolder_Refused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("sub");
+        tree.SymbolicLink("out", tree.O("f.txt"));
+        tree.SymbolicLink("x", tree.R("y"));
+        tree.SymbolicLink("y", tree.R("x"));
+        tree.SymbolicLink("to-root", tree.Root, folder: true);
+        tree.SymbolicLink("to-dot", ".", folder: true);
+        tree.SymbolicLink("sub/to-up", "..", folder: true);
+        tree.SymbolicLink("gone", tree.R("missing/new.txt"));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var outside = scope.Walker.ResolveParent(root, ["out"], "out");
+        var loop = scope.Walker.ResolveParent(root, ["x"], "x");
+        var toRoot = scope.Walker.ResolveParent(root, ["to-root"], "to-root");
+        var toDot = scope.Walker.ResolveParent(root, ["to-dot"], "to-dot");
+        var toUp = scope.Walker.ResolveParent(root, ["sub", "to-up"], "sub/to-up");
+        var gone = scope.Walker.ResolveParent(root, ["gone"], "gone");
+        var empty = scope.Walker.ResolveParent(root, [], ".");
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, outside.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, loop.Decision.Fault);
+        Assert.Equal("x", loop.Decision.LinkPath);
+        Assert.Equal(PathFault.NotRegularFile, toRoot.Decision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, toDot.Decision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, toUp.Decision.Fault);
+        Assert.Equal(PathFault.NotFound, gone.Decision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, empty.Decision.Fault);
+        Assert.All(new[] { outside, loop, toRoot, toDot, toUp, gone, empty }, result => Assert.Null(result.Folder));
+        Assert.Empty(primitives.Leaked(root.Handle));
+        Assert.False(Directory.Exists(tree.R("missing")));
+    }
+
+    /// <summary>
+    ///     Validates that Block refuses a link at the final name (and a link anywhere on the way) with LinkRefused naming
+    ///     the link as written, and that a link to a file of a file root is returned as the file root's folder decided as
+    ///     a change, so it is Denied and never returned for writing.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_BlockLinkAndFileRootTarget_RefusedLinkOrDenied()
+    {
+        // Arrange: root/latest -> root/real.txt; root/via -> the outside file, which is a file root of the second scope
+        using var tree = new TestTree();
+        tree.Write("real.txt");
+        tree.SymbolicLink("latest", tree.R("real.txt"));
+        tree.SymbolicLink("via", tree.O("secret.txt"));
+        using var block = tree.Open(LinkMode.Block);
+        using var within = tree.OpenRoots(LinkMode.Within, [tree.Root, tree.O("secret.txt")]);
+
+        // Act
+        var blocked = block.Walker.ResolveParent(block.Roots.Roots[0], ["latest"], "latest");
+        var denied = within.Walker.ResolveParent(within.Roots.Roots[0], ["via"], "via");
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, blocked.Decision.Fault);
+        Assert.Equal("latest", blocked.Decision.LinkPath);
+        Assert.Null(blocked.Folder);
+        Assert.Equal(PathFault.Denied, denied.Decision.Fault);
+        Assert.Null(denied.Folder);
     }
 
     /// <summary>
@@ -1217,23 +1487,31 @@ public class PathWalkerTests
 
     /// <summary>
     ///     Validates that a folder on another mount than its parent is entered when it is itself a held root, as a child
-    ///     of the outer root and by a path, in both contained modes.
+    ///     of the outer root and by a path, in both contained modes. The root is named outside the other root (the file
+    ///     system makes it one object with the name inside: a root that it finds inside another root is opened through it
+    ///     and never on another mount).
     /// </summary>
     [Fact]
     public void PathWalker_OpenChild_MountThatIsAHeldRoot_Allowed()
     {
-        // Arrange: root/mnt is on another mount and is a root of its own
+        // Arrange: root/mnt is on another mount, the same file-system object as base/mounted, a root of its own
         using var tree = new TestTree();
         tree.Write("mnt/f.txt");
+        var mounted = Path.Join(tree.Base, "mounted");
+        Directory.CreateDirectory(mounted);
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
-        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")) };
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")),
+            MapIdentity = FaultInjectingPrimitives.OneObject(tree.R("mnt"), mounted),
+        };
         var outcomes = new List<string>();
 
         // Act
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
-            using var roots = RootSet.Open(primitives, tree.Root, [tree.Root, tree.R("mnt")], mode, false);
+            using var roots = RootSet.Open(primitives, tree.Root, [tree.Root, mounted], mode, false);
             var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: false);
             using (var folder = walker.Open(".", OpenIntent.ReadFolder))
             {
@@ -1262,13 +1540,20 @@ public class PathWalkerTests
     [InlineData(false)]
     public void PathWalker_TryOpen_MountIdUnreadable_RefusedMountCrossing(bool fast)
     {
-        // Arrange: the mount of root/mnt (and, in the first case, of everything below it) cannot be read
+        // Arrange: the mount of root/mnt (and, in the first case, of everything below it) cannot be read; base/mounted,
+        // the same file-system object as root/mnt, is a root of its own for the second case
         using var tree = new TestTree();
         tree.Write("mnt/f.txt");
+        var mounted = Path.Join(tree.Base, "mounted");
+        Directory.CreateDirectory(mounted);
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen((platform.Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
         var unreadableBelow = new FaultInjectingPrimitives(platform) { MapMountId = NoMountAt(tree.R("mnt"), below: true) };
-        var unreadableRoot = new FaultInjectingPrimitives(platform) { MapMountId = NoMountAt(tree.R("mnt"), below: false) };
+        var unreadableRoot = new FaultInjectingPrimitives(platform)
+        {
+            MapMountId = NoMountAt(tree.R("mnt"), below: false),
+            MapIdentity = FaultInjectingPrimitives.OneObject(tree.R("mnt"), mounted),
+        };
         var scopes = new[]
         {
             tree.Open(LinkMode.Within, unreadableBelow, fast),
@@ -1290,11 +1575,12 @@ public class PathWalkerTests
                 entryOutcomes.Add($"folder:{folder.Decision.Fault}");
             }
 
-            // Act: a held root whose own mount is unreadable, entered as a child and read below
+            // Act: a held root whose own mount is unreadable, entered as a child and read below. The folders below it are
+            // walked name by name: the kernel fast path would open the file below it without ever seeing the injected mount
             foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
             {
-                using var roots = RootSet.Open(unreadableRoot, tree.Root, [tree.Root, tree.R("mnt")], mode, accept);
-                var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: fast);
+                using var roots = RootSet.Open(unreadableRoot, tree.Root, [tree.Root, mounted], mode, accept);
+                var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: false);
                 using (var rootFolder = walker.Open(".", OpenIntent.ReadFolder))
                 {
                     var (_, child) = walker.OpenChild(rootFolder, roots.Roots[0], ["mnt"], "mnt", OpenIntent.ReadFolder, "mnt");
@@ -1662,11 +1948,13 @@ public class PathWalkerTests
     }
 
     /// <summary>
-    ///     Validates that a file root whose name later holds another regular file reads what now has the name, exactly as
-    ///     a folder root does: the grant is the name, with no identity pin.
+    ///     Validates that a file root whose name later holds another regular file refuses what now has the name, for every
+    ///     intent that opens a file: the root grants the file it was created with by identity, while a folder root that
+    ///     holds the name reads the new file. Also that the same file renamed away and back (the original, held under its
+    ///     name again) is still admitted.
     /// </summary>
     [Fact]
-    public void PathWalker_TryOpen_FileRootReplacedByOtherFile_ReadsWhatHasTheName()
+    public void PathWalker_TryOpen_FileRootReplacedByOtherFile_RefusedByIdentity()
     {
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
@@ -1677,14 +1965,56 @@ public class PathWalkerTests
                 tree.Write("README.md", "ROOT-FILE");
                 using var scope = tree.OpenRoots(mode, ["README.md"], primitives, fast);
                 using var folder = tree.Open(mode, primitives, fast);
-                File.Delete(tree.R("README.md"));
+                File.Move(tree.R("README.md"), tree.R("moved.md"));
                 File.WriteAllText(tree.R("README.md"), "NEW-FILE");
 
                 // Act
-                var outcome = scope.Outcome("README.md");
+                var replaced = scope.Outcome("README.md");
+                var facts = scope.Walker.TryOpen("README.md", OpenIntent.Facts);
+                facts.Handle?.Dispose();
+                File.Delete(tree.R("README.md"));
+                File.Move(tree.R("moved.md"), tree.R("README.md"));
+                var restored = scope.Outcome("README.md");
 
                 // Assert
-                Assert.True(outcome == folder.Outcome("README.md") && outcome == "read:NEW-FILE", $"{name}/{mode}: {outcome}");
+                Assert.True(replaced == "refused:OutsideRoots", $"{name}/{mode}: {replaced}");
+                Assert.True(facts.Decision.Fault == PathFault.OutsideRoots && facts.Handle is null, $"{name}/{mode}: {facts.Decision}");
+                Assert.True(restored == "read:ROOT-FILE", $"{name}/{mode}: {restored}");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root refuses a different file whose name differs from the file's only by case wherever the
+    ///     folder tells them apart, by direct access, and that an absolute link target that lands on it through the root
+    ///     is refused too (the walk of a target stops at the root's folder by identity and the entry is then confirmed by
+    ///     identity), while the file itself is still read. Skipped where no such folder can be made.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FileRootDistinctFileDifferingByCase_RefusedDirectAndByTarget()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+            {
+                // Arrange: holder/secret is the root, holder/SECRET another file
+                using var tree = new TestTree();
+                Assert.SkipUnless(tree.MakeCaseSensitive("holder"), "no folder that tells names apart by case can be made here");
+                tree.Write("holder/secret", "ROOT-FILE");
+                tree.Write("holder/SECRET", "OTHER-FILE");
+                using var scope = tree.OpenRoots(mode, ["holder/secret"], primitives, fast);
+
+                // Act
+                var file = scope.Outcome("holder/secret");
+                var other = scope.Outcome("holder/SECRET");
+                var viaRoot = scope.Roots.RootAt(scope.Roots.Roots[0].FolderIdentity, ["SECRET"]);
+                var landed = viaRoot is null ? null : scope.Walker.Resolve(viaRoot, ["SECRET"], OpenIntent.ReadFile, "SECRET");
+                landed?.Handle?.Dispose();
+
+                // Assert: the other file is refused whether or not the platform's rule for names selects it
+                Assert.True(file == "read:ROOT-FILE", $"{name}/{mode}: {file}");
+                Assert.True(other == "refused:OutsideRoots", $"{name}/{mode}: {other}");
+                Assert.True(landed is null || (landed.Decision.Fault == PathFault.OutsideRoots && landed.Handle is null), $"{name}/{mode}: {landed?.Decision}");
             }
         }
     }

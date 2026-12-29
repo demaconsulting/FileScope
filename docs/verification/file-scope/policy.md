@@ -54,6 +54,15 @@ Each requirement is followed by the test that verifies it.
   symbolic-link and junction reparse tags as links (a cloud placeholder tag is an ordinary file).
 - **FileScope-Policy-Roots** - `PolicySubsystem_Roots_RootThroughLinkAndMissingRoot`: a root given through a link is
   captured as its target's real path, and a missing root is refused with `NotFound`.
+- **FileScope-Policy-NestedRoots** - `PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation`: with a link planted
+  inside the outer root on the way to the inner root, creating the root set is refused in both contained modes and both
+  root orders (`LinkRefused` at Block, `OutsideRoots` at Within), and a nested root without a link is read through the
+  walker.
+- **FileScope-Policy-NestedRootsIdentity** - `PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity`: with a link
+  planted inside the outer root, a root that reaches it through an alias link to the outer root (outside it, so not
+  spelled below it) is refused at creation in both contained modes and both root orders, and the same root without a
+  planted link is read through the alias, so the root set, the walker, and the evaluator agree on one grant whatever the
+  roots are spelled as.
 - **FileScope-Policy-ContainmentCheck** - `PolicySubsystem_ContainmentCheck_WrittenAndRealPathsChecked`: a relative
   escape and an absolute outside path are refused by the written check, and a path whose written form is inside but
   whose entry is outside (through a link) is refused by the walk, all with `OutsideRoots`.
@@ -75,10 +84,15 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-DecideOnHandle** - `PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased`: a file
   replaced by a link to the outside at the moment it is opened is refused with `OutsideRoots`, and no handle leaks.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk
-  forced, an absolute link target inside the root is mapped and read, a target outside is refused with `OutsideRoots`,
-  and a link loop is refused with `LinkRefused`.
+  forced, an absolute link target inside the root lands under it and is read, a target outside is refused with
+  `OutsideRoots`, and a link loop is refused with `LinkRefused`.
+- **FileScope-Policy-LinkTargetsByIdentity** - `PolicySubsystem_LinkTargets_AliasOfRootLandsSiblingAndOutsideRefused`:
+  a link whose target is spelled through an alias of the root is followed at Within, a link to the sibling `root2` and a
+  link to the outside folder are refused with `OutsideRoots`, and Block refuses the link, so the root set, the walker,
+  and the evaluator agree on one grant whatever the target is spelled as.
 - **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadRefused`: a file hard-linked to an outside
-  file is refused with `HardLinkRefused` for reading. The refusal of a file whose opened
+  file is refused with `HardLinkRefused` for reading. A write at a hard-linked name is refused by the same rule (see
+  *WriteLinkResolution* below and the *AccessEvaluator* unit). The refusal of a file whose opened
   name was removed after the open is verified by the unit tests of *AccessEvaluator* and *PathWalker*.
   `PolicySubsystem_HardLinks_MetadataRefused`: the metadata of the same file is refused with `HardLinkRefused` by
   `TryGetInfo` (within) and `Exists` (block, throwing `PathAccessException`), and reported with a link count of 2 when
@@ -149,8 +163,30 @@ Each requirement is followed by the test that verifies it.
   hard-linked file is refused unless hard links are allowed, and a file moved away is `NotFound`, exactly as in a folder
   root.
 
+- **FileScope-Policy-FileRootByIdentity** - `PolicySubsystem_FileRoots_ReplacedFileRefusedByIdentity`: with a file root
+  and a folder root in one scope, after the file is replaced by another file under its name, the read and the existence
+  check of the file are refused with `OutsideRoots` in both modes, the lexical check still allows the name (it cannot
+  see the file system), and the folder root still reads its files.
+
+- **FileScope-Policy-SearchOnlyAncestors** - `PolicySubsystem_SearchOnlyAncestors_RootsCreatedAndRead` (Ubuntu; macOS 13
+  and later): a scope whose two folder roots lie below a folder that the process may search but not read is created and
+  both roots are read, in both contained modes.
+
 - **FileScope-Policy-FileRootReadOnly** - `PolicySubsystem_FileRoots_FileRootReadOnly`: a write, a deletion, and a
   tree deletion through a file root are refused with `Denied`, `Check` for a write agrees, the file is unchanged, and a
   write under a folder root of the same scope works.
+- **FileScope-Policy-WriteLinkResolution** -
+  `PolicySubsystem_WriteLinkResolution_WithinTargetBlockRefusedOutsideAndFileRootDenied` (needs symbolic links, skipped
+  without the privilege on Windows): through the evaluator and the walker together, Within resolves a link under the
+  root to the folder and name of its target, refuses a link to the outside with `OutsideRoots` and a link to the file of
+  a file root with `Denied` (the same test is linked to *FileRootReadOnly*), Block refuses the link naming it, a
+  hard-linked name is refused with `HardLinkRefused` unless hard links are allowed, and the lexical change decision
+  allows the link name.
+- **FileScope-Policy-FaultPrecedence** - `PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins`
+  (decision C14, rule G7; needs no privilege): through the evaluator and the walker together, with `root/esc` a folder
+  link to the outside folder and `root/hl.txt` a hard-linked name, a read-only evaluator is `Denied` for
+  `esc/secret.txt` without a walk (the gate), the walk of `esc/secret.txt` is `OutsideRoots` (Within) or `LinkRefused`
+  (Block), and the
+  hard-linked name, when the walk is clean, is `HardLinkRefused` only from the evaluator's rule of the final name.
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

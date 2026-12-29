@@ -89,9 +89,11 @@ with `OpenIntent.DeleteFile` and inspected, and the name is removed only while i
 reading only, and Linux and macOS compare the name's metadata immediately before `unlinkat` (threat model R23).
 `EntryFacts.ModifyStamp` reports the modification time in nanoseconds for that comparison. `GetPermissions` and
 `SetPermissions` read and set the permission bits (Linux and macOS). `StatChild(folder, name)` reports the
-`ChildMetadata(Kind, Identity, Permissions)` of a name without opening the entry for reading and without following a
-link (`null` for a missing name, `UnauthorizedAccessException` when the metadata is denied), so an output's destination
-is inspected and confirmed even when the process may not read it. `FsHandle.Write` writes content at the start of the
+`ChildMetadata(Kind, Identity, Permissions, LinkCount)` of a name without opening the entry for reading and without
+following a link (`null` for a missing name, `UnauthorizedAccessException` when the metadata is denied), so an output's
+destination is inspected and confirmed even when the process may not read it. The link count (`st_nlink`, or the
+`nNumberOfLinks` of the by-handle information on Windows; one on the name-based fallback, threat model R11) lets a write
+refuse a hard-linked destination as a read does. `FsHandle.Write` writes content at the start of the
 entry with `RandomAccess.Write` (it no longer flushes, 0.2.0); `FlushFile` flushes an open file and `FlushFolder` an
 open folder's entries (issue 33), the file flush shared by every implementation as the static
 `FileSystemPrimitives.FlushToDisk` (`RandomAccess.FlushToDisk`, refusing a handle without a native file handle with

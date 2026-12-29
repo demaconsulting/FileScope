@@ -437,13 +437,16 @@ scope.WriteFile("reports/summary.bin", bytes);
 ```
 
 Missing parent folders are created (also by `CreateNew` and the streaming writes below), and the report is written to a
-new temporary file in the destination folder that
-then replaces the destination in one step: a reader sees the old or the new content, a killed run leaves the old
-content, and a link or hard link at the destination is replaced, never written through. On Linux and macOS the
-replaced output keeps the permission bits of the file it replaces, except the setuid, setgid, and sticky bits, which are
-cleared, even one the program cannot read (for example a
-write-only file); if the operating system denies reading even those, the write throws `UnauthorizedAccessException`
-and changes nothing.
+new temporary file in the destination folder that then replaces the destination in one step: a reader sees the old or
+the new content, a killed run leaves the old content, and the file is never written in place. What a symbolic link or
+junction at the destination means is decided by the link mode: `follow` replaces the link name (as before), `block`
+refuses the write with `LinkRefused`, and `within` replaces the file the link names, when it lies under a folder root,
+and keeps the link (see *Writing to a Link* in *Concepts*; the folder of the target must be writable). In `within` and
+`block` a hard-linked destination is refused with `HardLinkRefused` unless `AllowHardLinks` is set, and then only its
+name is replaced; the other names keep the old content. On Linux and macOS the replaced output keeps the permission bits
+of the file it replaces, except the setuid, setgid, and sticky bits, which are cleared, even one the program cannot read
+(for example a write-only file); if the operating system denies reading even those, the write throws
+`UnauthorizedAccessException` and changes nothing.
 
 Another program may have the output open while it is replaced. On Linux and macOS the output is replaced and that
 program keeps reading the old content. Windows does the same when the program shares deletion; otherwise the write
@@ -503,14 +506,15 @@ The stream that `Write` and `TryWrite` pass to the callback, and the stream that
 so far, and setting `Position` throws `NotSupportedException`. A writer that needs to seek builds the content in a
 `MemoryStream` and calls `WriteFile` (or writes to a scratch file first). These streams are for large outputs; a log
 that must survive a crash uses `CreateOrReplace` (see *Writing a Log That Survives a Crash*). The commit gives the same
-guarantees as `WriteFile`: a link or hard link at the destination is replaced, never written through, and on Linux and
-macOS the permission bits are kept. If opening or writing fails, the old content is intact. There is deliberately no
-stream that truncates the destination in place: it would write through links and hard links. A stream that must have the
-new file at its name from the first byte, such as a log, is `CreateOrReplace`, which replaces the destination when it is
-opened instead of truncating it (see *Writing a Log That Survives a Crash*). An output that must keep its previous
-content until the new one is complete uses `OpenWriteAtomic` or `Write`, which also replace a delete-and-`CreateNew`
-sequence that loses the old content when the second step fails. There is no public move or replace operation;
-`OpenWriteAtomic` and `Write` cover those uses.
+guarantees as `WriteFile`: the destination is never written in place, a link at it follows the link mode and a
+hard-linked destination is refused unless allowed (see *Writing a Report*), the target of a link is pinned when the
+stream is opened, and on Linux and macOS the permission bits are kept. If opening or writing fails, the old content is
+intact. There is deliberately no stream that truncates the destination in place: it would write in place, through links
+and hard links. A stream that must have the new file at its name from the first byte, such as a log, is
+`CreateOrReplace`, which replaces the destination when it is opened instead of truncating it (see *Writing a Log That
+Survives a Crash*). An output that must keep its previous content until the new one is complete uses `OpenWriteAtomic`
+or `Write`, which also replace a delete-and-`CreateNew` sequence that loses the old content when the second step fails.
+There is no public move or replace operation; `OpenWriteAtomic` and `Write` cover those uses.
 
 ## Writing a Log That Survives a Crash
 
@@ -548,9 +552,11 @@ replaced name survives a power loss; to keep the entries through a power loss as
 the stream after the entries that matter.
 Unlike `OpenWriteAtomic`, there is no commit and the old content is gone once the stream is open.
 
-A symbolic link, junction, or hard link at the destination is replaced as a name and never written through, the same
-as in `WriteFile`. This differs from `new FileStream(path, FileMode.Create)`, which writes through a link. On Linux
-and macOS the permissions of an existing file are kept (less the setuid, setgid, and sticky bits).
+A symbolic link, junction, or hard link at the destination is decided as in `WriteFile`: `block` refuses the link,
+`within` replaces the link's target (under a folder root) and keeps the link, `follow` replaces the link name, and a
+hard-linked destination is refused in `within` and `block` unless `AllowHardLinks` is set and then has only its name
+replaced. This differs from `new FileStream(path, FileMode.Create)`, which writes through a link. On Linux and macOS the
+permissions of an existing file are kept (less the setuid, setgid, and sticky bits).
 
 On Windows the handle holds delete access, so the file cannot be replaced or deleted while it is open. Another process
 (and a read through the same scope) can open it for reading only when its share mode includes `FileShare.Delete` in
@@ -594,7 +600,8 @@ The planned operation rewrites the file a link points to, keeps its attributes, 
 the file changed after it was read.
 
 **What a tool does meanwhile.** A fixer reads the file, transforms it, and writes the result with `WriteFile` or
-`Write`. That write replaces the destination name atomically and never writes through a link or hard link, but it
+`Write`. That write replaces the destination name atomically (at `within`, the target of a link at the name) and never
+writes in place, but it
 silently overwrites a change another process made between the read and the write (threat model, residual risk R22). A
 tool that cannot accept this loss reads the entry's facts again just before the write (`GetInfo`: `Length` and
 `LastWriteTimeUtc`, or a content hash) and refuses to write when they differ, which narrows the window without closing
@@ -636,15 +643,19 @@ throw, except for a reduced operation that a form returning plain data refuses (
 Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.2.1
 cannot keep a caller out of part of a root. A host that must withhold a subtree grants narrower roots that leave it out,
 keeps secrets outside every root, and does not rely on FileScope to refuse a name inside a root (threat model, residual
-risk R21).
+risk R21). Roots may be nested: a root inside another root is opened through it under the link mode (which root is
+inside which is decided by the file system, not by how the roots are spelled), so a link planted
+in the outer root cannot redirect it, and the scope is refused when it is created if the way to the nested root uses a
+link that the mode refuses (name the real path; see *Concepts*, *Nested Roots*).
 
 ## Granting a Single File
 
 A root may be one existing regular file, so a host can let a tool read a single file (here a configuration file) and
 nothing else in its folder. A file root behaves like a folder root that contains only that file, so the link mode and
 `AllowHardLinks` apply to it unchanged (for example, a symbolic link at its name is refused in `block`); it is
-read-only, and a write through it is refused with `Denied`; add a folder root to write (a folder root of the same scope
-that contains the file wins, so a file root never narrows it; see *Concepts*, *File Roots*):
+read-only, and a write through it (or through a link whose target is its file) is refused with `Denied`; add a folder
+root to write (a folder root of the same scope that contains the file wins, so a file root never narrows it; see
+*Concepts*, *File Roots*):
 
 ```csharp
 using var scope = Scope.Contained(workspace, ["settings/app.yaml"], LinkMode.Block);
@@ -706,7 +717,9 @@ folder is itself a root. The name-based fallback cannot compare mounts (see *Con
 using var stream = scope.CreateNew("notes/today.md");   // fails with Exists if the name exists; no check-then-write
 ```
 
-Like the atomic writes, `CreateNew` creates the missing parent folders. When durable, a failure to flush the folder
+Like the atomic writes, `CreateNew` creates the missing parent folders. It never follows anything: any existing entry at
+the name, a link of any kind (to a file or a folder, dangling or not) or a hard-linked file included, is refused with
+`Exists` at every level, with or without `AllowHardLinks`. When durable, a failure to flush the folder
 after the creation on Linux and macOS throws `IOException` after the file was created; the new, empty file stays.
 
 ## Deleting a File or Link
@@ -715,7 +728,10 @@ after the creation on Linux and macOS throws `IOException` after the file was cr
 scope.Delete("artifacts/old-report.md");   // a link is removed itself, never its target
 ```
 
-`Delete` removes one file or link; a folder is refused.
+`Delete` removes one file or link; a folder is refused. **Decided for a later release, not in effect now:** at `block`,
+`Delete` of a link will be refused with `LinkRefused` (`block` never touches a link), and in the contained levels
+`Delete` of a hard-linked name will be refused unless the scope sets `AllowHardLinks`; see *Decided Rules for Delete
+and Move* in *Concepts*.
 
 ## Deleting an Empty Folder
 
@@ -862,7 +878,8 @@ A tool that adopts FileScope routes every file and path access through it. The p
   (see *Messages and Exit Codes* in the command-line contract).
 - **Outputs**: `WriteAllText` and `WriteFile` for small content, `Write` or `OpenWriteAtomic` for large streams,
   `CreateOrReplace` for a log that must survive a crash, `CreateNew` where a name must not exist yet; all create
-  missing folders and never write through a link.
+  missing folders and never write in place (a link at the output name follows the link mode: refused in `block`, its
+  target replaced in `within`, the name replaced in `follow`).
 - **Same-file refusal**: `Scope.IsSameFile(input, output)` instead of comparing real paths by hand.
 - **Temporary folders**: `ScratchDirectory` and `Scope.DeleteTree`, not `Directory.CreateTempSubdirectory` and
   `Directory.Delete`.

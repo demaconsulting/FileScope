@@ -8,7 +8,9 @@ empty folder, or a file the caller's inspection accepts), and removes the stale 
 every change relative to the folder handle that `ParentWalker` verified. It also owns the stable temporary-name
 contract that its writes create and its cleanup recognizes.
 Writing a file in place writes through a symbolic link or a hard link at its name, and a killed run leaves a truncated
-output; replacing the name with a complete new file avoids both.
+output; replacing the name with a complete new file avoids both, and what a symbolic link or junction at the written
+name means is the scope's link mode (decision C13): the name is replaced at Follow, the write is refused at Block, and
+the link's target is replaced at Within when it is under a folder root.
 
 #### Data Model
 
@@ -29,14 +31,22 @@ The unit holds no other state and is thread-safe while the scope's root set is o
 
 **`WriteFile(string path, ReadOnlySpan<byte> content, bool refuseReduced)`**:
 
-1. `Parents.Reach(path, createMissing: true, refuseReduced)`; a refusal is returned. With `refuseReduced` set, a folder
+1. `Parents.ReachWriteTarget(path, createMissing: true, refuseReduced)`; a refusal is returned. This reaches the folder
+   of the written path (creating missing folders) and, when the final name is a link in a contained scope, resolves it
+   by the link mode (see *ParentWalker*): Block refuses it with `LinkRefused`, Within returns the folder and name of the
+   link's target, and Follow keeps the link's own folder and name. With `refuseReduced` set, a folder
    reached with reduced guarantees is refused with `NetworkRefused` here, before any of the following steps, so no
    temporary file is created and no name is replaced.
-2. Inspect the destination name with `StatChild`, which reads the name's metadata without opening the entry for reading
-   and never follows a link: a folder or special file is refused with `NotRegularFile`; a regular file's permission
+2. Inspect the destination name (the target's, after step 1) with `StatChild`, which reads the name's metadata without
+   opening the entry for reading and never follows a link: `AccessEvaluator.CheckWriteName` first refuses a hard-linked
+   file (link count above one) with `HardLinkRefused` unless the scope allows hard links (for the target of a write
+   through a link as for a written name; decision C14, rule G8), and a link that is now at
+   the name in a contained scope with `Changed` (it appeared after step 1); then a folder or special file is refused
+   with `NotRegularFile`; a regular file's permission
    bits are kept (Linux and macOS) with the setuid, setgid, and sticky bits cleared, also for a file the process cannot
    read (mode 0200 or 0000), which opening it would
-   have made look like a new name; a link or a missing name needs nothing. A denial of the metadata
+   have made look like a new name; a missing name needs nothing, and neither does a link at Follow, which is replaced
+   as a name. A denial of the metadata
    (`UnauthorizedAccessException`) throws `UnauthorizedAccessException` naming the path as written, with the primitive's
    exception inside, before anything is created; a regular file whose permission bits are not reported outside Windows
    throws `IOException`. An existing file never receives default permissions.
@@ -75,10 +85,11 @@ primitives, for these reasons:
 the destination when it is opened and returns `(Stream? Stream, PathDecision Decision)`: the steps of `WriteFile`
 without the content and the later commit. `Scope` has already checked the change (read-only scope, link mode, roots).
 
-1. `Parents.Reach(path, createMissing: true, refuseReduced)`; a refusal is returned and nothing is created.
+1. `Parents.ReachWriteTarget(path, createMissing: true, refuseReduced)`; a refusal is returned and nothing is created.
 2. `InspectDestination` as in step 2 of `WriteFile`: a folder or special file is refused with `NotRegularFile`; a
-   regular file's permission bits are kept (Linux and macOS) less the setuid, setgid, and sticky bits; a link or hard
-   link at the name needs nothing, because the name is replaced and the link's target is never written.
+   hard-linked file is refused with `HardLinkRefused` unless allowed; a regular file's permission bits are kept (Linux
+   and macOS) less the setuid, setgid, and sticky bits; a missing name needs nothing, and a link at the name was
+   already decided by step 1 (at Follow it is replaced as a name).
 3. `CreateTemporary` creates a temporary file of the stable pattern exclusively, owner-only when permissions were kept.
 4. Apply the kept permissions to the temporary handle, read its identity where the replacement is confirmed, and
    `Primitives.ReplaceName(folder, temporary, temporaryName, destinationName)` at once. Any failure before the
@@ -97,25 +108,31 @@ Nothing is published later, so the content is in the destination from the first 
 missed dispose. When durable, the folder flush of step 5 makes the replaced name survive a power loss (and `Reach`
 flushes the parent of every folder it created); when relaxed nothing is flushed. The content is never flushed by the
 writer: power-loss durability of the written bytes is the caller's `FileStream.Flush(true)` on the returned stream.
-This is replace-at-open, not in-place truncation (decision C10 holds: nothing truncates a file
-in place): a symbolic link, junction, or hard link at the name is replaced as a name, and its target and the other names
-of a hard-linked file keep their content. This is deliberately different from `FileMode.Create`, which writes through
+This is replace-at-open, not in-place truncation (decision C13 keeps the rule that nothing truncates a file
+in place): a hard link at the name has only its name replaced and the other names of the file keep their content, and a
+symbolic link or junction follows the link mode as for `WriteFile` (at Within the target under a folder root is replaced
+at open and the link stays). This is deliberately different from `FileMode.Create`, which writes through
 links. The returned type is `Stream`, so no public type is added.
 
-**`CreateNew(string path, bool refuseReduced)`** - `Reach` with missing folders created (and `refuseReduced`), then one
+**`CreateNew(string path, bool refuseReduced)`** - `Reach` (not `ReachWriteTarget`: the creation never follows a link)
+with missing folders created (and `refuseReduced`), then one
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
-entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`. When durable, a `Done` creation
+entry, including a link of any kind, dangling or not, to a file or to a folder, and a hard-linked file, at every level
+and whatever `AllowHardLinks` says; decision C14, rule G5) is refused with `Exists`, and a vanished folder is `Changed`.
+`Exists` is the operation's own check and comes last: it is reported only for a name that `Reach` reached, so an
+existing entry in a folder that the walk refuses is the walk's fault (decision C14, rule G7). When durable, a `Done`
+creation
 is followed by `Primitives.FlushFolder` on the folder, so the new name survives a power loss; a failing flush closes the
 new handle and propagates (the new, empty file stays). The content is the caller's to flush, as for `OpenReplace`.
 
-**`OpenWriteAtomic(string path, bool refuseReduced)`** - steps 1 to 3 of `WriteFile` (reach the folder with missing
-folders created, inspect the destination, create the temporary file), returning an `AtomicWriteStream` (write-only and
-not seekable: `CanSeek` is false and `Position` and `Length` count the bytes written so far; a writer that seeks builds
-its content in memory and uses `WriteFile`) that owns the verified folder handle and the temporary file's handle, with
-the allowed decision (marked reduced when reaching the folder was); a refusal returns no stream and creates nothing,
-and a failure after the folder was reached closes it
-before the exception propagates. The commit happens when the stream is disposed after success, so it suits an output
-written once; an output that must survive a crash uses `OpenReplace`.
+**`OpenWriteAtomic(string path, bool refuseReduced)`** - steps 1 to 3 of `WriteFile` (reach the target's folder with
+missing folders created, inspect the destination, create the temporary file), returning an `AtomicWriteStream`
+(write-only and not seekable: `CanSeek` is false and `Position` and `Length` count the bytes written so far; a writer
+that seeks builds its content in memory and uses `WriteFile`) that owns the verified folder handle and the temporary
+file's handle, with the allowed decision (marked reduced when reaching the folder was); a refusal returns no stream and
+creates nothing, and a failure after the folder was reached closes it before the exception propagates. The commit
+happens when the stream is disposed after success, so it suits an output written once; an output that must survive a
+crash uses `OpenReplace`.
 
 **`Publish(folder, temporary, temporaryName, destinationName, permissions, path)`** (internal, called by
 `AtomicWriteStream.Commit`) - step 4 of `WriteFile` without writing the content, and its confirmation (step 5): apply
@@ -130,7 +147,12 @@ effort); the destination is never touched.
 
 **`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`), then
 `DeleteChild` of the final name: `Done` is allowed, `IsFolder` is `NotRegularFile`, and `NotFound` is `NotFound`. A link
-is removed as the link and a hard link removes only that name.
+is removed as the link and a hard link removes only that name. **Decided, not in effect in this release** (decision C14,
+see *Decided Rules for Delete and Move* in the Policy design): at `Block` the deletion of a link is refused with
+`LinkRefused` (G1), and in the contained modes the deletion of a hard-linked name is refused with `HardLinkRefused`
+unless the scope allows hard links, and then removes only the name (G2); both are rules of the final name, so they are
+decided after the walk and before the removal. `Move`, which does not exist yet, will follow G1, G2, G3 (an overwrite
+onto a hard-linked destination), and G6 (a moved link is not checked again).
 
 **`DeleteEmptyFolder(string path, bool refuseReduced)`** (requirement
 `FileScope-Writing-OutputWriter-DeleteEmptyFolder`, issue 30):
@@ -188,6 +210,15 @@ the handle the deletion still needs when the caller disposes it.
 A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`, `CreateFile`, `ReplaceName`,
 `DeleteChild`, `DeleteEmptyFolder`, or the predicate of `DeleteIf` runs, so with `refuseReduced` set a change through a
 folder reached with reduced guarantees creates, replaces, and removes nothing.
+
+**Fault order** (requirement `FileScope-Writing-OutputWriter-Precedence`, decision C14 rule G7; see the Policy design,
+*Fault Precedence*). Every operation decides in the same order, and the first fault is the one reported: the gates and
+the walk of `Reach` or `ReachWriteTarget` (a refused folder on the way, a file root, a reduction the caller cannot
+report), then the rule of the final name (a link at the name, then in `InspectDestination` a hard-linked name with
+`HardLinkRefused` and a folder or special file with `NotRegularFile`), then the operation's own check (`Exists` for
+`CreateNew`, `NotEmpty` for `DeleteEmptyFolder`). A link on the way and a hard-linked name beyond it is the link's
+fault; a link at the name whose target is hard-linked is the link's fault at `Block` and `HardLinkRefused` at `Within`;
+an existing entry in a refused folder is the folder's fault, not `Exists`.
 
 **`IsTemporaryName(string name)`** (internal static, requirement `FileScope-Writing-OutputWriter-TemporaryName`, issue
 32) is true exactly when the name is 20 characters long, starts with `TemporaryPrefix`, ends with `TemporarySuffix`
@@ -297,13 +328,18 @@ System*). A failure before the replacement
 leaves the destination unchanged and no temporary file behind; this holds for `OpenReplace` too, where the failure
 propagates and no stream is returned. A crash between creating the temporary file and replacing the name can leave a
 temporary file of the stable pattern beside the destination, as an atomic write can; it is benign and never replaces
-or alters the destination (threat model R20), and `DeleteStaleTemporaries` removes it once it is old enough (R24).
+or alters the destination (threat model R20), and `DeleteStaleTemporaries` removes it once it is old enough (R24); for
+a write through a link the leftover is in the target's folder, which can differ from the link's (threat model R28). A
+write through a link needs write access to the target's folder, not only the file, and fails with
+`UnauthorizedAccessException` otherwise.
 
 #### Dependencies
 
-- **Writing** - `ParentWalker` (`Reach`, and `ReachFolder` for the cleanup) and `ParentResult` (with its `Root` and
+- **Writing** - `ParentWalker` (`ReachWriteTarget` for the writes, `Reach` for the creation and the single deletions,
+  and `ReachFolder` for the cleanup) and `ParentResult` (with its `Root` and
   `Requested`); `AtomicWriteStream`, which `OpenWriteAtomic` creates.
 - **Policy** - `PathWalker.OpenChild`, which `DeleteIf` and `DeleteStaleTemporaries` use to open and decide on a name,
+  `AccessEvaluator.CheckWriteName`, which `InspectDestination` uses (reached through `PathWalker.Evaluator`),
   `RootSet.IsRoot`, which `DeleteEmptyFolder` uses to refuse a held root, and `Durability` (ScopeOptions), read through
   `ParentWalker.Durability`, which decides whether a write flushes its content and its folder.
 - **Paths** - `PathDecision`, `PathFault`, and `FsPath.Join` (the path of a cleanup candidate as reported).

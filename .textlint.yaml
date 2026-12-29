@@ -91,6 +91,7 @@ words:
   - fxstatat
   - FSCC
   - FSCTL
+  - fsutil
   - getattrlist
   - getattrlistbulk
   - getdents
@@ -137,6 +138,8 @@ words:
   - rootfd
   - renameat
   - renamex
+  - retarget
+  - retargeted
   - seccomp
   - SETFL
   - smbfs

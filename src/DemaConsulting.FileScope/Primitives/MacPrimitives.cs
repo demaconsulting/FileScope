@@ -40,6 +40,9 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <summary>Refuse a link in any component of the path (O_NOFOLLOW_ANY).</summary>
     private const int ONoFollowAny = 0x20000000;
 
+    /// <summary>Open a folder for search only, with no access mode (O_SEARCH = O_EXEC | O_DIRECTORY, sys/fcntl.h, macOS 13 and later).</summary>
+    private const int OSearch = 0x40000000 | 0x100000;
+
     /// <summary>The current-folder descriptor of the *at calls; unused for absolute paths (AT_FDCWD, sys/fcntl.h).</summary>
     private const int AtFdCwd = -2;
 
@@ -201,6 +204,16 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
     /// <inheritdoc/>
     protected override int OCloExec => 0x1000000;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>O_SEARCH</c> is <c>O_EXEC | O_DIRECTORY</c> (<c>0x40100000</c>, sys/fcntl.h of XNU), which macOS 13 and
+    ///     later define: the descriptor is opened with the access mode removed, so the open needs search permission on
+    ///     the folder and no read permission. Earlier macOS versions do not know the flag, so the open is refused as
+    ///     before and the folder stays denied. macOS has no <c>O_PATH</c>. It could not be run where this was written:
+    ///     the retry happens only for a folder that denies reading, so every other open is the one that was always made.
+    /// </remarks>
+    protected override int? SearchOnlyFlags => OSearch | ONoFollow | OCloExec;
 
     /// <inheritdoc/>
     protected override int ONonBlock => 0x4;

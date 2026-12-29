@@ -961,7 +961,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     Opens the name relative to the held folder with <c>FILE_READ_ATTRIBUTES</c> only and
     ///     <c>FILE_OPEN_REPARSE_POINT</c>, so a destination that denies reading, or that another process holds without
     ///     sharing, is still inspected; the kind comes from the attributes and reparse tag, and the identity is the one
-    ///     <see cref="GetInfo"/> reports. Windows keeps no permission bits (threat model R5).
+    ///     <see cref="GetInfo"/> reports; the link count is the <c>nNumberOfLinks</c> of the same
+    ///     <c>BY_HANDLE_FILE_INFORMATION</c>. Windows keeps no permission bits (threat model R5).
     /// </remarks>
     public ChildMetadata? StatChild(FsHandle folder, string name)
     {
@@ -987,7 +988,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         }
 
         var (attributes, tag) = QueryTag(handle);
-        return new ChildMetadata(KindOf(attributes, tag), GetIdentity(handle, info), null);
+        return new ChildMetadata(KindOf(attributes, tag), GetIdentity(handle, info), null, BitConverter.ToUInt32(info, 40));
     }
 
     /// <summary>

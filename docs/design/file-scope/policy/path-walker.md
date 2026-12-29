@@ -46,9 +46,11 @@ decision, so `Scope.Check`, `ParentWalker`, and every operation refuse the same 
 Writing subsystem reaches the folders of an output in the follow mode; it throws `InvalidOperationException` for a
 contained scope, which never opens by path.
 
-**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing = 0)`**
+**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing = 0, int writtenTail = int.MaxValue)`**
 (`inputTrailing` is the number of written segments of `input` after the walked ones: 0 for a whole path, 1 for the
-parent of a change's target, see *ParentWalker*):
+parent of a change's target, see *ParentWalker*; `writtenTail` is how many of the last segments of `relative` are
+written segments of `input`: every segment for a path written below its root, fewer for a root of a scope that was
+reached through a link on its path, see *RootSet*; a link before them is not named):
 
 1. With no segments, reopen the root handle so the caller owns what is returned (a file root is refused with
    `OutsideRoots` instead: the folder that holds it is not part of its grant; `RootSet.RootFor` never produces this).
@@ -66,40 +68,51 @@ parent of a change's target, see *ParentWalker*):
    root skips the fast path: one name gains nothing, and a kernel that follows a relative link beneath the folder would
    reach a sibling.
 3. Walk component by component. For each name, `.` and empty names are skipped; `..` pops the folder stack (and is
-   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); under a file root the
-   only name admitted from the root's folder is the file's own (`HeldRoot.Admits`), any other name a link target
-   produces is refused with `OutsideRoots`, and a walk that would end on the folder itself is refused the same way, so a
-   file root behaves as a folder root that contains only that file; otherwise `OpenChild`
-   opens the name without following it (`ReadFolder` for intermediate names, the caller's intent for the last).
-   `NotFound` and `NotDirectory` become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder
-   opened is classified with `GetLocality` and decided by `CheckLocality`: a folder that is not on a known local file
-   system is refused with `NetworkRefused` unless reduced guarantees were accepted, because a file system mounted inside
-   a root (FUSE, a network share, overlayfs) can change the file system at any folder. Every handle is classified, not
-   only those whose device differs from their parent's: a comparison with a cached classification per device would trust
-   a recycled anonymous device number after an unmount, and a check only at a device change would trust a bind mount of
-   another file system with the same device numbering; one `fstatfs` per folder (three volume queries on Windows) is
-   the price. After its locality, every folder opened must be on the mount of the folder it was opened from: `Crosses`
-   compares their `GetMountId` and `CheckMount` refuses a crossing onto a known local file system with `MountCrossing`,
-   with or without reduced guarantees (threat model R3). The final entry's crossing is computed against its folder
-   here and decided in step 6.
+   refused with `OutsideRoots` when the stack is empty, which only a link target can produce); under a file root only
+   the file's name is looked at from the root's folder (`HeldRoot.Selects`: a selection that can only refuse), any other
+   name a link target produces is refused with `OutsideRoots`, and a walk that would end on the folder itself is refused
+   the same way; the entry the name opens must be the file itself, by identity (`AccessEvaluator.CheckOpened`, step 6),
+   so a file root behaves as a folder root that contains only that file; otherwise `OpenChild` opens the name without
+   following it (`ReadFolder` for intermediate names, the caller's intent for the last). `NotFound` and `NotDirectory`
+   become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder opened is classified with
+   `GetLocality` and decided by `CheckLocality`: a folder that is not on a known local file system is refused with
+   `NetworkRefused` unless reduced guarantees were accepted, because a file system mounted inside a root (FUSE, a
+   network share, overlayfs) can change the file system at any folder. Every handle is classified, not only those whose
+   device differs from their parent's: a comparison with a cached classification per device would trust a recycled
+   anonymous device number after an unmount, and a check only at a device change would trust a bind mount of another
+   file system with the same device numbering; one `fstatfs` per folder (three volume queries on Windows) is the price.
+   After its locality, every folder opened must be on the mount of the folder it was opened from: `Crosses` compares
+   their `GetMountId` and `CheckMount` refuses a crossing onto a known local file system with `MountCrossing`, with or
+   without reduced guarantees (threat model R3). The final entry's crossing is computed against its folder here and
+   decided in step 6.
    - `Crosses(folder, entry)` reports a crossing when the scope is contained, the primitives claim `HandleMount`, and
      the two mount identifiers differ (an identifier that cannot be read counts as different: fail closed), unless the
      entry's identity is a held root's (`RootSet.IsRoot`): a walk may cross into a folder the caller made a root. By
-     induction every entry of a walk is on the mount of the root it started from or was mapped onto. Primitives
+     induction every entry of a walk is on the mount of the root it started from or landed under. Primitives
      without `HandleMount` (the name-based fallback) report no crossing; such a scope exists only with the opt-in and
      reports no race safety.
 4. On a link, name it (issue 34): until a target has been spliced the queue holds exactly the segments of `relative`
    after the link, so `PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing)` is the caller's text through
-   it (null for a link above the written text, and for every link after a splice, whose name the caller never wrote).
+   it (null for a link above the written text, for a link before the last `writtenTail` segments, and for every link
+   after a splice, whose name the caller never wrote).
    Ask `CheckLink(input, linkPath)` (block refuses with `LinkRefused` naming it), read the target with `ReadLink`, and
    splice it into the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8
    times, then refused with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the
    link path of the first link met, which is always a written component.
-5. Splicing: a relative target continues from the link's folder; an absolute target is mapped by text onto a root's
-   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so
-   a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
-   UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
-   refused with `OutsideRoots`: false refusals, never escapes.
+5. Splicing: a relative target continues from the link's folder; an absolute target is walked by names from its
+   file-system root with `RootSet.Land` (the walk that classifies nested roots, sharing its code, reading the links on
+   its way against the remaining part of the 40-link budget) and lands under the root that holds the first folder the
+   walk stands in with the identity of an open root (`RootSet.RootAt`, by file identity, never by comparing text); the
+   stack is released and the walk restarts from that root's held handle with the names still to be walked, so a target
+   can only select another entry under a root, whatever it spells (a case variant, a short name, an alias of the root
+   or of a folder above it) and a sibling whose name starts with a root's name lands nowhere. On Windows the `\??\` and
+   `\\?\` prefixes are stripped. Empty, UNC, device, volume, drive-relative, root-relative, and alternate-stream
+   targets, absolute targets that cannot be walked by names, and absolute targets under no root, are
+   refused with `OutsideRoots`: false refusals, never escapes. The refusal of a link the caller wrote (`linkPath` not
+   null: the same caller's text as in step 4) names that link in its hint, "the symbolic link or junction '...' leads
+   outside the allowed roots", and never the link's target; only the message changes, `PathDecision.LinkPath` stays
+   reserved for `LinkRefused`. `RootSet` keeps this naming when it refuses a nested root at Within, so that refusal
+   names the root and the link.
 6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
    contained modes the facts' locality is decided first with `CheckLocality` (refused with `NetworkRefused` before any
    settling, so a network entry is never reported as `Changed`), then the mount boundary with `CheckMount` (an entry
@@ -138,12 +151,44 @@ parent of a change's target, see *ParentWalker*):
    is not pinned, so it takes both steps.
 7. Report reduced guarantees: an allowed decision of a contained walk is marked `PathDecision.ReducedGuarantees` when
    the walk started from a root that is not local (`HeldRoot.IsLocal` false), the primitives lack `RaceSafeRead` (the
-   managed fallback), a link target was mapped onto a root that is not local, or `CheckLocality` allowed a folder the
+   managed fallback), a link target landed under a root that is not local, or `CheckLocality` allowed a folder the
    walk passed, the opened entry, or a folder of the settled chain only because reduced guarantees were accepted. The
    marker accumulates across the steps and is carried by `WalkResult.Decision`; a refusal is never marked, and the
    follow mode is never marked. The scope's `HasRaceSafety` describes only the platform and the roots at creation, so
    this marker is the only report that a given operation crossed a file system mounted inside a local root (threat
    model R15).
+
+**`ResolveParent(HeldRoot root, IReadOnlyList<string> relative, string input)`** (requirement
+`FileScope-Policy-PathWalker-ResolveParent`, decision C13) resolves the folder and the final name that a change to a
+name below a held root is made at, following the link mode when that name is a link. It is the
+resolve-to-parent-and-final-name mode of the same walk (`Walk` with `toParent`), so nothing about links is decided
+twice. It returns a `ParentWalk` (`Folder`, `Name`, `Root`, `Decision`): the folder is open and owned by the caller, or
+the refusal comes with no handle.
+
+1. No segment (the root itself) is refused with `NotRegularFile`.
+2. Walk as step 3 of `Resolve`, but at the last queued name do not open it: look at it with `StatChild` relative to the
+   held folder (`StatName`, a denial throws `UnauthorizedAccessException` naming the input). A name that is not a link,
+   or does not exist, ends the walk: the folder is the top of the held stack (ownership moves to the caller) or, when
+   the walk is still directly below the root, a reopened root handle, and the name is the final name. The kernel fast
+   path is never used.
+3. A link goes through the common link block (step 4 and 5 of `Resolve`: `CheckLink`, which refuses at Block with
+   `LinkRefused` naming the link, `ReadLink`, the 40-link budget with the loop refusal, and the splice into the
+   remaining names). The loop continues on the new final name, so a chain of links is resolved by the same loop, `..`
+   pops the held stack, and an absolute target restarts from the root it lands under by identity. A walk that ends with
+   no name left (a link to `.`, `..`, or a root) is refused with `NotRegularFile`. A target whose folder is missing is
+   `NotFound`: no folder is ever created from link text.
+4. Decide on the result as a change: `AccessEvaluator.CheckChangeUnder(input, root)` refuses a read-only scope and the
+   folder of a file root (`Denied`, so a link whose target is the file of a file root is never written), then the folder
+   is decided on as the end of a walk is (`Decide`: locality, mount boundary, settled confirmation, real path under a
+   root), marked reduced when the root or a step was. The target must be under a root of the same scope, because the
+   walk lands an absolute target on that scope's roots only, by identity (a root of another scope grants nothing), and
+   the scope must not be read-only; there is no per-root write flag (decision C14, rule G4). The walk of the target
+   follows the fault order of the design (*Fault Precedence*): its first fault wins, and the target's name rules, the
+   hard-link rule among them (rule G8), are the writer's and come after.
+
+Every hop is a link read on a folder handle the walk holds, every folder is opened relative to the folder before it
+without following a link, and the result is one held folder and one name, so a caller that changes the name with one
+operation relative to that handle cannot be redirected by anything done to the paths afterwards (threat model R28).
 
 **`OpenChild(folder, root, requested, name, intent, input, requestedFromListing = true)`** - opens one name relative to
 a held folder with the primitives' no-follow `OpenChild`, computes `Crosses` against the held folder, and decides on the
@@ -178,7 +223,8 @@ handle. Null arguments throw `ArgumentNullException`.
 - `RootSet`, `HeldRoot`, and `AccessEvaluator`.
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
   conversion of `PathErrors`.
-- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `TryKernelResolve`, `GetInfo`, `GetLocality`,
+- **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `StatChild` (the final name of
+  `ResolveParent`), `TryKernelResolve`, `GetInfo`, `GetLocality`,
   `GetMountId`, `GetRealPath`, `OpenedNamesPinned`, `PinsOpenedName`, and `SynchronizeFolder`. On Windows held folder
   handles are opened without delete sharing, so the folders of an active walk cannot be renamed; on Linux and macOS the
   `*at` calls never re-resolve a path.
@@ -186,5 +232,6 @@ handle. Null arguments throw `ArgumentNullException`.
 #### Callers
 
 The `Scope` facade (reads, listings, metadata, and `Check`) and the Writing subsystem's `ParentWalker` (the folders of
-every change) call it, and so does the Traversal subsystem: `GlobEnumerator` opens literal patterns and bases with
-`TryOpen`, and `TreeWalker` opens listed names with `OpenChild` and resolves links with `Resolve` and `OpenFollowing`.
+every change, and `ResolveParent` for the target of a write at a link name) call it, and so does the Traversal
+subsystem: `GlobEnumerator` opens literal patterns and bases with `TryOpen`, and `TreeWalker` opens listed names with
+`OpenChild` and resolves links with `Resolve` and `OpenFollowing`.

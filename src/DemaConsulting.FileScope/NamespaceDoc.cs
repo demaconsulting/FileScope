@@ -16,7 +16,9 @@ namespace DemaConsulting.FileScope;
 ///         every operation to its roots and checks the handle it opened, not the path text: <c>LinkMode.Within</c>
 ///         follows a link only when its final target is under a root, <c>LinkMode.Block</c> refuses every link, and
 ///         both refuse a file with more than one hard link unless <c>ScopeOptions.AllowHardLinks</c> is set. Writes
-///         replace the destination atomically and never write through a link or a hard link.
+///         replace the destination atomically and never write in place: a hard link has only its name replaced, and a
+///         link at the written name follows the link mode (refused by <c>Block</c>, its target replaced by
+///         <c>Within</c> when under a folder root, the name replaced by <c>Follow</c>).
 ///     </para>
 ///     <para>
 ///         Reads, writes, listings and deletions have a throwing form and a <c>Try</c> form. The throwing form raises

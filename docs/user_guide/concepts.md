@@ -50,8 +50,54 @@ the path as written and on the file that was actually opened.
 The folders *above* a root are trusted. A repository checked out under a symbolic link, or a temporary folder that the
 operating system reaches through a link (as `/tmp` is on macOS), still works as a root.
 
+### Nested Roots
+
+A root may lie inside another root of the same scope, for example `docs` and `docs/shared`. The folders above a root are
+trusted only because you wrote them; the path to a root that lies inside another root runs through that root's content,
+which a contained mode does not trust. FileScope therefore opens a nested root *through* the outer root, under the link
+mode of the scope, and never by its own path. **The file system decides which root is inside which, not the way the
+roots are written:** FileScope walks the path of each root name by name and sees whether it passes through the folder of
+another root, so writing the outer root through an alias or a link to it, with a short (8.3) name, in another case, in
+the `\\?\` form, or in another order changes nothing.
+
+- In `block`, a link on the way from the outer root to the nested root refuses the scope when it is created
+  (`LinkRefused`, naming the link when the root was written with it). In `within`, a link on the way is followed only
+  when its target is under an allowed root; otherwise the scope is refused (`OutsideRoots`).
+- The order of the roots does not matter. `Scope.Roots` keeps the order you gave.
+- **The fix is to name the real path.** `--allow-root docs --allow-root docs/shared`, where `shared` is a link to a
+  folder outside `docs`, used to be accepted and is now refused when the scope is created: name the folder the link
+  points to (outside `docs`) as its own root, or name no nested root. The same rule covers a nested file root, and a
+  root written as `alias/shared` where `alias` is a link to `docs`.
+- A nested root is decided by every other rule of a walk: on a different mounted file system than the folder that
+  contains it, it is refused (`MountCrossing`); under the Windows rules a short (8.3) name in its path is refused
+  (`ShortName`). To use a mounted folder, grant it as a root of its own, outside the other root.
+- Equal roots are duplicates, not nested. Roots that are each other's container are refused with `InvalidOption`; name
+  each by its real path. A root named inside a file root does not exist (`NotFound`).
+- With more than one folder root, FileScope walks the path of each root name by name, so every folder on it must be
+  searchable by the process (a folder that denies reading but allows searching, such as mode 711 for another user, is
+  passed on Linux and macOS 13 and later; macOS before 13 refuses it), and a link on it must lead to a path that can be
+  walked by names; otherwise the scope is
+  refused with `InvalidOption` and the message says so (a scope with a single folder root is not walked). A folder that
+  is the same object as a folder inside another root but is reached through a bind mount, a `subst` drive, or a
+  hard-linked folder, not a link, is not seen as inside it; do not grant both.
+
 When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
 folder of the tool's configuration file.
+
+### Where a Link Target Lands
+
+In `within` a link is followed only when its target is under an allowed root, and an absolute target names a place by
+text. **The file system decides which root such a target lands under, not the way the target is written:** FileScope
+walks the target name by name from its file-system root (reading the links on the way, within the same limit of 40
+links) and sees which folder it stands in. A target written as a case variant, with a short (8.3) name, in the `\\?\`
+form, through an alias or a link to the root (or to a folder above it, or to such a link) lands under the root all the
+same, and a sibling whose name only starts with a root's name (`docs2` beside `docs`) is another folder and is refused
+(`OutsideRoots`), as is a target under no root or one that cannot be walked by names (a network, device, or volume
+form). The walk then continues from the root's handle, held since the scope was created, so nothing below it can leave
+the root. Reading, listing, and writing through such a link all work the same way. A folder on the target's path above
+the root must be searchable by the process (macOS before 13 also needs it readable); a bind mount, a `subst` drive, or a
+hard-linked folder that is not a link is not seen as the root, so a target through it is refused. `block` follows no
+link, so none of this applies.
 
 ### File Roots
 
@@ -82,10 +128,15 @@ it is read-only. It works in the `within` and `block` modes:
   A root written as a link is therefore refused in `block` when it is used (a link written as a *folder* root is
   followed once, as always). Another name of the same file (`copy.md` hard-linked to `README.md`) is just another path
   and is `OutsideRoots`.
-- **A replaced file is read, a replaced folder is not.** As in a folder root, whatever regular file now has the name is
-  the granted file. A folder (or anything that is not a regular file) that replaces it is `NotRegularFile` for every
-  operation, so its entries are never listed or read through the file root. Renaming the file away makes its old name
-  `NotFound` and its new name `OutsideRoots`.
+- **A replaced folder is not read, and neither is a replaced file.** The root grants the file it was created with,
+  found by its file identity, never whatever has its name. A different file that has the name now (another file renamed
+  over it, as an editor's or installer's atomic save does, or the file deleted and created again) is `OutsideRoots`,
+  and so is a different file whose name differs from the file's only by case in a folder that tells case apart (a
+  case-sensitive folder on Windows or macOS); create the scope again, or grant the folder, when the file is replaced
+  while the scope lives. A folder (or anything that is not a regular file) that replaces it is `NotRegularFile` for
+  every operation, so its entries are never listed or read through the file root. Renaming the file away makes its old
+  name `NotFound` and its new name `OutsideRoots`. The same file under another spelling the file system gives it (a
+  case variant in a folder that ignores case) is still the file.
 - **Not a file or folder.** A root that does not exist, or that is neither a regular file nor a folder (a device, a
   pipe, a socket), is refused when the scope is created with `NotFound` (*pass an existing regular file or folder as a
   root*). A file root on a file system that is not known to be local (the file or its folder) needs
@@ -222,26 +273,102 @@ follows links.
 ## Hard Links and Outputs
 
 A generated output (a report, a log, a results file) is written to a new temporary file beside the destination and then
-moved over the destination in one step. A link or a hard link at the destination is therefore replaced by a regular
-file, never written through, in every mode. A streaming write (`Scope.OpenWriteAtomic` and `Scope.Write`) works the same
-way: the data goes to a temporary file next to the destination, and `Commit()` flushes it to storage and replaces the
-destination in one step (see *Durability* below); disposing the stream without a commit discards the temporary file and
-leaves the old content intact. The missing parent folders of an output, of `CreateNew`, and of a streaming write are
-created. On Linux and macOS a replaced output keeps the permission bits of the file it replaces, even when the program
-cannot read that file, except the setuid, setgid, and sticky bits, which are cleared so new content never runs with the
-old file's owner or group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not available** in the current API)
-is meant for a tool that fixes a file in place (a `--fix` option): it will rewrite the file the link points to, after
-checking that the file has not changed since it was read. Until it exists, a fixer writes its result with `WriteFile` or
-`Write`, which replaces the name (a link at the name is replaced, not followed) and does not detect a change made after
-the read; see the threat model, residual risk R22. There is deliberately no stream that truncates a destination in
-place, because it would write through links and hard links. A log that must be in the file from the first flushed byte
-uses `Scope.CreateOrReplace`, which does not truncate: it replaces the destination when the stream is opened, by the
-same temporary-file rename as `WriteFile`, so a link or hard link at the name is replaced as a name and never written
-through, and the returned write stream is a normal seekable one whose content survives a program crash (with the default
-durability on Linux and macOS the replaced name also survives a power loss; the written content then needs the caller's
-own `FileStream.Flush(true)`). The previous file survives a failed open that fails before the replacement; a `Changed`
-refusal after it means the previous file was already replaced. On Windows that stream holds delete access, so readers
-must open it with `FileShare.Delete` as well as read and write until it is disposed (see *Platform Notes*).
+moved over the destination in one step, so a file is never written in place. What a symbolic link or junction at the
+destination means is the link mode of the scope (decision C13 in the design; see *Writing to a Link* below), and a hard
+link at the destination is refused in `within` and `block` unless `AllowHardLinks` is set, and then only the name is
+replaced: the other names of the file keep the old content. A streaming write (`Scope.OpenWriteAtomic` and
+`Scope.Write`) works the same way: the data goes to a temporary file next to the destination, and `Commit()` flushes it
+to storage and replaces the destination in one step (see *Durability* below); disposing the stream without a commit
+discards the temporary file and leaves the old content intact. The missing parent folders of an output, of `CreateNew`,
+and of a streaming write are created. On Linux and macOS a replaced output keeps the permission bits of the file it
+replaces, even when the program cannot read that file, except the setuid, setgid, and sticky bits, which are cleared so
+new content never runs with the old file's owner or group. The planned in-place rewrite (`Scope.ReplaceInPlace`, **not
+available** in the current API) is meant for a tool that fixes a file in place (a `--fix` option): it will rewrite the
+file the link points to, after checking that the file has not changed since it was read. Until it exists, a fixer writes
+its result with `WriteFile` or `Write`, which replaces the name (and, at `within`, the target of a link at the name) and
+does not detect a change made after the read; see the threat model, residual risk R22. There is deliberately no stream
+that truncates a destination in place, because it would write in place, through links and hard links. A log that must be
+in the file from the first flushed byte uses `Scope.CreateOrReplace`, which does not truncate: it replaces the
+destination when the stream is opened, by the same temporary-file rename as `WriteFile`, with the same rules for a link
+or hard link at the name, and the returned write stream is a normal seekable one whose content survives a program crash
+(with the default durability on Linux and macOS the replaced name also survives a power loss; the written content then
+needs the caller's own `FileStream.Flush(true)`). The previous file survives a failed open that fails before the
+replacement; a `Changed` refusal after it means the previous file was already replaced. On Windows that stream holds
+delete access, so readers must open it with `FileShare.Delete` as well as read and write until it is disposed (see
+*Platform Notes*).
+
+### Writing to a Link
+
+A write puts content at a name, so a symbolic link or junction at that name is decided by the link mode, as for every
+other use of the path:
+
+- **`follow`** (and `Scope.Trusted()`): the link **at the final name** is replaced as a name, as before; the file it
+  named is not changed. This promise is about the final name only: a link to a folder **on the way** is followed like
+  any path, so a write to `linked-folder/out.pdf` lands wherever the link leads, which can be outside any folder you
+  think of as your own. That is inherent to this level, which has no roots; `within` and `block` are the levels that
+  refuse it.
+- **`within`**: the link is resolved without a race. When its target is a file under a **folder root of the same
+  scope**, and that scope is not read-only, the target is replaced atomically and the link stays (there is no per-root
+  write flag: a root of another scope, or no root, grants nothing). Any other target is refused: `OutsideRoots` (under
+  no root), `Denied` (the file of a file root, or any target of a read-only scope), `NotRegularFile` (a folder),
+  `NotFound` (a missing folder; no folder is ever created from a link's text). A dangling link creates its target when
+  the target's folder exists. A target that is a hard-linked file is refused with `HardLinkRefused` unless
+  `AllowHardLinks`, and then only its name is replaced, exactly as for a written name.
+- **`block`**: the write is refused with `LinkRefused`, and `PathAccessException.LinkPath` names the link as you wrote
+  it. Nothing is created or changed.
+
+Consequences to know:
+
+- **Write access to the target's folder is needed.** The replacement is a temporary file and a rename in the folder of
+  the target, which can differ from the link's folder; a write through a link to a file in a folder the process cannot
+  write fails with `UnauthorizedAccessException`, where an in-place write would have succeeded.
+- **A crash leftover is in the target's folder.** A `.fs-*.tmp` left by a killed write through a link is beside the
+  target, so point `DeleteStaleTemporaries` at that folder.
+- The permission bits kept are the target's (the link is not changed). Ownership, access-control lists, extended
+  attributes, alternate data streams, and the creation time of the target are not preserved, as for any overwrite.
+- A stream (`OpenWriteAtomic`, `Write`) pins the target when it is opened; `CreateOrReplace` replaces the target when it
+  is opened.
+- `CreateNew` never follows anything, at any level: any existing entry at the name, a link of any kind (to a file or to
+  a folder, even a dangling one) or a hard-linked file included, is `Exists`, with or without `AllowHardLinks`.
+  `Delete` removes the link itself at every level in this release (decided for a later release: `block` will refuse to
+  delete a link, and a hard-linked name will be deleted only with `AllowHardLinks`; see *Decided Rules for Delete and
+  Move* below).
+- `Scope.Check(path, ScopeAccess.Write)` is lexical, as it is for a read: it does not look at the file system, so it
+  allows a link name and a hard-linked name that the write then refuses. An allowed check is not a promise; use the
+  `Try` form of the write to learn the outcome.
+- The follow mode is unchanged. The owner decided on 2026-12-29 (comment on issue 55) that it keeps replacing the name
+  and never writes through it at the final name, while a link to a folder on the way is followed like any path there; a
+  tool that must not follow a planted link at an output name, or at a folder on the way, needs `within` or `block`
+  (see *Release Status*).
+
+### Which Refusal You Get
+
+A write can meet several faults at once. The one reported is fixed, so the same inputs always give the same refusal
+(only the reason differs; whether the write is allowed never depends on the order):
+
+1. **The gates**, before any folder is opened: the path's own text and its position under the roots (`OutsideRoots`
+   for a path outside every root, even in a read-only scope), then a read-only scope or a file root (`Denied`), then a
+   root that is not on a known local file system when the call cannot report it (`NetworkRefused`; use the `Try` form).
+2. **The walk** from the root, folder by folder: the first fault met is reported (a link the level refuses,
+   `OutsideRoots`, `MountCrossing`, a missing folder, a file system that is not local).
+3. **The rule of the final name**, for a name the walk reached: a link at the name, a hard-linked name
+   (`HardLinkRefused`), and under Windows rules a reserved device name.
+4. **The operation's own check**: `Exists` for `CreateNew`, `NotRegularFile` for a folder where a file is written.
+
+So a read-only scope with a link at the name is `Denied`; a link on the way and a hard-linked name beyond it is the
+link's fault; a link at the name whose target is hard-linked is `LinkRefused` at `block` and `HardLinkRefused` at
+`within`; and `CreateNew` over an existing entry in a folder the level refuses reports the folder, not `Exists`.
+
+### Decided Rules for Delete and Move
+
+These rules are decided and **not in effect in this release**: it does not change `Delete` and has no `Move`. They take
+effect with the release that adds `Move`, in the contained levels only (`follow` is unchanged), and are listed here so
+that a tool can plan for them. **Deleting a link at `block` will be refused** (`LinkRefused`; `block` never touches a
+link), which reverses today's "`Delete` removes the link itself at every level"; `within` and `follow` still remove the
+link and never its target. **Deleting or moving a hard-linked name will be refused** (`HardLinkRefused`) unless the
+scope sets `AllowHardLinks`, and then the operation acts on the name; a move with overwrite onto a hard-linked
+destination follows the same rule. **A moved link is not checked again when it is moved**: a link is decided when it is
+used, as everywhere.
 
 ## Existence Checks
 

@@ -80,6 +80,60 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_Contained_AncestorOfRootRenamedAfterCreation_BoundaryUnchanged` - after the scope is created, the
   ancestor of the root is moved away (Windows refuses: the held root pins it) and an impostor with outside content is
   planted at the old path; the read returns the original content or is refused, never the impostor's.
+- **NestedRoots**: `FileScope_Contained_NestedRootThroughLink_CreationRefused` - with `root/vendor` a link to the
+  outside folder, the root `root/vendor/styles` (the reproduction of issue 54, whose secret was readable) is refused
+  when the scope is created, in both modes and both root orders, naming the root and the fix, and naming the link at
+  Block; `FileScope_Contained_NestedRootWithoutLinks_ReadsListsAndGlobs` - a nested root reached without a link reads,
+  lists, and globs in both modes and both orders, and `Scope.Roots` keeps the order given;
+  `FileScope_Contained_NestedFileRoot_ThroughLinkRefusedWithoutLinkRead` - a nested file root named through the link is
+  refused, and one reached without a link is read;
+  `FileScope_Contained_NestedRootThroughLinkInsideOuter_WithinOpensBlockRefuses` - a link whose target stays under the
+  outer root is followed at Within and refused at Block.
+- **NestedRootsIdentity**: `FileScope_Contained_NestedRootThroughOtherSpellingOfOuter_CreationRefusedBeforeReadOrList` -
+  with `root/vendor` and `root/sub/deep` links to the outside folder, a root that reaches the planted link through an
+  alias link to `root` (outside it, the reproduction of the identity hole: the roots `root` and `alias/vendor` opened
+  the outside folder and its secret was readable), through a link to the planted link, or through a link into the middle
+  of `root` is refused when the scope is created, in both modes and both root orders, so a scope that was created would
+  have listed and read the secret: the test records what a created scope lists and reads and requires nothing;
+  `FileScope_Contained_NestedRootThroughCaseVariantOfAlias_CreationRefused` (case-insensitive file systems),
+  `FileScope_Contained_NestedRootThroughExtendedFormOfAlias_CreationRefused` (Windows, the `\\?\` form),
+  `FileScope_Contained_NestedRootThroughSymbolicLinkAlias_CreationRefused` (symbolic links; skipped without the
+  privilege on Windows, failed instead where the run requires links), and
+  `FileScope_Contained_NestedRootThroughShortNameOfOuter_CreationRefused` (Windows with short names enabled) - the same
+  refusal for each other spelling of the outer root;
+  `FileScope_Contained_NestedRootThroughAliasOfOuterWithoutLink_ReadsAndLists`
+  - a guard that an alias of the outer root with no planted link reads and lists in both modes and both orders. The
+  tests that depend on the platform say why they skip.
+- **LinkTargetsByIdentity** (where an absolute link target lands, every test reads, lists, and writes through the link;
+  Windows junctions with the stored target a test chooses, symbolic links elsewhere; a test that depends on the platform
+  says why it skips; each test fails on the text mapping of 0.3.0 unless it is marked a pin):
+  `FileScope_AbsoluteTarget_ThroughAliasOfRootOrAncestor_WithinFollowsOutsideAndBlockRefused` - with links whose targets
+  are spelled through an alias of the root, an alias of the base folder above it, and an alias of the first alias, the
+  files are read, listed, and written under the root at Within, a target that reaches the outside folder through the
+  same aliases is refused with `OutsideRoots` and nothing outside changes, and Block refuses each link;
+  `FileScope_AbsoluteTarget_ShortNameOfRoot_LandsUnderRoot` (Windows with short names enabled) - the 8.3 name of the
+  root's folder lands under the root;
+  `FileScope_AbsoluteTarget_ExtendedAndDeviceForms_ExtendedLandsByIdentityOthersRefused` (Windows) - with the stored
+  target replaced, `\\?\` of an alias of the root and `\??\` of an alias land under the root (the `\\?\` form of the
+  root's own path is a pin), and the `\\?\UNC`, volume, and device forms are refused with `OutsideRoots` (pins: they
+  cannot be walked by names); `FileScope_AbsoluteTarget_ChainOfAliases_LinkLimitOfFortyCoversTheWholeWalk` - a chain of
+  39 aliases and the link to it (40 links) lands under the root and a chain of 40 (41 links) is refused: the links read
+  while walking the target count against the limit;
+  `FileScope_WriteThroughLinkAtName_AbsoluteTargetByAlias_WithinWritesTargetSiblingRefusedBlockRefuses`
+  - a link scripted at the written name whose target is spelled through an alias of the root replaces the target under
+  the root and the link stays (the final-name write-through), a target that is the sibling of the root is refused and
+  the sibling is not changed, and Block refuses the link naming it;
+  `FileScope_WriteThroughSymbolicLink_AbsoluteTargetByAlias_WithinWritesTargetSiblingRefused` - the same with real
+  symbolic links (skipped without the privilege on Windows, failed instead where the run requires links). Pins that pass
+  on the text mapping too and keep the boundary: `FileScope_AbsoluteTarget_CaseVariantOfRoot_LandsByFileSystem` (lands
+  where the folder ignores case, refused where it does not),
+  `FileScope_AbsoluteTarget_SiblingWithRootNameAsPrefix_RefusedRealRootAccepted`
+  (a sibling named `root2` beside `root` is refused with nothing read, listed, or changed, and a link into the real root
+  is accepted, with Block refusing both),
+  `FileScope_AbsoluteTarget_TrailingDotOrSpaceOnRootName_RefusedOutsideRoots`
+  (Windows: `root.` and `root ` are not the root), and
+  `FileScope_AbsoluteTarget_RootPathReplacedAfterCreation_NeverReadsTheNewFolder` (the folder at a root's path replaced
+  after creation is never read; skipped on Windows, where the held handle prevents the rename).
 - **SecurityLevels**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses` - a link to an outside
   file is read in the follow mode and refused in the within and block modes;
   `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`
@@ -87,21 +141,41 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
     `FileScope_Contained_FileRoot_BehavesLikeFolderRootWithOnlyThatFile`
   - the same file read through a file root and through the folder that holds it gives the same outcome in both
   contained modes, with and without hard links allowed, for every way the file is named or changed (the file, a case
-  variant, `..`, a trailing separator, removed, replaced, hard-linked, and where links can be created, linked to an
-  allowed root or to the outside); `FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode` - a file root written as a
+  variant, `..`, a trailing separator, removed, hard-linked, and where links can be created, linked to an
+  allowed root or to the outside; a file replaced by another file is the one difference, see *FileRootByIdentity*);
+  `FileScope_Contained_FileRoot_LinkedRoot_FollowsLinkMode` - a file root written as a
   link is refused in the block mode and read in the within mode only when it resolves inside an allowed root;
   `FileScope_Contained_FileRoot_HardLinkedRoot_RefusedUnlessAllowed` - a hard-linked file root is refused unless hard
-  links are allowed.
+  links are allowed. `FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName` - the
+  write at a link name follows the selected level (see *LinkAwareWrites*).
 - **FileRoots**: `FileScope_Contained_FileRoot_ReadsOnlyThatFile` - a scope whose root is one file reads exactly that
   file in the within and block modes, lists its real path as its root, and reports its metadata;
   `FileScope_Contained_FileRoot_SiblingsParentAndPrefixRefused` - a sibling, a name that starts with the file's name,
   the folder, the folder above, `..` and below-the-file forms are refused with `OutsideRoots` without reading anything,
-  the folder cannot be listed, and a wildcard glob selects nothing where a literal glob selects the file;
-  `FileScope_Contained_FileRoot_ReplacedAfterCreation_ReadsWhatHasTheName` - as in a folder root, whatever regular file
-  now has the name is read.
+  the folder cannot be listed, and a wildcard glob selects nothing where a literal glob selects the file.
+- **FileRootByIdentity**: `FileScope_Contained_FileRoot_ReplacedAfterCreation_RefusedByIdentity` - after the file is
+  deleted and another file is created at its name (a recreated file, whose inode a file system may reuse unless the
+  file is held, as the scope holds it on Linux and macOS), the read and the facts query are `OutsideRoots` in both
+  modes, while a folder root of the same tree reads the new file; it fails on the old name grant.
+  `FileScope_Contained_FileRoot_DistinctFileDifferingByCase_RefusedByDirectAccess` and
+  `..._AbsoluteTargetRefused` (Ubuntu in CI; Windows locally in a folder made case-sensitive with the Windows folder
+  attribute for it, skipped where that is not permitted or on a case-insensitive macOS volume) - with
+  `holder/secret` the root and another file `holder/SECRET`, the other file is `OutsideRoots` by a written path, and
+  when an absolute link target (scripted, so no privilege is needed) lands on it through the root at Within (Block
+  refuses the link); a control link to the real file is read at Within. On Linux they pass on the old rule too (pins):
+  its rule for names is case-sensitive there; on a case-sensitive Windows folder they read the other file before the
+  change. `FileScope_Contained_FileRoot_SameFileUnderAnotherSpelling_StillAdmitted` - the same file is still read
+  through an absolute link target spelled through an alias of its folder (a link or junction), a case variant where the
+  folder ignores case, and the 8.3 name of its folder where enabled, and Block refuses the link (a pin on the old
+  behavior).
+- **SearchOnlyAncestors**: `FileScope_Contained_SearchOnlyAncestorOfRoots_CreatedAndWalked` (Ubuntu and macOS 13 and
+  later; skipped on Windows, as root, and before macOS 13) - roots below a folder with mode 311 (for its owner, the
+  test process, `-wx`: the permissions 711 gives another user), a root nested in another, and an absolute link target
+  through the folder, are created and read in both modes; before the change the scope was refused with `InvalidOption`.
 - **FileRootReadOnly**: `FileScope_Contained_FileRoot_WritesDenied` - a write, an exclusive creation, and a deletion of
   the file root are refused with `Denied`, the check for a write agrees, a sibling is `OutsideRoots`, and the file and
-  its folder are unchanged.
+  its folder are unchanged; `FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged` - a write
+  through a link whose target is the file of a file root is refused with `Denied` (see *LinkAwareWrites*).
 - **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal` and
   `FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal` swap the final name or its parent folder
   for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name
@@ -118,7 +192,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside` runs a real attacker that keeps swapping the
   folder `swap` with a link to the outside, which holds a file of the same name, while a within scope writes, deletes,
   and creates `swap/f.txt` in a loop; the outside is never changed. The deterministic injection at each step of a
-  write, a creation, and a deletion is verified by the `ScopeRace` tests of the *Scope* unit.
+  write, a creation, and a deletion is verified by the `ScopeRace` tests of the *Scope* unit, which include a link
+  retargeted to the outside and a target folder swapped for a link during a write through a link at Within, and a link
+  planted at the final name between the two looks at it.
 - **HardLinks**: `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused` and
   `FileScope_ContainedRead_HardLinkNameRemovedAtEachHook_NeverReadsOutside`, which removes the inside name of a hard
   link to an outside file at each hook point of a contained read (before the kernel fast path, before the name is
@@ -128,7 +204,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   operating system; the reduced-guarantee fallback has no link count, which the requirement excludes and the
   ManagedPrimitives facts scenario pins. `FileScope_ContainedRewrite_FileWithTwoLinks_ThrowsHardLinkRefused` is not
   linked to the requirement: it drives the walker's internal write intent, which no public operation uses yet, and
-  keeps the refusal in place for the planned in-place rewrite.
+  keeps the refusal in place for the planned in-place rewrite. A write at a hard-linked name is refused by the same rule
+  (`FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough`, see *AtomicOutputs*), which is
+  linked to the requirement through *LinkAwareWrites*.
   `FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused` - in the within mode `GetInfo` and `Exists` of a
   file hard-linked to an outside file throw `PathAccessException` with `HardLinkRefused`, so the size, times, and link
   count of the outside file are not disclosed. Before the fix (this pull request, review of pull request 6) both
@@ -278,11 +356,59 @@ safety only, and report their outcome counts.
 
 ### Writing
 
-- **AtomicOutputs**: `FileScope_WriteFile_ExistingAndHardLinked_ReplacedNotWrittenThrough` - in every link mode a write
-  creates missing parent folders, replaces a longer existing file whole, and replaces a hard link to an outside file
-  with a new file of one link, leaving the outside unchanged and no temporary file behind.
-  `FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged` - the trusted scope on the name-based fallback and
-  a contained scope switched to it write new and existing outputs without `Changed`; the contained write is reduced.
+- **AtomicOutputs**: `FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough` - in every link
+  mode, with and without hard links allowed, a write creates missing parent folders and replaces a longer existing file
+  whole; a hard link to an outside file at the destination is replaced as a name in the follow mode and, with hard links
+  allowed, in the contained modes (the outside file keeps its content and a new file of one link takes the name), and
+  refused with `HardLinkRefused` in the contained modes otherwise, leaving the outside unchanged and no temporary file
+  behind. `FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged` - the trusted scope on the name-based
+  fallback and a contained scope switched to it write new and existing outputs without `Changed`; the contained write is
+  reduced.
+- **LinkAwareWrites** (issue 55, decision C13; symbolic-link tests are skipped without the privilege on Windows). The
+  former single requirement of this name is split by behavior; each test below is linked to the requirement it
+  verifies: **LinkWriteBlock** (Block refuses the link naming it), **LinkWriteWithin** (Within replaces the target and
+  keeps the link), **LinkWriteWithinRefusals** (the targets Within refuses), **LinkWriteHardLink** (the hard-link rule),
+  **LinkWriteFollow** (Follow unchanged, a folder link on the way followed), **CreateNewExistingLink** (an exclusive
+  creation refuses any existing entry), and **CheckWriteLexical** (`Scope.Check` stays lexical for a write):
+  `FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName` - with `latest.txt` a
+  symbolic link to `releases/v1.txt`, Block refuses the write naming the link and changes nothing, Within replaces the
+  target and keeps the link, and Follow replaces the link name and keeps the target;
+  `FileScope_FollowWrite_SymbolicLinkAtName_ReplacedAsNameTargetKept` - pins the unchanged Follow level for the
+  streamed, whole, and replace-at-open forms, with the outside files kept;
+  `FileScope_ContainedWrite_FolderLinkAtName_BlockRefusesWithinRefusesTargetKind` - with a link that needs no privilege,
+  Block refuses it naming the link and Within refuses a folder target (`NotRegularFile`) and an outside target
+  (`OutsideRoots`);
+  `FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged` - a link to an outside file, to
+  the file of a file root (`Denied`), through a folder link to the outside, and a dangling link whose folder is missing
+  (`NotFound`, no folder created) change nothing;
+  `FileScope_CreateNew_LinkAtName_ExistsAtEveryLevel` - an exclusive creation at a dangling link is `Exists` at every
+  level and creates nothing at the target;
+  `FileScope_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsAtEveryLevel` (decision C14, rule G5; needs no
+  privilege) - a link to a folder inside the root, to the outside folder, a dangling folder link, and a hard-linked file
+  are each `Exists` at every level, with and without hard links allowed, and nothing is created or changed;
+  `FileScope_CreateNew_SymbolicLinkToFile_ExistsAtEveryLevel` (symbolic links to files) - the same for a link to an
+  inside file, to an outside file, and a dangling one;
+  `FileScope_WithinWrite_LinkToHardLinkedTarget_RefusedUnlessAllowedThenNameReplaced` (rule G8; symbolic links to
+  files) - at Within a link to a hard-linked file is `HardLinkRefused` unless hard links are allowed, and then only the
+  target's
+  name is replaced, with the link kept and the other name keeping the old content; at Block the link is refused first;
+  `FileScope_WithinWrite_ReadOnlyScopeOrTargetUnderAnotherScopesRoot_Refused` (rule G4; symbolic links to files) - a
+  read-only scope refuses a link to a file under its own folder root with `Denied`, and a target that is a root of
+  another scope only is `OutsideRoots`;
+  `FileScope_FollowWrite_FolderLinkOnTheWay_WritesOutsideWhileContainedLevelsRefuse` (rule G9; needs no privilege) - at
+  Follow a write through a folder link on the way lands outside, and Within and Block refuse the same path;
+  `FileScope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed` (needs no privilege; **CheckWriteLexical**) - `Check`
+  for a write allows a folder-link name and a hard-linked name in Block and Within where the write itself is refused
+  (`LinkRefused`, `HardLinkRefused`), refuses only what needs no I/O (a read-only scope, `Denied`), and the outside file
+  is unchanged.
+- **FaultPrecedence** (decision C14, rule G7; needs no privilege):
+  `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder link to the outside and a hard-linked
+  name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for a path outside the roots, from the
+  text of the path), a link on the way is the link's fault (`OutsideRoots` at Within, `LinkRefused` at Block) before the
+  hard-linked name beyond it, the hard-linked name is `HardLinkRefused` when the walk is clean, an exclusive creation
+  reports the walk's fault before `Exists` and `Exists` otherwise; on Windows a reserved device name behind a link on
+  the way is the link's fault and `ReservedName` alone. Without the change (the reserved-name part) the test fails on
+  Windows.
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry**: `FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept` - in every link mode a file is deleted
@@ -317,7 +443,7 @@ safety only, and report their outcome counts.
   crash-safe log workflow end to end: an existing log is replaced when the log stream is opened (its entries are
   visible while writing, without a commit; the test reads through a share that allows deletion, because on Windows the
   stream's handle holds delete access), a failed open keeps the previous log, and a hard link at the log name is
-  replaced as a name, never written through.
+  refused without `AllowHardLinks` (`HardLinkRefused`) and, with it, replaced as a name, never written through.
 - **TryExistence**: `FileScope_TryFileExists_RefusedAndMissingPaths_FalseWithDecision` - the non-throwing existence
   checks answer a missing file, a folder, and a file, and report a refused path as not answered with the fault instead
   of throwing.
