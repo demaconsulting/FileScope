@@ -96,10 +96,14 @@ parent of a change's target, see *ParentWalker*):
    times, then refused with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the
    link path of the first link met, which is always a written component.
 5. Splicing: a relative target continues from the link's folder; an absolute target is mapped by text onto a root's
-   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so
-   a mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
+   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so a
+   mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
    UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
-   refused with `OutsideRoots`: false refusals, never escapes.
+   refused with `OutsideRoots`: false refusals, never escapes. The refusal of a link the caller wrote (`linkPath` not
+   null: the same caller's text as in step 4) names that link in its hint, "the symbolic link or junction '...' leads
+   outside the allowed roots", and never the link's target; only the message changes, `PathDecision.LinkPath` stays
+   reserved for `LinkRefused`. `RootSet` keeps this naming when it refuses a nested root at Within, so that refusal
+   names the root and the link.
 6. Decide on the final handle from observations on that handle only: read its facts, then its real path. In the
    contained modes the facts' locality is decided first with `CheckLocality` (refused with `NetworkRefused` before any
    settling, so a network entry is never reported as `Changed`), then the mount boundary with `CheckMount` (an entry

@@ -57,12 +57,14 @@ sections:
                 title: >-
                   In within mode the PathWalker unit shall walk a link's target from the held folder handle, continue
                   a relative target from the link's folder, map an absolute target onto a root, refuse a target that
-                  names no root with OutsideRoots, and refuse a name that keeps changing between a link and a non-link
+                  names no root with OutsideRoots (naming the link of the caller's text in the message, never its
+                  target), and refuse a name that keeps changing between a link and a non-link
                   with Changed.
                 justification: |
                   Links are followed only by walking their targets, so every step stays under a held handle.
                 tests:
                   - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
+                  - PathWalker_TryOpen_FolderLinkToOutsideAtWithin_MessageNamesLinkNotTarget
                   - PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused
                   - PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged
 

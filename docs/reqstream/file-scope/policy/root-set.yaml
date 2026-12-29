@@ -29,7 +29,7 @@ sections:
                   contains it and under the scope's link mode, never by its path: in the block mode a link on the way
                   shall refuse the creation with the LinkRefused fault naming the link, and in the within mode a link
                   whose target is under no open root shall refuse it with the OutsideRoots fault, with a message that
-                  names the root and says to name its real path.
+                  names the root and the link on its way and says to name the root by its real path.
                 justification: |
                   The path to a nested root runs through content of the outer root, which is what the contained modes do
                   not trust (threat model T2 and T3). Followed as the host's own path, a link planted inside the outer

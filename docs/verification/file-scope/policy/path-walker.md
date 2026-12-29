@@ -103,6 +103,9 @@ Each requirement is followed by the tests that verify it.
   a relative folder link to `../../outside` is refused with `OutsideRoots`, and block mode refuses the file link.
 - `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` - a name that is classified as a link but never yields a
   target is refused with `Changed` after the retries.
+- `PathWalker_TryOpen_FolderLinkToOutsideAtWithin_MessageNamesLinkNotTarget` - a folder link to the outside is refused
+  with `OutsideRoots` whose `LinkPath` is null and whose message names the link as the caller wrote it
+  (`escape`) and never the link's target.
 
 **FileScope-Policy-PathWalker-LinkLimit** - a link loop ends in a refusal:
 

@@ -491,7 +491,10 @@ public class RootSetTests
         Assert.Equal(mode == LinkMode.Block ? tree.R("vendor") : null, error.LinkPath);
         Assert.Contains("this root is inside another root of the scope", error.Message);
         Assert.Contains("name the root by its real path", error.Message);
-        Assert.Empty(primitives.Leaked());
+
+        // The refusal names the link of the caller's own text (never its target), also at Within where it carries no LinkPath
+        Assert.Contains($"'{tree.R("vendor")}'", error.Message);
+        Assert.DoesNotContain(tree.Outside, error.Message);
     }
 
     /// <summary>

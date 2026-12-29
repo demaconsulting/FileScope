@@ -818,7 +818,7 @@ internal sealed class PathWalker
                         $"remove the link loop (a walk follows at most {MaxLinks} links)"), false);
                 }
 
-                var (splice, mappedRoot) = Splice(target, queue, stack, input);
+                var (splice, mappedRoot) = Splice(target, queue, stack, input, linkPath);
                 if (!splice.IsAllowed)
                 {
                     return (null, null, splice, false);
@@ -858,22 +858,26 @@ internal sealed class PathWalker
     ///     A relative target continues from the link's folder. An absolute target is mapped by text onto a root's
     ///     requested or real spelling and re-walked from that root's handle, so the mapping can only select another
     ///     entry under a root. Network, device, drive-relative, and root-relative targets, and absolute targets that
-    ///     map onto no root, are refused: false refusals, never escapes.
+    ///     map onto no root, are refused: false refusals, never escapes. A refusal of a link the caller wrote names that
+    ///     link in its hint (the caller's own text through it, never the link's target), so the caller can tell which
+    ///     component leads outside the roots; the decision's <see cref="PathDecision.LinkPath"/> stays reserved for
+    ///     <see cref="PathFault.LinkRefused"/>, so only the message changes.
     /// </remarks>
     /// <param name="target">The link target as stored.</param>
     /// <param name="queue">The remaining segments.</param>
     /// <param name="stack">The held folder handles below the current root.</param>
     /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="linkPath">The caller's text through the link, or <see langword="null"/> when it cannot be named.</param>
     /// <returns>
     ///     Allowed when spliced, with the root an absolute target was mapped onto (or <see langword="null"/> when the
     ///     walk continues under the current root); otherwise the refusal.
     /// </returns>
-    private (PathDecision Decision, HeldRoot? Root) Splice(string target, LinkedList<string> queue, List<FsHandle> stack, string input)
+    private (PathDecision Decision, HeldRoot? Root) Splice(string target, LinkedList<string> queue, List<FsHandle> stack, string input, string? linkPath)
     {
         var interpreted = InterpretTarget(target, Roots.Rules);
         if (interpreted is null)
         {
-            return (PathDecision.Refuse(PathFault.OutsideRoots, input), null);
+            return (RefuseLeavingRoots(input, linkPath), null);
         }
 
         HeldRoot? mappedRoot = null;
@@ -884,7 +888,7 @@ internal sealed class PathWalker
             var match = Roots.RootFor(absolute);
             if (match is null)
             {
-                return (PathDecision.Refuse(PathFault.OutsideRoots, input), null);
+                return (RefuseLeavingRoots(input, linkPath), null);
             }
 
             foreach (var handle in stack)
@@ -908,6 +912,26 @@ internal sealed class PathWalker
 
         return (PathDecision.Allow(input), mappedRoot);
     }
+
+    /// <summary>
+    ///     Builds the <see cref="PathFault.OutsideRoots"/> refusal of a link whose target is under no root.
+    /// </summary>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="linkPath">The caller's text through the link, or <see langword="null"/> when it cannot be named.</param>
+    /// <returns>
+    ///     The refusal; its hint names the link (<see cref="LeavesRootsHint"/>) when it can be named, and is the
+    ///     catalog's default fix otherwise. <see cref="PathDecision.LinkPath"/> is never set.
+    /// </returns>
+    private static PathDecision RefuseLeavingRoots(string input, string? linkPath) =>
+        PathDecision.Refuse(PathFault.OutsideRoots, input, linkPath is null ? null : LeavesRootsHint(linkPath));
+
+    /// <summary>
+    ///     Describes a link of the caller's text that leads outside the roots, for a message.
+    /// </summary>
+    /// <param name="linkPath">The caller's text through the link.</param>
+    /// <returns>The description, which reveals nothing of the link's target.</returns>
+    internal static string LeavesRootsHint(string linkPath) =>
+        $"the symbolic link or junction {PathMessages.Quote(linkPath)} leads outside the allowed roots";
 
     /// <summary>
     ///     Interprets a link target under the lexical rules of the primitives.

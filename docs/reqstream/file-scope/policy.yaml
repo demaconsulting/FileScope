@@ -66,7 +66,7 @@ sections:
               same scope through that root under the scope's link mode, whatever order the roots are given in, and
               refuse the creation of the scope when a link on the way is refused by the mode (LinkRefused in the block
               mode, OutsideRoots in the within mode), or the nested root is on another mount, with a message that names
-              the root and says to name its real path.
+              the root and the link on its way and says to name the root by its real path.
             justification: |
               Decomposes FileScope-System-NestedRoots. The root set opens the roots; the walker and the evaluator decide
               every step of the way, so one set of rules covers a nested root and every later access.

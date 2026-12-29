@@ -45,8 +45,9 @@ the way refuses the creation (the tree has `root/vendor` as a link to the outsid
 
 - `RootSet_Open_NestedRootThroughLink_CreationRefused` (every operating system; a junction on Windows, a symbolic link
   elsewhere; in each of Block and Within, with the nested root given before and after the outer root) - the root
-  `root/vendor/styles` is refused: `LinkRefused` naming `root/vendor` as the link at Block, `OutsideRoots` with no link
-  path at Within; the refusal's input is the root as written, its message says the root is inside another root and to
+  `root/vendor/styles` is refused: `LinkRefused` naming `root/vendor` as the link at Block, `OutsideRoots` at Within (no
+  `LinkPath`, which is reserved for `LinkRefused`, but the message names `root/vendor` and never the link's target); the
+  refusal's input is the root as written, its message says the root is inside another root and to
   name the root by its real path, and the handle log shows no handle left open.
 - `RootSet_Open_NestedRootThroughSymbolicLink_CreationRefused` (needs symbolic links, skipped where the machine cannot
   create them, and failed instead where the run requires them) - the same refusal when the link is a symbolic link.

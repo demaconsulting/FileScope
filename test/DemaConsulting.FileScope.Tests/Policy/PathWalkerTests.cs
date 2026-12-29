@@ -41,6 +41,29 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a Within refusal of a link that leads outside the roots names the link of the caller's own text
+    ///     in its message (never the link's target), by the hint only: the decision's LinkPath stays null.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_FolderLinkToOutsideAtWithin_MessageNamesLinkNotTarget()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("escape", tree.Outside);
+        using var scope = tree.Open(LinkMode.Within);
+
+        // Act
+        var result = scope.Walker.TryOpen("escape/f.txt", OpenIntent.ReadFile);
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, result.Decision.Fault);
+        Assert.Null(result.Decision.LinkPath);
+        Assert.Contains("'escape'", result.Decision.Message);
+        Assert.Contains("leads outside the allowed roots", result.Decision.Message);
+        Assert.DoesNotContain(tree.Outside, result.Decision.Message);
+    }
+
+    /// <summary>
     ///     Validates that a folder link (absolute target) to a folder inside the root is walked in within mode and
     ///     refused in block mode.
     /// </summary>

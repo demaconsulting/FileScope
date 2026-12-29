@@ -115,9 +115,9 @@ cannot be opened (`IOException` or `UnauthorizedAccessException`, kept as the in
 file nor a folder, and a `ShortName` fault for a file root written with a short (8.3) name on Windows, and a form fault
 from the Paths subsystem for a root or base that cannot be resolved. A root inside another root is refused with the
 decision of its walk, thrown as the access refusal it is (`LinkRefused` naming the link at Block, `OutsideRoots` at
-Within, `MountCrossing`, and the others of a walk), or as `NotFound`, `ShortName`, or `InvalidOption` as above; roots
-that cannot be opened through any other root are refused with `InvalidOption`. Null arguments throw
-`ArgumentNullException`. The lookups do not throw for unmatched paths; they return `null`.
+Within with the link named in the message, `MountCrossing`, and the others of a walk), or as `NotFound`, `ShortName`, or
+`InvalidOption` as above; roots that cannot be opened through any other root are refused with `InvalidOption`. Null
+arguments throw `ArgumentNullException`. The lookups do not throw for unmatched paths; they return `null`.
 
 #### Dependencies
 

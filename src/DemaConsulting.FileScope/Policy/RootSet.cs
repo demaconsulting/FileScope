@@ -590,12 +590,27 @@ internal sealed class RootSet : IDisposable
         {
             PathFault.NotFound => new PathException(PathFault.NotFound, root, NotARootHint),
             PathFault.LinkRefused => PathDecision.RefuseLink(decision.Input, decision.LinkPath, NestedRootHint).ToException(),
-            PathFault.OutsideRoots => PathDecision.Refuse(PathFault.OutsideRoots, decision.Input, NestedRootHint).ToException(),
+            PathFault.OutsideRoots => PathDecision.Refuse(PathFault.OutsideRoots, decision.Input, NestedOutsideRootsHint(decision)).ToException(),
             PathFault.MountCrossing => PathDecision.Refuse(PathFault.MountCrossing, decision.Input, NestedRootMountHint).ToException(),
             _ => decision.ToException(),
         };
         throw refusal;
     }
+
+    /// <summary>
+    ///     Builds the fix of the refusal of a nested root whose walk led outside the roots.
+    /// </summary>
+    /// <remarks>
+    ///     The walker names the link of the caller's text in the hint of such a refusal when it can (it never names the
+    ///     link's target); the nested-root message keeps that naming, so it names the root (the input) and the link.
+    ///     Without a nameable link the hint is the generic one of a nested root.
+    /// </remarks>
+    /// <param name="decision">The walk's <see cref="PathFault.OutsideRoots"/> refusal.</param>
+    /// <returns>The hint for the refusal of the nested root.</returns>
+    private static string NestedOutsideRootsHint(PathDecision decision) =>
+        decision.Hint is { } hint && hint != PathMessages.ResolveHint(PathFault.OutsideRoots, decision.Input, null)
+            ? $"this root is inside another root of the scope, so it is opened through that root under the scope's link mode, and {hint}; name the root by its real path"
+            : NestedRootHint;
 
     /// <summary>
     ///     Captures the real path of an open root folder and builds the held root.

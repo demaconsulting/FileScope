@@ -20,7 +20,9 @@ A release that changes how a contained scope opens its roots. Nothing in the pub
   **Consumer impact:** a root that is named through a link inside another root is refused when the scope is created, so
   `Scope.Contained` (and `Scope.Create`) throws `PathAccessException` where it used to succeed: `LinkRefused` at
   `Block`, naming the link (`PathAccessException.LinkPath`), and `OutsideRoots` at `Within` when the link's target is
-  under no root (at `Within` a link whose target stays under a root is still followed). **The fix is to name the real
+  under no root, whose message names the root and the link on its way (never the link's target; `LinkPath` stays null,
+  being reserved for `LinkRefused`; at `Within` a link whose target stays under a root is still followed). **The fix is
+  to name the real
   path** of the nested root (the message says so). A nested root reached without a link behaves as before. Roots that
   are not nested are opened as before (the path the host wrote is trusted).
 - **A nested root on another mounted file system is refused with `MountCrossing`.** A folder that is itself a root used
