@@ -163,7 +163,7 @@ public class ParentWalkerTests
         // Act
         using var followed = followScope.Parents.ReachWriteTarget("links/latest", createMissing: true, refuseReduced: false);
         using var blocked = block.Parents.ReachWriteTarget("links/latest", createMissing: true, refuseReduced: false);
-        var withinTarget = within.Parents.ReachWriteTarget("links/latest", createMissing: true, refuseReduced: false);
+        using var withinTarget = within.Parents.ReachWriteTarget("links/latest", createMissing: true, refuseReduced: false);
         var open = contained.Leaked(within.Roots.Roots[0].Handle, block.Roots.Roots[0].Handle);
         var folder = withinTarget.Folder!;
 
@@ -178,7 +178,6 @@ public class ParentWalkerTests
         Assert.Same(within.Roots.Roots[0], withinTarget.Root);
         Assert.Equal(tree.R("real"), within.Roots.Primitives.GetRealPath(folder));
         Assert.Equal([folder], open);
-        withinTarget.Dispose();
     }
 
     /// <summary>
@@ -210,6 +209,38 @@ public class ParentWalkerTests
         Assert.False(Directory.Exists(tree.R("missing")));
         Assert.True(written.Decision.IsAllowed);
         Assert.True(Directory.Exists(tree.R("made")));
+    }
+
+    /// <summary>
+    ///     Validates that a link at the final name is resolved in the context the parent walk actually reached: when a
+    ///     folder link of the written path leads into another root, the final name is looked up in that root's folder,
+    ///     never in a folder that the written segments spell below that other root. The other root holds a decoy folder of
+    ///     the same name as the link, with a link of the same final name that leads elsewhere, which must not be taken.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_ParentLinkIntoOtherRoot_FinalLinkResolvedInReachedFolder()
+    {
+        // Arrange: root/to-outside links to outside (the second root); outside/final links to outside/real-dir; and the
+        // decoy outside/to-outside/final links to outside/decoy-dir, which the written segments spell below that root
+        using var tree = new TestTree();
+        Directory.CreateDirectory(tree.O("real-dir"));
+        Directory.CreateDirectory(tree.O("decoy-dir"));
+        Directory.CreateDirectory(tree.O("to-outside"));
+        TestTree.CreateFolderLink(tree.O("final"), tree.O("real-dir"));
+        TestTree.CreateFolderLink(tree.O("to-outside/final"), tree.O("decoy-dir"));
+        TestTree.CreateFolderLink(tree.R("to-outside"), tree.Outside);
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.OpenRoots(LinkMode.Within, [tree.Root, tree.Outside], primitives);
+
+        // Act
+        using var target = scope.Parents.ReachWriteTarget("to-outside/final", createMissing: true, refuseReduced: false);
+
+        // Assert: the link's target is the name in the folder the walk reached, under the root it landed in
+        Assert.True(target.Decision.IsAllowed, target.Decision.Fault.ToString());
+        Assert.Equal("real-dir", target.Name);
+        Assert.Equal(tree.Outside, scope.Roots.Primitives.GetRealPath(target.Folder!));
+        Assert.Same(scope.Roots.Roots[1], target.Root);
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots[0].Handle, scope.Roots.Roots[1].Handle, target.Folder!));
     }
 
     /// <summary>

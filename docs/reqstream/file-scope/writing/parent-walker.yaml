@@ -130,7 +130,9 @@ sections:
                   result of the plain reach when the final name is not a link or does not exist, and in the follow mode
                   always; when the final name is a link in a contained scope, the refusal of the PathWalker unit's
                   resolution in the block mode (LinkRefused naming the link as written) and in the within mode the
-                  open folder and name of the link's target, releasing the link's own folder; creating folders only for
+                  open folder and name of the link's target, releasing the link's own folder, and reading a final link in
+                  the folder that the written path leads to, also when a folder link of the path leads into another
+                  root; creating folders only for
                   the path the caller wrote and never from a link's text; refusing a target name that a written name
                   would be refused (a trailing dot or space and a reserved device name under Windows rules); and, when
                   asked, refusing with NetworkRefused a reach that ran with reduced guarantees before any change.
@@ -143,3 +145,4 @@ sections:
                   - ParentWalker_ReachWriteTarget_LinkAtName_FollowNameBlockRefusedWithinTarget
                   - ParentWalker_ReachWriteTarget_DanglingLink_FoldersNeverCreatedFromLinkText
                   - ParentWalker_ReachWriteTarget_TargetFolderReduced_MarkedOrRefusedUnreported
+                  - ParentWalker_ReachWriteTarget_ParentLinkIntoOtherRoot_FinalLinkResolvedInReachedFolder

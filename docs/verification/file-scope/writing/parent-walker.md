@@ -92,3 +92,8 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_ReachWriteTarget_TargetFolderReduced_MarkedOrRefusedUnreported` - a target folder reported on a
     network file system, with reduced guarantees accepted, is returned marked reduced, and is refused with
     `NetworkRefused` and no handle when the caller cannot report it.
+  - `ParentWalker_ReachWriteTarget_ParentLinkIntoOtherRoot_FinalLinkResolvedInReachedFolder` - with two folder roots,
+    `root/to-outside` a folder link to the second root, `outside/final` a link to `outside/real-dir`, and a decoy
+    `outside/to-outside/final` a link to `outside/decoy-dir`, a write to `to-outside/final` resolves to the folder
+    `outside` and the name `real-dir` under the second root, never to the decoy that the written segments spell below
+    that root.

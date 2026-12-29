@@ -74,11 +74,16 @@ replaces, following the scope's link mode when the final name is a link:
 2. Read the final name with `StatChild` relative to the verified folder, never following it (a denial throws
    `UnauthorizedAccessException` naming the path as written). A name that is not a link, or does not exist, is changed
    where it stands: the result of step 1 is returned.
-3. A link: `PathWalker.ResolveParent(parent.Root, parent.Requested, path)` decides by the link mode: Block refuses it
-   with `LinkRefused` naming the link as written; Within walks it from held handles and returns the folder and name of
-   its target, provided the target lies under a folder root of a scope that allows changes (`OutsideRoots`, `Denied` for
-   the file of a file root, `NotRegularFile`, `NotFound`, or the 40-link `LinkRefused` otherwise). The link's own folder
-   is released, so the caller owns exactly one folder. No folder is created from a link's text: `createMissing` applies
+3. A link: `PathWalker.ResolveParent(parent.Root, parent.Requested, path)` decides by the link mode. `Root` and
+   `Requested` are the pair of step 2 of `Reach` (the root that holds the written path and the segments below it), so
+   the walk follows a folder link of the path again, to the root it lands under, exactly as the reach did, and reads the
+   final link in the folder the written path leads to; a folder link into another root never makes the written segments
+   be searched below that root (pinned by
+   `ParentWalker_ReachWriteTarget_ParentLinkIntoOtherRoot_FinalLinkResolvedInReachedFolder`). Block refuses it with
+   `LinkRefused` naming the link as written; Within walks it from held handles and returns the folder and name of its
+   target, provided the target lies under a folder root of a scope that allows changes (`OutsideRoots`, `Denied` for the
+   file of a file root, `NotRegularFile`, `NotFound`, or the 40-link `LinkRefused` otherwise). The link's own folder is
+   released, so the caller owns exactly one folder. No folder is created from a link's text: `createMissing` applies
    only to step 1.
 4. The target's name comes from untrusted link text, so it must pass the same lexical rule as a written final name (step
    5 of `Reach`: a trailing dot or space is `InvalidName`, a reserved device name `ReservedName`, under the Windows

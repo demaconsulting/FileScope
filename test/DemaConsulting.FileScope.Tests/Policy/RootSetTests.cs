@@ -1111,8 +1111,8 @@ public class RootSetTests
         foreach (var given in cases)
         {
             var failAt = 0;
-            RootSet? opened = null;
-            while (opened is null)
+            var opened = false;
+            while (!opened)
             {
                 failAt++;
                 var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
@@ -1128,8 +1128,8 @@ public class RootSetTests
                 // Act: the injected failure moves one operation later each round, until it is beyond the last operation
                 try
                 {
-                    opened = RootSet.Open(primitives, tree.Base, given, LinkMode.Block, false);
-                    opened.Dispose();
+                    using var roots = RootSet.Open(primitives, tree.Base, given, LinkMode.Block, false);
+                    opened = true;
                 }
                 catch (InvalidOperationException ex)
                 {

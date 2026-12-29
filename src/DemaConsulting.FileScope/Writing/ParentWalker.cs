@@ -229,7 +229,11 @@ internal sealed class ParentWalker
         // The link's own folder is released whatever the outcome: the caller owns only the target's
         using (parent)
         {
-            // The link is decided by the mode: refused at Block, walked from held handles at Within
+            // The link is decided by the mode: refused at Block, walked from held handles at Within. The walk starts from
+            // the root the written path was resolved below, with the written segments (the pair the reach was made from,
+            // which is also what a folder link of the path is followed from, to the root it lands under), so the final
+            // link is read in the folder the written path leads to and never in one that the segments spell under another
+            // root. Nothing is carried over from the reach but the decision: the target is decided by its own walk
             var target = Walker.ResolveParent(parent.Root!, parent.Requested, path);
             if (!target.Decision.IsAllowed)
             {
