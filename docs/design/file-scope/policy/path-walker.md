@@ -46,9 +46,11 @@ decision, so `Scope.Check`, `ParentWalker`, and every operation refuse the same 
 Writing subsystem reaches the folders of an output in the follow mode; it throws `InvalidOperationException` for a
 contained scope, which never opens by path.
 
-**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing = 0)`**
+**`Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing = 0, int writtenTail = int.MaxValue)`**
 (`inputTrailing` is the number of written segments of `input` after the walked ones: 0 for a whole path, 1 for the
-parent of a change's target, see *ParentWalker*):
+parent of a change's target, see *ParentWalker*; `writtenTail` is how many of the last segments of `relative` are
+written segments of `input`: every segment for a path written below its root, fewer for a root of a scope that was
+reached through a link on its path, see *RootSet*; a link before them is not named):
 
 1. With no segments, reopen the root handle so the caller owns what is returned (a file root is refused with
    `OutsideRoots` instead: the folder that holds it is not part of its grant; `RootSet.RootFor` never produces this).
@@ -90,7 +92,8 @@ parent of a change's target, see *ParentWalker*):
      reports no race safety.
 4. On a link, name it (issue 34): until a target has been spliced the queue holds exactly the segments of `relative`
    after the link, so `PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing)` is the caller's text through
-   it (null for a link above the written text, and for every link after a splice, whose name the caller never wrote).
+   it (null for a link above the written text, for a link before the last `writtenTail` segments, and for every link
+   after a splice, whose name the caller never wrote).
    Ask `CheckLink(input, linkPath)` (block refuses with `LinkRefused` naming it), read the target with `ReadLink`, and
    splice it into the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8
    times, then refused with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the

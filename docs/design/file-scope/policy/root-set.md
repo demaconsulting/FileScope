@@ -8,7 +8,9 @@ each root as the real path of an open folder handle when the scope is created an
 that handle open for the scope's lifetime, so a later rename or replacement of a folder above a root cannot move the
 boundary. A root named by the host is trusted: its path is opened once, following links. A root that lies inside another
 root of the scope is not: the path to it runs through content of the outer root, so it is opened through that root
-under the scope's link mode, by the walk every access uses, and any refusal fails the creation (FileScope issue 54). It
+under the scope's link mode, by the walk every access uses, and any refusal fails the creation (FileScope issue 54).
+**Which root lies inside which is decided by the file system, by the identity of the folders a root's path passes, never
+by how the roots are spelled** (see *Nesting by Identity* below). It
 classifies each root's file system; the fail-closed decisions on that classification and on the platform's
 capabilities (decision D5) are made by *Scope* when it creates a contained scope.
 
@@ -28,18 +30,31 @@ capabilities (decision D5) are made by *Scope* when it creates a contained scope
 Each `HeldRoot` records `RequestedPath` (the root resolved against the base), `RealPath` and `RealSegments` (the real
 path of the opened folder), `Handle` (the held folder handle), `IsLocal` (the root's file system is classified `Local`
 and the root is not written as a network path), `Identity` (the file-system identity read from the root's handle, for
-`IsRoot`), and `Spellings` (both spellings with their segment counts). A file root holds the folder that holds the file,
+`IsRoot`), `FolderIdentity` (the identity of the folder the root holds, for a file root its holding folder; what the
+roots are compared by when it is decided which lies inside which), and `Spellings` (both spellings with their segment
+counts). A file root holds the folder that holds the file,
 so these describe that folder, and it also records `LeafName` (the file's name as written; `IsFile` is true exactly when
 it is set), `AllowedPath` (the folder's real path joined with the leaf, which `Scope.Roots` lists), and no `Identity`.
 `Admits(relative)` is the only difference between the two kinds: a folder root admits any segments below it, a file root
 admits exactly its one name (under the platform's identity rule), so a sibling, a name that only starts with the file's
 name, the folder itself, and a path below the file are outside it. Invariants: the set is immutable after `Open`; every
-held handle names a folder; duplicate roots are kept (a root equal to another is a duplicate, never nested); a root
-inside another folder root is opened through the deepest open root that contains it, never by its path; the roots are
-held in the order given, whatever order they were opened in.
+held handle names a folder; duplicate roots are kept (a root equal to another, by identity, is a duplicate, never
+nested); a root inside another folder root, by the identity of the folders its path passes, is opened from that root's
+held handle under the link mode, never by its path; the roots are held in the order given, whatever order they were
+opened in and whatever they were spelled as.
 
-A root is *nested* in a folder root when its resolved path has at least one segment below that root's requested or real
-spelling (the two spellings `RootFor` matches). A file root contains nothing, so no root is nested in one.
+##### Nesting by Identity
+
+A root is *nested* in a folder root when the walk of its path, name by name from the file-system root, stands in a
+folder that has the identity of that root and still has a name to walk below it. The decision is made by the file
+system, from handles, and never by comparing the text of two roots, so aliases and junction or symbolic-link spellings
+of the outer root, short (8.3) names, case variants, extended (`\\?\`) and network forms, trailing dots and spaces, and
+the order the roots are given in change nothing. Only a folder root can contain a root (a file root contains nothing,
+and the folder that holds a file root is not part of its grant), and a root with the same identity as another is a
+duplicate, not nested in it. Ancestors above the first such folder are the host's own path and stay trusted, links
+included; everything below it is content of that root and is walked from its held handle under the link mode (the #54
+rule), however the path reached it: through an alias, a link to a link planted inside it, or a link into the middle of
+it. The reasons the approach is correct, and what stays trusted, are in the threat model (*Nested Roots*, R27).
 
 #### Key Methods
 
@@ -49,36 +64,50 @@ spelling (the two spellings `RootFor` matches). A file root contains nothing, so
    working directory is never used); normalize it.
 2. In the follow mode, refuse any root with `InvalidOption` and return an empty set with `HasRaceSafety` true.
 3. In the contained modes, refuse an empty root list with `InvalidOption`.
-4. Resolve every root against the base with `FsPath.Resolve`, before any I/O, and classify it as an *outer* root when no
-   other root's requested spelling contains it (equal paths are duplicates, not containment).
-5. Open each outer root with `OpenRoot` (following links, because folders above and at a root the host names are
+4. Resolve every root against the base with `FsPath.Resolve`, before any I/O.
+5. **Learn.** Open each root with `OpenRoot` (following links, because folders above and at a root the host names are
    trusted), read its facts, refuse anything that is neither a folder nor a regular
    file with `NotFound`, and capture the real path from `GetRealPath` (the requested spelling when the platform reports
-   none). A regular file becomes a file root: its folder is opened the same way and held instead, and the file's name
+   none) and the identity of its folder (`FolderIdentity`). A regular file becomes a file root: its folder is opened the
+   same way and held instead, and the file's name
    as written is the one admitted name; the name is not followed, so a link at it is decided by the link mode on every
    access, as for a link inside a folder root. A file root written with a short (8.3) name on Windows is refused with
    `ShortName` (every later access spells the long name, so the alias would never be admitted). A root is local when
    its facts (for a file root, both the file's and its folder's) report `FileSystemLocality.Local` and its requested
    spelling is not a UNC path: a file server may report any
    file-system name, so a root written as a network path is never local. The handles opened for a root are closed on
-   every failure.
-6. An outer root whose requested path lies strictly below another outer root's *real* path is nested too (the host wrote
-   the outer root's real path, for example `/private/var` for a root given as `/var`, but the folders below it are not
-   the host's): close its handle and treat it as a nested root.
-7. Open the nested roots one at a time, the shallowest first, each one whose container is already open, through a
+   every failure. Nothing is decided on these handles yet: a root reached through a link inside another root has only
+   been looked at.
+6. **Classify.** For each root that has a candidate container (another folder root whose folder is not the same folder;
+   for a file root, any folder root), walk its path name by name from the file-system root (`TraceRoot`): open one name
+   relative to the folder held before it, never following a link; when the name is a link, read it and walk its target
+   the same way (a relative target from the link's folder, an absolute target from its own file-system root, `..` back
+   to the folder held before, at most 40 links); read the identity of every folder the walk stands in from its handle.
+   The first folder that has the identity of a candidate and a name still to be walked below it is the container: the
+   walk stops there and returns the names still to be walked (which may hold `..` from a link) and how many of them are
+   the root's written names. A file root is walked to the folder that holds it, with its own name as the name still to
+   be walked. A walk that stands in no candidate is the host's own path and must end at the folder that was learned, or
+   the root is refused with `Changed` (a path whose walk by names and whose open by path disagree cannot be classified).
+   A path that cannot be walked name by name (a link whose target is a network, device, or volume form, a folder that
+   cannot be opened, a path that is gone, a loop) is refused with `InvalidOption`, because it cannot be shown to stay
+   clear of the other roots. A scope with a single folder root, or whose folder roots are all one folder, has no
+   candidate and no root is walked.
+7. **Open.** Close the handles learned for the nested roots and open each of them again from the held handle of the
+   root that has the identity of its container, the shallowest first, once such a root is held, through a
    `PathWalker` over a view of the roots opened so far (the same `RootSet` type over the open list, which owns no handle
    and is never disposed) with an `AccessEvaluator` that allows hard links (they are decided per access, as for any file
    root) and accepts reduced guarantees (decided from the root's locality by `Scope.Create`, as for any root), and
-   without the kernel fast path (the component walk names the link it refuses). The walk is `TryOpen` of the root's
-   text, so the written-path rules apply (a short name or a trailing dot on its way is refused), then link
-   classification (`LinkRefused` at Block, a target under no open root `OutsideRoots` at Within), the mount boundary
-   (`MountCrossing` unless the entry is already a held root) and the decision on the opened handle. The facts of the
-   first walk say what the root is; a folder is walked again and held, and a regular file becomes a file root whose
-   holding folder is walked to and held, with the file's name as written the one admitted name. The root is local only
-   when no walk was marked as reduced. Roots that are left over, because each lies inside a root that is not open (a
-   file root, or roots that lie inside each other by their real paths), have nothing to be opened through and are
-   refused with `InvalidOption`. A refusal of a nested root is thrown with the hint that the root is inside another root
-   and should be named by its real path.
+   without the kernel fast path (the component walk names the link it refuses). The names below the container are
+   walked by `PathWalker.Resolve`, so the link classification (`LinkRefused` at Block, a target under no open root
+   `OutsideRoots` at Within), the mount boundary (`MountCrossing` unless the entry is already a held root) and the
+   decision on the opened handle apply; the written-path rules apply to the root's text first (a short name or a
+   trailing dot refuses it). A link is named in a refusal only when it is one of the root's own written names. A file
+   root is walked in full first (its own name, which must still be a file, so a link at it is decided by the link mode
+   at creation) and then to the folder that holds it, which is held, with the file's name as written the one admitted
+   name. The folder reached must be the folder that was learned, or the root is refused with `Changed`. The root is
+   local only when no walk was marked as reduced. Roots whose container is never held, because each is the container of
+   the other (or of a root that is), have nothing to be opened through and are refused with `InvalidOption`. A refusal
+   of a nested root is thrown with the hint that the root is inside another root and should be named by its real path.
 8. Store the held roots at the index they were given, so `Roots` keeps the order given.
 9. Record `HasRaceSafety` as true only when the primitives report every `RaceSafe` operation and every root is local.
    `HasRaceSafety` describes the platform and the roots at creation; with the opt-in, a folder or entry on a file
@@ -115,17 +144,21 @@ cannot be opened (`IOException` or `UnauthorizedAccessException`, kept as the in
 file nor a folder, and a `ShortName` fault for a file root written with a short (8.3) name on Windows, and a form fault
 from the Paths subsystem for a root or base that cannot be resolved. A root inside another root is refused with the
 decision of its walk, thrown as the access refusal it is (`LinkRefused` naming the link at Block, `OutsideRoots` at
-Within with the link named in the message, `MountCrossing`, and the others of a walk), or as `NotFound`, `ShortName`, or
-`InvalidOption` as above; roots that cannot be opened through any other root are refused with `InvalidOption`. Null
+Within with the link named in the message, `MountCrossing`, and the others of a walk), as `Changed` when a root is not
+the folder it was learned to be, or as `NotFound`, `ShortName`, or `InvalidOption` as above; a root whose path cannot be
+walked name by name, and roots that cannot be opened through any other root, are refused with `InvalidOption`; a root
+named inside a file root is a path that does not exist, so `NotFound`. Null
 arguments throw `ArgumentNullException`. The lookups do not throw for unmatched paths; they return `null`.
 
 #### Dependencies
 
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `PathIdentity`, `IdentityRules`, `ResolvedPath`, and
   `PathException`.
-- **Primitives** - `IFileSystemPrimitives` (`OpenRoot`, `GetInfo`, `GetRealPath`, `Capabilities`) and `FsHandle`.
-- `PathWalker`, `AccessEvaluator`, `WalkResult`, `PathDecision`, and `OpenIntent` - to open a nested root through the
-  roots already open (the walker uses the root set for its roots, so the two units depend on each other).
+- **Primitives** - `IFileSystemPrimitives` (`OpenRoot`, `OpenChild`, `ReadLink`, `GetInfo`, `GetRealPath`,
+  `Capabilities`) and `FsHandle`; `OpenChild` and `ReadLink` walk the path of a root by names.
+- `PathWalker`, `AccessEvaluator`, `WalkResult`, `PathDecision`, and `OpenIntent` - to open a nested root from the
+  roots already open (the walker uses the root set for its roots, so the two units depend on each other);
+  `PathWalker.InterpretTarget` reads a link's target for the walk of a root's path.
 - `LinkMode` (part of the `ScopeOptions` unit).
 
 #### Callers

@@ -9,8 +9,9 @@ namespace DemaConsulting.FileScope;
 ///     Capturing each root's real path from its open handle, and starting every contained walk from that held handle,
 ///     keeps the boundary where it was when the scope was created. A root is a folder, or a single regular file,
 ///     which behaves exactly like a folder root that contains only that file: the held handle is the folder that holds
-///     the file, and only the file's name is admitted below it. A root that lies inside another root of the scope is
-///     opened through that root (under the link mode), because the path to it runs through content that the contained
+///     the file, and only the file's name is admitted below it. A root that lies inside another root of the scope, by the
+///     identity of the folders its path passes, is opened from that root's held handle (under the link mode), because the
+///     path to it runs through content that the contained
 ///     modes do not trust. The root set only opens and classifies the roots:
 ///     the fail-closed decisions (primitives without race-safe operations, roots not on a known local file system) are
 ///     made by <see cref="Scope"/> when a scope is created, which is the only constructor of a root set outside the
@@ -33,7 +34,16 @@ internal sealed class RootSet : IDisposable
 
     /// <summary>The fix of the refusal of roots that lie inside each other and so have no root to be opened through.</summary>
     private const string NestedRootsCannotOpenHint =
-        "this root cannot be opened through another root (it is inside a file root, or roots are inside each other by their real paths); name each root by its real path";
+        "this root cannot be opened through another root (roots are inside each other, by the folders their paths pass); name each root by its real path";
+
+    /// <summary>The fix of the refusal of a root whose path cannot be walked name by name.</summary>
+    private const string UntraceableRootHint =
+        "the path to this root must be walked name by name, from the file-system root, to tell whether it passes through another root, " +
+        "and a folder or link on its way cannot be (a link to a network, device, or volume target, a folder the process cannot open, or a path that changed); name the root by its real path";
+
+    /// <summary>The fix of the refusal of a root that is not the folder it was learned to be.</summary>
+    private const string RootChangedHint =
+        "the folder this root names changed while the scope was being created; create the scope again once the folders on the path are stable";
 
     /// <summary>
     ///     Initializes a new instance of the <see cref="RootSet"/> class.
@@ -113,16 +123,18 @@ internal sealed class RootSet : IDisposable
     ///     Opens the roots of a scope.
     /// </summary>
     /// <remarks>
-    ///     Each outer root is resolved against the base folder, opened through the primitives (following links, because
+    ///     Each root is resolved against the base folder, opened through the primitives (following links, because
     ///     folders above and at a root the host names are trusted), and replaced by the real path of the open handle. A
-    ///     root that lies inside another root of the scope (by its written or its real spelling, see
-    ///     <see cref="OpenRoots"/>) is not trusted that way: the path to it runs through content of the other root, so it
-    ///     is opened through that root, under the scope's link mode, and any refusal fails the creation of the scope.
+    ///     root that lies inside another root of the scope is not trusted that way: the path to it runs through content
+    ///     of the other root, so it is opened from the held handle of that root, under the scope's link mode, and any
+    ///     refusal fails the creation of the scope. Which root lies inside which is decided by the file system, by the
+    ///     identity of the folders the path of each root passes, and never by comparing the text of two roots (see
+    ///     <see cref="OpenRoots"/>).
     ///     A root that is an
     ///     existing regular file becomes a file root: the folder that holds it is held instead, as for a folder root, and
     ///     the file's name (as written, never followed) is the one name admitted below it. Duplicate roots are kept, and
-    ///     are not nested (a root equal to another is opened as the host wrote it); the roots are held in the order
-    ///     given, whatever order they were opened in. In the contained modes the root handles stay open until <see cref="Dispose"/>. A root is
+    ///     are not nested (a root that is the same folder as another is opened as the host wrote it); the roots are held
+    ///     in the order given, whatever order they were opened in. In the contained modes the root handles stay open until <see cref="Dispose"/>. A root is
     ///     classified as local (<see cref="HeldRoot.IsLocal"/>) only when its file system is positively identified as
     ///     local (for a file root, both the file's and its folder's) and it is not written as a network path, because the
     ///     policy's hard-link and removed-name refusals rely
@@ -147,14 +159,17 @@ internal sealed class RootSet : IDisposable
     ///     with <see cref="PathFault.NotFound"/> when a root does not exist or is neither a regular file nor a folder (a
     ///     device, pipe, or socket); with <see cref="PathFault.ShortName"/> when a file root is written with a short (8.3)
     ///     name on Windows or a nested root has a short name in its path; with <see cref="PathFault.InvalidOption"/>
-    ///     also when roots lie inside each other by their real paths or inside a file root, so that none can be opened
-    ///     through another; and with a form fault for a root that cannot be resolved.
+    ///     also when roots are each other's container so that none can be opened through another, or the path of a root
+    ///     cannot be walked name by name; and with a form fault for a root that cannot be resolved. A root named inside a
+    ///     file root does not exist and is <see cref="PathFault.NotFound"/>.
     /// </exception>
     /// <exception cref="PathAccessException">
     ///     Thrown when a root inside another root is refused: with <see cref="PathFault.LinkRefused"/> in the block mode
-    ///     for a link on its way, naming the link; with <see cref="PathFault.OutsideRoots"/> in the within mode when a
+    ///     for a link on its way, naming the link when it is one of the names the root was written with; with
+    ///     <see cref="PathFault.OutsideRoots"/> in the within mode when a
     ///     link on its way leads outside every open root; with <see cref="PathFault.MountCrossing"/> when it is on
-    ///     another mounted file system than the folder that contains it; and with the other decisions of a walk.
+    ///     another mounted file system than the folder that contains it; with <see cref="PathFault.Changed"/> when the
+    ///     folder it names changed while the scope was being created; and with the other decisions of a walk.
     /// </exception>
     public static RootSet Open(
         IFileSystemPrimitives primitives,
@@ -219,18 +234,37 @@ internal sealed class RootSet : IDisposable
     }
 
     /// <summary>
-    ///     Opens every root, outer roots first, and stores each held root at the index it was given.
+    ///     Opens every root and stores each held root at the index it was given: a root that lies inside another root of
+    ///     the scope is opened through that root, under the scope's link mode, and every other root as the host wrote it.
     /// </summary>
     /// <remarks>
-    ///     A root that lies inside another root of the scope is opened through that root, under the scope's link mode,
-    ///     and never by its path: the path to it runs through content of the outer root, which is exactly what the
-    ///     contained modes do not trust. The roots are opened in three steps. First the outer roots (those no other root
-    ///     lexically contains, by the spelling it was written in) are opened as always. Then an outer root that lies
-    ///     inside another outer root's real path, which is known only once that root is open, is closed again and joins
-    ///     the nested roots (the host wrote the outer root's real path, but the folders below it are not the host's).
-    ///     Last the nested roots are opened one at a time, the shallowest first, each through the deepest root already
-    ///     open that contains it. Roots that contain each other this way, or that lie inside a file root, have no root
-    ///     to be opened through and are refused. Whatever the order given, the held roots are stored in it.
+    ///     <para>
+    ///         The file system, never the spelling, decides which root lies inside which: two spellings of one folder (an
+    ///         alias, a junction, a short name, a case variant, an extended or network form) are one folder, and the
+    ///         order the roots are given in changes nothing. The roots are opened in three steps.
+    ///     </para>
+    ///     <para>
+    ///         <b>Learn.</b> Every root is opened as the host wrote it (following links, which the host's own folders
+    ///         may contain), which tells what the root is and the identity of its folder. Nothing is decided on these
+    ///         handles yet: a root reached through a link inside another root has only been looked at.
+    ///     </para>
+    ///     <para>
+    ///         <b>Classify.</b> The path of each root is then walked again, name by name from the file-system root and
+    ///         never by path (see <see cref="TraceRoot"/>), and the identity of every folder the walk stands in, links
+    ///         followed on the way included, is compared with the identities learned for the folder roots. The first
+    ///         folder that is another folder root, with a name still to be walked below it, is the root that contains
+    ///         this one: everything below that point is content of that root, however the path reached it. A walk that
+    ///         meets no other folder root is the host's own path, and must end at the identity that was learned. Only
+    ///         the file system tells; no text of a root is compared with another.
+    ///     </para>
+    ///     <para>
+    ///         <b>Open.</b> A root that lies inside another is closed and opened again from the held handle of the root
+    ///         that contains it (see <see cref="OpenNestedRoot"/>), under the scope's link mode and every other rule of a
+    ///         walk, outer roots first: a root is opened once a root with the identity of its container is held. Roots
+    ///         that are each other's container, or whose container is never held, have no root to be opened through and
+    ///         are refused. A scope with a single folder root, or whose folder roots are one folder, has nothing to
+    ///         classify and is not walked.
+    ///     </para>
     /// </remarks>
     /// <param name="primitives">The primitives.</param>
     /// <param name="baseDirectory">The normalized base folder.</param>
@@ -255,32 +289,30 @@ internal sealed class RootSet : IDisposable
             ArgumentNullException.ThrowIfNull(root);
             return FsPath.Resolve(baseDirectory, root, rules);
         }).ToList();
-        var opened = new List<HeldRoot>();
 
-        // The outer roots are opened as the host wrote them
-        var outer = Enumerable.Range(0, roots.Count)
-            .Where(index => !requested.Any(other => IsBelow(other, requested[index], rules)))
-            .ToList();
-        foreach (var index in outer)
+        // Learn: open every root as the host wrote it
+        for (var index = 0; index < roots.Count; index++)
         {
             held[index] = OpenRoot(primitives, baseDirectory, requested[index], roots[index], rules);
-            opened.Add(held[index]!);
         }
 
-        // An outer root below another outer root's real path is nested too, so it is not trusted: close it
-        var pending = new List<int>();
-        foreach (var index in outer.Where(index => outer.Any(other => other != index && Encloses(held[other]!, requested[index], rules))).ToList())
-        {
-            opened.Remove(held[index]!);
-            held[index]!.Dispose();
-            held[index] = null;
-            pending.Add(index);
-        }
-
-        pending.AddRange(Enumerable.Range(0, roots.Count).Where(index => !outer.Contains(index)));
-        if (pending.Count == 0)
+        // Classify: which roots lie inside another, by the identity of the folders their paths stand in
+        var nested = Classify(primitives, requested, roots, held!);
+        if (nested.Count == 0)
         {
             return;
+        }
+
+        // A nested root is not trusted: close what was learned of it, and open it again through its container
+        foreach (var index in nested.Keys)
+        {
+            held[index]!.Dispose();
+        }
+
+        var opened = Enumerable.Range(0, roots.Count).Where(index => !nested.ContainsKey(index)).Select(index => held[index]!).ToList();
+        foreach (var index in nested.Keys)
+        {
+            held[index] = null;
         }
 
         // The walker sees only the roots opened so far (a link target is mapped onto a root only if that root is open).
@@ -288,44 +320,251 @@ internal sealed class RootSet : IDisposable
         // from each root's locality, so neither refuses a root here. This view owns no handle and is never disposed.
         var view = new RootSet(primitives, baseDirectory, mode, hasRaceSafety: false, acceptsReducedGuarantees: true, opened);
         var walker = new PathWalker(view, new AccessEvaluator(view, allowHardLinks: true), useKernelFastPath: false);
+        var pending = nested.Keys.ToList();
         while (pending.Count > 0)
         {
+            // The shallowest root whose container is held, so that a link of a deeper root may lead into it
             var next = pending
-                .Where(index => opened.Any(root => Encloses(root, requested[index], rules)))
+                .Where(index => opened.Any(root => root.Identity == nested[index].Container))
                 .OrderBy(index => requested[index].Segments.Count)
                 .Select(index => (int?)index)
                 .FirstOrDefault() ?? throw new PathException(PathFault.InvalidOption, roots[pending[0]], NestedRootsCannotOpenHint);
-            held[next] = OpenNestedRoot(walker, requested[next], roots[next]);
+            var container = opened.First(root => root.Identity == nested[next].Container);
+            held[next] = OpenNestedRoot(walker, container, requested[next], roots[next], nested[next]);
             opened.Add(held[next]!);
             pending.Remove(next);
         }
     }
 
     /// <summary>
-    ///     Decides whether a path lies strictly inside another, by segments and under the identity rules.
-    /// </summary>
-    /// <param name="outer">The possible container.</param>
-    /// <param name="inner">The possible contained path.</param>
-    /// <param name="rules">The lexical rules.</param>
-    /// <returns>True when <paramref name="inner"/> has at least one segment below <paramref name="outer"/>.</returns>
-    private static bool IsBelow(ResolvedPath outer, ResolvedPath inner, PathRules rules) =>
-        inner.Segments.Count > outer.Segments.Count &&
-        FsPath.IsUnderNormalized(outer.Text, inner.Text, rules, IdentityRules.Current);
-
-    /// <summary>
-    ///     Decides whether an open root contains a path strictly below its folder, by its requested or real spelling.
+    ///     Finds the roots that lie inside another root of the scope, by the identity of the folders their paths stand in.
     /// </summary>
     /// <remarks>
-    ///     A file root contains nothing, and an equal path is a duplicate of the root, not inside it.
+    ///     Only a folder root can contain a root, and only one that is not the same folder as the root itself (a
+    ///     duplicate is no container), so a root with no such candidate is not walked. A root that no candidate contains
+    ///     is the host's own path: its walk must end at the folder that was learned for it, and a root that does not is
+    ///     refused as changed, because a path whose walk by names and whose open by path disagree cannot be classified.
     /// </remarks>
-    /// <param name="root">The open root.</param>
-    /// <param name="path">The resolved path.</param>
-    /// <param name="rules">The lexical rules.</param>
-    /// <returns>True when the path has at least one segment below the root's folder.</returns>
-    private static bool Encloses(HeldRoot root, ResolvedPath path, PathRules rules) =>
-        !root.IsFile &&
-        root.Spellings.Any(spelling => path.Segments.Count > spelling.Depth &&
-                                       FsPath.IsUnderNormalized(spelling.Text, path.Text, rules, IdentityRules.Current));
+    /// <param name="primitives">The primitives.</param>
+    /// <param name="requested">Each root as given, resolved against the base.</param>
+    /// <param name="roots">The roots as given.</param>
+    /// <param name="learned">The root opened as the host wrote it, by index.</param>
+    /// <returns>The roots that lie inside another root, by index, with where they lie.</returns>
+    /// <exception cref="PathException">Thrown when a root cannot be classified.</exception>
+    private static Dictionary<int, Nesting> Classify(
+        IFileSystemPrimitives primitives,
+        IReadOnlyList<ResolvedPath> requested,
+        IReadOnlyList<string> roots,
+        IReadOnlyList<HeldRoot> learned)
+    {
+        var nested = new Dictionary<int, Nesting>();
+        for (var index = 0; index < roots.Count; index++)
+        {
+            var root = learned[index];
+            var candidates = learned
+                .Where(other => !other.IsFile && (root.IsFile || other.FolderIdentity != root.FolderIdentity))
+                .Select(other => other.FolderIdentity)
+                .ToHashSet();
+            if (candidates.Count == 0)
+            {
+                continue;
+            }
+
+            // A file root is walked to the folder that holds it; its own name is the one name still to be walked
+            var trace = TraceRoot(primitives, requested[index], roots[index], candidates, namesLeft: root.IsFile ? 1 : 0);
+            if (trace.Container is { } container)
+            {
+                nested[index] = new Nesting(container, trace.Remaining, trace.Written, root);
+            }
+            else if (trace.End != root.FolderIdentity)
+            {
+                throw PathDecision.Refuse(PathFault.Changed, roots[index], RootChangedHint).ToException();
+            }
+        }
+
+        return nested;
+    }
+
+    /// <summary>
+    ///     Walks the path of a root name by name from the file-system root, and stops at the first folder that is one of
+    ///     the candidate containers with a name still to be walked below it.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Every step opens one name relative to the folder held before it, without following a link, so the walk
+    ///         stands in every folder the path passes: a link met on the way is read and its target is walked name by
+    ///         name too (a relative target from the link's folder, an absolute one from its own file-system root,
+    ///         <c>..</c> back to the folder held before), so a path that reaches a folder through any number of links
+    ///         still stands in the folders that lead to it. The identity of each folder is read from its handle.
+    ///     </para>
+    ///     <para>
+    ///         The folders above the first candidate are the host's own path and are followed as the host wrote them, so
+    ///         a link there is trusted. What is below a candidate is that root's content, and is walked from its held
+    ///         handle under the scope's link mode; the names still to be walked are returned for that. A target the walk
+    ///         cannot follow by names (a network, device, or volume target), a folder that cannot be opened, and a
+    ///         path that is gone are not guessed at: the root is refused, because a path that cannot be walked cannot
+    ///         be shown to stay clear of the other roots.
+    ///     </para>
+    /// </remarks>
+    /// <param name="primitives">The primitives.</param>
+    /// <param name="path">The root as given, resolved against the base.</param>
+    /// <param name="root">The root as given, for the refusal.</param>
+    /// <param name="candidates">The identities of the folder roots that may contain this root.</param>
+    /// <param name="namesLeft">How many of the last names of the path are not walked (the name of a file root).</param>
+    /// <returns>
+    ///     The candidate the walk stands in with the names still to be walked and how many of them are written names of
+    ///     the root; or, when there is none, the identity of the folder the walk ends in.
+    /// </returns>
+    /// <exception cref="PathException">Thrown with <see cref="PathFault.InvalidOption"/> when the path cannot be walked.</exception>
+    private static RootTrace TraceRoot(
+        IFileSystemPrimitives primitives,
+        ResolvedPath path,
+        string root,
+        IReadOnlySet<FileIdentity> candidates,
+        int namesLeft)
+    {
+        var rules = primitives.Rules;
+        var stack = new List<FsHandle> { OpenTraced(primitives, path.Root, root) };
+        try
+        {
+            // The last 'written' names of the queue are the names the root was written with; links add names before them
+            var queue = new LinkedList<string>(path.Segments);
+            var written = queue.Count;
+            var links = 0;
+            var entered = true;
+            while (true)
+            {
+                // A folder just entered: a candidate with a name to walk below it contains this root. A '..' next leaves
+                // the folder again, so it contains nothing of the path
+                if (entered)
+                {
+                    entered = false;
+                    while (queue.Count > 0 && queue.First!.Value is "" or ".")
+                    {
+                        queue.RemoveFirst();
+                    }
+
+                    written = Math.Min(written, queue.Count);
+                    var entry = primitives.GetInfo(stack[^1]).Identity;
+                    if (queue.Count > 0 && queue.First!.Value != ".." && candidates.Contains(entry))
+                    {
+                        return new RootTrace(entry, queue.ToList(), written, entry);
+                    }
+                }
+
+                if (queue.Count <= namesLeft)
+                {
+                    return new RootTrace(null, [], 0, primitives.GetInfo(stack[^1]).Identity);
+                }
+
+                var name = queue.First!.Value;
+                queue.RemoveFirst();
+                written = Math.Min(written, queue.Count);
+                if (name is "" or ".")
+                {
+                    continue;
+                }
+
+                // '..' returns to the folder held before; the file-system root is its own parent
+                if (name == "..")
+                {
+                    if (stack.Count > 1)
+                    {
+                        stack[^1].Dispose();
+                        stack.RemoveAt(stack.Count - 1);
+                    }
+
+                    continue;
+                }
+
+                var child = primitives.OpenChild(stack[^1], name, OpenIntent.ReadFolder);
+                if (child.Status == ChildStatus.Opened)
+                {
+                    stack.Add(child.Handle!);
+                    entered = true;
+                    continue;
+                }
+
+                // Anything but a link is a path that cannot be walked; a link is read and its target walked in turn
+                var target = child.Status == ChildStatus.Link ? primitives.ReadLink(stack[^1], name) : null;
+                var interpreted = target is null || ++links > PathWalker.MaxLinks ? null : PathWalker.InterpretTarget(target, rules);
+                if (interpreted is null)
+                {
+                    throw new PathException(PathFault.InvalidOption, root, UntraceableRootHint);
+                }
+
+                IEnumerable<string> segments;
+                if (interpreted.Value.Absolute is { } absolute)
+                {
+                    foreach (var handle in stack)
+                    {
+                        handle.Dispose();
+                    }
+
+                    stack.Clear();
+                    stack.Add(OpenTraced(primitives, absolute.Root, root));
+                    entered = true;
+                    segments = absolute.Segments;
+                }
+                else
+                {
+                    segments = interpreted.Value.Relative!;
+                }
+
+                foreach (var segment in segments.Reverse())
+                {
+                    queue.AddFirst(segment);
+                }
+            }
+        }
+        finally
+        {
+            foreach (var handle in stack)
+            {
+                handle.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Opens the file-system root a walk of a root's path starts from.
+    /// </summary>
+    /// <param name="primitives">The primitives.</param>
+    /// <param name="fileSystemRoot">The root of a path, such as <c>/</c> or <c>C:\</c>.</param>
+    /// <param name="root">The root as given, for the refusal.</param>
+    /// <returns>The open handle.</returns>
+    /// <exception cref="PathException">Thrown with <see cref="PathFault.InvalidOption"/> when it cannot be opened.</exception>
+    private static FsHandle OpenTraced(IFileSystemPrimitives primitives, string fileSystemRoot, string root)
+    {
+        try
+        {
+            return primitives.OpenRoot(fileSystemRoot);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new PathException(PathFault.InvalidOption, root, UntraceableRootHint, ex);
+        }
+    }
+
+    /// <summary>
+    ///     Where a root lies inside another root: the identity of the folder that contains it and the names to walk below
+    ///     that folder.
+    /// </summary>
+    /// <param name="Container">The identity of the folder root that contains the root.</param>
+    /// <param name="Remaining">The names still to be walked below the container, which may hold '..' from a link.</param>
+    /// <param name="Written">How many of the last of those names are the names the root was written with.</param>
+    /// <param name="Learned">The root as it was opened following links, closed once it is known to be nested.</param>
+    private sealed record Nesting(FileIdentity Container, IReadOnlyList<string> Remaining, int Written, HeldRoot Learned);
+
+    /// <summary>
+    ///     The outcome of walking the path of a root by names.
+    /// </summary>
+    /// <param name="Container">The identity of the candidate the walk stood in, or <see langword="null"/> when none.</param>
+    /// <param name="Remaining">The names still to be walked below the container.</param>
+    /// <param name="Written">How many of the last of those names are written names of the root.</param>
+    /// <param name="End">The identity of the folder the walk stopped in.</param>
+    private sealed record RootTrace(FileIdentity? Container, IReadOnlyList<string> Remaining, int Written, FileIdentity End);
+
 
     /// <summary>
     ///     Finds the deepest root that contains a resolved path, matching the root's requested or real spelling.
@@ -418,12 +657,12 @@ internal sealed class RootSet : IDisposable
     }
 
     /// <summary>
-    ///     Opens one outer root and captures its real path.
+    ///     Opens one root as the host wrote it and captures its real path.
     /// </summary>
     /// <remarks>
-    ///     The root is opened following links, only to learn what it is: the folders above and at an outer root are the
-    ///     host's own path, so they are trusted (a root inside another root is opened by
-    ///     <see cref="OpenNestedRoot"/> instead). A folder is held as it always was. A regular file
+    ///     The root is opened following links, only to learn what it is and what its folder is (its identity): nothing
+    ///     is decided on the handle until the roots are classified (see <see cref="OpenRoots"/>), and the handle of a root
+    ///     that proves to lie inside another root is closed and replaced by <see cref="OpenNestedRoot"/>. A folder is held as it always was. A regular file
     ///     becomes a file root, which is held exactly as a folder root that contains only that file: the folder that
     ///     holds it is opened the same way (the folders above it are followed once and trusted, as above a folder root)
     ///     and the file's name is the one name admitted below it. The name is the one written, so a link at it is not
@@ -507,71 +746,108 @@ internal sealed class RootSet : IDisposable
     }
 
     /// <summary>
-    ///     Opens one root that lies inside another root of the scope, through the roots already open, and captures its
+    ///     Opens one root that lies inside another root of the scope from the held handle of that root, and captures its
     ///     real path.
     /// </summary>
     /// <remarks>
-    ///     The path to a nested root runs through content of the outer root, so it is not trusted: the root is walked
-    ///     from the held handle of the root that contains it, one name at a time and never by its path, under the scope's
-    ///     link mode and every other rule of a walk (a link at Block, or at Within a link whose target is under no
-    ///     open root, a short name, a mount crossing). A refusal fails the creation of the scope. What the root is
-    ///     is learned by that walk first (the facts of its name): a folder is walked again and held, and a regular file
-    ///     becomes a file root, as for an outer root: the folder that holds it is walked to and held, and the file's
-    ///     name stays decided by the link mode on every access. The root is local only when no step of the walks was
-    ///     marked as reduced, which is the case when every folder passed and the entry itself are on a known local file
-    ///     system.
+    ///     The path to a nested root runs through content of its container, so it is not trusted: the names below the
+    ///     container (see <see cref="Nesting"/>) are walked from its held handle, one name at a time and never by path,
+    ///     under the scope's link mode and every other rule of a walk (a link at Block, or at Within a link whose target
+    ///     is under no open root, a short name, a mount crossing). A refusal fails the creation of the scope. A folder is
+    ///     held; for a regular file, which the root was learned to be, the walk first covers its own name (so a link at
+    ///     it is decided by the link mode when the scope is created, and it must still be a file), and then holds the
+    ///     folder that holds the file, as for an outer file root, whose name stays decided by the link mode on every
+    ///     access. The folder that was reached must be the folder that was learned for the root. The root is local only
+    ///     when no step of the walks was marked as reduced, which is the case when every folder passed and the entry
+    ///     itself are on a known local file system.
     /// </remarks>
     /// <param name="walker">The walker over the roots open so far.</param>
+    /// <param name="container">The held root with the identity of the folder that contains the root.</param>
     /// <param name="requested">The root as given, resolved against the base.</param>
     /// <param name="root">The root as given.</param>
+    /// <param name="nesting">Where the root lies: the names below its container.</param>
     /// <returns>The held root.</returns>
     /// <exception cref="PathException">Thrown when the root is refused as an input fault, and with <see cref="PathFault.NotFound"/> for a missing root or one that is neither a regular file nor a folder.</exception>
-    /// <exception cref="PathAccessException">Thrown when the walk refuses the root.</exception>
-    private static HeldRoot OpenNestedRoot(PathWalker walker, ResolvedPath requested, string root)
+    /// <exception cref="PathAccessException">Thrown when the walk refuses the root, or it is not the folder that was learned.</exception>
+    private static HeldRoot OpenNestedRoot(PathWalker walker, HeldRoot container, ResolvedPath requested, string root, Nesting nesting)
     {
         var primitives = walker.Roots.Primitives;
         var rules = primitives.Rules;
-        var baseDirectory = walker.Roots.BaseDirectory;
 
-        // Learn what the root is, by the same walk that will open it
-        var probe = WalkNestedRoot(walker, root, root, OpenIntent.Facts);
-        probe.Handle!.Dispose();
-        var facts = probe.Facts!;
-        string? leaf = null;
-        var folderPath = requested;
-        if (facts.Kind == EntryKind.File)
+        // Names that reach content under another spelling than the one a walk checks are refused, as for any written path
+        var hazards = PathSyntax.Parse(root, rules).Hazards;
+        if ((hazards & PathHazards.ShortName) != 0)
         {
-            leaf = requested.Segments[^1];
-            folderPath = new ResolvedPath(requested.Root, requested.Segments.Take(requested.Segments.Count - 1).ToList(), rules);
+            throw new PathException(PathFault.ShortName, root);
         }
-        else if (facts.Kind != EntryKind.Folder)
+
+        if ((hazards & PathHazards.TrailingDotOrSpace) != 0)
         {
-            throw new PathException(PathFault.NotFound, root, NotARootHint);
+            throw new PathException(PathFault.InvalidName, root);
+        }
+
+        // For a file root the names end with its own, which is walked first and then left to the folder that holds it
+        var leaf = nesting.Learned.LeafName;
+        var below = nesting.Remaining;
+        var written = nesting.Written;
+        var folderPath = requested;
+        var reduced = false;
+        if (leaf is not null)
+        {
+            var probe = WalkNestedRoot(walker, container, below, OpenIntent.Facts, root, trailing: 0, written);
+            probe.Handle!.Dispose();
+            reduced = probe.Decision.ReducedGuarantees;
+            if (probe.Facts!.Kind != EntryKind.File)
+            {
+                throw new PathException(PathFault.NotFound, root, NotARootHint);
+            }
+
+            below = below.Take(below.Count - 1).ToList();
+            written--;
+            folderPath = new ResolvedPath(requested.Root, requested.Segments.Take(requested.Segments.Count - 1).ToList(), rules);
         }
 
         // Hold the folder: the root itself, or the folder that holds a file root
-        var folder = WalkNestedRoot(walker, folderPath.Text, root, OpenIntent.ReadFolder);
-        var local = !probe.Decision.ReducedGuarantees && !folder.Decision.ReducedGuarantees;
+        var folder = WalkNestedRoot(walker, container, below, OpenIntent.ReadFolder, root, leaf is null ? 0 : 1, written);
+        var local = !reduced && !folder.Decision.ReducedGuarantees;
         return folder.Handle!.CloseOnFailure(handle =>
-            Capture(baseDirectory, rules, folderPath, handle, folder.RealPath, local, leaf, folder.Facts!.Identity));
+        {
+            // The folder the walk reached must be the one the root was learned to be, or the path changed in between
+            if (folder.Facts!.Identity != nesting.Learned.FolderIdentity)
+            {
+                throw PathDecision.Refuse(PathFault.Changed, root, RootChangedHint).ToException();
+            }
+
+            return Capture(walker.Roots.BaseDirectory, rules, folderPath, handle, folder.RealPath, local, leaf, folder.Facts.Identity);
+        });
     }
 
     /// <summary>
-    ///     Walks to a path of a nested root from the roots already open and decides on what the walk opens.
+    ///     Walks the names of a nested root from its container and decides on what the walk opens.
     /// </summary>
     /// <param name="walker">The walker over the roots open so far.</param>
-    /// <param name="path">The path to walk to.</param>
-    /// <param name="root">The root as given, for the refusal.</param>
+    /// <param name="container">The held root to walk from.</param>
+    /// <param name="relative">The names below the container.</param>
     /// <param name="intent">What the root will be used for: its facts, or to hold it as a folder.</param>
+    /// <param name="root">The root as given, for the refusal.</param>
+    /// <param name="trailing">How many written names of the root follow the last of <paramref name="relative"/>.</param>
+    /// <param name="written">How many of the last of <paramref name="relative"/> are written names of the root.</param>
     /// <returns>The opened entry, owned by the caller.</returns>
     /// <exception cref="PathException">Thrown when the path is refused as an input fault or is missing.</exception>
     /// <exception cref="PathAccessException">Thrown when the walk refuses the path.</exception>
-    private static WalkResult WalkNestedRoot(PathWalker walker, string path, string root, OpenIntent intent)
+    private static WalkResult WalkNestedRoot(
+        PathWalker walker,
+        HeldRoot container,
+        IReadOnlyList<string> relative,
+        OpenIntent intent,
+        string root,
+        int trailing,
+        int written)
     {
         WalkResult result;
         try
         {
-            result = walker.TryOpen(path, intent);
+            result = walker.Resolve(container, relative, intent, root, trailing, written);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -638,6 +914,7 @@ internal sealed class RootSet : IDisposable
         return new HeldRoot(requested, real, folder, local, leaf)
         {
             Identity = leaf is null ? identity : null,
+            FolderIdentity = identity,
             AllowedPath = leaf is null ? real.Text : FsPath.Join(real.Text, [leaf], rules),
         };
     }
@@ -741,6 +1018,16 @@ internal sealed class HeldRoot : IDisposable
     ///     caller allowed that folder explicitly (see <see cref="RootSet.IsRoot"/>).
     /// </remarks>
     public FileIdentity? Identity { get; init; }
+
+    /// <summary>
+    ///     Gets the identity of the folder this root holds: the root folder's, or for a file root the folder that holds
+    ///     the file (which is not granted, so <see cref="Identity"/> is <see langword="null"/>).
+    /// </summary>
+    /// <remarks>
+    ///     What the file system says this root is, whatever it was written as: the identity the roots of a scope are
+    ///     compared by when it is decided which root lies inside which.
+    /// </remarks>
+    public FileIdentity FolderIdentity { get; init; }
 
     /// <summary>
     ///     Gets both spellings of the root with their segment counts, for mapping written paths onto the root.

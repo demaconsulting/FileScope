@@ -96,6 +96,12 @@ agent this means:
 - A capability may be narrower than a folder root (a file root is read-only) but never more permissive.
 - The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
   that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
+  **Which root is inside which is decided by the file system, never by spelling:** the path of a root is walked name by
+  name from the file-system root, and the first folder it stands in that has the identity of another folder root, with a
+  name still to be walked below it, makes the root nested in that root, whatever alias, link, short name, case, form, or
+  order the roots were given in; everything below that folder is walked from its held handle under the link mode, and
+  only the ancestors above it, which the host wrote, stay trusted. No decision about nesting compares the text of two
+  roots.
 - An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
   the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
   any existing entry. These are the only three ways a link name is treated (decision C13). Decision C14 changes the
@@ -236,17 +242,34 @@ root runs through content of the outer root, which is exactly the content the co
 link planted there, such as `root/vendor` pointing to an outside folder, redirected a nested root `root/vendor/styles`
 outside every root when it was opened as the host's own path, in both modes and in both root orders. The rule is:
 
-- **Opened through the outer root.** Root B is *nested* in folder root A when B's resolved path has at least one segment
-  below A's requested or real spelling; equal paths are duplicates, not nested, and a file root contains nothing. B is
-  opened from A's held handle (the deepest open root that contains it), one name at a time and never by its path, by the
-  walk every access uses, under the scope's link mode. The outer roots are opened first, whatever order the roots are
-  given in, so the order is never a grant. An outer root written below another outer root's real path (the host wrote
-  the real path of a root that was given through a link, as `/private/var` for `/var` on macOS) is nested too.
-- **Refused as a whole.** At Block a link on the way refuses the creation with `LinkRefused`, naming the link; at Within
-  a link whose target is under no open root refuses it with `OutsideRoots`. There is no new fault: a nested root that is
+- **Opened through the outer root, decided by identity.** Root B is *nested* in folder root A when the walk of B's path,
+  name by name from the file-system root, stands in a folder that has A's file-system identity and still has a name to
+  walk below it; equal identities are duplicates, not nested, and a file root contains nothing. The file system decides,
+  never the spelling: an alias or junction of A, a symbolic link to A, a link to a link planted inside A, a link into
+  the middle of A, a short (8.3) name, a case variant, an extended (`\\?\`) or network form, and the order the roots
+  are given in all lead to the same folder, so none of them can hide a root from the rule (the reproduction of the hole
+  that a text comparison left: `outer/vendor` a junction to `outside`, and a sibling `alias` a junction to `outer`, so
+  that the roots `outer` and `alias/vendor` opened `outside` as the host's own path). B is opened from A's held handle,
+  one name at a time and never by its path, by the walk every access uses, under the scope's link mode. The outer
+  roots are opened first, whatever order the roots are given in, so the order is never a grant. The roots are first
+  opened as the host wrote them only to learn what they are (their kind and the identity of their folders); nothing is
+  decided on those handles, a nested root's is closed, and the folder reached by the held walk must be the folder that
+  was learned.
+- **What stays trusted.** The folders above the first folder the walk stands in that is another root are the host's own
+  path, links included (a host may write `/var`, a junction, or a drive alias); everything at or below a root's folder
+  is that root's content and is walked from its held handle under the link mode, however the path reached it. A link's
+  target is walked name by name too (from its own file-system root when absolute), so a path that reaches a root's
+  content through a link outside it is still seen to enter that root. A scope with a single folder root has nothing to
+  classify and is opened as before.
+- **Refused as a whole.** At Block a link on the way refuses the creation with `LinkRefused`, naming the link when it is
+  a name the root was written with; at Within a link whose target is under no open root refuses it with `OutsideRoots`.
+  There is no new fault: a nested root that is
   refused fails the whole creation, as any other bad root does, so the grant never changes silently, and the message
-  says to name the root by its real path. Roots that lie inside each other by their real paths, or inside a file root,
-  have no root to be opened through and are refused with `InvalidOption`.
+  says to name the root by its real path. Roots that are each other's container have no root to be opened through and
+  are refused with `InvalidOption`, as is a root whose path cannot be walked by names (a link to a network, device, or
+  volume target, a folder the process cannot open): it cannot be shown to stay clear of the other roots. A root that
+  is named inside a file root does not exist and is `NotFound`. A root whose walk and whose learned open disagree is
+  `Changed`.
 - **Every rule of a walk applies.** A nested root on another mount than the folder that contains it is `MountCrossing`
   (R3: a nested root is not the held-root exception, because an unprivileged bind or FUSE mount planted at exactly the
   nested path is the attack), a nested root on a file system that is not local is classified as not local (R15), and
@@ -790,9 +813,24 @@ there is no command line to inject into.
   **Names are checked on the way:** under the Windows rules a nested root spelled with a short (8.3) name is
   `ShortName`. **The way is decided at creation, and later:** the handles held for the roots keep the opened way in
   place on Windows (R9), and on Linux and macOS a link created afterwards is met, and refused or mapped, by every access
-  as for any path below a root. **Roots given by real paths of other roots:** an outer root written below another outer
-  root's real path is nested; roots that lie inside each other by their real paths, or inside a file root, are refused
-  with `InvalidOption` (fail closed; a host that writes such roots names each by its real path). **The outer roots are
+  as for any path below a root. **Nesting is decided by identity, with these limits:** the decision is made from handles
+  and never from spelling, so aliases, links, short names, case, forms, and order cannot hide a root. *The window:* the
+  roots are opened as the host wrote them to learn their identities and walked by names afterwards, so content of a
+  root that changes between the two is seen as a mismatch (`Changed`, fail closed) or as a nested root walked under
+  the link mode at that moment; a root cannot be made to look outside another root by a change inside it, because a
+  path that enters a root's folder is seen to enter it whatever the content below. A change to the host's own ancestors
+  during creation is out of scope, as before. *A non-link alias is not seen:* a folder that is the same file-system
+  object as a folder inside a root but is reached through something other than a link (a bind mount, a drive alias
+  made with `subst`, a hard-linked folder) is walked by names without ever standing in the root that contains it, so a
+  root named through such an alias is the host's own path; a host that makes such an alias and grants both has placed
+  it itself, as it places a mount (R3). *Cost:* in a scope with more than one folder root the path of each root is
+  walked by names from the file-system root, so every folder on it must be readable by the process (a folder that is
+  only searchable, or a link whose target is a network, device, or volume form, cannot be walked and refuses the root
+  with `InvalidOption`); a scope with a single folder root is not walked and behaves as before. **Roots given by real
+  paths of other roots:** a root written through the real path of another root (as `/private/var` for `/var` on macOS)
+  stands in that root and is nested; roots that are each other's container, and a root whose path cannot be walked by
+  names, are refused with `InvalidOption` (fail closed; a host that writes such roots names each by its real path).
+  **The outer roots are
   the host's own:** the paths of roots that are not inside another root stay trusted, because the host wrote them (a
   write access to their ancestors before the scope is created is out of scope).
 - **R28 - Writes through links (FileScope issue 55, decision C13).** A write at a name that is a link follows the link
@@ -818,7 +856,8 @@ there is no command line to inject into.
   pass the lexical name rules of a written name (a trailing dot or space and reserved device names are refused under the
   Windows rules). **`Scope.Check` is lexical:** it allows a link name and a hard-linked name that the write then
   refuses, so an allowed check is not a promise (T1). **The follow mode is unchanged:** a link at a written name is
-  replaced as a name, and whether Follow should write through links is an open owner question.
+  replaced as a name; the owner decided on 2026-12-29 (comment on issue 55) that Follow keeps "replace the name, never
+  write through" at the final name, with a link to a folder on the way followed as any path is (R29).
 - **R29 - Level 1 writes through a link on the way (decision C14, rule G9).** At the follow level (`Scope.Trusted()`,
   `LinkMode.Follow`) a write never goes through a link **at the final name**, which is replaced as a name, but a link to
   a folder **on the way** is followed like any path there: `linked-folder/out.pdf` is written wherever the link leads,

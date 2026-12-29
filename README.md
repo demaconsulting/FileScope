@@ -52,7 +52,9 @@ folder **on the way** is followed like any path there, so a write to `linked-fol
 leads. That is inherent to level 1, which has no roots; levels 2 and 3 are what stop it.
 
 A root that lies inside another root of the scope is opened through that root under the same level, never by its own
-path: a link planted inside a root cannot redirect a root nested in it. A nested root that needs a link the level
+path: a link planted inside a root cannot redirect a root nested in it. Which root lies inside which is decided by the
+file system, not by how the roots are written (an alias, a link to the outer root, a short name, another case or form,
+or the order given change nothing). A nested root that needs a link the level
 refuses is rejected when the scope is created; name its real path instead.
 
 Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot

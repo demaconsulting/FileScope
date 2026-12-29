@@ -219,7 +219,7 @@ sections:
               Decomposes FileScope-System-AtomicOutputs: an output's destination is inspected before it is replaced
               (to keep its permissions or refuse a folder) and confirmed after; opening it for reading fails for a
               file the process may not read, which made it look like a new name (review of pull request 6). The link
-              count lets a write refuse a hard-linked destination as a read does (FileScope-System-LinkAwareWrites).
+              count lets a write refuse a hard-linked destination as a read does (FileScope-System-LinkWriteHardLink).
             children:
               - FileScope-Primitives-PosixPrimitives-NameMetadata
               - FileScope-Primitives-WindowsPrimitives-NameMetadata

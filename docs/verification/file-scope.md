@@ -89,6 +89,21 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   refused, and one reached without a link is read;
   `FileScope_Contained_NestedRootThroughLinkInsideOuter_WithinOpensBlockRefuses` - a link whose target stays under the
   outer root is followed at Within and refused at Block.
+- **NestedRootsIdentity**: `FileScope_Contained_NestedRootThroughOtherSpellingOfOuter_CreationRefusedBeforeReadOrList` -
+  with `root/vendor` and `root/sub/deep` links to the outside folder, a root that reaches the planted link through an
+  alias link to `root` (outside it, the reproduction of the identity hole: the roots `root` and `alias/vendor` opened
+  the outside folder and its secret was readable), through a link to the planted link, or through a link into the middle
+  of `root` is refused when the scope is created, in both modes and both root orders, so a scope that was created would
+  have listed and read the secret: the test records what a created scope lists and reads and requires nothing;
+  `FileScope_Contained_NestedRootThroughCaseVariantOfAlias_CreationRefused` (case-insensitive file systems),
+  `FileScope_Contained_NestedRootThroughExtendedFormOfAlias_CreationRefused` (Windows, the `\\?\` form),
+  `FileScope_Contained_NestedRootThroughSymbolicLinkAlias_CreationRefused` (symbolic links; skipped without the
+  privilege on Windows, failed instead where the run requires links), and
+  `FileScope_Contained_NestedRootThroughShortNameOfOuter_CreationRefused` (Windows with short names enabled) - the same
+  refusal for each other spelling of the outer root;
+  `FileScope_Contained_NestedRootThroughAliasOfOuterWithoutLink_ReadsAndLists`
+  - a guard that an alias of the outer root with no planted link reads and lists in both modes and both orders. The
+  tests that depend on the platform say why they skip.
 - **SecurityLevels**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses` - a link to an outside
   file is read in the follow mode and refused in the within and block modes;
   `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`
@@ -301,7 +316,12 @@ safety only, and report their outcome counts.
   behind. `FileScope_WriteFile_NameBasedFallback_WrittenNotReportedChanged` - the trusted scope on the name-based
   fallback and a contained scope switched to it write new and existing outputs without `Changed`; the contained write is
   reduced.
-- **LinkAwareWrites** (issue 55, decision C13; symbolic-link tests are skipped without the privilege on Windows):
+- **LinkAwareWrites** (issue 55, decision C13; symbolic-link tests are skipped without the privilege on Windows). The
+  former single requirement of this name is split by behavior; each test below is linked to the requirement it
+  verifies: **LinkWriteBlock** (Block refuses the link naming it), **LinkWriteWithin** (Within replaces the target and
+  keeps the link), **LinkWriteWithinRefusals** (the targets Within refuses), **LinkWriteHardLink** (the hard-link rule),
+  **LinkWriteFollow** (Follow unchanged, a folder link on the way followed), **CreateNewExistingLink** (an exclusive
+  creation refuses any existing entry), and **CheckWriteLexical** (`Scope.Check` stays lexical for a write):
   `FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName` - with `latest.txt` a
   symbolic link to `releases/v1.txt`, Block refuses the write naming the link and changes nothing, Within replaces the
   target and keeps the link, and Follow replaces the link name and keeps the target;
@@ -328,7 +348,11 @@ safety only, and report their outcome counts.
   read-only scope refuses a link to a file under its own folder root with `Denied`, and a target that is a root of
   another scope only is `OutsideRoots`;
   `FileScope_FollowWrite_FolderLinkOnTheWay_WritesOutsideWhileContainedLevelsRefuse` (rule G9; needs no privilege) - at
-  Follow a write through a folder link on the way lands outside, and Within and Block refuse the same path.
+  Follow a write through a folder link on the way lands outside, and Within and Block refuse the same path;
+  `FileScope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed` (needs no privilege; **CheckWriteLexical**) - `Check`
+  for a write allows a folder-link name and a hard-linked name in Block and Within where the write itself is refused
+  (`LinkRefused`, `HardLinkRefused`), refuses only what needs no I/O (a read-only scope, `Denied`), and the outside file
+  is unchanged.
 - **FaultPrecedence** (decision C14, rule G7; needs no privilege):
   `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder link to the outside and a hard-linked
   name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for a path outside the roots, from the

@@ -131,4 +131,233 @@ public partial class FileScopeTests
         Assert.Equal(PathFault.LinkRefused, block.Fault);
         Assert.Equal(tree.R("alias"), block.LinkPath);
     }
+
+    /// <summary>
+    ///     Validates the reproduction of the nested-root hole that a spelling-based decision left: with 'root/vendor' a
+    ///     link to the outside folder, a root that reaches the planted link through another spelling of 'root' (an alias
+    ///     link to 'root' that is itself outside it, a link to the planted link, a link into the middle of 'root') is
+    ///     nested by the file system and is refused when the scope is created, in both contained modes and both root
+    ///     orders, so nothing behind the link is listed or read; the error names the root and the fix, and the link when
+    ///     the link is one of the root's own written names.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_NestedRootThroughOtherSpellingOfOuter_CreationRefusedBeforeReadOrList()
+    {
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            foreach (var innerFirst in new[] { false, true })
+            {
+                // Arrange: root/vendor and root/sub/deep link to outside; alias links to root, shortcut to root/vendor,
+                // middle to root/sub; each root below names the planted link through a path that is not spelled in root
+                using var tree = new TestTree();
+                tree.FolderLink("vendor", tree.Outside);
+                tree.Folder("sub");
+                tree.FolderLink("sub/deep", tree.Outside);
+                var alias = Path.Join(tree.Base, "alias");
+                TestTree.CreateFolderLink(alias, tree.Root);
+                var shortcut = Path.Join(tree.Base, "shortcut");
+                TestTree.CreateFolderLinkToLink(shortcut, tree.R("vendor"));
+                var middle = Path.Join(tree.Base, "middle");
+                TestTree.CreateFolderLink(middle, tree.R("sub"));
+
+                // The link of the root's own text that is named, if any: written names only
+                (string Inner, string? Named)[] spellings =
+                [
+                    (Path.Join(alias, "vendor"), Path.Join(alias, "vendor")),
+                    (shortcut, null),
+                    (Path.Join(middle, "deep"), Path.Join(middle, "deep")),
+                ];
+
+                foreach (var (inner, named) in spellings)
+                {
+                    // Act: a scope that was created would list and read the secret behind the link
+                    var listed = Array.Empty<string>();
+                    string? read = null;
+                    var error = Record.Exception(() =>
+                    {
+                        using var scope = Scope.Contained(tree.Base, innerFirst ? [inner, tree.Root] : [tree.Root, inner], mode);
+                        listed = scope.List(inner).Select(entry => entry.Name).ToArray();
+                        read = scope.ReadAllText(Path.Join(inner, "secret.txt"));
+                    });
+
+                    // Assert: nothing was listed or read, and the creation was refused naming the root and the fix
+                    Assert.Empty(listed);
+                    Assert.Null(read);
+                    var refused = Assert.IsType<PathAccessException>(error);
+                    Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, refused.Fault);
+                    Assert.Equal(inner, refused.Input);
+                    Assert.Equal(mode == LinkMode.Block ? named : null, refused.LinkPath);
+                    Assert.Contains(inner, refused.Message);
+                    Assert.Contains("name the root by its real path", refused.Message);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the decision does not depend on the case a root is spelled in: the alias of the outer root,
+    ///     written in another case where the folder ignores case, is the same folder, so the root behind the planted link
+    ///     is refused in both modes and both orders, before anything is read.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_NestedRootThroughCaseVariantOfAlias_CreationRefused()
+    {
+        // Arrange: root/vendor links to outside; alias links to root; the alias is written in capitals
+        using var tree = new TestTree();
+        Assert.SkipUnless(tree.IgnoresCase(), "the file system distinguishes case, so a case variant is another name");
+        tree.FolderLink("vendor", tree.Outside);
+        TestTree.CreateFolderLink(Path.Join(tree.Base, "alias"), tree.Root);
+        var inner = Path.Join(tree.Base, "ALIAS", "VENDOR");
+
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            foreach (var innerFirst in new[] { false, true })
+            {
+                // Act
+                var error = Assert.Throws<PathAccessException>(() =>
+                {
+                    using var scope = Scope.Contained(tree.Base, innerFirst ? [inner, tree.Root] : [tree.Root, inner], mode);
+                });
+
+                // Assert
+                Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault);
+                Assert.Equal(inner, error.Input);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the decision does not depend on the form a root is written in: the alias of the outer root
+    ///     written in the Windows extended form ('\\?\') is the same folder, so the root behind the planted link is
+    ///     refused in both modes and both orders, before anything is read. Skipped outside Windows.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_NestedRootThroughExtendedFormOfAlias_CreationRefused()
+    {
+        // Arrange: root/vendor links to outside; alias links to root; the root is written as \\?\...\alias\vendor
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the extended form is a Windows path form");
+        using var tree = new TestTree();
+        tree.FolderLink("vendor", tree.Outside);
+        TestTree.CreateFolderLink(Path.Join(tree.Base, "alias"), tree.Root);
+        var inner = @"\\?\" + Path.Join(tree.Base, "alias", "vendor");
+
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            foreach (var innerFirst in new[] { false, true })
+            {
+                // Act
+                var error = Assert.Throws<PathAccessException>(() =>
+                {
+                    using var scope = Scope.Contained(tree.Base, innerFirst ? [inner, tree.Root] : [tree.Root, inner], mode);
+                });
+
+                // Assert
+                Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault);
+                Assert.Equal(inner, error.Input);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the decision does not depend on the kind of link the alias is: a symbolic link to the outer
+    ///     root (needs the privilege on Windows, where the test is skipped without it) is the same folder as the outer
+    ///     root, so the root behind the planted link is refused in both modes and both orders, before anything is read.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_NestedRootThroughSymbolicLinkAlias_CreationRefused()
+    {
+        // Arrange: root/vendor links to outside; alias is a symbolic link to root
+        using var tree = new TestTree();
+        Capability.RequireLink(tree.Scratch, LinkKind.SymbolicLinkFolder);
+        tree.FolderLink("vendor", tree.Outside);
+        var alias = Path.Join(tree.Base, "alias");
+        Assert.True(LinkCreator.TryCreate(LinkKind.SymbolicLinkFolder, alias, tree.Root, relativeTarget: false, out var reason), reason);
+        var inner = Path.Join(alias, "vendor");
+
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            foreach (var innerFirst in new[] { false, true })
+            {
+                // Act
+                var error = Assert.Throws<PathAccessException>(() =>
+                {
+                    using var scope = Scope.Contained(tree.Base, innerFirst ? [inner, tree.Root] : [tree.Root, inner], mode);
+                });
+
+                // Assert
+                Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault);
+                Assert.Equal(inner, error.Input);
+                Assert.Equal(mode == LinkMode.Block ? inner : null, error.LinkPath);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the decision does not depend on a short (8.3) spelling of the outer root: the root behind the
+    ///     planted link, written through the short name of the outer folder, is the same folder, so it is refused in both
+    ///     modes and both orders (with the short-name fault, the written-path rule), before anything is read. Skipped
+    ///     where short names are not a rule or are disabled.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_NestedRootThroughShortNameOfOuter_CreationRefused()
+    {
+        // Arrange: base/long-outer-folder is the outer root and has a short name; its vendor links to outside
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "short (8.3) names are a Windows rule");
+        using var tree = new TestTree();
+        var outer = Path.Join(tree.Base, "long-outer-folder");
+        Directory.CreateDirectory(outer);
+        TestTree.CreateFolderLink(Path.Join(outer, "vendor"), tree.Outside);
+        var shortOuter = Path.Join(tree.Base, "LONG-O~1");
+        Assert.SkipUnless(Directory.Exists(shortOuter), "8.3 short names are disabled");
+        var inner = Path.Join(shortOuter, "vendor");
+
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            foreach (var innerFirst in new[] { false, true })
+            {
+                // Act
+                var error = Assert.Throws<PathException>(() =>
+                {
+                    using var scope = Scope.Contained(tree.Base, innerFirst ? [inner, outer] : [outer, inner], mode);
+                });
+
+                // Assert
+                Assert.Equal(PathFault.ShortName, error.Fault);
+                Assert.Equal(inner, error.Input);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a root written through an alias of the outer root, with no link planted inside it, is read,
+    ///     listed, and globbed in both contained modes and both orders: the alias is the host's own path, and the folder
+    ///     is the outer root's content, so it behaves as any nested root does.
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_NestedRootThroughAliasOfOuterWithoutLink_ReadsAndLists()
+    {
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            foreach (var innerFirst in new[] { false, true })
+            {
+                // Arrange: alias links to root, which holds sub/f.txt
+                using var tree = new TestTree();
+                tree.Write("sub/f.txt", "NESTED");
+                var alias = Path.Join(tree.Base, "alias");
+                TestTree.CreateFolderLink(alias, tree.Root);
+                var inner = Path.Join(alias, "sub");
+                var roots = innerFirst ? new[] { inner, tree.Root } : [tree.Root, inner];
+                using var scope = Scope.Contained(tree.Base, roots, mode);
+
+                // Act
+                var read = scope.ReadAllText(Path.Join(inner, "f.txt"));
+                var listing = scope.List(inner);
+
+                // Assert
+                Assert.Equal("NESTED", read);
+                Assert.Equal(["f.txt"], listing.Select(entry => entry.Name));
+                Assert.Equal(innerFirst ? [tree.R("sub"), tree.Root] : [tree.Root, tree.R("sub")], scope.Roots);
+            }
+        }
+    }
 }

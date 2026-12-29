@@ -85,8 +85,9 @@ classifies whether every root is on a known local file system; the fail-closed d
 behaves exactly like a folder root that contains only that file (same link mode, hard-link, locality, and
 reduced-guarantee rules), except that it is read-only (a capability limit, never a relaxation). A root that lies inside
 another root of the scope is opened through that root, under the link mode, by a walker over the roots opened so far,
-never by its own path, outer roots first whatever the order given; any refusal fails the creation (FileScope issue 54).
-See *RootSet* below.
+never by its own path, outer roots first whatever the order given; which root is inside which is decided by the identity
+of the folders a root's path passes, not by how the roots are spelled; any refusal fails the creation (FileScope
+issue 54). See *RootSet* below.
 
 #### AccessEvaluator
 

@@ -175,9 +175,19 @@ internal sealed class PathWalker
     ///     How many written segments of <paramref name="input"/> follow the last of <paramref name="relative"/>: zero when
     ///     the walk resolves the whole path, more when it reaches only a folder of it (the parent of a change's target).
     /// </param>
-    /// <returns>The open handle when allowed; otherwise the refusal.</returns>
+    /// <param name="writtenTail">
+    ///     How many of the last segments of <paramref name="relative"/> are written segments of <paramref name="input"/>;
+    ///     the segments before them came from a link of the path to the root and are not named in a refusal. Every
+    ///     segment by default, which is the case of a path that was written below its root.
+    /// </param>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
-    public WalkResult Resolve(HeldRoot root, IReadOnlyList<string> relative, OpenIntent intent, string input, int inputTrailing = 0)
+    public WalkResult Resolve(
+        HeldRoot root,
+        IReadOnlyList<string> relative,
+        OpenIntent intent,
+        string input,
+        int inputTrailing = 0,
+        int writtenTail = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(relative);
@@ -218,7 +228,7 @@ internal sealed class PathWalker
             }
         }
 
-        var walk = Walk(root, relative, intent, input, inputTrailing, toParent: false, out _);
+        var walk = Walk(root, relative, intent, input, inputTrailing, writtenTail, toParent: false, out _);
         return walk.Handle is null
             ? WalkResult.Refused(walk.Decision)
             : Decide(walk.Handle, walk.Root!, relative, intent, input, reduced || walk.Decision.ReducedGuarantees, walk.Crossed, requestedFromListing: false);
@@ -246,7 +256,7 @@ internal sealed class PathWalker
         (FsHandle? Handle, HeldRoot? Root, PathDecision Decision, bool Crossed) walk;
         try
         {
-            walk = Walk(root, relative, intent, input, inputTrailing, toParent: false, out _);
+            walk = Walk(root, relative, intent, input, inputTrailing, int.MaxValue, toParent: false, out _);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
@@ -313,7 +323,7 @@ internal sealed class PathWalker
             return ParentWalk.Refused(PathDecision.Refuse(PathFault.NotRegularFile, input));
         }
 
-        var walk = Walk(root, relative, OpenIntent.ReadFolder, input, inputTrailing: 0, toParent: true, out var name);
+        var walk = Walk(root, relative, OpenIntent.ReadFolder, input, inputTrailing: 0, int.MaxValue, toParent: true, out var name);
         if (walk.Handle is null)
         {
             return ParentWalk.Refused(walk.Decision);
@@ -781,6 +791,10 @@ internal sealed class PathWalker
     /// <param name="intent">What the caller will do with the final entry.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <param name="inputTrailing">How many written segments of <paramref name="input"/> follow the last of <paramref name="relative"/>.</param>
+    /// <param name="writtenTail">
+    ///     How many of the last segments of <paramref name="relative"/> are written segments of <paramref name="input"/>
+    ///     (every segment for a path written below its root); a link before them is not named.
+    /// </param>
     /// <param name="toParent">
     ///     True to walk to the folder that holds the final name instead of opening it: the final name is looked at with
     ///     <see cref="IFileSystemPrimitives.StatChild"/>, and a link there (and in every target the walk then meets) is
@@ -808,6 +822,7 @@ internal sealed class PathWalker
         OpenIntent intent,
         string input,
         int inputTrailing,
+        int writtenTail,
         bool toParent,
         out string? finalName)
     {
@@ -933,7 +948,9 @@ internal sealed class PathWalker
                 // A link: refused in block mode; in within mode its target is walked from a held handle. A written link
                 // is named by the caller's text through it: the names still queued, and the written names after the
                 // walked segments, are the surviving segments of the input after it
-                var linkPath = spliced ? null : PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing, Roots.Rules);
+                var linkPath = spliced || queue.Count >= writtenTail
+                    ? null
+                    : PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing, Roots.Rules);
                 if (links == 0)
                 {
                     firstLinkPath = linkPath;
@@ -1096,7 +1113,7 @@ internal sealed class PathWalker
     ///     The absolute target as a resolved path, or the relative target's segments; <see langword="null"/> for a
     ///     target form that is never followed.
     /// </returns>
-    private static (ResolvedPath? Absolute, IReadOnlyList<string>? Relative)? InterpretTarget(string target, PathRules rules)
+    internal static (ResolvedPath? Absolute, IReadOnlyList<string>? Relative)? InterpretTarget(string target, PathRules rules)
     {
         if (target.Length == 0)
         {

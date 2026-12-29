@@ -1000,6 +1000,38 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates that the Policy subsystem decides which root is nested by the file system and not by spelling: with a
+    ///     link planted inside the outer root, a root that reaches it through an alias link to the outer root is refused
+    ///     at creation in both contained modes and both orders, and the same root without a planted link is read
+    ///     through the alias, so root, walker, and evaluator agree on one grant whatever the roots are spelled as.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity()
+    {
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            // Arrange: root/vendor is a link to outside; alias is a link to root, outside it; root/sub holds f.txt
+            using var tree = new TestTree();
+            tree.FolderLink("vendor", tree.Outside);
+            tree.Write("sub/f.txt");
+            var alias = Path.Join(tree.Base, "alias");
+            TestTree.CreateFolderLink(alias, tree.Root);
+            var planted = Path.Join(alias, "vendor");
+            var plain = Path.Join(alias, "sub");
+
+            // Act
+            var refused = new[] { new[] { tree.Root, planted }, new[] { planted, tree.Root } }
+                .Select(roots => Assert.Throws<PathAccessException>(() => tree.OpenRoots(mode, roots)))
+                .ToList();
+            using var scope = tree.OpenRoots(mode, [tree.Root, plain]);
+
+            // Assert
+            Assert.All(refused, error => Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.OutsideRoots, error.Fault));
+            Assert.Equal("read:INSIDE", scope.Outcome(plain + Path.DirectorySeparatorChar + "f.txt"));
+        }
+    }
+
+    /// <summary>
     ///     Checks a written path as the walker does.
     /// </summary>
     /// <param name="evaluator">The evaluator.</param>

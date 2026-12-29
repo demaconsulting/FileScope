@@ -33,7 +33,8 @@ their tests one consistent, safe way to work with the file system.
 > decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
 > appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release changes
 > behavior without changing the public API: a root inside another root is opened through it under the link mode (issue
-> 54), and a write follows the scope's link mode at the final name (issue 55, decision C13). Decision C14 records the
+> 54; which root is inside which is decided by the identity of the folders a root's path passes, never by spelling),
+> and a write follows the scope's link mode at the final name (issue 55, decision C13). Decision C14 records the
 > owner's rules for the cases that were still undecided (what a link or hard link means to `Delete` and `Move`, which
 > roots a write may reach, `CreateNew` over any entry, the order in which several faults are reported, and what level 1
 > promises); the rules for writes, `CreateNew`, and the order of faults are implemented with C13, and the rules for
@@ -164,6 +165,12 @@ agent:
   behaves exactly like a folder root that contains only that file.
 - The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
   that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
+  **Which root is inside which is decided by the file system, never by spelling:** the path of a root is walked name by
+  name from the file-system root, and the first folder it stands in that has the identity of another folder root, with a
+  name still to be walked below it, makes the root nested in that root, whatever alias, link, short name, case, form, or
+  order the roots were given in; everything below that folder is walked from its held handle under the link mode, and
+  only the ancestors above it, which the host wrote, stay trusted. No decision about nesting compares the text of two
+  roots.
 - An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
   the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
   any existing entry. These are the only three ways a link name is treated (decision C13). Decision C14 changes the
@@ -308,8 +315,9 @@ every other use of a path's content:
   when no name is left, `NotFound` for a missing folder. A dangling link creates its target when the target's folder
   exists; no folder is ever created from a link's text. There is no per-root write flag: "a root that permits writing"
   means a folder root of a scope that is not read-only.
-- **Follow** (and `Scope.Trusted()`): unchanged, the link is replaced as a name, exactly as C10 said. Whether Follow
-  should write through links as well is an open owner question, not part of this decision.
+- **Follow** (and `Scope.Trusted()`): unchanged, the link is replaced as a name, exactly as C10 said. The owner decided
+  on 2026-12-29 (comment on issue 55) that Follow keeps "replace the name, never write through" at the final name; a
+  link to a folder on the way is followed like any path there (G9).
 - **Hard links**: a file with more than one link at the written name (after link resolution) is refused with
   `HardLinkRefused` in the contained modes unless `AllowHardLinks`, the rule every read already has (D2), which applies
   at either contained level. With `AllowHardLinks` the **name** is replaced (copy on write): the other names keep the

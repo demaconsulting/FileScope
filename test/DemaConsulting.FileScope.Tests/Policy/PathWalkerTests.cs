@@ -1395,26 +1395,31 @@ public class PathWalkerTests
 
     /// <summary>
     ///     Validates that a folder on another mount than its parent is entered when it is itself a held root, as a child
-    ///     of the outer root and by a path, in both contained modes. The root is named outside the other root, by a link
-    ///     to the folder (a root named inside another root is opened through it and never on another mount).
+    ///     of the outer root and by a path, in both contained modes. The root is named outside the other root (the file
+    ///     system makes it one object with the name inside: a root that it finds inside another root is opened through it
+    ///     and never on another mount).
     /// </summary>
     [Fact]
     public void PathWalker_OpenChild_MountThatIsAHeldRoot_Allowed()
     {
-        // Arrange: root/mnt is on another mount, and base/alias, a link to it, is a root of its own
+        // Arrange: root/mnt is on another mount, the same file-system object as base/mounted, a root of its own
         using var tree = new TestTree();
         tree.Write("mnt/f.txt");
-        var alias = Path.Join(tree.Base, "alias");
-        TestTree.CreateFolderLink(alias, tree.R("mnt"));
+        var mounted = Path.Join(tree.Base, "mounted");
+        Directory.CreateDirectory(mounted);
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
-        var primitives = new FaultInjectingPrimitives(platform) { MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")) };
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("mnt")),
+            MapIdentity = FaultInjectingPrimitives.OneObject(tree.R("mnt"), mounted),
+        };
         var outcomes = new List<string>();
 
         // Act
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
-            using var roots = RootSet.Open(primitives, tree.Root, [tree.Root, alias], mode, false);
+            using var roots = RootSet.Open(primitives, tree.Root, [tree.Root, mounted], mode, false);
             var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: false);
             using (var folder = walker.Open(".", OpenIntent.ReadFolder))
             {
@@ -1443,16 +1448,20 @@ public class PathWalkerTests
     [InlineData(false)]
     public void PathWalker_TryOpen_MountIdUnreadable_RefusedMountCrossing(bool fast)
     {
-        // Arrange: the mount of root/mnt (and, in the first case, of everything below it) cannot be read; base/alias, a
-        // link to root/mnt, is a root of its own for the second case
+        // Arrange: the mount of root/mnt (and, in the first case, of everything below it) cannot be read; base/mounted,
+        // the same file-system object as root/mnt, is a root of its own for the second case
         using var tree = new TestTree();
         tree.Write("mnt/f.txt");
-        var alias = Path.Join(tree.Base, "alias");
-        TestTree.CreateFolderLink(alias, tree.R("mnt"));
+        var mounted = Path.Join(tree.Base, "mounted");
+        Directory.CreateDirectory(mounted);
         var platform = FileSystemPrimitives.ForCurrentPlatform();
         Assert.SkipWhen((platform.Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
         var unreadableBelow = new FaultInjectingPrimitives(platform) { MapMountId = NoMountAt(tree.R("mnt"), below: true) };
-        var unreadableRoot = new FaultInjectingPrimitives(platform) { MapMountId = NoMountAt(tree.R("mnt"), below: false) };
+        var unreadableRoot = new FaultInjectingPrimitives(platform)
+        {
+            MapMountId = NoMountAt(tree.R("mnt"), below: false),
+            MapIdentity = FaultInjectingPrimitives.OneObject(tree.R("mnt"), mounted),
+        };
         var scopes = new[]
         {
             tree.Open(LinkMode.Within, unreadableBelow, fast),
@@ -1474,11 +1483,12 @@ public class PathWalkerTests
                 entryOutcomes.Add($"folder:{folder.Decision.Fault}");
             }
 
-            // Act: a held root whose own mount is unreadable, entered as a child and read below
+            // Act: a held root whose own mount is unreadable, entered as a child and read below. The folders below it are
+            // walked name by name: the kernel fast path would open the file below it without ever seeing the injected mount
             foreach (var (mode, accept) in new[] { (LinkMode.Within, false), (LinkMode.Block, false), (LinkMode.Within, true), (LinkMode.Block, true) })
             {
-                using var roots = RootSet.Open(unreadableRoot, tree.Root, [tree.Root, alias], mode, accept);
-                var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: fast);
+                using var roots = RootSet.Open(unreadableRoot, tree.Root, [tree.Root, mounted], mode, accept);
+                var walker = new PathWalker(roots, new AccessEvaluator(roots), useKernelFastPath: false);
                 using (var rootFolder = walker.Open(".", OpenIntent.ReadFolder))
                 {
                     var (_, child) = walker.OpenChild(rootFolder, roots.Roots[0], ["mnt"], "mnt", OpenIntent.ReadFolder, "mnt");

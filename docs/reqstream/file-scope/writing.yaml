@@ -207,7 +207,9 @@ sections:
               hard-linked name unless hard links are allowed and then replace only the name, pin the target of a streamed
               write when it is opened, and keep refusing any existing entry, a link included, for an exclusive creation.
             justification: |
-              Decomposes FileScope-System-LinkAwareWrites (decision C13). The writer asks the parent walker for the
+              Decomposes the link-write requirements FileScope-System-LinkWriteBlock, FileScope-System-LinkWriteWithin,
+              FileScope-System-LinkWriteWithinRefusals, FileScope-System-LinkWriteHardLink, and
+              FileScope-System-LinkWriteFollow (decision C13). The writer asks the parent walker for the
               write target, so every write form (whole, streamed, replace-at-open) decides a link name the same way, and
               the exclusive creation and the deletions, which are not writes of content, keep their own link rules.
             children:

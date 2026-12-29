@@ -55,20 +55,29 @@ operating system reaches through a link (as `/tmp` is on macOS), still works as 
 A root may lie inside another root of the same scope, for example `docs` and `docs/shared`. The folders above a root are
 trusted only because you wrote them; the path to a root that lies inside another root runs through that root's content,
 which a contained mode does not trust. FileScope therefore opens a nested root *through* the outer root, under the link
-mode of the scope, and never by its own path:
+mode of the scope, and never by its own path. **The file system decides which root is inside which, not the way the
+roots are written:** FileScope walks the path of each root name by name and sees whether it passes through the folder of
+another root, so writing the outer root through an alias or a link to it, with a short (8.3) name, in another case, in
+the `\\?\` form, or in another order changes nothing.
 
 - In `block`, a link on the way from the outer root to the nested root refuses the scope when it is created
-  (`LinkRefused`, naming the link). In `within`, a link on the way is followed only when its target is under an allowed
-  root; otherwise the scope is refused (`OutsideRoots`).
+  (`LinkRefused`, naming the link when the root was written with it). In `within`, a link on the way is followed only
+  when its target is under an allowed root; otherwise the scope is refused (`OutsideRoots`).
 - The order of the roots does not matter. `Scope.Roots` keeps the order you gave.
 - **The fix is to name the real path.** `--allow-root docs --allow-root docs/shared`, where `shared` is a link to a
   folder outside `docs`, used to be accepted and is now refused when the scope is created: name the folder the link
-  points to (outside `docs`) as its own root, or name no nested root. The same rule covers a nested file root.
+  points to (outside `docs`) as its own root, or name no nested root. The same rule covers a nested file root, and a
+  root written as `alias/shared` where `alias` is a link to `docs`.
 - A nested root is decided by every other rule of a walk: on a different mounted file system than the folder that
-  contains it, it is refused (`MountCrossing`); under the Windows rules a short (8.3) name on its way is refused
+  contains it, it is refused (`MountCrossing`); under the Windows rules a short (8.3) name in its path is refused
   (`ShortName`). To use a mounted folder, grant it as a root of its own, outside the other root.
-- Equal roots are duplicates, not nested. Roots that lie inside each other by their real paths, or inside a file root,
-  are refused with `InvalidOption`; name each by its real path.
+- Equal roots are duplicates, not nested. Roots that are each other's container are refused with `InvalidOption`; name
+  each by its real path. A root named inside a file root does not exist (`NotFound`).
+- With more than one folder root, FileScope walks the path of each root name by name, so every folder on it must be
+  readable by the process, and a link on it must lead to a path that can be walked by names; otherwise the scope is
+  refused with `InvalidOption` and the message says so (a scope with a single folder root is not walked). A folder that
+  is the same object as a folder inside another root but is reached through a bind mount, a `subst` drive, or a
+  hard-linked folder, not a link, is not seen as inside it; do not grant both.
 
 When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
 folder of the tool's configuration file.
@@ -305,8 +314,9 @@ Consequences to know:
 - `Scope.Check(path, ScopeAccess.Write)` is lexical, as it is for a read: it does not look at the file system, so it
   allows a link name and a hard-linked name that the write then refuses. An allowed check is not a promise; use the
   `Try` form of the write to learn the outcome.
-- The follow mode is unchanged in this release. Whether it should write through links as well is an open question, so
-  a tool that must not follow a planted link at an output name, or at a folder on the way, needs `within` or `block`
+- The follow mode is unchanged. The owner decided on 2026-12-29 (comment on issue 55) that it keeps replacing the name
+  and never writes through it at the final name, while a link to a folder on the way is followed like any path there; a
+  tool that must not follow a planted link at an output name, or at a folder on the way, needs `within` or `block`
   (see *Release Status*).
 
 ### Which Refusal You Get

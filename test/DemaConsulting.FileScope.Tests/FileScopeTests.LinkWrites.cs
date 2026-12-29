@@ -55,7 +55,8 @@ public partial class FileScopeTests
     }
 
     /// <summary>
-    ///     Validates that the Follow level is unchanged by link-aware writes (the owner's question about it is open): a
+    ///     Validates that the Follow level is unchanged by link-aware writes (the owner decided on 2026-12-29 that Follow
+    ///     keeps replacing the name and never writes through it): a
     ///     symbolic link to the outside at the written name is replaced as a name by every write form, and the file it
     ///     named is never written.
     /// </summary>
@@ -398,6 +399,38 @@ public partial class FileScopeTests
         Assert.False(existedBefore);
         Assert.Equal("written", followed);
         Assert.Equal("FOLLOWED", File.ReadAllText(tree.O("new.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that Check stays lexical for a write, through the public API: a name that is a link and a hard-linked
+    ///     name are allowed by Check at every contained level even where the write itself is refused (the block mode
+    ///     refuses the link, with the file system consulted only by the write), and Check refuses what needs no I/O (a
+    ///     read-only scope), so an allowed check is not a promise.
+    /// </summary>
+    [Fact]
+    public void FileScope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed()
+    {
+        // Arrange: root/lnk is a link to the outside folder, root/hl.txt is a second name of an outside file
+        using var tree = new TestTree();
+        tree.FolderLink("lnk", tree.Outside);
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var block = tree.OpenScope(LinkMode.Block);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var readOnly = tree.OpenScope(LinkMode.Block, readOnly: true);
+
+        // Act
+        var checks = new[] { block, within }
+            .SelectMany(scope => new[] { "lnk", "hl.txt" }.Select(name => scope.Check(name, ScopeAccess.Write)))
+            .ToList();
+        var blockLink = block.WriteOutcome("lnk", "X");
+        var blockHardLink = block.WriteOutcome("hl.txt", "X");
+
+        // Assert
+        Assert.All(checks, decision => Assert.True(decision.IsAllowed));
+        Assert.Equal("refused:LinkRefused", blockLink);
+        Assert.Equal("refused:HardLinkRefused", blockHardLink);
+        Assert.Equal(PathFault.Denied, readOnly.Check("lnk", ScopeAccess.Write).Fault);
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
     }
 
     /// <summary>

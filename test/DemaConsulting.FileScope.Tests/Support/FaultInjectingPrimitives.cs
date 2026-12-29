@@ -116,10 +116,36 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     public Func<string?, FileSystemLocality, FileSystemLocality>? MapLocality { get; set; }
 
     /// <summary>
+    ///     Gets or sets a function that replaces the file-system identity the wrapped primitives report for a handle (in
+    ///     <see cref="GetInfo"/>), given the handle's real path and the reported identity, so a test can make two
+    ///     folders one file-system object, as a bind mount of a folder over another name would.
+    /// </summary>
+    public Func<string?, FileIdentity, FileIdentity>? MapIdentity { get; set; }
+
+    /// <summary>
+    ///     Returns an identity map that makes two folders one file-system object, as a bind mount of the second over a
+    ///     name of the first would.
+    /// </summary>
+    /// <param name="first">The first folder, in its real spelling.</param>
+    /// <param name="second">The second folder, in its real spelling.</param>
+    /// <returns>The map for <see cref="MapIdentity"/>.</returns>
+    public static Func<string?, FileIdentity, FileIdentity> OneObject(string first, string second) =>
+        (real, identity) =>
+            string.Equals(real, first, StringComparison.OrdinalIgnoreCase) || string.Equals(real, second, StringComparison.OrdinalIgnoreCase)
+                ? new FileIdentity(0xB1AD, 0xB1AD)
+                : identity;
+
+    /// <summary>
     ///     Gets or sets a function that replaces the result of opening a child, given its name and the real result, so a
     ///     test can make the operating system deny an open; a replaced handle must be closed by the function.
     /// </summary>
     public Func<string, ChildResult, ChildResult>? MapOpenChild { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a function that replaces the target the wrapped primitives read for a link, given the link's name
+    ///     and the real target, so a test can make a link name a target that cannot be followed by names.
+    /// </summary>
+    public Func<string, string?, string?>? MapReadLink { get; set; }
 
     /// <summary>
     ///     Gets or sets a function that replaces the entries the wrapped primitives list for a folder, so a test can
@@ -248,6 +274,11 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     {
         Before?.Invoke(PrimitiveOperation.ReadLink, name);
         var target = _inner.ReadLink(folder, name);
+        if (MapReadLink is not null)
+        {
+            target = MapReadLink(name, target);
+        }
+
         After?.Invoke(PrimitiveOperation.ReadLink, name);
         return target;
     }
@@ -270,6 +301,11 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         if (MapLocality is not null)
         {
             facts = facts with { Locality = MapLocality(_inner.GetRealPath(handle), facts.Locality) };
+        }
+
+        if (MapIdentity is not null)
+        {
+            facts = facts with { Identity = MapIdentity(_inner.GetRealPath(handle), facts.Identity) };
         }
 
         After?.Invoke(PrimitiveOperation.GetInfo, null);

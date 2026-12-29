@@ -73,10 +73,26 @@ sections:
             children:
               - FileScope-Policy-RootSet-Nested
               - FileScope-Policy-RootSet-NestedOrder
+              - FileScope-Policy-RootSet-NestedCycle
               - FileScope-Policy-RootSet-NestedFileRoot
               - FileScope-Policy-RootSet-NestedWalk
             tests:
               - PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation
+
+          - id: FileScope-Policy-NestedRootsIdentity
+            title: >-
+              In the within and block modes the Policy subsystem shall decide which root of a scope lies inside which by
+              the file-system identity of the folders the path of each root passes, never by how the roots are spelled,
+              and refuse the creation of the scope for a root whose path cannot be walked to decide it.
+            justification: |
+              Decomposes FileScope-System-NestedRootsIdentity. A decision by spelling is escaped by any other spelling of
+              the outer root; the root set asks the file system, and the walker and the evaluator then decide every step
+              below the outer root, so one grant results whatever the roots are written as.
+            children:
+              - FileScope-Policy-RootSet-NestedIdentity
+              - FileScope-Policy-RootSet-NestedUntraceable
+            tests:
+              - PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity
 
           - id: FileScope-Policy-ContainmentCheck
             title: >-
@@ -222,7 +238,10 @@ sections:
               from a link's text, and shall refuse with HardLinkRefused a hard-linked file that a write would replace
               unless hard links are allowed.
             justification: |
-              Decomposes FileScope-System-LinkAwareWrites (decision C13). The resolution is the same walk every read
+              Decomposes the link-write requirements FileScope-System-LinkWriteBlock, FileScope-System-LinkWriteWithin,
+              FileScope-System-LinkWriteWithinRefusals, FileScope-System-LinkWriteHardLink,
+              FileScope-System-LinkWriteFollow, and FileScope-System-CheckWriteLexical (decision C13). The resolution is
+              the same walk every read
               uses, in its resolve-to-parent-and-final-name mode, so a write cannot be decided more weakly than a read,
               and the result is one held folder handle and one name, so the change that follows is one operation relative
               to it. Scope.Check stays lexical, so an allowed check is not a promise.

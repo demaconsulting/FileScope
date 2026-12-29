@@ -58,6 +58,11 @@ Each requirement is followed by the test that verifies it.
   inside the outer root on the way to the inner root, creating the root set is refused in both contained modes and both
   root orders (`LinkRefused` at Block, `OutsideRoots` at Within), and a nested root without a link is read through the
   walker.
+- **FileScope-Policy-NestedRootsIdentity** - `PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity`: with a link
+  planted inside the outer root, a root that reaches it through an alias link to the outer root (outside it, so not
+  spelled below it) is refused at creation in both contained modes and both root orders, and the same root without a
+  planted link is read through the alias, so the root set, the walker, and the evaluator agree on one grant whatever the
+  roots are spelled as.
 - **FileScope-Policy-ContainmentCheck** - `PolicySubsystem_ContainmentCheck_WrittenAndRealPathsChecked`: a relative
   escape and an absolute outside path are refused by the written check, and a path whose written form is inside but
   whose entry is outside (through a link) is refused by the walk, all with `OutsideRoots`.

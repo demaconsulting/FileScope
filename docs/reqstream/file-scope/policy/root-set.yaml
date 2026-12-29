@@ -18,18 +18,19 @@ sections:
                 justification: |
                   A root given through a link is bounded by the folder it named at creation. The path to a root that
                   is not inside another root is the host's own, so it is followed once and trusted; the path to a root
-                  inside another root is not (FileScope-Policy-RootSet-Nested).
+                  inside another root is not (FileScope-Policy-RootSet-Nested). Whether a root is inside another is
+                  decided by the file system, not by spelling (FileScope-Policy-RootSet-NestedIdentity).
                 tests:
                   - RootSet_Open_RootThroughLink_CapturesRealPath
 
               - id: FileScope-Policy-RootSet-Nested
                 title: >-
-                  In the contained modes the RootSet unit shall open a root that lies strictly inside another folder
-                  root of the same scope, by that root's requested or real spelling, through the deepest open root that
-                  contains it and under the scope's link mode, never by its path: in the block mode a link on the way
-                  shall refuse the creation with the LinkRefused fault naming the link, and in the within mode a link
-                  whose target is under no open root shall refuse it with the OutsideRoots fault, with a message that
-                  names the root and the link on its way and says to name the root by its real path.
+                  In the contained modes the RootSet unit shall open a root that lies inside another folder root of the
+                  same scope from the held handle of that root, one name at a time and under the scope's link mode,
+                  never by its path: in the block mode a link on the way shall refuse the creation with the LinkRefused
+                  fault naming the link, and in the within mode a link whose target is under no open root shall refuse
+                  it with the OutsideRoots fault, with a message that names the root and the link on its way and says to
+                  name the root by its real path.
                 justification: |
                   The path to a nested root runs through content of the outer root, which is what the contained modes do
                   not trust (threat model T2 and T3). Followed as the host's own path, a link planted inside the outer
@@ -42,23 +43,67 @@ sections:
                   - RootSet_Open_NestedRootThatIsALink_BlockRefusesWithinFollowsInsideTarget
                   - RootSet_Open_NestedRootWithoutLinks_OpenedThroughOuterInGivenOrder
 
+              - id: FileScope-Policy-RootSet-NestedIdentity
+                title: >-
+                  The RootSet unit shall decide that a root lies inside another folder root by the file-system identity
+                  of the folders its path passes, never by comparing the text of two roots: it shall walk the path name
+                  by name from the file-system root, following a link's target the same way, and treat the root as
+                  nested in a folder root when the walk stands in a folder with that root's identity and still has a
+                  name to walk below it, whatever alias, link, link to a planted link, link into the middle of the
+                  outer root, or root order was used; a root whose folder is the same folder as another root's shall be
+                  a duplicate that is not nested, and a file root shall contain nothing.
+                justification: |
+                  A decision made by comparing the spelling of two roots is escaped by any other spelling of the
+                  outer root: with root/vendor a link to the outside folder and alias a link to root, the roots root and
+                  alias/vendor opened the outside folder as the host's own path, in both modes (FileScope issue 54,
+                  review of 2026-12-29). The file system tells which folder a path stands in, so the decision no
+                  longer depends on how the roots are written.
+                tests:
+                  - RootSet_Open_NestedRootThroughAliasOfOuter_RefusedByIdentity
+                  - RootSet_Open_RootThatIsALinkToPlantedLink_RefusedByIdentity
+                  - RootSet_Open_RootThroughLinkIntoMiddleOfOuter_RefusedByIdentity
+                  - RootSet_Open_RootThroughAliasOfOuterWithoutLinkInside_OpenedThroughOuter
+                  - RootSet_Open_FolderRootBesideFileRoot_NotNested
+                  - RootSet_Open_NestedRootWithShortName_RefusedShortName
+
               - id: FileScope-Policy-RootSet-NestedOrder
                 title: >-
                   The RootSet unit shall open nested roots outer-first whatever order the roots are given in, including
                   chains of nested roots and a root written by the real path of an outer root that was given through a
-                  link, keep the held roots in the order given, treat equal roots as duplicates that are not nested, and
-                  refuse roots that lie inside each other by their real paths, or inside a file root, with the
-                  InvalidOption fault.
+                  link, keep the held roots in the order given, and treat equal roots as duplicates that are not
+                  nested.
                 justification: |
                   The order of the roots is the host's presentation, not a grant, so it must never change which roots
-                  are trusted. A root equal to another is the same grant, not content of it. Roots that are each other's
-                  content have no outer root to be opened through, so the set fails closed.
+                  are trusted. A root equal to another is the same grant, not content of it.
                 tests:
                   - RootSet_Open_ChainOfNestedRoots_OpenedOuterFirstInEveryOrder
                   - RootSet_Open_DuplicateRoots_NotNested
                   - RootSet_Open_NestedRootNamedByOuterRealPath_OpenedThroughOuter
+
+              - id: FileScope-Policy-RootSet-NestedCycle
+                title: >-
+                  The RootSet unit shall refuse with the InvalidOption fault roots that are each other's container, which
+                  have no root to be opened through, and refuse with the NotFound fault a root named inside a file root,
+                  which does not exist, closing every handle it opened.
+                justification: |
+                  Roots that are each other's content have no outer root to be opened through, so the set fails closed.
+                  A file contains nothing, so no root is opened through one.
+                tests:
                   - RootSet_Open_RootsContainedInEachOther_RefusedInvalidOption
-                  - RootSet_Open_RootInsideFileRoot_RefusedInvalidOption
+                  - RootSet_Open_RootInsideFileRoot_RefusedNotFound
+
+              - id: FileScope-Policy-RootSet-NestedUntraceable
+                title: >-
+                  The RootSet unit shall refuse with the InvalidOption fault a root of a scope with more than one folder
+                  root whose path cannot be walked name by name (a folder on it that cannot be opened, or a link on it
+                  whose target cannot be followed by names), and with the Changed fault a root whose walk by names ends
+                  in another folder than the one it was learned to be, closing every handle it opened.
+                justification: |
+                  A path that cannot be walked cannot be shown to stay clear of the other roots, and a path whose two
+                  observations disagree cannot be classified, so the set fails closed instead of trusting either.
+                tests:
+                  - RootSet_Open_RootPathThatCannotBeWalked_RefusedInvalidOption
+                  - RootSet_Open_RootPathRetargetedAfterLearning_RefusedChanged
 
               - id: FileScope-Policy-RootSet-NestedFileRoot
                 title: >-
@@ -72,6 +117,7 @@ sections:
                 tests:
                   - RootSet_Open_NestedFileRoot_ThroughLinkRefusedWithoutLinkHeldAsFileRoot
                   - RootSet_Open_NestedFileRootThatIsALink_BlockRefusesWithinHoldsTheLinkName
+                  - RootSet_Open_FileRootThroughAliasOfOuter_NestedByIdentity
                   - RootSet_Open_NestedRootMissing_RefusedNotFound
 
               - id: FileScope-Policy-RootSet-NestedWalk

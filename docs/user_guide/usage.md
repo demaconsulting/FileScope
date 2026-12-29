@@ -643,7 +643,8 @@ throw, except for a reduced operation that a form returning plain data refuses (
 Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.2.1
 cannot keep a caller out of part of a root. A host that must withhold a subtree grants narrower roots that leave it out,
 keeps secrets outside every root, and does not rely on FileScope to refuse a name inside a root (threat model, residual
-risk R21). Roots may be nested: a root inside another root is opened through it under the link mode, so a link planted
+risk R21). Roots may be nested: a root inside another root is opened through it under the link mode (which root is
+inside which is decided by the file system, not by how the roots are spelled), so a link planted
 in the outer root cannot redirect it, and the scope is refused when it is created if the way to the nested root uses a
 link that the mode refuses (name the real path; see *Concepts*, *Nested Roots*).
 

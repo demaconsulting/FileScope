@@ -10,8 +10,9 @@ A release that changes how a contained scope opens its roots (issue 54) and what
 (issue 55). Nothing in the public API changes (`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` are untouched, and
 no `PathFault` value is added); what changes is which scopes are created, and what a write in a contained scope does at
 a symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) is
-unchanged in this release**: a link at a written name is replaced as a name, exactly as before. Whether Follow should
-write through links as well is an open owner question that this release does not settle. **This release does not change
+unchanged in this release**: a link at a written name is replaced as a name, exactly as before. The owner decided on
+2026-12-29 (comment on issue 55) that Follow keeps "replace the name, never write through" at the final name; a link
+to a folder on the way is followed like any path there (rule G9 below). **This release does not change
 `Delete` and does not add `Move`** (see the rules decided for them below).
 
 ### Behavior Changes in 0.4.0
@@ -22,6 +23,11 @@ write through links as well is an open owner question that this release does not
   `docs/vendor/styles` granted that outside folder in both contained modes and in both root orders. The root is now
   opened from the held handle of the root that contains it, one name at a time, under the scope's link mode (the order
   of the roots does not matter, and `Scope.Roots` keeps the order given). A nested file root has the same protection.
+  **Which root is inside which is decided by the file system, not by spelling:** the path of each root is walked name by
+  name and the identity of every folder it passes is compared with the other roots, so a root written through an alias
+  of the outer root (a junction or link to it, with `docs/vendor` the planted link and `alias` a link to `docs`, the
+  root `alias/vendor`), through a link to the planted link, through a link into the middle of the outer root, with a
+  short (8.3) name, in another case, or in the `\\?\` form is nested all the same.
   **Consumer impact:** a root that is named through a link inside another root is refused when the scope is created, so
   `Scope.Contained` (and `Scope.Create`) throws `PathAccessException` where it used to succeed: `LinkRefused` at
   `Block`, naming the link (`PathAccessException.LinkPath`), and `OutsideRoots` at `Within` when the link's target is
@@ -29,7 +35,10 @@ write through links as well is an open owner question that this release does not
   being reserved for `LinkRefused`; at `Within` a link whose target stays under a root is still followed). **The fix is
   to name the real
   path** of the nested root (the message says so). A nested root reached without a link behaves as before. Roots that
-  are not nested are opened as before (the path the host wrote is trusted).
+  are not nested are opened as before (the path the host wrote is trusted). **With more than one folder root the path of
+  each root is walked by names, so every folder on it must be readable by the process and a link on it must lead to a
+  path that can be walked by names** (a link to a network, device, or volume target is refused with `InvalidOption`); a
+  scope with a single folder root is not walked and is unchanged.
 - **A nested root on another mounted file system is refused with `MountCrossing`.** A folder that is itself a root used
   to be allowed to be on another mount than the folder that contains it; a nested root is no longer such an exception
   (an unprivileged bind or FUSE mount planted at exactly the nested path is the attack). To use a mounted folder, grant
@@ -38,8 +47,10 @@ write through links as well is an open owner question that this release does not
   name on its way is refused with `ShortName` (and a trailing dot or space with `InvalidName`); a nested file root whose
   own name is a link is refused at `Block` when the scope is created (a file root that is not nested is decided when it
   is used).
-- **Roots that cannot be opened through another root are refused with `InvalidOption`:** roots that lie inside each
-  other by their real paths, and a root inside a file root. Name each root by its real path.
+- **Roots that cannot be opened through another root are refused with `InvalidOption`:** roots that are each other's
+  container, and a root whose path cannot be walked by names. Name each root by its real path. A root named inside a
+  file root does not exist and is refused with `NotFound`. A root that changes while the scope is being created is
+  refused with `Changed`.
 - **A write follows the scope's link mode at the final name (issue 55, decision C13).** A write (`WriteFile`,
   `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace`) at a name that is a symbolic link or junction used
   to replace the name at every level. In the contained modes:

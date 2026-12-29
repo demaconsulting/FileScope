@@ -157,6 +157,25 @@ internal sealed class TestTree : IDisposable
             relativeTarget: false);
 
     /// <summary>
+    ///     Creates a link to a folder at a full path that stores its target as given, even when the target is itself a
+    ///     link: a junction on Windows (whose creator otherwise stores the real path of the target) and a symbolic link
+    ///     elsewhere. It names a link by a link, which a junction to a real path does not.
+    /// </summary>
+    /// <param name="link">The full link path.</param>
+    /// <param name="target">The absolute target, which may be a link.</param>
+    public static void CreateFolderLinkToLink(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            CreateFolderLink(link, target);
+            return;
+        }
+
+        Directory.CreateDirectory(link);
+        Assert.True(LinkCreator.TrySetJunction(link, target, out var reason), reason);
+    }
+
+    /// <summary>
     ///     Creates a junction inside the root (Windows; no privilege needed).
     /// </summary>
     /// <param name="relativeLink">The root-relative link path.</param>

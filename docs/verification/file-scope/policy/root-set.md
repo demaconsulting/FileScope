@@ -58,6 +58,28 @@ the way refuses the creation (the tree has `root/vendor` as a link to the outsid
   orders, the roots are held in the order given with their real paths, identities, local classification, and race
   safety, and a path below the nested root selects it.
 
+**FileScope-Policy-RootSet-NestedIdentity** - which root is inside which is decided by the file system, never by
+spelling (each test builds a tree whose `root` holds a link, `vendor` or `sub/deep`, to the outside folder, and a link
+outside `root` that reaches it from another side):
+
+- `RootSet_Open_NestedRootThroughAliasOfOuter_RefusedByIdentity` (every operating system; both modes, both orders) - the
+  root `alias/vendor` is not spelled below `root`, yet it is refused: `LinkRefused` at Block naming `alias/vendor` as
+  the link of the root's own text, `OutsideRoots` at Within, with the fix in the message and no handle left open.
+- `RootSet_Open_RootThatIsALinkToPlantedLink_RefusedByIdentity` - the root `base/shortcut`, a link whose target is the
+  planted link, is refused in both modes and orders, without a named link (the link is not a name the root was written
+  with).
+- `RootSet_Open_RootThroughLinkIntoMiddleOfOuter_RefusedByIdentity` - the root `shortcut/deep`, where `shortcut` links
+  to `root/sub` and `sub/deep` is a link to the outside folder, is refused in both modes and orders, naming
+  `shortcut/deep` at Block.
+- `RootSet_Open_RootThroughAliasOfOuterWithoutLinkInside_OpenedThroughOuter` - a guard that the rule does not refuse
+  what is sound: `alias/sub` with no planted link is opened through `root` in both modes and orders, keeps the order
+  given, and is local and race-safe.
+- `RootSet_Open_FolderRootBesideFileRoot_NotNested` - a file root contains nothing, so a folder root written through an
+  alias of the file's folder is the host's own path: the primitives log shows its path was not walked by names.
+- `RootSet_Open_NestedRootWithShortName_RefusedShortName` (Windows with short names enabled; skipped otherwise) - the
+  root `root/LONGFO~1`, a short spelling of a folder inside `root`, is refused with `ShortName` (the written-path rule),
+  while `other/LONGFO~1`, not inside `root`, is accepted.
+
 **FileScope-Policy-RootSet-NestedOrder** - the order of the roots never decides which are trusted:
 
 - `RootSet_Open_ChainOfNestedRoots_OpenedOuterFirstInEveryOrder` - a chain (C inside B inside A) opens in all six orders
@@ -67,11 +89,23 @@ the way refuses the creation (the tree has `root/vendor` as a link to the outsid
 - `RootSet_Open_NestedRootNamedByOuterRealPath_OpenedThroughOuter` - with the outer root given through a link
   (`base/alias` to `root`), a root written by `root`'s real path is nested: a link planted below it is refused in both
   modes and both orders, and a plain subfolder opens and keeps the order given.
-- `RootSet_Open_RootsContainedInEachOther_RefusedInvalidOption` - two roots that each lie below the other's real path
-  (two links to each other's folder) have no root to be opened through: `InvalidOption`, with the fix in the message and
-  no handle left open, in both orders.
-- `RootSet_Open_RootInsideFileRoot_RefusedInvalidOption` - a path below a file root is refused with `InvalidOption`
-  (a file contains nothing) and no handle is left open.
+
+**FileScope-Policy-RootSet-NestedCycle** - roots with no root to be opened through fail closed:
+
+- `RootSet_Open_RootsContainedInEachOther_RefusedInvalidOption` - two roots that are each other's container (two links
+  to each other's folder) have no root to be opened through: `InvalidOption`, with the fix in the message and no handle
+  left open, in both orders.
+- `RootSet_Open_RootInsideFileRoot_RefusedNotFound` - a path below a file root does not exist (a file contains nothing):
+  `NotFound`, and no handle is left open.
+
+**FileScope-Policy-RootSet-NestedUntraceable** - a path that cannot be walked by names fails closed:
+
+- `RootSet_Open_RootPathThatCannotBeWalked_RefusedInvalidOption` - with the fault-injecting primitives, a folder on the
+  way that cannot be opened (access denied) and a link whose target is empty (cannot be followed by names) each refuse
+  the root with `InvalidOption`, the message says the path must be walked name by name, and no handle is left open.
+- `RootSet_Open_RootPathRetargetedAfterLearning_RefusedChanged` - a link on a root's path is retargeted by a hook just
+  before the walk by names reads it, so the walk ends in another folder than the one learned: `Changed`, and no handle
+  is left open.
 
 **FileScope-Policy-RootSet-NestedFileRoot** - a file root inside another root is opened through it:
 
@@ -80,6 +114,9 @@ the way refuses the creation (the tree has `root/vendor` as a link to the outsid
   roots with their folder's real path, the allowed path, and local classification.
 - `RootSet_Open_NestedFileRootThatIsALink_BlockRefusesWithinHoldsTheLinkName` (needs symbolic links) - a nested file
   root whose own name is a link is refused at Block naming it, and at Within held with the link's name as the leaf.
+- `RootSet_Open_FileRootThroughAliasOfOuter_NestedByIdentity` - a file root named through an alias of the outer root is
+  nested like a folder root: the file behind the planted link is refused in both modes and orders (naming the link at
+  Block), and the file reached without a link is held as a file root of the real folder.
 - `RootSet_Open_NestedRootMissing_RefusedNotFound` - a missing nested root throws `NotFound` with the hint that names
   both accepted kinds, and the input is the root as written.
 
@@ -92,11 +129,11 @@ the way refuses the creation (the tree has `root/vendor` as a link to the outsid
   locality is held as not local and the set reports no race safety; `Scope.Create` then refuses it with
   `NetworkRefused` (the nested root as the input) unless reduced guarantees are accepted, and with them the scope
   reports no race safety.
-- `RootSet_Open_NestedRootWithShortName_RefusedShortName` - under the Windows rules (scripted primitives, so every
-  platform) a nested root written `LONGFO~1` is refused with `ShortName`, while a root that is not nested and is written
-  the same way is accepted.
-- `RootSet_Open_NestedRootFailsMidway_ClosesEveryHandle` - for a nested folder root and a nested file root, a failure
-  injected at every primitive operation in turn, one later each time until the root set opens, leaves no handle open.
+- `RootSet_Open_NestedRootWithShortName_RefusedShortName` - see *NestedIdentity* above: the same test is the evidence
+  that the written-path rules apply to a nested root.
+- `RootSet_Open_NestedRootFailsMidway_ClosesEveryHandle` - for a nested folder root, a nested file root, and each of
+  them written through an alias of the outer root, a failure injected at every primitive operation in turn, one later
+  each time until the root set opens, leaves no handle open.
 
 **FileScope-Policy-RootSet-Missing** - missing roots and roots that are neither a regular file nor a folder are refused:
 
