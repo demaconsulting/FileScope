@@ -164,5 +164,11 @@ Each requirement is followed by the test that verifies it.
   a file root with `Denied` (the same test is linked to *FileRootReadOnly*), Block refuses the link naming it, a
   hard-linked name is refused with `HardLinkRefused` unless hard links are allowed, and the lexical change decision
   allows the link name.
+- **FileScope-Policy-FaultPrecedence** - `PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins`
+  (decision C14, rule G7; needs no privilege): through the evaluator and the walker together, with `root/esc` a folder
+  link to the outside folder and `root/hl.txt` a hard-linked name, a read-only evaluator is `Denied` for
+  `esc/secret.txt` without a walk (the gate), the walk of `esc/secret.txt` is `OutsideRoots` (Within) or `LinkRefused`
+  (Block), and the
+  hard-linked name, when the walk is clean, is `HardLinkRefused` only from the evaluator's rule of the final name.
 Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
 roots.

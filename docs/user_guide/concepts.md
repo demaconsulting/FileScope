@@ -271,11 +271,18 @@ delete access, so readers must open it with `FileShare.Delete` as well as read a
 A write puts content at a name, so a symbolic link or junction at that name is decided by the link mode, as for every
 other use of the path:
 
-- **`follow`** (and `Scope.Trusted()`): the link is replaced as a name, as before; the file it named is not changed.
-- **`within`**: the link is resolved without a race. When its target is a file under a **folder root** of a scope that
-  is not read-only, the target is replaced atomically and the link stays. Any other target is refused: `OutsideRoots`
-  (under no root), `Denied` (the file of a file root), `NotRegularFile` (a folder), `NotFound` (a missing folder; no
-  folder is ever created from a link's text). A dangling link creates its target when the target's folder exists.
+- **`follow`** (and `Scope.Trusted()`): the link **at the final name** is replaced as a name, as before; the file it
+  named is not changed. This promise is about the final name only: a link to a folder **on the way** is followed like
+  any path, so a write to `linked-folder/out.pdf` lands wherever the link leads, which can be outside any folder you
+  think of as your own. That is inherent to this level, which has no roots; `within` and `block` are the levels that
+  refuse it.
+- **`within`**: the link is resolved without a race. When its target is a file under a **folder root of the same
+  scope**, and that scope is not read-only, the target is replaced atomically and the link stays (there is no per-root
+  write flag: a root of another scope, or no root, grants nothing). Any other target is refused: `OutsideRoots` (under
+  no root), `Denied` (the file of a file root, or any target of a read-only scope), `NotRegularFile` (a folder),
+  `NotFound` (a missing folder; no folder is ever created from a link's text). A dangling link creates its target when
+  the target's folder exists. A target that is a hard-linked file is refused with `HardLinkRefused` unless
+  `AllowHardLinks`, and then only its name is replaced, exactly as for a written name.
 - **`block`**: the write is refused with `LinkRefused`, and `PathAccessException.LinkPath` names the link as you wrote
   it. Nothing is created or changed.
 
@@ -290,13 +297,46 @@ Consequences to know:
   attributes, alternate data streams, and the creation time of the target are not preserved, as for any overwrite.
 - A stream (`OpenWriteAtomic`, `Write`) pins the target when it is opened; `CreateOrReplace` replaces the target when it
   is opened.
-- `CreateNew` never follows a link at any level: any existing entry, a link included (even a dangling one), is `Exists`.
-  `Delete` removes the link itself at every level.
+- `CreateNew` never follows anything, at any level: any existing entry at the name, a link of any kind (to a file or to
+  a folder, even a dangling one) or a hard-linked file included, is `Exists`, with or without `AllowHardLinks`.
+  `Delete` removes the link itself at every level in this release (decided for a later release: `block` will refuse to
+  delete a link, and a hard-linked name will be deleted only with `AllowHardLinks`; see *Decided Rules for Delete and
+  Move* below).
 - `Scope.Check(path, ScopeAccess.Write)` is lexical, as it is for a read: it does not look at the file system, so it
   allows a link name and a hard-linked name that the write then refuses. An allowed check is not a promise; use the
   `Try` form of the write to learn the outcome.
 - The follow mode is unchanged in this release. Whether it should write through links as well is an open question, so
-  a tool that must not follow a planted link at an output name needs `within` or `block` (see *Release Status*).
+  a tool that must not follow a planted link at an output name, or at a folder on the way, needs `within` or `block`
+  (see *Release Status*).
+
+### Which Refusal You Get
+
+A write can meet several faults at once. The one reported is fixed, so the same inputs always give the same refusal
+(only the reason differs; whether the write is allowed never depends on the order):
+
+1. **The gates**, before any folder is opened: the path's own text and its position under the roots (`OutsideRoots`
+   for a path outside every root, even in a read-only scope), then a read-only scope or a file root (`Denied`), then a
+   root that is not on a known local file system when the call cannot report it (`NetworkRefused`; use the `Try` form).
+2. **The walk** from the root, folder by folder: the first fault met is reported (a link the level refuses,
+   `OutsideRoots`, `MountCrossing`, a missing folder, a file system that is not local).
+3. **The rule of the final name**, for a name the walk reached: a link at the name, a hard-linked name
+   (`HardLinkRefused`), and under Windows rules a reserved device name.
+4. **The operation's own check**: `Exists` for `CreateNew`, `NotRegularFile` for a folder where a file is written.
+
+So a read-only scope with a link at the name is `Denied`; a link on the way and a hard-linked name beyond it is the
+link's fault; a link at the name whose target is hard-linked is `LinkRefused` at `block` and `HardLinkRefused` at
+`within`; and `CreateNew` over an existing entry in a folder the level refuses reports the folder, not `Exists`.
+
+### Decided Rules for Delete and Move
+
+These rules are decided and **not in effect in this release**: it does not change `Delete` and has no `Move`. They take
+effect with the release that adds `Move`, in the contained levels only (`follow` is unchanged), and are listed here so
+that a tool can plan for them. **Deleting a link at `block` will be refused** (`LinkRefused`; `block` never touches a
+link), which reverses today's "`Delete` removes the link itself at every level"; `within` and `follow` still remove the
+link and never its target. **Deleting or moving a hard-linked name will be refused** (`HardLinkRefused`) unless the
+scope sets `AllowHardLinks`, and then the operation acts on the name; a move with overwrite onto a hard-linked
+destination follows the same rule. **A moved link is not checked again when it is moved**: a link is decided when it is
+used, as everywhere.
 
 ## Existence Checks
 

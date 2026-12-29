@@ -770,10 +770,14 @@ sections:
           atomically in its own folder with its permissions kept and the link left in place, and any other target
           shall be refused (OutsideRoots, Denied for the file of a file root, NotRegularFile for a folder, NotFound
           for a missing folder, which shall never be created from the link's text); in the follow mode (and for
-          Scope.Trusted) the link shall be replaced as a name, as before. In the contained modes a write to a name
-          that has more than one hard link shall be refused with the HardLinkRefused fault unless the scope allows hard
-          links, and then only the name shall be replaced. An exclusive creation shall refuse any existing entry,
-          including a link, with Exists at every level, and Scope.Check shall stay lexical for a write.
+          Scope.Trusted) the link shall be replaced as a name, as before, while a link to a folder on the way shall be
+          followed like any path there (the promise of that level never to write through a link holds for the final
+          name only). In the contained modes a write to a name that has more than one hard link shall be refused with
+          the HardLinkRefused fault unless the scope allows hard links, and then only the name shall be replaced, and
+          a write through a link shall obey the same rule at the link's target (copy on write, the link left in place).
+          An exclusive creation shall refuse any existing entry, a link of any kind (dangling ones included) and a
+          hard-linked file included, with Exists at every level and without following it, and Scope.Check shall stay
+          lexical for a write.
         tags: [system, security]
         justification: |
           A write puts content at a name, so the link mode that decides every other use of a path's content decides it
@@ -793,7 +797,35 @@ sections:
           - FileScope_ContainedWrite_FolderLinkAtName_BlockRefusesWithinRefusesTargetKind
           - FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged
           - FileScope_CreateNew_LinkAtName_ExistsAtEveryLevel
+          - FileScope_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsAtEveryLevel
+          - FileScope_CreateNew_SymbolicLinkToFile_ExistsAtEveryLevel
+          - FileScope_WithinWrite_LinkToHardLinkedTarget_RefusedUnlessAllowedThenNameReplaced
+          - FileScope_WithinWrite_ReadOnlyScopeOrTargetUnderAnotherScopesRoot_Refused
+          - FileScope_FollowWrite_FolderLinkOnTheWay_WritesOutsideWhileContainedLevelsRefuse
           - FileScope_WriteFile_ExistingAndHardLinked_ReplacedOrRefusedNeverWrittenThrough
+
+      - id: FileScope-System-FaultPrecedence
+        title: >-
+          When a write or an exclusive creation meets more than one fault, the library shall report them in a fixed
+          order: first the gates, decided before any folder is opened (the path's own text and its position under the
+          roots, then a read-only scope and a file root, both Denied, then the file-system class of the root when the
+          caller cannot report a reduction); then the first fault met on the path walked from the root; then the rule
+          of the final name (a link at the name, the rule of a hard-linked name, and under Windows rules a reserved
+          device name); and last the operation's own check (Exists for an exclusive creation, NotRegularFile for a
+          folder at the name).
+        tags: [system, security]
+        justification: |
+          A refusal must not depend on which of several checks happens to run first, or an adopter that maps a fault
+          to a message, a retry, or an audit entry sees a result that changes with the order of the code. The order
+          follows the walk of the path from the root, so the first fault met is the one the path has and a later rule
+          is judged only for a path that is reachable; a gate that needs no file system comes before any walk. The
+          rule changes only which refusal is reported, never whether an operation is allowed (FileScope issue 55;
+          the owner's decision of 2026-12-29, recorded in the design's Fault Precedence).
+        children:
+          - FileScope-Policy-FaultPrecedence
+          - FileScope-Writing-FaultPrecedence
+        tests:
+          - FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported
 
       - id: FileScope-System-Durability
         title: >-
@@ -828,6 +860,7 @@ sections:
           - FileScope-Writing-CreateNew
         tests:
           - FileScope_CreateNew_NewAndExistingName_CreatedOrExists
+          - FileScope_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsAtEveryLevel
 
       - id: FileScope-System-DeleteEntry
         title: >-

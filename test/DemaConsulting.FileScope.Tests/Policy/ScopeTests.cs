@@ -625,6 +625,46 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates the order in which the facade reports several faults of a write: the path's own text and position
+    ///     under the roots first, then the read-only gate (Denied, before anything is walked, for a link on the way and
+    ///     for a hard-linked name alike), then the first fault of the walk, then the rule of the final name; Check, which
+    ///     walks nothing, reports the first two and allows what only the walk or the name would refuse.
+    /// </summary>
+    [Fact]
+    public void Scope_Write_SeveralFaults_TextThenReadOnlyGateThenWalkThenName()
+    {
+        // Arrange: root/esc is a link to the outside folder, which holds secret.txt, also a second name root/hl.txt
+        using var tree = new TestTree();
+        tree.FolderLink("esc", tree.Outside);
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var readOnly = tree.OpenScope(LinkMode.Within, readOnly: true);
+        using var within = tree.OpenScope(LinkMode.Within);
+        using var block = tree.OpenScope(LinkMode.Block);
+
+        // Act
+        var outsideText = readOnly.WriteOutcome("../outside/new.txt", "X");
+        var gateOverWalk = readOnly.WriteOutcome("esc/secret.txt", "X");
+        var gateOverName = readOnly.WriteOutcome("hl.txt", "X");
+        var walkOverName = new[] { within, block }.Select(scope => scope.WriteOutcome("esc/secret.txt", "X")).ToList();
+        var name = new[] { within, block }.Select(scope => scope.WriteOutcome("hl.txt", "X")).ToList();
+        var checks = new[]
+        {
+            readOnly.Check("../outside/new.txt", ScopeAccess.Write).Fault,
+            readOnly.Check("esc/secret.txt", ScopeAccess.Write).Fault,
+            within.Check("esc/secret.txt", ScopeAccess.Write).Fault,
+            block.Check("hl.txt", ScopeAccess.Write).Fault,
+        };
+
+        // Assert
+        Assert.Equal("refused:OutsideRoots", outsideText);
+        Assert.Equal("refused:Denied", gateOverWalk);
+        Assert.Equal("refused:Denied", gateOverName);
+        Assert.Equal(["refused:OutsideRoots", "refused:LinkRefused"], walkOverName);
+        Assert.Equal(["refused:HardLinkRefused", "refused:HardLinkRefused"], name);
+        Assert.Equal([PathFault.OutsideRoots, PathFault.Denied, PathFault.None, PathFault.None], checks);
+    }
+
+    /// <summary>
     ///     Validates that a scope on the name-based fallback, the trusted scope that <c>Scope.Trusted</c> builds where no
     ///     native primitives exist and a contained scope that opted in, writes text and bytes with missing folders created
     ///     and reports the write as written, not changed: allowed, reduced only in the contained scope (which reports no

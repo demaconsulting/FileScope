@@ -31,30 +31,36 @@ unit holds no other state and is thread-safe while the walker's root set is open
 1. Make the lexical decision with `PathWalker.CheckPath` (the same forms are refused as for reads, including
    `OutsideRoots` in the contained modes, before any I/O).
 2. Find the segments the folder is opened from: below the held root (`RootSet.RootFor`) in the contained modes, below
-   the volume root in the follow mode. A file root is refused with `Denied` here, through
-   `AccessEvaluator.CheckChange(input, resolved)`, before anything is opened or created (a file root is read-only: every
-   change is made in the folder that holds the target). No segment means the target is the root itself:
-   `NotRegularFile`.
-3. Check the final name under Windows rules: a trailing dot or space is `InvalidName` and a reserved device name
-   (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip the dot or open a device.
-4. Open the parent with the folder intent: `PathWalker.Resolve(root, parents, ReadFolder, input, inputTrailing: 1)`, the
-   one written segment after the parent being the final name, so a link refused on the way is named by the caller's text
-   through it (issue 34; the creating walk of step 5 passes the written segments after each prefix), in the contained
-   modes (kernel fast path or component walk, link mode applied, every folder classified), and
-   `PathWalker.OpenFollowing` by path in the follow mode. An allowed result is returned with its decision, which carries
-   the reduced-guarantee marker of the walk.
-5. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
+   the volume root in the follow mode.
+3. **The gates**, decided before any folder is opened (decision C14, rule G7, *Fault Precedence*): a file root is
+   refused with `Denied`, through `AccessEvaluator.CheckChange(input, resolved)` (a file root is read-only: every change
+   is made in the folder that holds the target); then, with `refuseReduced`, a root that runs with reduced guarantees
+   (`PathWalker.StartsReduced`) is refused with `PathDecision.RefuseUnreported` (`NetworkRefused`), so no fault met on
+   the walk hides it. No segment means the target is the root itself: `NotRegularFile`.
+4. **The walk**: open the parent with the folder intent: `PathWalker.Resolve(root, parents, ReadFolder, input,
+   inputTrailing: 1)`, the one written segment after the parent being the final name, so a link refused on the way is
+   named by the caller's text through it (issue 34; the creating walk of step 6 passes the written segments after each
+   prefix), in the contained modes (kernel fast path or component walk, link mode applied, every folder classified), and
+   `PathWalker.OpenFollowing` by path in the follow mode. The first fault of the walk is the result. A parent that was
+   reached is checked for a reduction the caller cannot report (step 7), then the final name is checked (step 5), and
+   the result is returned with its decision, which carries the reduced-guarantee marker of the walk.
+5. **The final-name rule**, after the walk and before any change: under Windows rules a trailing dot or space is
+   `InvalidName` and a reserved device name (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip
+   the dot or open a device. A refused folder on the way is therefore reported before a name rule, and no folder is
+   created for a name that is refused.
+6. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
    or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its parent
    and then opened again through the walker, so whatever has the name by then is decided under the link mode (a link
-   swapped in after the creation is refused in block mode and must map onto a root in within mode). `Exists` from
+   swapped in after the creation is refused in block mode and must map onto a root in within mode). The final-name
+   rule of step 5 is applied just before the first creation. `Exists` from
    `CreateFolder` (a concurrent creation, or a file) is followed by the same reopening, which refuses a non-folder with
    `NotFound`. After a `Done` creation, and only with `Durability.Durable`, the parent the folder was created in is
    flushed (`FlushFolder`), so a durable write never loses the new folder's name in a power loss. The reduced-guarantee
    markers of every walk are combined.
-6. When `refuseReduced` is set, a folder reached with reduced guarantees is refused with
+7. When `refuseReduced` is set, a folder reached with reduced guarantees is refused with
    `PathDecision.RefuseUnreported` (`NetworkRefused`, a hint naming the `Try` form) and its handle closed: the direct
-   parent in step 4, the start in step 5, and each folder of step 5 as soon as it is reached, before it becomes the
-   folder that the next missing folder is created in. Every creation of step 5 is made in a folder already checked,
+   parent in step 4, the start in step 6, and each folder of step 6 as soon as it is reached, before it becomes the
+   folder that the next missing folder is created in. Every creation of step 6 is made in a folder already checked,
    so a refused reach creates nothing inside a reduced folder. The parameter has no default, so no caller can forget
    it.
 
@@ -75,9 +81,11 @@ replaces, following the scope's link mode when the final name is a link:
    is released, so the caller owns exactly one folder. No folder is created from a link's text: `createMissing` applies
    only to step 1.
 4. The target's name comes from untrusted link text, so it must pass the same lexical rule as a written final name (step
-   3 of `Reach`: a trailing dot or space is `InvalidName`, a reserved device name `ReservedName`, under the Windows
+   5 of `Reach`: a trailing dot or space is `InvalidName`, a reserved device name `ReservedName`, under the Windows
    rules), and with `refuseReduced` a result that ran with reduced guarantees (the link's folder or the target walk) is
-   refused with `RefuseUnreported` before any change.
+   refused with `RefuseUnreported` before any change; a reduction that the caller cannot report, met on the walk,
+   comes first, then the name
+   rule, as for a written path.
 5. Return a `ParentResult` for the target with the `Root` it was reached under; `Requested` is empty, because the writes
    do not open the final name with `OpenChild`.
 
@@ -86,7 +94,9 @@ reaches a folder that is itself the target, for an operation on its entries (the
 
 1. The lexical decision of `PathWalker.CheckPath`, as for `Reach`.
 2. The folder's own segments below the held root (`RootSet.RootFor`) in the contained modes, or below the volume root
-   in the follow mode; no segment means the root itself, which is allowed because only its entries are touched.
+   in the follow mode; no segment means the root itself, which is allowed because only its entries are touched. The
+   gates of `Reach` apply first: a file root is `Denied`, and with `refuseReduced` a root that runs with reduced
+   guarantees is `NetworkRefused`, before the folder is walked.
 3. Open the folder with the folder intent through the same `OpenFolder` as step 4 of `Reach` (`PathWalker.Resolve` from
    the held root, or `PathWalker.OpenFollowing`), so the link mode applies to every segment; a file or a missing folder
    is `NotFound`. Nothing is created.

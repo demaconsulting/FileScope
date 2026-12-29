@@ -545,6 +545,50 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates the order of a reach: the gate on the root's file-system class (a caller that cannot report a
+    ///     reduction refuses a reduced root before anything is walked, so a link met later is not reported), then the
+    ///     walk (its first fault wins), then the final-name rule (a reserved device name under Windows rules, judged only
+    ///     after the walk and before the first folder is created).
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_GatesThenWalkThenFinalName_FirstFaultWins()
+    {
+        // Arrange: root/esc is a link to the outside folder; the whole root is reported on a network file system
+        using var tree = new TestTree();
+        tree.FolderLink("esc", tree.Outside);
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                real is not null && real.StartsWith(tree.Root, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Network : locality,
+        };
+        using var reducedRoot = tree.Open(LinkMode.Block, primitives, acceptReducedGuarantees: true);
+        using var block = tree.Open(LinkMode.Block);
+
+        // Act
+        using var gate = reducedRoot.Parents.Reach("esc/f.txt", createMissing: true, refuseReduced: true);
+        using var reported = reducedRoot.Parents.Reach("esc/f.txt", createMissing: true, refuseReduced: false);
+        using var walk = block.Parents.Reach("esc/f.txt", createMissing: true, refuseReduced: false);
+        var reserved = new List<(PathFault Walk, PathFault Alone, PathFault Missing)>();
+        if (OperatingSystem.IsWindows())
+        {
+            using var onTheWay = block.Parents.Reach("esc/CON", createMissing: true, refuseReduced: false);
+            using var alone = block.Parents.Reach("CON", createMissing: true, refuseReduced: false);
+            using var missing = block.Parents.Reach("x/CON", createMissing: true, refuseReduced: false);
+            reserved.Add((onTheWay.Decision.Fault, alone.Decision.Fault, missing.Decision.Fault));
+        }
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, gate.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, reported.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, walk.Decision.Fault);
+        Assert.Equal(OperatingSystem.IsWindows() ? 1 : 0, reserved.Count);
+        Assert.All(reserved, found => Assert.Equal((PathFault.LinkRefused, PathFault.ReservedName, PathFault.ReservedName), found));
+        Assert.False(Directory.Exists(tree.R("x")));
+    }
+
+    /// <summary>
     ///     Validates that reaching the parent of a target that is a file root is refused with Denied, before anything is
     ///     created, and that a sibling of the file root and a path below the file root are refused as outside the roots.
     /// </summary>

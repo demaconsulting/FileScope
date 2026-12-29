@@ -39,7 +39,8 @@ The unit holds no other state and is thread-safe while the scope's root set is o
    temporary file is created and no name is replaced.
 2. Inspect the destination name (the target's, after step 1) with `StatChild`, which reads the name's metadata without
    opening the entry for reading and never follows a link: `AccessEvaluator.CheckWriteName` first refuses a hard-linked
-   file (link count above one) with `HardLinkRefused` unless the scope allows hard links, and a link that is now at
+   file (link count above one) with `HardLinkRefused` unless the scope allows hard links (for the target of a write
+   through a link as for a written name; decision C14, rule G8), and a link that is now at
    the name in a contained scope with `Changed` (it appeared after step 1); then a folder or special file is refused
    with `NotRegularFile`; a regular file's permission
    bits are kept (Linux and macOS) with the setuid, setgid, and sticky bits cleared, also for a file the process cannot
@@ -116,7 +117,11 @@ links. The returned type is `Stream`, so no public type is added.
 **`CreateNew(string path, bool refuseReduced)`** - `Reach` (not `ReachWriteTarget`: the creation never follows a link)
 with missing folders created (and `refuseReduced`), then one
 `CreateFile` of the final name: `Done` returns `FsHandle.OpenWriteStream()` (the stream owns the handle), `Exists` (any
-entry, including a link) is refused with `Exists`, and a vanished folder is `Changed`. When durable, a `Done` creation
+entry, including a link of any kind, dangling or not, to a file or to a folder, and a hard-linked file, at every level
+and whatever `AllowHardLinks` says; decision C14, rule G5) is refused with `Exists`, and a vanished folder is `Changed`.
+`Exists` is the operation's own check and comes last: it is reported only for a name that `Reach` reached, so an
+existing entry in a folder that the walk refuses is the walk's fault (decision C14, rule G7). When durable, a `Done`
+creation
 is followed by `Primitives.FlushFolder` on the folder, so the new name survives a power loss; a failing flush closes the
 new handle and propagates (the new, empty file stays). The content is the caller's to flush, as for `OpenReplace`.
 
@@ -142,7 +147,12 @@ effort); the destination is never touched.
 
 **`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`), then
 `DeleteChild` of the final name: `Done` is allowed, `IsFolder` is `NotRegularFile`, and `NotFound` is `NotFound`. A link
-is removed as the link and a hard link removes only that name.
+is removed as the link and a hard link removes only that name. **Decided, not in effect in this release** (decision C14,
+see *Decided Rules for Delete and Move* in the Policy design): at `Block` the deletion of a link is refused with
+`LinkRefused` (G1), and in the contained modes the deletion of a hard-linked name is refused with `HardLinkRefused`
+unless the scope allows hard links, and then removes only the name (G2); both are rules of the final name, so they are
+decided after the walk and before the removal. `Move`, which does not exist yet, will follow G1, G2, G3 (an overwrite
+onto a hard-linked destination), and G6 (a moved link is not checked again).
 
 **`DeleteEmptyFolder(string path, bool refuseReduced)`** (requirement
 `FileScope-Writing-OutputWriter-DeleteEmptyFolder`, issue 30):
@@ -200,6 +210,15 @@ the handle the deletion still needs when the caller disposes it.
 A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`, `CreateFile`, `ReplaceName`,
 `DeleteChild`, `DeleteEmptyFolder`, or the predicate of `DeleteIf` runs, so with `refuseReduced` set a change through a
 folder reached with reduced guarantees creates, replaces, and removes nothing.
+
+**Fault order** (requirement `FileScope-Writing-OutputWriter-Precedence`, decision C14 rule G7; see the Policy design,
+*Fault Precedence*). Every operation decides in the same order, and the first fault is the one reported: the gates and
+the walk of `Reach` or `ReachWriteTarget` (a refused folder on the way, a file root, a reduction the caller cannot
+report), then the rule of the final name (a link at the name, then in `InspectDestination` a hard-linked name with
+`HardLinkRefused` and a folder or special file with `NotRegularFile`), then the operation's own check (`Exists` for
+`CreateNew`, `NotEmpty` for `DeleteEmptyFolder`). A link on the way and a hard-linked name beyond it is the link's
+fault; a link at the name whose target is hard-linked is the link's fault at `Block` and `HardLinkRefused` at `Within`;
+an existing entry in a refused folder is the folder's fault, not `Exists`.
 
 **`IsTemporaryName(string name)`** (internal static, requirement `FileScope-Writing-OutputWriter-TemporaryName`, issue
 32) is true exactly when the name is 20 characters long, starts with `TemporaryPrefix`, ends with `TemporarySuffix`

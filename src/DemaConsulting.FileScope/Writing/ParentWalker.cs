@@ -57,20 +57,25 @@ internal sealed class ParentWalker
     ///     Reaches the folder that holds a target path and returns it open, with the target's final name.
     /// </summary>
     /// <remarks>
-    ///     In order: the lexical decision of <see cref="PathWalker.CheckPath"/>; the final name must name an entry below
-    ///     a root in the contained modes, or below a volume root in the follow mode (a root itself is refused with
-    ///     <see cref="PathFault.NotRegularFile"/>), a file root is refused with <see cref="PathFault.Denied"/> (a file root
-    ///     is read-only: every change would be made in the folder that holds the file), must not end with a dot or a space
-    ///     under Windows rules
-    ///     (<see cref="PathFault.InvalidName"/>, because Windows would strip it and write another file), and must not be a
-    ///     reserved device name under Windows rules (<see cref="PathFault.ReservedName"/>, because Windows would open the
-    ///     device); then the folder is opened with the folder intent and, when it is missing and
+    ///     In order, so that the first fault in this order is the one reported (the design's *Fault Precedence*): the
+    ///     lexical decision of <see cref="PathWalker.CheckPath"/>; the gates, decided before any folder is opened (a file
+    ///     root is refused with <see cref="PathFault.Denied"/>, because it is read-only: every change would be made in
+    ///     the folder that holds the file; and, when <paramref name="refuseReduced"/> is set, a root that runs with
+    ///     reduced guarantees is refused with <see cref="PathDecision.RefuseUnreported"/>); the final name must name an
+    ///     entry below a root in the contained modes, or below a volume root in the follow mode (a root itself is refused
+    ///     with <see cref="PathFault.NotRegularFile"/>); then the walk, in which the first fault wins: the folder is
+    ///     opened with the folder intent and, when it is missing and
     ///     <paramref name="createMissing"/> is set, every missing folder is created relative to the verified handle of its
     ///     parent and reached again; with <see cref="Durability.Durable"/> that parent is flushed after each creation
     ///     (<see cref="IFileSystemPrimitives.FlushFolder"/>), so a durable write never loses a created folder's name in a
     ///     power loss. When <paramref name="refuseReduced"/> is set, a reach that ran with reduced guarantees
     ///     is refused with <see cref="PathDecision.RefuseUnreported"/> as soon as the reduced folder is reached, before
-    ///     any folder is created inside it, so a caller whose result cannot report the reduction changes nothing.
+    ///     any folder is created inside it, so a caller whose result cannot report the reduction changes nothing. Last,
+    ///     the final-name rule, before any change is made at the name and before the first folder is created: the final
+    ///     name must not end with a dot or a space under Windows rules
+    ///     (<see cref="PathFault.InvalidName"/>, because Windows would strip it and write another file), and must not be a
+    ///     reserved device name under Windows rules (<see cref="PathFault.ReservedName"/>, because Windows would open the
+    ///     device).
     /// </remarks>
     /// <param name="path">The target path as the caller wrote it. Must not be null.</param>
     /// <param name="createMissing">True to create missing folders on the way.</param>
@@ -106,11 +111,19 @@ internal sealed class ParentWalker
             (root, segments) = Roots.RootFor(resolved)!.Value;
         }
 
-        // Every change is an atomic replacement or an exclusive creation in the folder that holds the target, which
-        // would put other files into a file root's grant: the evaluator refuses a change to a file root (Denied)
+        // The gates are decided from the scope and the root before any folder is opened. Every change is an atomic
+        // replacement or an exclusive creation in the folder that holds the target, which would put other files into a
+        // file root's grant: the evaluator refuses a change to a file root (Denied)
         if (root is { IsFile: true })
         {
             return ParentResult.Refused(Walker.Evaluator.CheckChange(path, resolved));
+        }
+
+        // The file-system class of the root is the other gate: a caller that cannot report a reduction refuses a root
+        // that runs with reduced guarantees before anything is walked, so no fault met later hides it
+        if (RefusesUnreportedRoot(root, refuseReduced))
+        {
+            return ParentResult.Refused(PathDecision.RefuseUnreported(path));
         }
 
         if (segments.Count == 0)
@@ -118,14 +131,9 @@ internal sealed class ParentWalker
             return ParentResult.Refused(PathDecision.Refuse(PathFault.NotRegularFile, path));
         }
 
+        // The walk comes next: the first fault met on the way from the root wins, before the final-name rule, so a
+        // refused folder is reported as that folder whatever the name is. Only a missing folder needs the creating walk
         var name = segments[^1];
-        var nameFault = FinalNameFault(name);
-        if (nameFault != PathFault.None)
-        {
-            return ParentResult.Refused(PathDecision.Refuse(nameFault, path));
-        }
-
-        // Open the parent directly; only a missing folder needs the creating walk
         var parents = segments.Take(segments.Count - 1).ToList();
         var direct = OpenFolder(resolved, root, parents, path, inputTrailing: 1);
         if (direct.Decision.IsAllowed)
@@ -135,6 +143,14 @@ internal sealed class ParentWalker
             {
                 direct.Handle!.Dispose();
                 return ParentResult.Refused(PathDecision.RefuseUnreported(path));
+            }
+
+            // Then the final-name rule, before any change is made at the name
+            var nameFault = FinalNameFault(name);
+            if (nameFault != PathFault.None)
+            {
+                direct.Handle!.Dispose();
+                return ParentResult.Refused(PathDecision.Refuse(nameFault, path));
             }
 
             return new ParentResult(direct.Handle, name, direct.Decision) { Root = root, Requested = segments };
@@ -220,16 +236,18 @@ internal sealed class ParentWalker
                 return ParentResult.Refused(target.Decision);
             }
 
-            var nameFault = FinalNameFault(target.Name);
+            // The target is walked like any path: a reduction that the caller cannot report, met on the way, comes
+            // before the final-name rule of the target's name
             var reduced = target.Decision.ReducedGuarantees || parent.Decision.ReducedGuarantees;
-            if (nameFault == PathFault.None && !(refuseReduced && reduced))
+            var nameFault = FinalNameFault(target.Name);
+            if (!(refuseReduced && reduced) && nameFault == PathFault.None)
             {
                 return new ParentResult(target.Folder, target.Name, target.Decision.WithReducedGuarantees(reduced)) { Root = target.Root };
             }
 
             target.Folder!.Dispose();
             return ParentResult.Refused(
-                nameFault != PathFault.None ? PathDecision.Refuse(nameFault, path) : PathDecision.RefuseUnreported(path));
+                refuseReduced && reduced ? PathDecision.RefuseUnreported(path) : PathDecision.Refuse(nameFault, path));
         }
     }
 
@@ -283,6 +301,12 @@ internal sealed class ParentWalker
             return ParentResult.Refused(Walker.Evaluator.CheckChange(path, resolved));
         }
 
+        // The file-system class of the root is a gate, decided before anything is walked, as for a change
+        if (RefusesUnreportedRoot(root, refuseReduced))
+        {
+            return ParentResult.Refused(PathDecision.RefuseUnreported(path));
+        }
+
         var opened = OpenFolder(resolved, root, segments, path, inputTrailing: 0);
         if (!opened.Decision.IsAllowed)
         {
@@ -298,6 +322,16 @@ internal sealed class ParentWalker
 
         return new ParentResult(opened.Handle, string.Empty, opened.Decision) { Root = root, Requested = segments };
     }
+
+    /// <summary>
+    ///     Decides whether a caller that cannot report a reduction must refuse the root of a reach before walking
+    ///     anything, because the root itself does not run with full guarantees.
+    /// </summary>
+    /// <param name="root">The held root of the reach, or <see langword="null"/> in the follow mode.</param>
+    /// <param name="refuseReduced">True when the caller cannot report a reduction.</param>
+    /// <returns>True when the caller cannot report it and the root runs with reduced guarantees.</returns>
+    private bool RefusesUnreportedRoot(HeldRoot? root, bool refuseReduced) =>
+        refuseReduced && root is not null && Walker.StartsReduced(root);
 
     /// <summary>
     ///     Decides whether a final name of a change is refused under the scope's lexical rules.
@@ -375,6 +409,7 @@ internal sealed class ParentWalker
 
         var current = start.Handle;
         var reduced = start.Decision.ReducedGuarantees;
+        var nameFault = FinalNameFault(name);
         try
         {
             for (var depth = 1; depth <= parents.Count; depth++)
@@ -385,6 +420,12 @@ internal sealed class ParentWalker
                 var next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                 if (!next.Decision.IsAllowed && next.Decision.Fault == PathFault.NotFound)
                 {
+                    // The walk to here met no fault: the final-name rule comes before the first change
+                    if (nameFault != PathFault.None)
+                    {
+                        return ParentResult.Refused(PathDecision.Refuse(nameFault, input));
+                    }
+
                     switch (Primitives.CreateFolder(current!, prefix[^1]))
                     {
                         case ChangeStatus.AccessDenied:
@@ -421,6 +462,12 @@ internal sealed class ParentWalker
                 reduced |= next.Decision.ReducedGuarantees;
                 current!.Dispose();
                 current = next.Handle;
+            }
+
+            // A reach that created nothing (the folders appeared in between) ends with the final-name rule too
+            if (nameFault != PathFault.None)
+            {
+                return ParentResult.Refused(PathDecision.Refuse(nameFault, input));
             }
 
             // Ownership of the last folder passes to the caller

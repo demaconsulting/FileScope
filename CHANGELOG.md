@@ -11,7 +11,8 @@ A release that changes how a contained scope opens its roots (issue 54) and what
 no `PathFault` value is added); what changes is which scopes are created, and what a write in a contained scope does at
 a symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) is
 unchanged in this release**: a link at a written name is replaced as a name, exactly as before. Whether Follow should
-write through links as well is an open owner question that this release does not settle.
+write through links as well is an open owner question that this release does not settle. **This release does not change
+`Delete` and does not add `Move`** (see the rules decided for them below).
 
 ### Behavior Changes in 0.4.0
 
@@ -56,14 +57,50 @@ write through links as well is an open owner question that this release does not
     opt-out**, because the shared command-line contract has no `--allow-hard-links` switch.
   - `Follow` and `Scope.Trusted()` are **unchanged**: the link (or hard link) is replaced as a name.
   - `CreateNew` still refuses any existing entry, a link included (even a dangling one), with `Exists` at every level,
-    and `Delete` still removes the link itself. `Scope.Check(path, ScopeAccess.Write)` stays lexical, as for a read: it
-    allows a link name and a hard-linked name that the write then refuses, so an allowed check is not a promise.
+    and `Delete` still removes the link itself (G1 below changes that at `Block` with the later `Move` step).
+    `Scope.Check(path, ScopeAccess.Write)` stays lexical, as for a read: it allows a link name and a hard-linked name
+    that the write then refuses, so an allowed check is not a promise.
   - **Consequences.** Replacing a target needs write access to the target's **folder**, not only the file, so a write
     through a link to a file in a folder the process cannot write fails with `UnauthorizedAccessException` where an
     in-place write would have succeeded. A crash leftover `.fs-*.tmp` of a write through a link is in the target's
     folder, which can differ from the link's folder (point `DeleteStaleTemporaries` at it). A stream pins its target
     when it is opened. Ownership, access-control lists, extended attributes, alternate data streams, and the creation
     time of the target are not preserved, as for any overwrite. Threat model R28 lists the residual risks.
+- **Rules decided on 2026-12-29 for the cases that were undecided (decision C14).** The owner decided nine rules, G1 to
+  G9. **This release implements G4, G5, G7, G8, and G9 (writes, `CreateNew`, and the order of faults). It does NOT
+  change `Delete` and does NOT add `Move`**: G1, G2, G3, and G6 are decided and recorded here and in the design so
+  that the later step that adds `Move` and changes `Delete` can implement them; nothing in this release depends on them.
+  - **Implemented in this release**
+    - **G4 - no per-root read-only flag.** The target of a write through a link at `Within` must be under a root of the
+      **same scope**, and that scope must not be read-only (`OutsideRoots`, `Denied` for the file of a file root or any
+      target of a read-only scope). This is what the code already did (C13); it is now stated and tested.
+    - **G5 - `CreateNew` over any entry gives `Exists`, at every level.** A link of any kind (to a file or a folder,
+      dangling or not) and a hard-linked file included, with or without `AllowHardLinks`; `CreateNew` never follows
+      anything. Behavior unchanged; now tested for each kind.
+    - **G7 - the order of faults is fixed:** the gates (the path's own text and position, a read-only scope or a file
+      root with `Denied`, a root that is not on a known local file system when the call cannot report it), then the
+      first fault met on the walk from the root, then the rule of the final name (a link at the name, a hard-linked
+      name, a reserved device name under Windows rules), then the operation's own check (`Exists`, `NotRegularFile`).
+      Two code changes follow from it, and neither can allow anything that was refused: a throwing form on a root that
+      runs with reduced guarantees now reports `NetworkRefused` before a link fault on the way (it came after before),
+      and, under Windows rules, a reserved device name at a final name (and, at `Follow`, a trailing dot or space) is
+      now judged after the walk (`LinkRefused` or `NotFound` for the folders on the way now come first, where
+      `ReservedName` or `InvalidName` did); no folder is created for a refused name.
+    - **G8 - the target of a write through a link obeys the hard-link rule:** `HardLinkRefused` unless
+      `AllowHardLinks`, and then only the target's name is replaced (copy on write; the link stays and the other names
+      of the file keep the old content). Behavior unchanged (C13); now tested through the public API.
+    - **G9 - level 1 promises nothing about a link on the way.** At `Follow` and `Scope.Trusted()` a write never goes
+      through a link at the **final name**, but a link to a folder **on the way** is followed like any path, so a write
+      to `linked-folder/out.pdf` lands wherever the link leads. Behavior unchanged; the guarantees text (README, design,
+      threat model R29, user guide) now says "at the final name" exactly.
+  - **Decided, taking effect with the later step that implements `Move` and changes `Delete` (not in this release)**
+    - **G1 - `Delete` of a link at `Block` will be refused** with `LinkRefused`: `Block` never touches a link. **This
+      reverses "`Delete` removes the link itself at every level"** of 0.1.0 to 0.4.0; `Within` and `Follow` keep
+      removing the link, never its target.
+    - **G2 - `Delete` and `Move` of a hard-linked name will be refused** with `HardLinkRefused` in the contained modes
+      unless `AllowHardLinks`; with it the operation acts on the name.
+    - **G3 - a `Move` with overwrite onto a hard-linked destination follows G2.**
+    - **G6 - a moved link is not checked again at move time;** a link is decided when it is used.
 
 Effect on the consumers of FileScope (the follow level is unchanged in this release, so a consumer that uses only
 `Scope.Trusted()` is unaffected by the write changes):

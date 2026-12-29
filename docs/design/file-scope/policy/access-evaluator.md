@@ -35,7 +35,9 @@ The evaluator is immutable and thread-safe. Every method returns a `PathDecision
 
 **`CheckChange(string input)`** - the access rule for a write, a creation, or a deletion: refused with `Denied` (and the
 hint to use a scope that allows writing) when `ReadOnly` is set, in every link mode; allowed otherwise. `Scope` asks it
-before any I/O of a change and for `Check(path, ScopeAccess.Write)`.
+before any I/O of a change and for `Check(path, ScopeAccess.Write)`. It is a **gate** (decision C14, rule G7): it needs
+no walk, so a read-only scope refuses a change whatever a link on the way or at the name, or a hard-linked name, would
+say; there is no per-root read-only flag (rule G4), only this scope-wide flag and the file-root limit below.
 
 **`CheckChange(string input, ResolvedPath? resolved)`** - the same, plus the capability limit that a file root is
 read-only: a path that is under a file root (and under no folder root) is refused with `Denied` (hint: "a file root is
@@ -56,7 +58,8 @@ resolved)` delegates to it with the root of the resolved path. `PathWalker.Resol
 the decision on the name a write replaces, from the name's metadata (a `StatChild`, no open, so it works for a file the
 process cannot read): in the follow mode, and for a name that does not exist, allowed; a regular file whose link count
 is above one is refused with `HardLinkRefused` unless `AllowHardLinks`, the rule a read has, which applies at either
-contained level; a link that is at the name now is refused with `Changed`, because the link decision was made when the
+contained level, and to the target of a write through a link as to a written name (decision C14, rule G8); a link that
+is at the name now is refused with `Changed`, because the link decision was made when the
 target was reached (`ResolveParent`) and a link that appeared after it is a change between a decision and its use; a
 folder or other entry is allowed here and refused by the writer as `NotRegularFile`. It is a policy decision, not a
 boundary: a hard link added after it only gets its name replaced, in a folder already verified (threat model R28).

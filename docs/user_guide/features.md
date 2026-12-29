@@ -15,8 +15,8 @@ reference in the package's `api/` folder documents the members.
   `follow`), refuse a hard-linked name in the contained modes unless allowed, and create missing folders
 - **FS-FEAT-005**: Streaming atomic outputs: `OpenWriteAtomic` and `Write` stream into a temporary file and replace the
   destination on commit; a failure leaves the old content
-- **FS-FEAT-006**: Exclusive creation: `CreateNew` fails when the name exists, with no check-then-write gap, and creates
-  missing folders
+- **FS-FEAT-006**: Exclusive creation: `CreateNew` fails with `Exists` when any entry has the name (a link of any kind
+  included, never followed), with no check-then-write gap, and creates missing folders
 - **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, report on, compare, or write a hard-linked file
   unless `AllowHardLinks` is set (a write then replaces only the name)
 - **FS-FEAT-008**: Fail closed: contained scopes refuse a platform without race-safe operations and network or unknown

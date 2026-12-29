@@ -154,6 +154,20 @@ sections:
                   - Scope_Write_LinkAtDestination_AppliedPerMode
                   - Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed
 
+              - id: FileScope-Policy-Scope-FaultPrecedence
+                title: >-
+                  The Scope unit shall report the faults of a write in a fixed order: the path's own text and position
+                  under the roots, then the read-only gate with the Denied fault (before anything is walked, whatever a
+                  link on the way or a hard-linked name would say), then the first fault of the walk, then the rule of
+                  the final name; and Check shall report the first two and allow what only the walk or the name would
+                  refuse.
+                justification: |
+                  Decomposes FileScope-Policy-FaultPrecedence. The facade makes the gate decision itself before it hands
+                  the path to the Writing subsystem, so a read-only scope never reaches a walk (FileScope issue 55).
+                tests:
+                  - Scope_Write_SeveralFaults_TextThenReadOnlyGateThenWalkThenName
+                  - Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged
+
               - id: FileScope-Policy-Scope-TrustedFactory
                 title: >-
                   The Scope unit shall create a trusted scope without a base folder argument whose base folder is the

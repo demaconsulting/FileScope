@@ -58,6 +58,20 @@ sections:
                   - OutputWriter_OpenReplace_HardLinkAtDestination_PerModeAndAllowHardLinks
                   - OutputWriter_OpenReplace_SymbolicLinkAtDestination_PerMode
 
+              - id: FileScope-Writing-OutputWriter-Precedence
+                title: >-
+                  The OutputWriter unit shall decide a write or an exclusive creation in a fixed order, so that the first
+                  fault in the order is the one reported: the refusal of the ParentWalker unit (its gates, then the first
+                  fault of the walk, then the rule of the final name, a link at the name included); then the rule of the
+                  target's name (a hard-linked name unless hard links are allowed; a folder or special file); and, for an
+                  exclusive creation, the existing entry (Exists) only after the walk was clean.
+                justification: |
+                  Decomposes FileScope-Writing-FaultPrecedence. A name that is refused for its own reason must not hide
+                  a folder that is refused first, and the existing entry that an exclusive creation meets is judged only
+                  for a name that the walk reached (FileScope issue 55).
+                tests:
+                  - OutputWriter_Write_SeveralFaults_WalkThenFinalNameThenOperation
+
               - id: FileScope-Writing-OutputWriter-Cleanup
                 title: >-
                   The OutputWriter unit shall remove the temporary file and keep the destination unchanged when a step
@@ -146,6 +160,7 @@ sections:
                 tests:
                   - OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists
                   - OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode
+                  - OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode
 
               - id: FileScope-Writing-OutputWriter-Delete
                 title: >-

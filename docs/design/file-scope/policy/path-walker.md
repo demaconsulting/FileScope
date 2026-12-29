@@ -171,7 +171,11 @@ the refusal comes with no handle.
 4. Decide on the result as a change: `AccessEvaluator.CheckChangeUnder(input, root)` refuses a read-only scope and the
    folder of a file root (`Denied`, so a link whose target is the file of a file root is never written), then the folder
    is decided on as the end of a walk is (`Decide`: locality, mount boundary, settled confirmation, real path under a
-   root), marked reduced when the root or a step was.
+   root), marked reduced when the root or a step was. The target must be under a root of the same scope, because the
+   walk maps an absolute target by text onto that scope's roots only (a root of another scope grants nothing), and the
+   scope must not be read-only; there is no per-root write flag (decision C14, rule G4). The walk of the target follows
+   the fault order of the design (*Fault Precedence*): its first fault wins, and the target's name rules, the
+   hard-link rule among them (rule G8), are the writer's and come after.
 
 Every hop is a link read on a folder handle the walk holds, every folder is opened relative to the folder before it
 without following a link, and the result is one held folder and one name, so a caller that changes the name with one

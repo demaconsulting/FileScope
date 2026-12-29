@@ -187,7 +187,13 @@ other target), and a hard-linked name is refused with `HardLinkRefused` in both 
 `AllowHardLinks`. A tool that wrote through a `block` or `within` scope to a name that is a link, or to a hard-linked
 file, now gets a refusal, or a target replaced, where it used to get a replaced name; and replacing a target needs
 write access to the target's folder. `Follow` and `Scope.Trusted()` write exactly as before (a link at the written name
-is replaced as a name); whether they should write through links is an open owner question. `CHANGELOG.md` lists
+is replaced as a name, and a link to a folder on the way is followed like any path, so a level-1 write can land outside
+a folder you think of as your own); whether they should write through links is an open owner question.
+**Decision C14 (2026-12-29)** also fixes which refusal is reported when several apply (the gates, then the first fault
+of the walk, then the rule of the final name, then the operation's own check; implemented in this release). It further
+decides, **for a later step that is not in effect in this release**, that `Delete` of a link at `block` will be refused
+and that `Delete` or `Move` of a hard-linked name will need `AllowHardLinks`: this release does not change `Delete` and
+has no `Move`. `CHANGELOG.md` lists
 the changes per consumer.
 
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,

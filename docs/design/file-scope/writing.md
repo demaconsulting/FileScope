@@ -61,16 +61,21 @@ verified handle of the parent folder and the final name; every change is then ma
 follow mode the parent is opened by path, following links, and missing folders are created relative to the handle of
 their parent opened the same way. When `refuseReduced` is set (by the throwing forms of `Scope`, whose results cannot
 report a reduced guarantee), a folder reached with reduced guarantees is refused with `NetworkRefused` as soon as it is
-reached, before any folder is created inside it, and the change that `OutputWriter` would make next is not made. See
-*ParentWalker* below.
+reached, before any folder is created inside it, and the change that `OutputWriter` would make next is not made. The
+order of the decisions is fixed (decision C14, rule G7, the Policy design's *Fault Precedence*): the gates (a file root,
+and with `refuseReduced` a root that runs with reduced guarantees) before any folder is opened, then the first fault of
+the walk, then the rules of the final name (so a refused folder on the way is reported before a reserved name, and
+no folder is created for a refused name). See *ParentWalker* below.
 
 #### OutputWriter
 
 `WriteFile(path, content)`:
 
-1. Check the final name: a trailing dot or space is refused with `InvalidName` and, on Windows, a reserved device
-   name with `ReservedName`, because Windows would otherwise write a different file or a device. Then reach the
-   parent with `createMissing`. When the final name is a link in a contained scope, the link mode decides here
+1. Reach the parent with `createMissing`, in the fixed fault order of decision C14 (*Fault Precedence*): the gates (a
+   file root; with `refuseReduced` a root that runs with reduced guarantees), then the walk, whose first fault wins, and
+   only then the final name: a trailing dot or space is refused with `InvalidName` and, on Windows, a reserved device
+   name with `ReservedName`, because Windows would otherwise write a different file or a device; no folder is created
+   for a name that is refused. When the final name is a link in a contained scope, the link mode decides here
    (decision C13): Block refuses it with `LinkRefused`, and Within walks it from held handles and continues with the
    folder and name of its target, which must pass the same name check and lie under a folder root (the target's
    folder is the "parent" of the steps below); at Follow the link's own folder and name are kept.
@@ -101,7 +106,10 @@ file and the rename are in the target's folder, which needs write access). A fol
 is refused with `NotRegularFile`.
 
 `CreateNew(path)` reaches the parent and creates the final name exclusively without following; any existing entry,
-including a link, is `Exists`. The returned stream owns the handle.
+including a link of any kind (dangling or not, to a file or to a folder) and a hard-linked file, is `Exists` at every
+level, with or without `AllowHardLinks` (decision C14, rule G5). `Exists` is the operation's own check, so it comes
+after the walk: an existing entry in a folder that the walk refuses is the walk's fault. The returned stream owns the
+handle.
 
 `OpenReplace(path)` (`Scope.CreateOrReplace`, requirement `FileScope-Writing-ReplaceAtOpen`) is steps 1 to 3 above
 (reach the parent, inspect the destination, create the temporary file exclusively), then applies the kept permissions
@@ -119,8 +127,12 @@ open it for reading only when it shares `FileShare.Delete`. A crash between crea
 the name can leave an empty temporary file of the stable pattern, as an atomic write can.
 
 `Delete(path)` reaches the parent without creating folders and removes the final name without following it: a link is
-removed as the link, a folder is refused with `NotRegularFile`, and a missing entry is `NotFound`. See *OutputWriter*
-below.
+removed as the link, a folder is refused with `NotRegularFile`, and a missing entry is `NotFound`. This is the rule of
+this release; decision C14 changes it for the contained modes when the `Move` step lands (**decided, not in effect**):
+a link at `Block` is refused with `LinkRefused` (rule G1; `Block` never touches a link), and a hard-linked name is
+refused with `HardLinkRefused` unless `AllowHardLinks` (rule G2), as it will be for `Move`, including a move with
+overwrite onto a hard-linked destination (rule G3); a moved link is not checked again at move time (rule G6). See
+*OutputWriter* below.
 
 `DeleteEmptyFolder(path)` (requirement `FileScope-Writing-DeleteEmptyFolder`, issue 30) reaches the parent without
 creating folders, refuses a name that is a held root when the name is read (`NotRegularFile`; on Linux and macOS this

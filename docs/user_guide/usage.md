@@ -716,7 +716,9 @@ folder is itself a root. The name-based fallback cannot compare mounts (see *Con
 using var stream = scope.CreateNew("notes/today.md");   // fails with Exists if the name exists; no check-then-write
 ```
 
-Like the atomic writes, `CreateNew` creates the missing parent folders. When durable, a failure to flush the folder
+Like the atomic writes, `CreateNew` creates the missing parent folders. It never follows anything: any existing entry at
+the name, a link of any kind (to a file or a folder, dangling or not) or a hard-linked file included, is refused with
+`Exists` at every level, with or without `AllowHardLinks`. When durable, a failure to flush the folder
 after the creation on Linux and macOS throws `IOException` after the file was created; the new, empty file stays.
 
 ## Deleting a File or Link
@@ -725,7 +727,10 @@ after the creation on Linux and macOS throws `IOException` after the file was cr
 scope.Delete("artifacts/old-report.md");   // a link is removed itself, never its target
 ```
 
-`Delete` removes one file or link; a folder is refused.
+`Delete` removes one file or link; a folder is refused. **Decided for a later release, not in effect now:** at `block`,
+`Delete` of a link will be refused with `LinkRefused` (`block` never touches a link), and in the contained levels
+`Delete` of a hard-linked name will be refused unless the scope sets `AllowHardLinks`; see *Decided Rules for Delete
+and Move* in *Concepts*.
 
 ## Deleting an Empty Folder
 

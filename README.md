@@ -42,6 +42,15 @@ At level 2 the link is resolved without a race, the link stays, and a write neve
 name is never written in place: it is refused at levels 2 and 3 unless `AllowHardLinks`, and then only its name is
 replaced.
 
+The target of a write through a link at level 2 must be under a folder root of the same scope, and that scope must
+not be read-only; a hard-linked target is refused unless `AllowHardLinks`, and then only its name is replaced, as for
+a written name. `CreateNew` never follows anything: any existing entry at the name, a link (dangling or not) or a
+hard-linked file included, is refused with `Exists` at every level.
+
+At level 1 a write never goes through a link **at the final name**, which is replaced as a name, but a link to a
+folder **on the way** is followed like any path there, so a write to `linked-folder/out.pdf` lands wherever the link
+leads. That is inherent to level 1, which has no roots; levels 2 and 3 are what stop it.
+
 A root that lies inside another root of the scope is opened through that root under the same level, never by its own
 path: a link planted inside a root cannot redirect a root nested in it. A nested root that needs a link the level
 refuses is rejected when the scope is created; name its real path instead.
@@ -60,8 +69,8 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
 - 🌊 **Streaming Atomic Writes**: `OpenWriteAtomic` and `Write` stream large outputs; the old content stays until commit
 - 📝 **Crash-Safe Log Stream**: `CreateOrReplace` replaces the destination when it is opened and returns a normal
   write stream, so entries written one by one survive a crash
-- ✨ **Exclusive Creation**: `CreateNew` fails if the name exists, with no check-then-write gap, and creates missing
-  folders
+- ✨ **Exclusive Creation**: `CreateNew` fails if any entry has the name (a link included, never followed), with no
+  check-then-write gap, and creates missing folders
 - 🪢 **Hard-Link Refusal**: Contained scopes won't read, report on, or write a hard-linked file unless allowed
 - 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file; it is read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less

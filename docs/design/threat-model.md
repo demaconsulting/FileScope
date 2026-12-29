@@ -76,6 +76,15 @@ At level 2 the link is resolved without a race, the link stays, and a write neve
 name is never written in place: it is refused at levels 2 and 3 unless `AllowHardLinks`, and then only its name is
 replaced.
 
+The target of a write through a link at level 2 must be under a folder root of the same scope, and that scope must
+not be read-only; a hard-linked target is refused unless `AllowHardLinks`, and then only its name is replaced, as for
+a written name. `CreateNew` never follows anything: any existing entry at the name, a link (dangling or not) or a
+hard-linked file included, is refused with `Exists` at every level.
+
+At level 1 a write never goes through a link **at the final name**, which is replaced as a name, but a link to a
+folder **on the way** is followed like any path there, so a write to `linked-folder/out.pdf` lands wherever the link
+leads. That is inherent to level 1, which has no roots; levels 2 and 3 are what stop it.
+
 Checks are made on the file that was actually opened (by handle), so a link swapped in between a check and a use cannot
 redirect an operation. Every feature maps onto these levels; no feature adds its own exception. For a contributor or an
 agent this means:
@@ -89,9 +98,13 @@ agent this means:
   that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
 - An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
   the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
-  any existing entry. These are the only three ways a link name is treated (decision C13).
+  any existing entry. These are the only three ways a link name is treated (decision C13). Decision C14 changes the
+  second for the contained modes when the `Move` step lands: `Block` never touches a link, and a hard-linked name is
+  deleted or moved only with `AllowHardLinks`.
 - There is no per-root write flag: a write reaches only a folder root of a scope that is not read-only, so "a root that
-  permits writing" never means more than that.
+  permits writing" never means more than that, and a write-through target must be under a root of the same scope.
+- When several faults apply to one operation the reported one is fixed (decision C14, *Fault Precedence*): the gates,
+  then the first fault of the walk from the root, then the rule of the final name, then the operation's own check.
 
 ## Attacker Capabilities
 
@@ -188,18 +201,19 @@ actually opened, never on path text alone.
   query. On Linux and macOS with the native primitives `renameat` renames by name, so after the rename the destination
   is opened again relative to the folder handle and its identity must be the temporary file's, or the write is reported
   as `Changed` (R17). Missing folders are created exclusively and then opened and checked like every other folder of the
-  walk, for the path the caller wrote only. A deletion removes a link itself, never its target, and refuses a folder.
-  The deletion of an empty folder (`Scope.DeleteEmptyFolder`) is one operating-system call on the name relative to the
-  held parent (`unlinkat` with `AT_REMOVEDIR`, or the deletion disposition of a handle opened on the entry without
-  following it), which never follows a link and fails for a folder with entries, so the kind, emptiness, and link
-  decision adds no residual; a link at the name is refused and kept. The preceding check that the folder is not a held
-  root is a separate call on Linux and macOS (R23). A conditional deletion (`Scope.DeleteIf`) opens the file relative to
-  the held parent without following a link, decides on it as a read, lets the caller inspect it through that handle, and
-  deletes it only when it is unchanged and its name still holds it; on Windows the handle shares reading only and the
-  deletion is set on it, and on Linux and macOS the last check precedes `unlinkat` by a window (R23). The
-  stale-temporary cleanup (`Scope.DeleteStaleTemporaries`) reaches its folder the same way, considers only direct
-  entries that are regular files of the stable temporary-name pattern, decides on each opened without following a link,
-  and removes each relative to the held folder only while its name still holds that file (R24).
+  walk, for the path the caller wrote only. A deletion removes a link itself, never its target, and refuses a folder
+  (the decided rule G1 of C14 refuses a link at `Block` when the `Move` step lands, R30). The deletion of an empty
+  folder (`Scope.DeleteEmptyFolder`) is one operating-system call on the name relative to the held parent (`unlinkat`
+  with `AT_REMOVEDIR`, or the deletion disposition of a handle opened on the entry without following it), which never
+  follows a link and fails for a folder with entries, so the kind, emptiness, and link decision adds no residual; a link
+  at the name is refused and kept. The preceding check that the folder is not a held root is a separate call on Linux
+  and macOS (R23). A conditional deletion (`Scope.DeleteIf`) opens the file relative to the held parent without
+  following a link, decides on it as a read, lets the caller inspect it through that handle, and deletes it only when it
+  is unchanged and its name still holds it; on Windows the handle shares reading only and the deletion is set on it, and
+  on Linux and macOS the last check precedes `unlinkat` by a window (R23). The stale-temporary cleanup
+  (`Scope.DeleteStaleTemporaries`) reaches its folder the same way, considers only direct entries that are regular files
+  of the stable temporary-name pattern, decides on each opened without following a link, and removes each relative to
+  the held folder only while its name still holds that file (R24).
 - **Listings** enumerate an open folder handle and open each child relative to it, so a folder replaced during the walk
   is seen as the link it now is.
 - **Globs** (`Scope.Glob`) open each pattern's literal base through the same walk as a read, then list each folder
@@ -805,6 +819,23 @@ there is no command line to inject into.
   Windows rules). **`Scope.Check` is lexical:** it allows a link name and a hard-linked name that the write then
   refuses, so an allowed check is not a promise (T1). **The follow mode is unchanged:** a link at a written name is
   replaced as a name, and whether Follow should write through links is an open owner question.
+- **R29 - Level 1 writes through a link on the way (decision C14, rule G9).** At the follow level (`Scope.Trusted()`,
+  `LinkMode.Follow`) a write never goes through a link **at the final name**, which is replaced as a name, but a link to
+  a folder **on the way** is followed like any path there: `linked-folder/out.pdf` is written wherever the link leads,
+  which can be outside any folder the caller thinks of as its own. This is inherent to level 1, which has no roots and
+  leaves the responsibility with the caller; it is not a defect and is not mitigated at that level. A caller that cannot
+  trust the folders it writes into uses level 2 or 3, which refuse such a link on the way (`OutsideRoots`,
+  `LinkRefused`). The guarantees text says "at the final name" wherever it says a write never goes through a link.
+- **R30 - Deleting and moving at the contained levels (decision C14, rules G1, G2, G3, G6; decided, effective with the
+  later step that implements `Move` and changes `Delete`).** This release does not change `Delete` and has no `Move`;
+  the decided rules close three gaps when they land. **`Block` never touches a link:** deleting or moving a link at
+  `Block` is refused with `LinkRefused` (today's `Delete` removes the link itself at every level; the decided rule
+  reverses that at `Block`). **A hard-linked name is deleted or moved only with `AllowHardLinks`** (`HardLinkRefused`
+  otherwise), and a move with overwrite onto a hard-linked destination follows the same rule, because the name's
+  metadata and share are those of a file that can lie outside every root (R11); with the option the operation acts on
+  the name, and the other names keep the file. **A moved link is not checked again at move time:** a link is decided
+  when it is used, at `Within` as everywhere, and a move grants no reach, so the moved name is still resolved from held
+  handles and refused if its target is under no root when it is next used; `Block` never moves a link at all.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

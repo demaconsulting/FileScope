@@ -166,7 +166,11 @@ from the path, so hard links are not recognized there.
 **Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryRemoveEmptyFolder`,
 `TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, and `TryRemoveTree` refuse a read-only scope with `Denied` (after the
 lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced`
-flag. `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
+flag. The read-only refusal is a gate (decision C14, rule G7, the Policy design's *Fault Precedence*): it follows the
+path's own text and position under the roots, which need no scope state, and comes before any walk, so a link on the way
+or at the name, or a hard-linked name, never changes it; `Check(path, ScopeAccess.Write)` decides these gates and
+nothing that needs a walk. A write-through target is a root of this scope under a scope that is not read-only (rule
+G4). `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
 `TryDelete`, `TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteStaleTemporaries`, `TryOpenWriteAtomic`, and
 `TryDeleteTree` pass `false`.
 

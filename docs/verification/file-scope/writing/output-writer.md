@@ -56,6 +56,17 @@ no temporary file remains after success or failure, and every refusal carries th
     keeps the old content, and the link stays.
   - `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` - an exclusive creation at a link to a folder and at a
     dangling link is refused with `Exists` in every mode and creates nothing at the target.
+  - `OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode` (decision C14, rule G5; no
+    privilege needed) - an exclusive creation at a link to a folder, at a dangling folder link, and at a hard-linked
+    file is refused with `Exists` in every mode, with and without hard links allowed; nothing is created and the outside
+    file is unchanged.
+- `FileScope-Writing-OutputWriter-Precedence` (decision C14, rule G7; no privilege needed):
+  - `OutputWriter_Write_SeveralFaults_WalkThenFinalNameThenOperation` - with `root/esc` a folder link to the outside
+    folder (whose `secret.txt` is also the hard-linked `root/hl.txt`), a write to `esc/secret.txt` is the walk's fault
+    (`OutsideRoots` at Within, `LinkRefused` at Block) and not `HardLinkRefused`, a write to `hl.txt` is
+    `HardLinkRefused` when the walk is clean, an exclusive creation at `esc/secret.txt` is the walk's fault and not
+    `Exists`, and at an existing name in the root it is `Exists`; the follow mode, which has no such rules, writes
+    through the folder link and reports `Exists`.
 - `FileScope-Writing-OutputWriter-Cleanup`:
   - `OutputWriter_WriteFile_ReplaceFails_TemporaryRemovedDestinationKept` - an injected failure at the replacement
     propagates, the destination keeps its old content, no temporary file remains, and no handle leaks.
@@ -137,7 +148,8 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-CreateNew`:
   - `OutputWriter_CreateNew_NewExistingAndLink_CreatedOrExists` - in every mode a new file in a missing folder is
     created and written through the stream; an existing file and a folder link are refused with `Exists`; nothing
-    changes outside. `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` - see *WriteTarget*.
+    changes outside. `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` and
+    `OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode` - see *WriteTarget*.
 - `FileScope-Writing-OutputWriter-Delete`:
   - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept` - in every mode a file and a folder link are
     removed, a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`, and the outside is unchanged.

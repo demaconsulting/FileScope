@@ -107,6 +107,23 @@ sections:
                   - ParentWalker_ReachFolder_FileRoot_Denied
                   - ParentWalker_ReachFolder_ParentOfFileRoot_OutsideRoots
 
+              - id: FileScope-Writing-ParentWalker-Precedence
+                title: >-
+                  The ParentWalker unit shall decide a reach in a fixed order: the lexical decision, then the gates
+                  before any folder is opened (a file root with the Denied fault and, when asked, a root that runs with
+                  reduced guarantees with the NetworkRefused fault), then the walk, in which the first fault wins (a
+                  reduced folder met on the way, when asked, is refused as soon as it is reached), and only then the
+                  final-name rule (under Windows rules a trailing dot or space and a reserved device name), before the
+                  first folder is created.
+                justification: |
+                  Decomposes FileScope-Writing-FaultPrecedence. The file-system class of a root is known before a path is
+                  walked, so a caller that cannot report a reduction is refused at once, and the rules of a name are
+                  judged only for a name that the walk reached, so a refused folder is never hidden by a name rule
+                  (FileScope issue 55).
+                tests:
+                  - ParentWalker_Reach_GatesThenWalkThenFinalName_FirstFaultWins
+                  - ParentWalker_Reach_FileRoot_Denied
+
               - id: FileScope-Writing-ParentWalker-ReachWriteTarget
                 title: >-
                   The ParentWalker unit shall return, for a write, the folder and name that the write replaces: the

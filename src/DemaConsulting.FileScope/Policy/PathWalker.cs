@@ -470,12 +470,16 @@ internal sealed class PathWalker
     /// <summary>
     ///     Decides whether a contained walk from a root runs with reduced guarantees before it opens anything.
     /// </summary>
+    /// <remarks>
+    ///     The file-system class of a root is known before anything is walked, so a caller that cannot report a
+    ///     reduction can refuse it as a gate (<see cref="ParentWalker"/>) instead of after the walk.
+    /// </remarks>
     /// <param name="root">The root the walk starts from or was mapped onto.</param>
     /// <returns>
     ///     True in the contained modes when the root is not on a known local file system or the primitives are the
     ///     name-based fallback without race-safe reads; false otherwise.
     /// </returns>
-    private bool StartsReduced(HeldRoot root) =>
+    public bool StartsReduced(HeldRoot root) =>
         Roots.IsContained &&
         (!root.IsLocal ||
          (Primitives.Capabilities & PrimitiveCapabilities.RaceSafeRead) != PrimitiveCapabilities.RaceSafeRead);

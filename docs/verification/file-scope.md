@@ -314,7 +314,29 @@ safety only, and report their outcome counts.
   the file of a file root (`Denied`), through a folder link to the outside, and a dangling link whose folder is missing
   (`NotFound`, no folder created) change nothing;
   `FileScope_CreateNew_LinkAtName_ExistsAtEveryLevel` - an exclusive creation at a dangling link is `Exists` at every
-  level and creates nothing at the target.
+  level and creates nothing at the target;
+  `FileScope_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsAtEveryLevel` (decision C14, rule G5; needs no
+  privilege) - a link to a folder inside the root, to the outside folder, a dangling folder link, and a hard-linked file
+  are each `Exists` at every level, with and without hard links allowed, and nothing is created or changed;
+  `FileScope_CreateNew_SymbolicLinkToFile_ExistsAtEveryLevel` (symbolic links to files) - the same for a link to an
+  inside file, to an outside file, and a dangling one;
+  `FileScope_WithinWrite_LinkToHardLinkedTarget_RefusedUnlessAllowedThenNameReplaced` (rule G8; symbolic links to
+  files) - at Within a link to a hard-linked file is `HardLinkRefused` unless hard links are allowed, and then only the
+  target's
+  name is replaced, with the link kept and the other name keeping the old content; at Block the link is refused first;
+  `FileScope_WithinWrite_ReadOnlyScopeOrTargetUnderAnotherScopesRoot_Refused` (rule G4; symbolic links to files) - a
+  read-only scope refuses a link to a file under its own folder root with `Denied`, and a target that is a root of
+  another scope only is `OutsideRoots`;
+  `FileScope_FollowWrite_FolderLinkOnTheWay_WritesOutsideWhileContainedLevelsRefuse` (rule G9; needs no privilege) - at
+  Follow a write through a folder link on the way lands outside, and Within and Block refuse the same path.
+- **FaultPrecedence** (decision C14, rule G7; needs no privilege):
+  `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder link to the outside and a hard-linked
+  name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for a path outside the roots, from the
+  text of the path), a link on the way is the link's fault (`OutsideRoots` at Within, `LinkRefused` at Block) before the
+  hard-linked name beyond it, the hard-linked name is `HardLinkRefused` when the walk is clean, an exclusive creation
+  reports the walk's fault before `Exists` and `Exists` otherwise; on Windows a reserved device name behind a link on
+  the way is the link's fault and `ReservedName` alone. Without the change (the reserved-name part) the test fails on
+  Windows.
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry**: `FileScope_Delete_FileAndLinkToOutside_LinkRemovedTargetKept` - in every link mode a file is deleted

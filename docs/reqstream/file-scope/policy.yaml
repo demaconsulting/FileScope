@@ -337,6 +337,22 @@ sections:
             tests:
               - PolicySubsystem_AccessRules_ReadOnlyRefusesChanges
 
+          - id: FileScope-Policy-FaultPrecedence
+            title: >-
+              The Policy subsystem shall decide the gates of a change before it walks anything (the path's own text and
+              position under the roots, then a read-only scope and a file root with the Denied fault), report the first
+              fault met on the walk before the rule of the final name (a hard-linked name, and a link at the name), and
+              keep Check, which walks nothing, to the gates.
+            justification: |
+              Decomposes FileScope-System-FaultPrecedence (FileScope issue 55). A gate needs no file system, so a refused
+              scope or root is reported whatever the path holds, and the rules of a name are judged only for a path the
+              walk reached; Check promises no file-system access, so it reports the gates and allows what only the walk
+              or the name would refuse.
+            children:
+              - FileScope-Policy-Scope-FaultPrecedence
+            tests:
+              - PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins
+
           - id: FileScope-Policy-TryForms
             title: >-
               The Policy subsystem shall offer a decision-returning form of every check and open operation that

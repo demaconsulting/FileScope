@@ -161,6 +161,16 @@ Each requirement is followed by the tests that verify it.
 - `Scope_Delete_FileLinkFolderMissing_PerMode` - a file and a link to the outside are deleted (the target kept), a
   folder is refused with `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
 
+**FileScope-Policy-Scope-FaultPrecedence** (decision C14, rule G7; needs no privilege):
+
+- `Scope_Write_SeveralFaults_TextThenReadOnlyGateThenWalkThenName` - with `root/esc` a folder link to the outside folder
+  and `root/hl.txt` a hard-linked name: a read-only scope reports `OutsideRoots` for `../outside/new.txt` (the text of
+  the path comes first) and `Denied` for `esc/secret.txt` and for `hl.txt` (the gate, before any walk); a scope that is
+  not read-only reports the walk's fault for `esc/secret.txt` (`OutsideRoots` at Within, `LinkRefused` at Block) and
+  `HardLinkRefused` for `hl.txt`; `Check(path, Write)` reports the first two (`OutsideRoots`, `Denied`) and allows what
+  only the walk or the name would refuse.
+- `Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged` - the file-root gate, see *FileRootReadOnly*.
+
 **FileScope-Policy-Scope-TryExistence** - existence is answered without an exception:
 
 - `Scope_TryFileExists_FileFolderMissing_AnsweredTrueWithMatchingExists` - in every link mode the checks are answered

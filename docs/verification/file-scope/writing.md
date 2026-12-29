@@ -49,6 +49,13 @@ refusal carries the expected `PathFault`.
 - `FileScope-Writing-CreateNew`:
   - `WritingSubsystem_CreateNew_ExistingNameOrLink_Exists` - an existing file and a folder link at the name are refused
     with `Exists`; a new name is created.
+- `FileScope-Writing-FaultPrecedence` (decision C14, rule G7):
+  - `WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins` - with the whole root reported on a
+    network file system (reduced guarantees accepted), an exclusive creation through `root/esc` (a folder link to the
+    outside) that cannot report a reduction is `NetworkRefused` (the gate) before the link; on a normal root it is
+    `LinkRefused` (the walk); a write to the hard-linked `hl.txt` is `HardLinkRefused` (the rule of the final name), an
+    exclusive creation at an existing name is `Exists` (the operation's own check), and the outside is unchanged.
+    Without the change the first case reports `LinkRefused` and the test fails.
 - `FileScope-Writing-DeleteEntry`:
   - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept` - a folder link and a file are deleted; the
     folder is empty afterwards and the outside folder is unchanged.

@@ -218,6 +218,23 @@ sections:
               - WritingSubsystem_ReplaceAtOpen_ExistingLinkAndHardLink_PerModeNeverWrittenThrough
               - WritingSubsystem_AtomicReplace_ExistingAndHardLinkedDestinations_ReplacedWholeOrRefused
 
+          - id: FileScope-Writing-FaultPrecedence
+            title: >-
+              The Writing subsystem shall report the faults of one change in a fixed order: the gates before any folder
+              is opened (a file root, and the file-system class of the root when the caller cannot report a reduction),
+              then the first fault of the walk from the root, then the rule of the final name (a link at the name, a
+              hard-linked name, a reserved device name under Windows rules), then the operation's own check (Exists for
+              an exclusive creation).
+            justification: |
+              Decomposes FileScope-System-FaultPrecedence (FileScope issue 55). Every change reaches its folder and
+              name through the same parent walk, so the order is one rule of the subsystem and not a property of each
+              operation; the writer's own checks come last because they are made only at a name that the walk reached.
+            children:
+              - FileScope-Writing-ParentWalker-Precedence
+              - FileScope-Writing-OutputWriter-Precedence
+            tests:
+              - WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins
+
           - id: FileScope-Writing-ScratchHelpers
             title: >-
               The Writing subsystem shall let the scratch workspace write a file from bytes or text and create a

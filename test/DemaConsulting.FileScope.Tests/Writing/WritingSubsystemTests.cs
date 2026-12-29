@@ -262,6 +262,45 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates the order in which the subsystem reports several faults of one change: the gate on the root's
+    ///     file-system class (before anything is walked), then the first fault of the walk, then the rule of the final
+    ///     name (a hard-linked name), then the operation's own check (Exists).
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins()
+    {
+        // Arrange: root/esc is a link to the outside folder, whose secret.txt is also the hard-linked root/hl.txt; the
+        // root is reported on a network file system in one of the scopes
+        using var tree = new TestTree();
+        tree.FolderLink("esc", tree.Outside);
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        tree.Write("existing.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) =>
+                real is not null && real.StartsWith(tree.Root, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Network : locality,
+        };
+        using var reducedRoot = tree.Open(LinkMode.Block, primitives, acceptReducedGuarantees: true);
+        using var block = tree.Open(LinkMode.Block);
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        var (_, gate) = reducedRoot.Writer.CreateNew("esc/secret.txt", refuseReduced: true);
+        var (_, walk) = block.Writer.CreateNew("esc/secret.txt", refuseReduced: false);
+        var finalName = block.Writer.WriteFile("hl.txt", "X"u8, refuseReduced: false);
+        var (_, operation) = block.Writer.CreateNew("existing.txt", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, gate.Fault);
+        Assert.Equal(PathFault.LinkRefused, walk.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, finalName.Fault);
+        Assert.Equal(PathFault.Exists, operation.Fault);
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates exclusive creation: an existing name, including a link, is refused with Exists, and a new name is
     ///     created.
     /// </summary>

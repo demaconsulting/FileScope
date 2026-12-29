@@ -260,6 +260,40 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates the order of the decisions of a write through the evaluator and the walker together: the read-only
+    ///     gate is the evaluator's and needs no walk (Denied for a path that a walk would refuse), the walk's first fault
+    ///     (a folder link on the way) is reported before the rule of the final name, and the rule of a hard-linked final
+    ///     name is decided only when the walk is clean.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins()
+    {
+        // Arrange: root/esc is a link to the outside folder, which holds secret.txt, also a second name root/hl.txt
+        using var tree = new TestTree();
+        tree.FolderLink("esc", tree.Outside);
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        using var within = tree.Open(LinkMode.Within);
+        using var block = tree.Open(LinkMode.Block);
+        var root = within.Roots.Roots[0];
+
+        // Act
+        var gate = new AccessEvaluator(within.Roots, readOnly: true).CheckChangeUnder("esc/secret.txt", root);
+        var walkWithin = within.Walker.ResolveParent(root, ["esc", "secret.txt"], "esc/secret.txt");
+        var walkBlock = block.Walker.ResolveParent(block.Roots.Roots[0], ["esc", "secret.txt"], "esc/secret.txt");
+        var clean = within.Walker.ResolveParent(root, ["hl.txt"], "hl.txt");
+        var name = within.Roots.Primitives.StatChild(clean.Folder!, clean.Name);
+        var finalName = within.Walker.Evaluator.CheckWriteName(name, "hl.txt");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, gate.Fault);
+        Assert.Equal(PathFault.OutsideRoots, walkWithin.Decision.Fault);
+        Assert.Equal(PathFault.LinkRefused, walkBlock.Decision.Fault);
+        Assert.True(clean.Decision.IsAllowed);
+        Assert.Equal(PathFault.HardLinkRefused, finalName.Fault);
+        clean.Folder!.Dispose();
+    }
+
+    /// <summary>
     ///     Validates that a file with two hard links is refused for reading.
     /// </summary>
     [Fact]

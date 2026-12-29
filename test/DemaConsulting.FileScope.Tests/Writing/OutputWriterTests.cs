@@ -397,6 +397,87 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that an exclusive creation never follows anything and refuses every kind of existing entry with
+    ///     Exists in every mode: a link to a folder, a dangling link to a folder, and a hard-linked file, whatever the
+    ///     option that allows hard links says. Needs no privilege on Windows (junctions and hard links).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var allow in new[] { false, true })
+            {
+                // Arrange: root/link and root/dangling are folder links (the second after its folder was removed)
+                using var tree = new TestTree();
+                tree.Folder("real");
+                tree.FolderLink("link", tree.R("real"));
+                Directory.CreateDirectory(tree.R("gone"));
+                tree.FolderLink("dangling", tree.R("gone"));
+                Directory.Delete(tree.R("gone"));
+                tree.HardLink("hl.txt", tree.O("secret.txt"));
+                var before = tree.OutsideSnapshot();
+                using var scope = tree.Open(mode, allowHardLinks: allow);
+
+                // Act
+                var decisions = new[] { "link", "dangling", "hl.txt" }
+                    .Select(name => scope.Writer.CreateNew(name, refuseReduced: false))
+                    .ToList();
+
+                // Assert
+                Assert.All(decisions, result =>
+                {
+                    Assert.Null(result.Stream);
+                    Assert.Equal(PathFault.Exists, result.Decision.Fault);
+                });
+                Assert.False(Directory.Exists(tree.R("gone")));
+                Assert.Empty(Directory.GetFileSystemEntries(tree.R("real")));
+                Assert.Equal(before, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates the order in which a write and an exclusive creation report several faults: the first fault met on
+    ///     the walk, then the final-name rule (a hard-linked name), then the operation's own check (Exists); a folder link
+    ///     on the way is reported before a hard-linked or existing name beyond it, and the follow mode, which has no such
+    ///     rules, writes through the folder link on the way.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Write_SeveralFaults_WalkThenFinalNameThenOperation()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/esc is a link to the outside folder, whose secret.txt is also the hard-linked root/hl.txt
+            using var tree = new TestTree();
+            tree.FolderLink("esc", tree.Outside);
+            tree.HardLink("hl.txt", tree.O("secret.txt"));
+            tree.Write("existing.txt");
+            using var scope = tree.Open(mode);
+
+            // Act
+            var overHardLink = scope.Writer.WriteFile("esc/secret.txt", "X"u8, refuseReduced: false);
+            var hardLinked = scope.Writer.WriteFile("hl.txt", "X"u8, refuseReduced: false);
+            var (createdThroughWalk, createThroughWalk) = scope.Writer.CreateNew("esc/secret.txt", refuseReduced: false);
+            var (createdExisting, createExisting) = scope.Writer.CreateNew("existing.txt", refuseReduced: false);
+
+            // Assert
+            var (walk, name) = mode switch
+            {
+                LinkMode.Within => (PathFault.OutsideRoots, PathFault.HardLinkRefused),
+                LinkMode.Block => (PathFault.LinkRefused, PathFault.HardLinkRefused),
+                _ => (PathFault.None, PathFault.None),
+            };
+            Assert.Equal(walk, overHardLink.Fault);
+            Assert.Equal(name, hardLinked.Fault);
+            Assert.Equal(mode == LinkMode.Follow ? PathFault.Exists : walk, createThroughWalk.Fault);
+            Assert.Equal(PathFault.Exists, createExisting.Fault);
+            Assert.Null(createdExisting);
+            Assert.Null(createdThroughWalk);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a folder at the destination is refused as not a regular file and kept.
     /// </summary>
     [Fact]
