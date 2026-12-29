@@ -6,8 +6,9 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.4.0 (unreleased)
 
-A release that changes how a contained scope opens its roots (issue 54) and what a write does at a name that is a link
-(issue 55). Nothing in the public API changes (`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` are untouched, and
+A release that changes how a contained scope opens its roots (issue 54), where an absolute link target lands, and what a
+write does at a name that is a link (issue 55). Nothing in the public API changes (`PublicAPI.Shipped.txt` and
+`PublicAPI.Unshipped.txt` are untouched, and
 no `PathFault` value is added); what changes is which scopes are created, and what a write in a contained scope does at
 a symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) is
 unchanged in this release**: a link at a written name is replaced as a name, exactly as before. The owner decided on
@@ -51,6 +52,28 @@ to a folder on the way is followed like any path there (rule G9 below). **This r
   container, and a root whose path cannot be walked by names. Name each root by its real path. A root named inside a
   file root does not exist and is refused with `NotFound`. A root that changes while the scope is being created is
   refused with `Changed`.
+- **An absolute link target lands under a root by file identity, not by text (follow-up to issue 54).** In 0.3.0, at
+  `Within`, a link whose target is an absolute path was mapped onto a root by comparing the **text** of the target with
+  the requested and the real spelling of each root (reads and listings; the write-through added in this release used the
+  same mapping until this change): a target spelled exactly as a root's path was followed, and any other spelling of the
+  same folder was refused with `OutsideRoots` (a junction or link to the root or to a folder above it, a short (8.3)
+  name, an `\\?\` form of an alias), although it led into the root. That is a decision made by path text, the class of
+  the nested-root finding. The target is now walked name by name from its file-system root (by the walk that decides
+  nested roots, with the same limit of 40 links, which the links read on the way count against) and lands under the root
+  whose folder it first stands in, by file identity; the walk then continues from that root's held handle, under the
+  same rules as before (the mount rules, the name faults, the locality decision). **What changes for a consumer at
+  `Within`:** a link whose absolute target names a root through an alias, a short name, or an `\\?\` form is **now
+  followed** (read, listed, and written through) where 0.3.0 refused it with `OutsideRoots`; and a target spelled
+  exactly as a root's path is now **refused with `OutsideRoots`** when the process cannot walk it by names, where 0.3.0
+  followed it: a folder above the root that the process may search but not read (Linux and macOS open each folder for
+  reading), or a link on the target's path whose target is a network, device, or volume form. **What does not change:**
+  a target under no root, a sibling whose name starts with a root's name (`docs2` beside `docs`), a `UNC`, device, or
+  volume form, and a target that stands in a root only by a name with a trailing dot or space are still refused with
+  `OutsideRoots` (no new fault); `Block` follows no link; `Follow` is untouched; a case variant lands under the root
+  only where the folder ignores case, as before. Nothing outside the roots becomes reachable: no policy is added or
+  relaxed, and a target is accepted only when the file system says it is under an open root. Residuals (a bind mount, a
+  `subst` drive, or a hard-linked folder is not a link and is not seen as the root) are in threat model R31, and the
+  audit of the remaining path-text comparisons is in the threat model (*Path Text Is Never a Security Decision*).
 - **A write follows the scope's link mode at the final name (issue 55, decision C13).** A write (`WriteFile`,
   `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace`) at a name that is a symbolic link or junction used
   to replace the name at every level. In the contained modes:

@@ -300,6 +300,123 @@ public class RootSetTests
     }
 
     /// <summary>
+    ///     Validates that the root of a folder is found by its identity: a folder root holds its folder with any names
+    ///     below it, a file root holds only the folder that holds its file and only with exactly its name below, a
+    ///     folder root is preferred over a file root of the same folder, and of equal roots the first given is taken.
+    /// </summary>
+    [Fact]
+    public void RootSet_RootAt_FolderAndFileRoots_ByIdentityFolderRootPreferred()
+    {
+        // Arrange: root/README.md as a file root and root/sub as a folder root; then the same with root as a folder root
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Folder("sub");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var mixed = RootSet.Open(primitives, tree.Root, ["README.md", "sub"], LinkMode.Block, false);
+        using var preferred = RootSet.Open(primitives, tree.Root, ["README.md", "."], LinkMode.Block, false);
+        using var twice = RootSet.Open(primitives, tree.Root, [".", tree.Root], LinkMode.Block, false);
+        var folder = mixed.Roots[0].FolderIdentity;
+        var sub = mixed.Roots[1].FolderIdentity;
+
+        // Act / Assert
+        Assert.Same(mixed.Roots[0], mixed.RootAt(folder, ["README.md"]));
+        Assert.Null(mixed.RootAt(folder, ["other.txt"]));
+        Assert.Null(mixed.RootAt(folder, ["README.md", "x"]));
+        Assert.Null(mixed.RootAt(folder, []));
+        Assert.Same(mixed.Roots[1], mixed.RootAt(sub, []));
+        Assert.Same(mixed.Roots[1], mixed.RootAt(sub, ["x", "y"]));
+        Assert.Same(preferred.Roots[1], preferred.RootAt(folder, ["README.md"]));
+        Assert.Same(preferred.Roots[1], preferred.RootAt(folder, ["anything"]));
+        Assert.Same(twice.Roots[0], twice.RootAt(folder, ["x"]));
+        Assert.Null(twice.RootAt(new FileIdentity(1, 2), ["x"]));
+    }
+
+    /// <summary>
+    ///     Validates where an absolute target lands: a target that stands in the root through the root's own path, an
+    ///     alias of the root, an alias of a folder above it, or a chain of aliases lands under the root with the names
+    ///     below it; the root itself lands with no names; a sibling whose name starts with the root's name and the outside
+    ///     folder (reached directly or through an alias of the base) land nowhere; a target that is gone below the root
+    ///     lands (what is below is the held walk's to find); and the
+    ///     links the walk reads count against the limit it is given.
+    /// </summary>
+    [Fact]
+    public void RootSet_Land_AbsoluteTargets_LandByIdentityNotByText()
+    {
+        // Arrange: aliases of the root, of the base folder, and of the first alias; a sibling root2
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        var aliasOfRoot = Path.Join(tree.Base, "alias-of-root");
+        var aliasOfBase = Path.Join(tree.Base, "alias-of-base");
+        var aliasOfAlias = Path.Join(tree.Base, "alias-of-alias");
+        TestTree.CreateFolderLinkToLink(aliasOfRoot, tree.Root);
+        TestTree.CreateFolderLinkToLink(aliasOfBase, tree.Base);
+        TestTree.CreateFolderLinkToLink(aliasOfAlias, aliasOfRoot);
+        Directory.CreateDirectory(tree.Root + "2");
+        using var roots = RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Base, [tree.Root], LinkMode.Within, false);
+        Landed? Land(string target, int maxLinks = PathWalker.MaxLinks) => roots.Land(FsPath.Resolve(tree.Base, target, roots.Rules), maxLinks);
+
+        // Act
+        var own = Land(tree.R("real"));
+        var viaAlias = Land(Path.Join(aliasOfRoot, "real"));
+        var viaBase = Land(Path.Join(aliasOfBase, "root", "real"));
+        var viaChain = Land(Path.Join(aliasOfAlias, "real"));
+        var itself = Land(aliasOfAlias);
+        var sibling = Land(tree.Root + "2");
+        var outside = Land(tree.Outside);
+        var outsideViaBase = Land(Path.Join(aliasOfBase, "outside"));
+        var gone = Land(tree.R("real/missing/deeper"));
+        var noLinks = Land(Path.Join(aliasOfRoot, "real"), maxLinks: 0);
+        var oneLink = Land(Path.Join(aliasOfRoot, "real"), maxLinks: 1);
+        var chainShort = Land(Path.Join(aliasOfAlias, "real"), maxLinks: 1);
+
+        // Assert
+        Assert.All(new[] { own, viaAlias, viaBase, viaChain, itself }, landed => Assert.Same(roots.Roots[0], landed!.Root));
+        Assert.Equal(["real"], own!.Below);
+        Assert.Equal(0, own.Links);
+        Assert.Equal(["real"], viaAlias!.Below);
+        Assert.Equal(1, viaAlias.Links);
+        Assert.Equal(["real"], viaBase!.Below);
+        Assert.Equal(["real"], viaChain!.Below);
+        Assert.Equal(2, viaChain.Links);
+        Assert.Empty(itself!.Below);
+        Assert.All(new[] { sibling, outside, outsideViaBase, noLinks, chainShort }, landed => Assert.Null(landed));
+        Assert.Equal(["real", "missing", "deeper"], gone!.Below);
+        Assert.Equal(1, oneLink!.Links);
+    }
+
+    /// <summary>
+    ///     Validates that an absolute target lands under a file root only with exactly its name below the folder that
+    ///     holds it, and under the outermost root when a root lies inside another, so the grant is the same.
+    /// </summary>
+    [Fact]
+    public void RootSet_Land_FileRootAndNestedRoot_FileNameOnlyAndOutermostRoot()
+    {
+        // Arrange: root/README.md as a file root; second scope: root and root/sub as roots
+        using var tree = new TestTree();
+        tree.Write("README.md");
+        tree.Write("other.txt");
+        tree.Write("sub/f.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var fileRoot = RootSet.Open(primitives, tree.Base, [tree.R("README.md")], LinkMode.Within, false);
+        using var nested = RootSet.Open(primitives, tree.Base, [tree.R("sub"), tree.Root], LinkMode.Within, false);
+        Landed? LandIn(RootSet roots, string target) => roots.Land(FsPath.Resolve(tree.Base, target, roots.Rules), PathWalker.MaxLinks);
+
+        // Act
+        var file = LandIn(fileRoot, tree.R("README.md"));
+        var sibling = LandIn(fileRoot, tree.R("other.txt"));
+        var folder = LandIn(fileRoot, tree.Root);
+        var below = LandIn(fileRoot, tree.R("README.md/x"));
+        var inner = LandIn(nested, tree.R("sub/f.txt"));
+
+        // Assert
+        Assert.True(file!.Root.IsFile);
+        Assert.Equal(["README.md"], file.Below);
+        Assert.All(new[] { sibling, folder, below }, landed => Assert.Null(landed));
+        Assert.Equal(tree.Root, inner!.Root.RealPath);
+        Assert.Equal(["sub", "f.txt"], inner.Below);
+    }
+
+    /// <summary>
     ///     Validates that root handles are held in the contained modes until disposal, and none in the follow mode.
     /// </summary>
     [Fact]

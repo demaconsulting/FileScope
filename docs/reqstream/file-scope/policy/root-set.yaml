@@ -166,13 +166,40 @@ sections:
 
               - id: FileScope-Policy-RootSet-RootFor
                 title: >-
-                  The RootSet unit shall find the deepest root containing a resolved path by its requested or real
-                  spelling, and the deepest root containing a real path.
+                  The RootSet unit shall find, for a path the caller wrote, the deepest root containing a resolved path by
+                  its requested or real spelling, and the deepest root containing a real path; these lexical lookups
+                  shall only choose the root a walk starts from and refuse a path under no root as written, and shall
+                  never decide where a link target lands.
                 justification: |
-                  Nested roots and roots given through links must select the most specific boundary.
+                  Nested roots and roots given through links must select the most specific boundary. The lookups compare
+                  text, so they are confined to the caller's own written path, where they can only refuse or choose among
+                  the roots (the walk below the chosen root is by held handle), and to the real path reported for an
+                  opened handle, where they can only refuse; the decision about a link target is by identity
+                  (FileScope-Policy-RootSet-Land).
                 tests:
                   - RootSet_RootFor_NestedRootsAndSpellings_DeepestWins
                   - RootSet_RootForRealPath_OutsideAndInside_Resolved
+
+              - id: FileScope-Policy-RootSet-Land
+                title: >-
+                  The RootSet unit shall find which open root an absolute link target lands under by the file-system
+                  identity of the folders the target's path stands in, never by comparing the text of two paths: it shall
+                  walk the target by names from its file-system root, following a link's target the same way and counting
+                  the links read against the limit it is given, and land the target under the root that holds the first
+                  folder the walk stands in with a root's identity (a folder root with that identity, preferred, or a file
+                  root whose holding folder has it and whose name is exactly the name below it; of equal roots the first
+                  given), returning the names still to be walked below it, whatever alias, link, chain of links, or
+                  spelling the target used; a target that ends at a root's folder shall land with no name left, and a
+                  target that stands in no open root, or cannot be walked by names, shall land nowhere.
+                justification: |
+                  A decision made by comparing the spelling of a target with the spelling of a root is escaped by any other
+                  spelling of the root and refuses a spelling that is the root. The walk is the one that decides nesting,
+                  shared with it, so the two decisions cannot disagree about what a folder is. Decomposes
+                  FileScope-Policy-LinkTargetsByIdentity.
+                tests:
+                  - RootSet_RootAt_FolderAndFileRoots_ByIdentityFolderRootPreferred
+                  - RootSet_Land_AbsoluteTargets_LandByIdentityNotByText
+                  - RootSet_Land_FileRootAndNestedRoot_FileNameOnlyAndOutermostRoot
 
               - id: FileScope-Policy-RootSet-FileRoot
                 title: >-

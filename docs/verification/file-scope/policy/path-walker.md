@@ -98,7 +98,7 @@ Each requirement is followed by the tests that verify it.
 **FileScope-Policy-PathWalker-Within** - links are followed only by walking their targets:
 
 - `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - the same inside link is followed in within mode
-  (absolute target mapped onto the root).
+  (absolute target landed under the root).
 - `PathWalker_TryOpen_RelativeSymbolicLinks_InsideReadEscapeRefused` - a relative file link to `../real/f.txt` is read,
   a relative folder link to `../../outside` is refused with `OutsideRoots`, and block mode refuses the file link.
 - `PathWalker_TryOpen_LinkThatKeepsVanishing_RefusedChanged` - a name that is classified as a link but never yields a
@@ -106,6 +106,22 @@ Each requirement is followed by the tests that verify it.
 - `PathWalker_TryOpen_FolderLinkToOutsideAtWithin_MessageNamesLinkNotTarget` - a folder link to the outside is refused
   with `OutsideRoots` whose `LinkPath` is null and whose message names the link as the caller wrote it
   (`escape`) and never the link's target.
+
+**FileScope-Policy-PathWalker-AbsoluteTarget** - an absolute target lands under a root by identity, never by text (each
+test fails on the text mapping of 0.3.0 and passes on the identity walk):
+
+- `PathWalker_TryOpen_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText` - with every native primitive set, a
+  link whose target is spelled through an alias of the root is read at Within, a link to the root itself lands with no
+  name left, a link to the sibling `root2` (a name that starts with the root's name) and a link to the outside folder
+  are refused with `OutsideRoots`, and Block refuses the link. (The sibling and outside refusals pass on the text
+  mapping too, as pins.)
+- `PathWalker_ResolveParent_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText` - for a change, a link at the
+  final name (reported by the primitives, so no privilege is needed) whose target is spelled through an alias of the
+  root resolves to the target's folder and name under the root, a link to the sibling is refused with `OutsideRoots`
+  with no folder returned, and only the returned folder is open until the caller disposes it.
+- `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` and `PathWalker_TryOpen_LinkLoop_RefusedAfterBudget` -
+  also listed above: an absolute target spelled as the root's path is followed, and a loop of absolute targets is
+  refused after the link budget (pins).
 
 **FileScope-Policy-PathWalker-LinkLimit** - a link loop ends in a refusal:
 

@@ -104,6 +104,36 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_Contained_NestedRootThroughAliasOfOuterWithoutLink_ReadsAndLists`
   - a guard that an alias of the outer root with no planted link reads and lists in both modes and both orders. The
   tests that depend on the platform say why they skip.
+- **LinkTargetsByIdentity** (where an absolute link target lands, every test reads, lists, and writes through the link;
+  Windows junctions with the stored target a test chooses, symbolic links elsewhere; a test that depends on the platform
+  says why it skips; each test fails on the text mapping of 0.3.0 unless it is marked a pin):
+  `FileScope_AbsoluteTarget_ThroughAliasOfRootOrAncestor_WithinFollowsOutsideAndBlockRefused` - with links whose targets
+  are spelled through an alias of the root, an alias of the base folder above it, and an alias of the first alias, the
+  files are read, listed, and written under the root at Within, a target that reaches the outside folder through the
+  same aliases is refused with `OutsideRoots` and nothing outside changes, and Block refuses each link;
+  `FileScope_AbsoluteTarget_ShortNameOfRoot_LandsUnderRoot` (Windows with short names enabled) - the 8.3 name of the
+  root's folder lands under the root;
+  `FileScope_AbsoluteTarget_ExtendedAndDeviceForms_ExtendedLandsByIdentityOthersRefused` (Windows) - with the stored
+  target replaced, `\\?\` of an alias of the root and `\??\` of an alias land under the root (the `\\?\` form of the
+  root's own path is a pin), and the `\\?\UNC`, volume, and device forms are refused with `OutsideRoots` (pins: they
+  cannot be walked by names); `FileScope_AbsoluteTarget_ChainOfAliases_LinkLimitOfFortyCoversTheWholeWalk` - a chain of
+  39 aliases and the link to it (40 links) lands under the root and a chain of 40 (41 links) is refused: the links read
+  while walking the target count against the limit;
+  `FileScope_WriteThroughLinkAtName_AbsoluteTargetByAlias_WithinWritesTargetSiblingRefusedBlockRefuses`
+  - a link scripted at the written name whose target is spelled through an alias of the root replaces the target under
+  the root and the link stays (the final-name write-through), a target that is the sibling of the root is refused and
+  the sibling is not changed, and Block refuses the link naming it;
+  `FileScope_WriteThroughSymbolicLink_AbsoluteTargetByAlias_WithinWritesTargetSiblingRefused` - the same with real
+  symbolic links (skipped without the privilege on Windows, failed instead where the run requires links). Pins that pass
+  on the text mapping too and keep the boundary: `FileScope_AbsoluteTarget_CaseVariantOfRoot_LandsByFileSystem` (lands
+  where the folder ignores case, refused where it does not),
+  `FileScope_AbsoluteTarget_SiblingWithRootNameAsPrefix_RefusedRealRootAccepted`
+  (a sibling named `root2` beside `root` is refused with nothing read, listed, or changed, and a link into the real root
+  is accepted, with Block refusing both),
+  `FileScope_AbsoluteTarget_TrailingDotOrSpaceOnRootName_RefusedOutsideRoots`
+  (Windows: `root.` and `root ` are not the root), and
+  `FileScope_AbsoluteTarget_RootPathReplacedAfterCreation_NeverReadsTheNewFolder` (the folder at a root's path replaced
+  after creation is never read; skipped on Windows, where the held handle prevents the rename).
 - **SecurityLevels**: `FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses` - a link to an outside
   file is read in the follow mode and refused in the within and block modes;
   `FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused`

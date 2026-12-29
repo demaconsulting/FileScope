@@ -33,7 +33,8 @@ their tests one consistent, safe way to work with the file system.
 > decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
 > appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release changes
 > behavior without changing the public API: a root inside another root is opened through it under the link mode (issue
-> 54; which root is inside which is decided by the identity of the folders a root's path passes, never by spelling),
+> 54; which root is inside which is decided by the identity of the folders a root's path passes, never by spelling;
+> and where an absolute link target lands is decided the same way),
 > and a write follows the scope's link mode at the final name (issue 55, decision C13). Decision C14 records the
 > owner's rules for the cases that were still undecided (what a link or hard link means to `Delete` and `Move`, which
 > roots a write may reach, `CreateNew` over any entry, the order in which several faults are reported, and what level 1
@@ -171,6 +172,14 @@ agent:
   order the roots were given in; everything below that folder is walked from its held handle under the link mode, and
   only the ancestors above it, which the host wrote, stay trusted. No decision about nesting compares the text of two
   roots.
+- **Where a link target lands is decided by the file system, never by the spelling of the target:** an absolute target
+  is walked name by name from its file-system root by the same walk, and lands under the open root whose folder it first
+  stands in, by file identity, with the walk continued from that root's held handle; a case variant, a short name, an
+  extended form, an alias of a root or of a folder above it, and a sibling whose name starts with a root's name cannot
+  change the outcome, and a target under no open root, or one that cannot be walked by names, is refused as before.
+  **Path text is never a security decision:** what remains of path text in the policy is lexical and only adds a
+  refusal, chooses among the roots for the caller's own written path, compares one name with a fixed name, or words a
+  message (threat model, *Path Text Is Never a Security Decision*).
 - An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
   the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
   any existing entry. These are the only three ways a link name is treated (decision C13). Decision C14 changes the
@@ -308,7 +317,8 @@ every other use of a path's content:
   changed.
 - **Within**: the link is resolved without a race, from held folder handles (every hop is a link read relative to a held
   folder, the target text is walked again from a held root or folder handle, `..` returns to a held handle, an absolute
-  target is mapped by text onto a root, at most 40 links, a loop is refused). When the target lies under a **folder
+  target is walked by names and continued from the held handle of the root it lands under by file identity, at most 40
+  links, a loop is refused). When the target lies under a **folder
   root** of a scope that is not read-only, the target is replaced atomically, by a temporary file in the target's own
   folder with the target's permissions kept as for any overwrite, and the link stays. Any other target is refused:
   `OutsideRoots` for a target under no root, `Denied` for the file of a file root, `NotRegularFile` for a folder or

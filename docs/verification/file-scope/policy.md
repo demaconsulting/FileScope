@@ -84,8 +84,12 @@ Each requirement is followed by the test that verifies it.
 - **FileScope-Policy-DecideOnHandle** - `PolicySubsystem_DecideOnHandle_SwapAfterCheck_RefusedAndReleased`: a file
   replaced by a link to the outside at the moment it is opened is refused with `OutsideRoots`, and no handle leaks.
 - **FileScope-Policy-LinkResolution** - `PolicySubsystem_LinkResolution_MappedRefusedAndLoop`: with the component walk
-  forced, an absolute link target inside the root is mapped and read, a target outside is refused with `OutsideRoots`,
-  and a link loop is refused with `LinkRefused`.
+  forced, an absolute link target inside the root lands under it and is read, a target outside is refused with
+  `OutsideRoots`, and a link loop is refused with `LinkRefused`.
+- **FileScope-Policy-LinkTargetsByIdentity** - `PolicySubsystem_LinkTargets_AliasOfRootLandsSiblingAndOutsideRefused`:
+  a link whose target is spelled through an alias of the root is followed at Within, a link to the sibling `root2` and a
+  link to the outside folder are refused with `OutsideRoots`, and Block refuses the link, so the root set, the walker,
+  and the evaluator agree on one grant whatever the target is spelled as.
 - **FileScope-Policy-HardLinks** - `PolicySubsystem_HardLinks_ReadRefused`: a file hard-linked to an outside
   file is refused with `HardLinkRefused` for reading. A write at a hard-linked name is refused by the same rule (see
   *WriteLinkResolution* below and the *AccessEvaluator* unit). The refusal of a file whose opened

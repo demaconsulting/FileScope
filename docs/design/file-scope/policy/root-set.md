@@ -56,6 +56,22 @@ included; everything below it is content of that root and is walked from its hel
 rule), however the path reached it: through an alias, a link to a link planted inside it, or a link into the middle of
 it. The reasons the approach is correct, and what stays trusted, are in the threat model (*Nested Roots*, R27).
 
+##### Where a Link Target Lands
+
+The same walk decides where an absolute link target lands (FileScope follow-up to issue 54). `Land(target, maxLinks)`
+walks the target's path name by name from its file-system root (`Trace`, the walk `TraceRoot` uses for nesting, with the
+same rules for links, `..`, and the link limit) and stops at the first folder whose identity is that of an open root
+(`RootAt`); it returns that root and the names still to be walked below it, and `PathWalker` continues from the root's
+held handle. Nothing compares the text of the target with the text of a root: a case variant, a short name, an extended
+form, an alias, and a junction or link to a root or to a folder above it (or to such a link) land where the file system
+says, and a sibling whose name starts with a root's name lands nowhere. Unlike the path of a root, a target that ends at
+a root's folder (no name left) lands under that root. A target that stands in no open root, or that cannot be walked by
+names, lands nowhere and the caller refuses it. `RootAt` prefers a folder root; a file root holds only the folder that
+holds its file and only when exactly its name is below it; of equal roots the first given is taken. The residuals are in
+the threat model (*Link Targets Land by Identity*, R31). The text lookups (`RootFor`, `RootForRealPath`) are kept for
+the paths the caller wrote and for the real paths reported for opened handles, where they only refuse or choose among
+roots (*Path Text Is Never a Security Decision*).
+
 #### Key Methods
 
 **`Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`** - static factory:
@@ -79,7 +95,8 @@ it. The reasons the approach is correct, and what stays trusted, are in the thre
    every failure. Nothing is decided on these handles yet: a root reached through a link inside another root has only
    been looked at.
 6. **Classify.** For each root that has a candidate container (another folder root whose folder is not the same folder;
-   for a file root, any folder root), walk its path name by name from the file-system root (`TraceRoot`): open one name
+   for a file root, any folder root), walk its path name by name from the file-system root (`TraceRoot`, which calls the
+   shared `Trace`, the walk `Land` uses too): open one name
    relative to the folder held before it, never following a link; when the name is a link, read it and walk its target
    the same way (a relative target from the link's folder, an absolute target from its own file-system root, `..` back
    to the folder held before, at most 40 links); read the identity of every folder the walk stands in from its handle.
@@ -119,11 +136,22 @@ it. The reasons the approach is correct, and what stays trusted, are in the thre
 If any root fails, every handle already opened, including those of nested roots, is closed before the exception
 propagates.
 
-**`RootFor(ResolvedPath)`** - returns the root that contains the path, the deepest one among folder roots (identity
-rules of the current operating system), with the path's segments below that spelling, or `null`. Matching both
+**`RootFor(ResolvedPath)`** - the lexical reading of a path the caller wrote: returns the root that contains the path,
+the deepest one among folder roots (identity rules of the current operating system), with the path's segments below
+that spelling, or `null`. Matching both
 spellings lets a written path that names a root through a link, or by its real name, start from the same handle. A
 file root counts only when `Admits` accepts the segments, and a folder root that contains the path is preferred, so a
-file root only adds its file to the grant and never narrows a folder root.
+file root only adds its file to the grant and never narrows a folder root. It chooses which held handle the walk of
+the written path starts from and refuses a written path under no root; it never decides where a link target lands (see
+`Land`).
+
+**`RootAt(FileIdentity, IReadOnlyList<string>)`** - the root that holds a folder, by identity: a folder root with the
+identity, else a file root whose holding folder has it and whose name is exactly the names below it, else `null`; of
+equal roots the first given.
+
+**`Land(ResolvedPath, int)`** - where an absolute link target lands (see *Where a Link Target Lands*): the root and the
+names still to be walked below its folder, and how many links the walk read, or `null` when the target stands in no open
+root or cannot be walked by names.
 
 **`RootForRealPath(string)`** - normalizes a real path and returns the deepest root whose real path contains it (and
 admits the segments below it), or `null` (also for a real path that cannot be parsed).
@@ -158,11 +186,11 @@ arguments throw `ArgumentNullException`. The lookups do not throw for unmatched 
   `Capabilities`) and `FsHandle`; `OpenChild` and `ReadLink` walk the path of a root by names.
 - `PathWalker`, `AccessEvaluator`, `WalkResult`, `PathDecision`, and `OpenIntent` - to open a nested root from the
   roots already open (the walker uses the root set for its roots, so the two units depend on each other);
-  `PathWalker.InterpretTarget` reads a link's target for the walk of a root's path.
+  `PathWalker.InterpretTarget` reads a link's target for the walk of a root's path and of an absolute link target.
 - `LinkMode` (part of the `ScopeOptions` unit).
 
 #### Callers
 
 `AccessEvaluator` (containment and file-system locality decisions), `PathWalker` (the root handle a walk starts from and
-the root an absolute link target maps onto), and the `Scope` facade, which opens, owns, and disposes the set. `RootSet`
-itself calls `PathWalker` while it opens nested roots.
+the root an absolute link target lands under, `Land`), and the `Scope` facade, which opens, owns, and disposes the set.
+`RootSet` itself calls `PathWalker` while it opens nested roots.

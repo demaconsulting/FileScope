@@ -51,7 +51,7 @@ unit holds no other state and is thread-safe while the walker's root set is open
 6. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
    or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its parent
    and then opened again through the walker, so whatever has the name by then is decided under the link mode (a link
-   swapped in after the creation is refused in block mode and must map onto a root in within mode). The final-name
+   swapped in after the creation is refused in block mode and must land under a root in within mode). The final-name
    rule of step 5 is applied just before the first creation. `Exists` from
    `CreateFolder` (a concurrent creation, or a file) is followed by the same reopening, which refuses a non-folder with
    `NotFound`. After a `Done` creation, and only with `Durability.Durable`, the parent the folder was created in is

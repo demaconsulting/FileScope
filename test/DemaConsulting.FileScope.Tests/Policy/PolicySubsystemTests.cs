@@ -197,8 +197,8 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
-    ///     Validates that within mode walks link targets from held handles: an absolute target is mapped onto a root,
-    ///     a target naming no root is refused, and a link loop is refused.
+    ///     Validates that within mode walks link targets from held handles: an absolute target is walked by names and
+    ///     lands under a root, a target naming no root is refused, and a link loop is refused.
     /// </summary>
     [Fact]
     public void PolicySubsystem_LinkResolution_MappedRefusedAndLoop()
@@ -216,6 +216,36 @@ public class PolicySubsystemTests
         Assert.Equal("read:INSIDE", within.Outcome("alias/f.txt"));
         Assert.Equal("refused:OutsideRoots", within.Outcome("escape/f.txt"));
         Assert.Equal("refused:LinkRefused", within.Outcome("loop1/f.txt"));
+    }
+
+    /// <summary>
+    ///     Validates that an absolute link target lands under a root by the identity of the folders it stands in, through
+    ///     the root set, the walker, and the evaluator together: a link whose target is spelled through an alias of the
+    ///     root is followed at Within, a link to a sibling whose name starts with the root's name and a link to the
+    ///     outside folder are refused with OutsideRoots, and Block refuses the link.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_LinkTargets_AliasOfRootLandsSiblingAndOutsideRefused()
+    {
+        // Arrange: alias-of-root links to the root, whose via-alias link names root/real through the alias
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        var alias = Path.Join(tree.Base, "alias-of-root");
+        var sibling = tree.Root + "2";
+        Directory.CreateDirectory(sibling);
+        File.WriteAllText(Path.Join(sibling, "f.txt"), TestTree.Secret);
+        TestTree.CreateFolderLinkToLink(alias, tree.Root);
+        TestTree.CreateFolderLinkToLink(tree.R("via-alias"), Path.Join(alias, "real"));
+        TestTree.CreateFolderLinkToLink(tree.R("via-sibling"), sibling);
+        TestTree.CreateFolderLinkToLink(tree.R("via-outside"), tree.Outside);
+        using var within = tree.Open(LinkMode.Within, useKernelFastPath: false);
+        using var block = tree.Open(LinkMode.Block, useKernelFastPath: false);
+
+        // Act / Assert
+        Assert.Equal("read:INSIDE", within.Outcome("via-alias/f.txt"));
+        Assert.Equal("refused:OutsideRoots", within.Outcome("via-sibling/f.txt"));
+        Assert.Equal("refused:OutsideRoots", within.Outcome("via-outside/f.txt"));
+        Assert.Equal("refused:LinkRefused", block.Outcome("via-alias/f.txt"));
     }
 
     /// <summary>

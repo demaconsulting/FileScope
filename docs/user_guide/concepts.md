@@ -82,6 +82,20 @@ the `\\?\` form, or in another order changes nothing.
 When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
 folder of the tool's configuration file.
 
+### Where a Link Target Lands
+
+In `within` a link is followed only when its target is under an allowed root, and an absolute target names a place by
+text. **The file system decides which root such a target lands under, not the way the target is written:** FileScope
+walks the target name by name from its file-system root (reading the links on the way, within the same limit of 40
+links) and sees which folder it stands in. A target written as a case variant, with a short (8.3) name, in the `\\?\`
+form, through an alias or a link to the root (or to a folder above it, or to such a link) lands under the root all the
+same, and a sibling whose name only starts with a root's name (`docs2` beside `docs`) is another folder and is refused
+(`OutsideRoots`), as is a target under no root or one that cannot be walked by names (a network, device, or volume
+form). The walk then continues from the root's handle, held since the scope was created, so nothing below it can leave
+the root. Reading, listing, and writing through such a link all work the same way. A folder on the target's path above
+the root must be readable by the process; a bind mount, a `subst` drive, or a hard-linked folder that is not a link is
+not seen as the root, so a target through it is refused. `block` follows no link, so none of this applies.
+
 ### File Roots
 
 A root may also be one existing regular file, for a program that may read a single file (a configuration file, a

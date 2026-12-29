@@ -87,7 +87,7 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    - `Crosses(folder, entry)` reports a crossing when the scope is contained, the primitives claim `HandleMount`, and
      the two mount identifiers differ (an identifier that cannot be read counts as different: fail closed), unless the
      entry's identity is a held root's (`RootSet.IsRoot`): a walk may cross into a folder the caller made a root. By
-     induction every entry of a walk is on the mount of the root it started from or was mapped onto. Primitives
+     induction every entry of a walk is on the mount of the root it started from or landed under. Primitives
      without `HandleMount` (the name-based fallback) report no crossing; such a scope exists only with the opt-in and
      reports no race safety.
 4. On a link, name it (issue 34): until a target has been spliced the queue holds exactly the segments of `relative`
@@ -98,10 +98,15 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    splice it into the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8
    times, then refused with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the
    link path of the first link met, which is always a written component.
-5. Splicing: a relative target continues from the link's folder; an absolute target is mapped by text onto a root's
-   requested or real spelling with `RootFor`, the stack is released, and the walk restarts from that root's handle, so a
-   mapping can only select another entry under a root. On Windows the `\??\` and `\\?\` prefixes are stripped. Empty,
-   UNC, device, drive-relative, root-relative, and alternate-stream targets, and absolute targets under no root, are
+5. Splicing: a relative target continues from the link's folder; an absolute target is walked by names from its
+   file-system root with `RootSet.Land` (the walk that classifies nested roots, sharing its code, reading the links on
+   its way against the remaining part of the 40-link budget) and lands under the root that holds the first folder the
+   walk stands in with the identity of an open root (`RootSet.RootAt`, by file identity, never by comparing text); the
+   stack is released and the walk restarts from that root's held handle with the names still to be walked, so a target
+   can only select another entry under a root, whatever it spells (a case variant, a short name, an alias of the root
+   or of a folder above it) and a sibling whose name starts with a root's name lands nowhere. On Windows the `\??\` and
+   `\\?\` prefixes are stripped. Empty, UNC, device, volume, drive-relative, root-relative, and alternate-stream
+   targets, absolute targets that cannot be walked by names, and absolute targets under no root, are
    refused with `OutsideRoots`: false refusals, never escapes. The refusal of a link the caller wrote (`linkPath` not
    null: the same caller's text as in step 4) names that link in its hint, "the symbolic link or junction '...' leads
    outside the allowed roots", and never the link's target; only the message changes, `PathDecision.LinkPath` stays
@@ -145,7 +150,7 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    is not pinned, so it takes both steps.
 7. Report reduced guarantees: an allowed decision of a contained walk is marked `PathDecision.ReducedGuarantees` when
    the walk started from a root that is not local (`HeldRoot.IsLocal` false), the primitives lack `RaceSafeRead` (the
-   managed fallback), a link target was mapped onto a root that is not local, or `CheckLocality` allowed a folder the
+   managed fallback), a link target landed under a root that is not local, or `CheckLocality` allowed a folder the
    walk passed, the opened entry, or a folder of the settled chain only because reduced guarantees were accepted. The
    marker accumulates across the steps and is carried by `WalkResult.Decision`; a refusal is never marked, and the
    follow mode is never marked. The scope's `HasRaceSafety` describes only the platform and the roots at creation, so
@@ -168,16 +173,16 @@ the refusal comes with no handle.
 3. A link goes through the common link block (step 4 and 5 of `Resolve`: `CheckLink`, which refuses at Block with
    `LinkRefused` naming the link, `ReadLink`, the 40-link budget with the loop refusal, and the splice into the
    remaining names). The loop continues on the new final name, so a chain of links is resolved by the same loop, `..`
-   pops the held stack, and an absolute target restarts from the root it maps onto. A walk that ends with no name left
-   (a link to `.`, `..`, or a root) is refused with `NotRegularFile`. A target whose folder is missing is `NotFound`:
-   no folder is ever created from link text.
+   pops the held stack, and an absolute target restarts from the root it lands under by identity. A walk that ends with
+   no name left (a link to `.`, `..`, or a root) is refused with `NotRegularFile`. A target whose folder is missing is
+   `NotFound`: no folder is ever created from link text.
 4. Decide on the result as a change: `AccessEvaluator.CheckChangeUnder(input, root)` refuses a read-only scope and the
    folder of a file root (`Denied`, so a link whose target is the file of a file root is never written), then the folder
    is decided on as the end of a walk is (`Decide`: locality, mount boundary, settled confirmation, real path under a
    root), marked reduced when the root or a step was. The target must be under a root of the same scope, because the
-   walk maps an absolute target by text onto that scope's roots only (a root of another scope grants nothing), and the
-   scope must not be read-only; there is no per-root write flag (decision C14, rule G4). The walk of the target follows
-   the fault order of the design (*Fault Precedence*): its first fault wins, and the target's name rules, the
+   walk lands an absolute target on that scope's roots only, by identity (a root of another scope grants nothing), and
+   the scope must not be read-only; there is no per-root write flag (decision C14, rule G4). The walk of the target
+   follows the fault order of the design (*Fault Precedence*): its first fault wins, and the target's name rules, the
    hard-link rule among them (rule G8), are the writer's and come after.
 
 Every hop is a link read on a folder handle the walk holds, every folder is opened relative to the folder before it

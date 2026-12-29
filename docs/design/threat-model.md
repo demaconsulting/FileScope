@@ -102,6 +102,14 @@ agent this means:
   order the roots were given in; everything below that folder is walked from its held handle under the link mode, and
   only the ancestors above it, which the host wrote, stay trusted. No decision about nesting compares the text of two
   roots.
+- **Where a link target lands is decided by the file system, never by the spelling of the target.** An absolute target
+  is walked name by name from its file-system root (the walk that decides nesting, with the same link limit), and it
+  lands under the open root whose folder it first stands in, by file identity; the walk continues from that root's held
+  handle. A case variant, a short name, an extended form, an alias of a root or of a folder above it, and a sibling
+  whose name starts with a root's name cannot change the outcome. A target that is under no open root, or that cannot be
+  walked by names (a network, device, or volume form), is refused as before. **Path text is never a security
+  decision:** what is left of path text in the policy is lexical and either only adds a refusal, only names a message,
+  or is documented as the caller-visible lexical check (*Path Text Is Never a Security Decision*).
 - An operation that uses the content of a name (a write) is governed by the link mode; an operation whose definition is
   the entry itself (`Delete`) acts on the entry; an exclusive creation (`CreateNew`) never follows anything and refuses
   any existing entry. These are the only three ways a link name is treated (decision C13). Decision C14 changes the
@@ -198,7 +206,9 @@ actually opened, never on path text alone.
   link mode (decision C13): Follow replaces the name, Block refuses the write, and Within resolves the link on held
   handles only: the link's target text is read relative to the folder handle the walk holds, spliced into the names
   still to walk, and walked again from a held handle (a relative target from the folder of the link, `..` back to a held
-  handle, an absolute target from the handle of the root it maps onto by text), looping on the new final name until it
+  handle, an absolute target walked by names from its file-system root to the first folder that has the identity of an
+  open root and continued from that root's held handle, *Link Targets Land by Identity*), looping on the new final name
+  until it
   is not a link (at most 40 links, a loop refused). The final name is looked at with a metadata query relative to its
   held folder, never opened, so the walk ends with one folder handle and one name, the target's, and a target under no
   folder root, or in a folder that is not on the mount of the walk, is refused; no folder is created from a link's text.
@@ -278,6 +288,92 @@ outside every root when it was opened as the host's own path, in both modes and 
   held, and the file's name stays decided by the link mode on every access (File Roots).
 
 The residual risks of nested roots are listed in R27.
+
+### Link Targets Land by Identity
+
+At Within a link is followed by walking its target from a held handle (*Decisions on Handles*). A relative target
+continues from the link's folder. An absolute target names a place by path text, so which root it lands under is decided
+the way nesting is: by what the folders are, never by how the target is spelled (follow-up to issue 54; before 0.4.0 the
+target was mapped onto a root by comparing its text with the root's requested and real spelling).
+
+- **Walked, then restarted from a held root.** The absolute target is walked name by name from its file-system root,
+  opening each name relative to the folder held before it without following a link, by the same walk that classifies
+  nested roots (`RootSet.Land`, which shares its code with the nested-root walk). A link met on the way is read and its
+  target walked in turn (a relative one from the link's folder, an absolute one from its own file-system root, `..` back
+  to the folder held before). The identity of every folder the walk stands in is compared with the open roots
+  (`RootSet.RootAt`); the first folder with a root's identity is where the target lands, and the walk continues below it
+  from that root's held handle, under the link mode and every other rule of a walk (the mount rules, the name faults,
+  the locality decision, the hop limit). Everything below that point is the root's content, opened relative to a handle
+  the scope has held since it was created, so the target can select only an entry under a root.
+- **Spelling cannot change the outcome.** A case variant, a short (8.3) name, an extended (`\\?\`) or NT (`\??\`) form,
+  a junction or symbolic link to a root or to a folder above it (and a chain of them), and a name with a trailing dot or
+  space are all walked as they are: each is either the same folder as the root (and lands under it) or another folder
+  (and does not), because the file system says so. A sibling whose name starts with a root's name (`root2` beside
+  `root`) is another folder and lands nowhere. A name that does not exist at the level of the operating system (a
+  trailing dot or space, where the Win32 layer would have trimmed it) is not walked into the root.
+- **Same links, same limit.** The links the walk of the target reads count against the same limit of 40 as the links the
+  scope's walk follows, so a chain of aliases outside every root cannot lengthen the walk. A walk that cannot continue
+  by names (a target form that is never followed: network, device, volume, drive-relative, or root-relative; a folder
+  that cannot be opened; a name that is gone; more links than allowed) lands nowhere.
+- **Fail closed, no new rule.** A target that lands under no open root is refused with `OutsideRoots`, as before, with
+  the same message that names the link of the caller's text (never the target); a target that is the file of a file root
+  lands only with exactly that name below the folder that holds it. A folder root is preferred over a file root of the
+  same folder, and the outermost root is the one a target lands under when a root lies inside another, which is the same
+  grant. At Block no link is followed, so nothing here applies. No `PathFault` and no option is added; the policy of a
+  level is unchanged and no target that lands under no root is accepted.
+- **What is trusted.** The folders the walk passes before it stands in a root are not content of any root: they are
+  followed as the operating system would, links included, to find where the path leads, and nothing is decided on them.
+  A link there can only lead into a root (and the walk then continues from the held root) or out of every root
+  (refused). The residuals are in R31.
+
+### Path Text Is Never a Security Decision
+
+Containment, permission, and policy are decided by handles and file identity; path text takes part only where it cannot
+grant anything. Every comparison of path text in the library was audited (follow-up to issue 54). The ones that remain
+are lexical, and each is safe for one of these reasons: it only adds a refusal (a pre-filter that refuses what the
+handle walk would have refused or allowed, never the reverse); it chooses among the roots of the caller's own written
+path, after which every name is opened relative to that root's held handle; it names one component against a fixed name;
+it matches patterns on entries that were already decided; or it only words a message.
+
+- **`RootSet.RootFor`** (called by `AccessEvaluator.CheckWritten` and `CheckChange`, `PathWalker.TryOpen`,
+  `ParentWalker`, `TreeWalker`) compares the path the caller wrote with the roots' requested and real spellings. It is
+  the caller-visible lexical check (`Scope.Check` is documented as lexical): it refuses a written path that is under no
+  root as written and chooses which root's held handle the walk of that path starts from. The walk opens every name
+  below that root relative to the handle, so a wrong match can only refuse or choose among granted roots.
+- **`RootSet.RootForRealPath`, `AccessEvaluator.CheckSpelling`, `PathWalker.SettleAndConfirmName`** compare the real
+  path reported for an opened handle with the roots' real paths, and the requested names with the real names (Block).
+  They are defense in depth after the held-handle walk, on observations of the handle: each can only add a refusal
+  (`OutsideRoots`, `ShortName`, `Changed`); the authority is that the entry was opened relative to a held root, never
+  the text.
+- **`HeldRoot.Admits`** compares one name below a file root's folder with the fixed name the file root grants. A file
+  root grants a name, not a file (R26), and the name follows the platform's case rule, so in a folder with another case
+  rule than the platform's a case variant of that one name is admitted (the residual of R26).
+- **`RootSet.Trace`, `PathWalker.Walk`** compare a component with `.`, `..`, and the empty name. The component is a
+  movement of a held handle, never a containment decision: `..` pops a held folder, and above the root it is refused.
+- **`RootSet.Land`, `RootSet.RootAt`, and the nested-root classification** compare nothing: they use file identity only
+  (this section and *Nested Roots*).
+- **`PathSyntax` hazards and `PathWalker.InterpretTarget`** read the form of a path: short-name shape, trailing dot or
+  space, alternate stream, and the `\??\`, `\\?\`, and `UNC` prefixes. They only refuse forms that are never followed;
+  where a form is followed, what it reaches is decided by identity.
+- **`OutputWriter.IsTemporaryName`** matches a listed name against `.fs-<16 hex>.tmp`. It chooses the leftovers of this
+  library to delete; the entry must also be a regular file opened without following a link, old enough, and still the
+  same file when deleted (R24).
+- **`GlobPattern`, `PatternList`, `PatternSplitter`, the start grouping of `GlobEnumerator`, and the result bookkeeping
+  of `TreeWalker`** match pattern text with entry names and path prefixes. They select and order entries that the walk
+  already decided; no entry is reached or admitted by them.
+- **`RootSet.OpenRoot` (`\\` prefix), `ManagedPrimitives` (`\\` prefix), and `LinuxPrimitives` (`(deleted)` suffix)**
+  test a prefix or a suffix of a root or a real path. They only make a decision stricter (a root is never local, an
+  entry is `Changed`).
+- **`ScratchDirectory` (a separator in a prefix), `LinkCreator.FindLinkAncestor`, and `PortableName`** are input
+  validation, and a fixture guard that is documented as no boundary and compares paths built by joining one prefix.
+- **`ManagedPrimitives` identity** is a hash of the real path text. It is the reduced-guarantees fallback, documented in
+  R11, and no contained scope relies on it unless the caller accepts reduced guarantees.
+- **`ContentLocation` and `ReferenceSyntax`** compare logical resource paths and URI schemes, which are not file-system
+  paths; every file read goes through a scope.
+
+Apart from the one residual of R26 (a file root's name is compared with the platform's case rule), nothing in this list
+can admit an entry that the held-handle walk did not reach, and no lexical pre-filter is left that could disagree with
+identity in the permissive direction.
 
 ### File Roots
 
@@ -798,7 +894,11 @@ there is no command line to inject into.
   file root is `Denied`, and there is no option to allow writing (a capability limit, not a relaxation); a host that
   needs to write adds a folder root, which grants the whole folder. **The folder above the file is held, as for a folder
   root:** the scope pins it on Windows (R9), and the boundary is the held handle on Linux and macOS. **Case follows the
-  platform:** a case variant names the file on Windows and macOS, not on Linux. **A replaced file is read:** as in a
+  platform:** a case variant names the file on Windows and macOS, not on Linux; the admitted name is compared with the
+  platform's rule, not the folder's, so in a folder with the other rule (a case-sensitive folder on Windows or macOS, a
+  case-insensitive one on Linux) a case variant of that one name is admitted although it is another entry, in the
+  folder the host chose to hold the file (a text comparison of a single name, kept because a file root grants a name and
+  a replaced file is read, see below). **A replaced file is read:** as in a
   folder root, whatever regular file now has the name is the granted file; a link or hard link at the name is decided by
   the link mode and `AllowHardLinks`. **The name-based fallback** is reported as reduced (R11). **No write opt-in** and
   **no enumeration of the folder** are limits, not weaknesses: the folder's other files cannot be listed, read, or
@@ -875,6 +975,23 @@ there is no command line to inject into.
   the name, and the other names keep the file. **A moved link is not checked again at move time:** a link is decided
   when it is used, at `Within` as everywhere, and a move grants no reach, so the moved name is still resolved from held
   handles and refused if its target is under no root when it is next used; `Block` never moves a link at all.
+- **R31 - Absolute link targets land by identity (follow-up to issue 54).** At Within an absolute link target is walked
+  by names and lands under the open root whose folder it first stands in; the controls are in *Link Targets Land by
+  Identity*. The residuals are deliberate. **A non-link alias is not seen:** a folder that is the same file-system
+  object as a root's folder but is reached through something other than a link (a bind mount, a `subst` drive, a
+  hard-linked folder) is walked by names without standing in the root, so a target through it lands nowhere and is
+  refused `OutsideRoots` (a false refusal, never an escape); the host that makes such an alias placed it itself, as it
+  places a mount (R3, R27). **Cost:** to find where a target leads, every folder on its path above the root must be
+  openable by the process (a folder that is only searchable cannot be opened for reading on Linux and macOS), and a link
+  on that path must lead somewhere that can be walked by names (a network, device, or volume target cannot); otherwise
+  the target is refused, where text mapping accepted a target spelled exactly as a root. **The walk before a root is not
+  content:** the folders it passes are followed as the operating system would, links included, and nothing is decided on
+  them; a change there only changes where the target leads, and the outcome is still a root's held handle or a refusal,
+  so it cannot widen the grant. **`..` in an absolute target is collapsed lexically** when the target is read (as it
+  always was), so the walk follows `a/b/../c` as `a/c`; the held walk below the root still pops held folders for `..` of
+  a relative target. **The window:** the target is walked before the held walk starts, so a folder replaced in between
+  is walked from the held root, whatever it is: containment is by the handle, and only which in-root entry is reached
+  can differ (the class of R23 and R28).
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple
@@ -952,8 +1069,10 @@ Notes:
 
 - **Hard links** are not links to the policy: a hard link inside a root reads the outside data on every operating
   system, and only the link count reveals it. This confirms the hard-link refusal of the contained modes.
-- **Absolute link targets** are mapped onto the roots by text and re-walked from a root handle, so a mismatched
-  spelling (short names, `/var` versus `/private/var`, another volume) is refused: a false refusal, never an escape.
+- **Absolute link targets** are walked by names from their file-system root and land under the open root whose folder
+  they first stand in, by identity, so another spelling of a root (short names, `/var` versus `/private/var`, a case
+  variant, a junction to the root) lands under it and a path that is under no root (another volume, a sibling named like
+  a root) is refused: a false refusal, never an escape. (The spike mapped them onto the roots by text; 0.4.0 does not.)
 - **Windows pinning**: folder handles held without delete sharing block concurrent renames and deletes by other
   processes, which then fail with a sharing violation instead of racing.
 - **Race tests count, they do not prove**: the evidence is zero escapes over thousands of attempts against an attack

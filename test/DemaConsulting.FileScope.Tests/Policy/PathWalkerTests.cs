@@ -81,6 +81,98 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that an absolute target is walked by names and lands under a root by the identity of the folder it
+    ///     stands in, with every native primitive set: a target spelled through an alias of the root lands under the
+    ///     root, a target that is the root itself lands with no name left, a sibling whose name starts with the root's
+    ///     name and the outside folder land nowhere (OutsideRoots), and Block refuses the link.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText()
+    {
+        // Arrange: alias-of-root links to the root; root/via-* name root/real, the root, root2, and outside
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        var alias = Path.Join(tree.Base, "alias-of-root");
+        var sibling = tree.Root + "2";
+        Directory.CreateDirectory(sibling);
+        File.WriteAllText(Path.Join(sibling, "f.txt"), TestTree.Secret);
+        TestTree.CreateFolderLinkToLink(alias, tree.Root);
+        TestTree.CreateFolderLinkToLink(tree.R("via-alias"), Path.Join(alias, "real"));
+        TestTree.CreateFolderLinkToLink(tree.R("via-root"), tree.Root);
+        TestTree.CreateFolderLinkToLink(tree.R("via-sibling"), sibling);
+        TestTree.CreateFolderLinkToLink(tree.R("via-outside"), tree.Outside);
+
+        foreach (var (name, primitives, fast) in PrimitiveMatrix.Native)
+        {
+            using var within = tree.Open(LinkMode.Within, primitives, fast);
+            using var block = tree.Open(LinkMode.Block, primitives, fast);
+
+            // Act
+            var outcomes = new[]
+            {
+                within.Outcome("via-alias/f.txt"),
+                within.Outcome("via-root/real/f.txt"),
+                within.Outcome("via-sibling/f.txt"),
+                within.Outcome("via-outside/f.txt"),
+                block.Outcome("via-alias/f.txt"),
+            };
+
+            // Assert
+            Assert.True(
+                outcomes.SequenceEqual(["read:INSIDE", "read:INSIDE", "refused:OutsideRoots", "refused:OutsideRoots", "refused:LinkRefused"]),
+                $"{name}: {string.Join(", ", outcomes)}");
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a link at the final name of a change (reported by the primitives, so no privilege is needed)
+    ///     whose absolute target is spelled through an alias of the root resolves to the target's folder and name under
+    ///     the root, and one whose target is the sibling that starts with the root's name is refused with OutsideRoots,
+    ///     with no handle left open.
+    /// </summary>
+    [Fact]
+    public void PathWalker_ResolveParent_AbsoluteTargetThroughAliasOrSibling_LandsByIdentityNotText()
+    {
+        // Arrange: root/latest and root/other are plain files that the primitives report as links
+        using var tree = new TestTree();
+        tree.Write("real/t.txt");
+        tree.Write("latest");
+        tree.Write("other");
+        var alias = Path.Join(tree.Base, "alias-of-root");
+        var sibling = tree.Root + "2";
+        Directory.CreateDirectory(sibling);
+        File.WriteAllText(Path.Join(sibling, "t.txt"), TestTree.Secret);
+        TestTree.CreateFolderLinkToLink(alias, tree.Root);
+        var stored = new Dictionary<string, string>
+        {
+            ["latest"] = Path.Join(alias, "real", "t.txt"),
+            ["other"] = Path.Join(sibling, "t.txt"),
+        };
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapStatChild = (name, metadata) => stored.ContainsKey(name) && metadata is not null ? metadata with { Kind = EntryKind.Link } : metadata,
+            MapReadLink = (name, target) => stored.TryGetValue(name, out var text) ? text : target,
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives, useKernelFastPath: false);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var viaAlias = scope.Walker.ResolveParent(root, ["latest"], "latest");
+        var viaSibling = scope.Walker.ResolveParent(root, ["other"], "other");
+
+        // Assert
+        Assert.True(viaAlias.Decision.IsAllowed);
+        Assert.Equal("t.txt", viaAlias.Name);
+        Assert.Same(root, viaAlias.Root);
+        Assert.Equal(tree.R("real"), primitives.GetRealPath(viaAlias.Folder!));
+        Assert.Equal(PathFault.OutsideRoots, viaSibling.Decision.Fault);
+        Assert.Null(viaSibling.Folder);
+        Assert.Single(primitives.Leaked(root.Handle));
+        viaAlias.Folder!.Dispose();
+        Assert.Empty(primitives.Leaked(root.Handle));
+    }
+
+    /// <summary>
     ///     Validates that relative symbolic link targets are walked from the link's folder, and refused when they climb
     ///     out of the root.
     /// </summary>
@@ -502,7 +594,7 @@ public class PathWalkerTests
     /// <summary>
     ///     Validates that at Within a link at the final name is resolved from held handles and the loop ends at the name
     ///     that is not a link: a chain of three links, a relative link whose '..' pops a held folder, and an absolute
-    ///     link mapped onto the root, each return the target's folder and name under the root, and every handle but the
+    ///     link that lands under the root, each return the target's folder and name under the root, and every handle but the
     ///     returned folder is closed.
     /// </summary>
     [Fact]

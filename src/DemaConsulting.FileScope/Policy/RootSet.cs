@@ -315,7 +315,7 @@ internal sealed class RootSet : IDisposable
             held[index] = null;
         }
 
-        // The walker sees only the roots opened so far (a link target is mapped onto a root only if that root is open).
+        // The walker sees only the roots opened so far (a link target lands under a root only if that root is open).
         // Hard links are decided per access, as for any file root, and reduced guarantees are decided by the caller
         // from each root's locality, so neither refuses a root here. This view owns no handle and is never disposed.
         var view = new RootSet(primitives, baseDirectory, mode, hasRaceSafety: false, acceptsReducedGuarantees: true, opened);
@@ -416,26 +416,112 @@ internal sealed class RootSet : IDisposable
     ///     the root; or, when there is none, the identity of the folder the walk ends in.
     /// </returns>
     /// <exception cref="PathException">Thrown with <see cref="PathFault.InvalidOption"/> when the path cannot be walked.</exception>
-    private static RootTrace TraceRoot(
+    private static Landing TraceRoot(
         IFileSystemPrimitives primitives,
         ResolvedPath path,
         string root,
         IReadOnlySet<FileIdentity> candidates,
-        int namesLeft)
+        int namesLeft) =>
+        Trace(
+            primitives,
+            path,
+            (identity, below) => below.Count > 0 && candidates.Contains(identity),
+            namesLeft,
+            PathWalker.MaxLinks) ??
+        throw new PathException(PathFault.InvalidOption, root, UntraceableRootHint);
+
+    /// <summary>
+    ///     Finds which open root an absolute link target lands under, by the identity of the folders the target's path
+    ///     stands in.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The target is walked name by name from its file-system root by the walk that classifies nested roots
+    ///         (see <see cref="TraceRoot"/>), and it lands under the root that holds the first folder the walk stands in
+    ///         with a root's identity (see <see cref="RootAt"/>). However the target is spelled (a case variant, a short
+    ///         name, an extended form, an alias of the root, a junction or symbolic link to the root or to a folder above
+    ///         it) it lands where the folders say; no text of the target is compared with the text of a root, so a
+    ///         sibling whose name starts with a root's name lands nowhere. The caller continues from the root's held
+    ///         handle with the names returned, which is how the walk stays race-free.
+    ///     </para>
+    ///     <para>
+    ///         Unlike a root's own path, a target ending at a root's folder (no name left) lands under that root. A
+    ///         target that cannot be walked by names (a network, device, or volume target, a folder that cannot be
+    ///         opened, a name that is gone, a loop, or more links than allowed) lands nowhere, and so does one that stands
+    ///         in no open root: the caller refuses it.
+    ///     </para>
+    /// </remarks>
+    /// <param name="absolute">The absolute target, as <see cref="PathWalker.InterpretTarget"/> reads it.</param>
+    /// <param name="maxLinks">The most links the walk of the target may read.</param>
+    /// <returns>Where the target lands, or <see langword="null"/> when it lands under no open root.</returns>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public Landed? Land(ResolvedPath absolute, int maxLinks)
+    {
+        ArgumentNullException.ThrowIfNull(absolute);
+        var landing = Trace(Primitives, absolute, (identity, below) => RootAt(identity, below) is not null, namesLeft: 0, maxLinks);
+        return landing?.Container is { } container && RootAt(container, landing.Remaining) is { } root
+            ? new Landed(root, landing.Remaining, landing.Links)
+            : null;
+    }
+
+    /// <summary>
+    ///     Walks a path name by name from its file-system root and stops at the first folder the caller is interested in,
+    ///     by identity.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The one walk that decides where a path lies relative to the open roots without comparing path text, shared
+    ///         by the classification of nested roots (<see cref="TraceRoot"/>) and by the landing of an absolute link target
+    ///         (<see cref="Land"/>). Every step opens one name relative to the folder held before it, without following
+    ///         a link, so the walk stands in every folder the path passes: a link met on the way is read and its target is
+    ///         walked name by name too (a relative target from the link's folder, an absolute one from its own file-system
+    ///         root, <c>..</c> back to the folder held before), within the link limit. The identity of each folder is read
+    ///         from its handle and offered to the caller, and the first folder of interest is where the walk stops; the
+    ///         names still to be walked are returned so that the caller continues from the handle it holds for that folder
+    ///         (a held root), under its own rules. The folders above it are never decided on here.
+    ///     </para>
+    ///     <para>
+    ///         A path that cannot be walked by names (a link target of a form that is never followed, a folder that cannot
+    ///         be opened, a name that is gone, or more links than allowed) is reported as such, so that the caller fails
+    ///         closed.
+    ///     </para>
+    /// </remarks>
+    /// <param name="primitives">The primitives.</param>
+    /// <param name="path">The path, fully qualified and normalized.</param>
+    /// <param name="isOfInterest">
+    ///     Tells whether the folder the walk just stood in, given by identity with the names still to be walked below it,
+    ///     is a folder of interest. It is not asked when the next name is <c>..</c>, because the walk then leaves the
+    ///     folder again and the folder contains nothing of the path.
+    /// </param>
+    /// <param name="namesLeft">How many of the last names of the path are not walked (the name of a file root).</param>
+    /// <param name="maxLinks">The most links the walk may read.</param>
+    /// <returns>Where the walk stopped, or <see langword="null"/> when the path cannot be walked by names.</returns>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    private static Landing? Trace(
+        IFileSystemPrimitives primitives,
+        ResolvedPath path,
+        Func<FileIdentity, IReadOnlyList<string>, bool> isOfInterest,
+        int namesLeft,
+        int maxLinks)
     {
         var rules = primitives.Rules;
-        var stack = new List<FsHandle> { OpenTraced(primitives, path.Root, root) };
+        var start = OpenFileSystemRoot(primitives, path.Root);
+        if (start is null)
+        {
+            return null;
+        }
+
+        var stack = new List<FsHandle> { start };
         try
         {
-            // The last 'written' names of the queue are the names the root was written with; links add names before them
+            // The last 'written' names of the queue are the names the path was written with; links add names before them
             var queue = new LinkedList<string>(path.Segments);
             var written = queue.Count;
             var links = 0;
             var entered = true;
             while (true)
             {
-                // A folder just entered: a candidate with a name to walk below it contains this root. A '..' next leaves
-                // the folder again, so it contains nothing of the path
+                // A folder just entered: it is of interest when the caller says so, a '..' next leaves it again
                 if (entered)
                 {
                     entered = false;
@@ -446,15 +532,16 @@ internal sealed class RootSet : IDisposable
 
                     written = Math.Min(written, queue.Count);
                     var entry = primitives.GetInfo(stack[^1]).Identity;
-                    if (queue.Count > 0 && queue.First!.Value != ".." && candidates.Contains(entry))
+                    var below = queue.ToList();
+                    if ((below.Count == 0 || below[0] != "..") && isOfInterest(entry, below))
                     {
-                        return new RootTrace(entry, queue.ToList(), written, entry);
+                        return new Landing(entry, below, written, entry, links);
                     }
                 }
 
                 if (queue.Count <= namesLeft)
                 {
-                    return new RootTrace(null, [], 0, primitives.GetInfo(stack[^1]).Identity);
+                    return new Landing(null, [], 0, primitives.GetInfo(stack[^1]).Identity, links);
                 }
 
                 var name = queue.First!.Value;
@@ -487,22 +574,28 @@ internal sealed class RootSet : IDisposable
 
                 // Anything but a link is a path that cannot be walked; a link is read and its target walked in turn
                 var target = child.Status == ChildStatus.Link ? primitives.ReadLink(stack[^1], name) : null;
-                var interpreted = target is null || ++links > PathWalker.MaxLinks ? null : PathWalker.InterpretTarget(target, rules);
+                var interpreted = target is null || ++links > maxLinks ? null : PathWalker.InterpretTarget(target, rules);
                 if (interpreted is null)
                 {
-                    throw new PathException(PathFault.InvalidOption, root, UntraceableRootHint);
+                    return null;
                 }
 
                 IEnumerable<string> segments;
                 if (interpreted.Value.Absolute is { } absolute)
                 {
+                    var restart = OpenFileSystemRoot(primitives, absolute.Root);
+                    if (restart is null)
+                    {
+                        return null;
+                    }
+
                     foreach (var handle in stack)
                     {
                         handle.Dispose();
                     }
 
                     stack.Clear();
-                    stack.Add(OpenTraced(primitives, absolute.Root, root));
+                    stack.Add(restart);
                     entered = true;
                     segments = absolute.Segments;
                 }
@@ -527,14 +620,12 @@ internal sealed class RootSet : IDisposable
     }
 
     /// <summary>
-    ///     Opens the file-system root a walk of a root's path starts from.
+    ///     Opens the file-system root a walk by names starts from.
     /// </summary>
     /// <param name="primitives">The primitives.</param>
     /// <param name="fileSystemRoot">The root of a path, such as <c>/</c> or <c>C:\</c>.</param>
-    /// <param name="root">The root as given, for the refusal.</param>
-    /// <returns>The open handle.</returns>
-    /// <exception cref="PathException">Thrown with <see cref="PathFault.InvalidOption"/> when it cannot be opened.</exception>
-    private static FsHandle OpenTraced(IFileSystemPrimitives primitives, string fileSystemRoot, string root)
+    /// <returns>The open handle, or <see langword="null"/> when it cannot be opened.</returns>
+    private static FsHandle? OpenFileSystemRoot(IFileSystemPrimitives primitives, string fileSystemRoot)
     {
         try
         {
@@ -542,9 +633,19 @@ internal sealed class RootSet : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new PathException(PathFault.InvalidOption, root, UntraceableRootHint, ex);
+            return null;
         }
     }
+
+    /// <summary>
+    ///     Where a walk by names stopped.
+    /// </summary>
+    /// <param name="Container">The identity of the folder of interest the walk stood in, or <see langword="null"/> when none.</param>
+    /// <param name="Remaining">The names still to be walked below the container, which may hold '..' from a link.</param>
+    /// <param name="Written">How many of the last of those names are names the path was written with.</param>
+    /// <param name="End">The identity of the folder the walk stopped in.</param>
+    /// <param name="Links">How many links the walk read.</param>
+    private sealed record Landing(FileIdentity? Container, IReadOnlyList<string> Remaining, int Written, FileIdentity End, int Links);
 
     /// <summary>
     ///     Where a root lies inside another root: the identity of the folder that contains it and the names to walk below
@@ -557,20 +658,42 @@ internal sealed class RootSet : IDisposable
     private sealed record Nesting(FileIdentity Container, IReadOnlyList<string> Remaining, int Written, HeldRoot Learned);
 
     /// <summary>
-    ///     The outcome of walking the path of a root by names.
-    /// </summary>
-    /// <param name="Container">The identity of the candidate the walk stood in, or <see langword="null"/> when none.</param>
-    /// <param name="Remaining">The names still to be walked below the container.</param>
-    /// <param name="Written">How many of the last of those names are written names of the root.</param>
-    /// <param name="End">The identity of the folder the walk stopped in.</param>
-    private sealed record RootTrace(FileIdentity? Container, IReadOnlyList<string> Remaining, int Written, FileIdentity End);
-
-
-    /// <summary>
-    ///     Finds the deepest root that contains a resolved path, matching the root's requested or real spelling.
+    ///     Finds the root that holds a folder the file system says a walk stands in, by identity.
     /// </summary>
     /// <remarks>
-    ///     A file root is a folder root that contains only its file: it contains the path of that one file and nothing
+    ///     <para>
+    ///         The decision about where a path lands (an absolute link target, see <see cref="Land"/>), made by what
+    ///         the folder is and never by how its path was spelled. A folder root holds the folder with its identity. A
+    ///         file root holds the folder that holds its file, but grants only its one name, so it is the root of that
+    ///         folder only when the names below it are exactly that name. A folder root is preferred, so a file root only
+    ///         adds its file to the grant and never narrows a folder root; of equal roots (duplicates, or one folder
+    ///         spelled twice) the first given is taken.
+    ///     </para>
+    ///     <para>
+    ///         The root is where the walk continues, from the root's held handle, so a name below it is opened relative to
+    ///         a handle the scope has held since it was created. The spelling of a root (<see cref="HeldRoot.Spellings"/>)
+    ///         never takes part: it only chooses the root for a path the caller wrote (see <see cref="RootFor(ResolvedPath)"/>).
+    ///     </para>
+    /// </remarks>
+    /// <param name="identity">The identity of the folder the walk stands in.</param>
+    /// <param name="below">The names still to be walked below the folder.</param>
+    /// <returns>The root, or <see langword="null"/> when no root holds the folder with those names below it.</returns>
+    public HeldRoot? RootAt(FileIdentity identity, IReadOnlyList<string> below)
+    {
+        ArgumentNullException.ThrowIfNull(below);
+        return Roots.FirstOrDefault(root => root.Identity == identity) ??
+               Roots.FirstOrDefault(root => root.IsFile && root.FolderIdentity == identity && root.Admits(below));
+    }
+
+    /// <summary>
+    ///     Finds the deepest root that contains a path the caller wrote, matching the root's requested or real spelling.
+    /// </summary>
+    /// <remarks>
+    ///     This is the lexical reading of a path the caller wrote: it chooses the root a walk of that path starts from,
+    ///     and refuses a path that is under no root as written (<see cref="PathFault.OutsideRoots"/>). It never decides
+    ///     where a link target lands (that is <see cref="RootAt"/>, by identity), and it can only choose among the
+    ///     roots: whatever root it chooses, the walk opens every name below it relative to that root's held handle. A
+    ///     file root is a folder root that contains only its file: it contains the path of that one file and nothing
     ///     else (see <see cref="HeldRoot.Admits"/>). A folder root that contains the path is preferred, so a file root
     ///     only adds its file to the grant and never narrows a folder root.
     /// </remarks>
@@ -939,6 +1062,14 @@ internal sealed class RootSet : IDisposable
         }
     }
 }
+
+/// <summary>
+///     Where an absolute link target lands: the open root whose folder the walk of the target stands in, by identity.
+/// </summary>
+/// <param name="Root">The root the walk continues from, by its held handle.</param>
+/// <param name="Below">The names still to be walked below the root's folder, which may hold '..' from a link.</param>
+/// <param name="Links">How many links the walk of the target read.</param>
+internal sealed record Landed(HeldRoot Root, IReadOnlyList<string> Below, int Links);
 
 /// <summary>
 ///     One allowed root: its requested and real spellings and its held folder handle; for a file root, the folder that

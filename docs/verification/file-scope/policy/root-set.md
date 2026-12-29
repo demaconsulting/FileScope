@@ -178,13 +178,28 @@ like a folder root that contains only that file:
 - `RootSet_Open_ContainedMode_HoldsHandlesUntilDispose` - root handles stay open until `Dispose` in the contained
   modes, and the follow mode holds none.
 
-**FileScope-Policy-RootSet-RootFor** - the deepest root is found by either spelling:
+**FileScope-Policy-RootSet-RootFor** - the lexical lookups of a caller's written path and of a reported real path (they
+only choose a root or refuse; where a link target lands is decided by identity, below):
 
 - `RootSet_RootFor_NestedRootsAndSpellings_DeepestWins` - with scripted roots `/a` and `/alias` (whose real path is
   `/a/b`), a path under `/a/b` selects the deeper root through its real spelling, a path under `/alias` selects it
   through its requested spelling, a path elsewhere under `/a` selects `/a`, and a path under no root returns `null`.
 - `RootSet_RootForRealPath_OutsideAndInside_Resolved` - a real path under the root selects it, and a real path that
   only shares a name prefix with the root (`/r-other` against `/r`) returns `null`.
+
+**FileScope-Policy-RootSet-Land** - where an absolute link target lands, by the identity of the folders it stands in:
+
+- `RootSet_RootAt_FolderAndFileRoots_ByIdentityFolderRootPreferred` - a folder root holds its folder with any names
+  below it, a file root holds its holding folder only with exactly its name below, a folder root is preferred over a
+  file root of the same folder, of equal roots the first given is taken, and an unknown identity holds nothing.
+- `RootSet_Land_AbsoluteTargets_LandByIdentityNotByText` - a target through the root's own path, an alias of the root,
+  an alias of the base folder above it, and a chain of aliases lands under the root with the names below it and the
+  number of links read; an alias of the root as the whole target lands with no name left; a sibling whose name starts
+  with the root's name and the outside folder (directly and through an alias of the base) land nowhere; a target gone
+  below the root lands (the held walk finds it missing); and the link limit it is given counts the links the walk reads.
+- `RootSet_Land_FileRootAndNestedRoot_FileNameOnlyAndOutermostRoot` - a target lands under a file root only with exactly
+  its name below the folder that holds it (not its sibling, its folder, or a path below the file), and under the
+  outermost root when a root lies inside another.
 
 **FileScope-Policy-RootSet-Locality** - the roots are classified, and the fail-closed decision is left to the scope:
 

@@ -287,7 +287,8 @@ internal sealed class PathWalker
     ///         block mode refuses it (<see cref="PathFault.LinkRefused"/>, naming the link in the caller's text), and the
     ///         within mode reads it with <c>ReadLink</c> on the held folder, splices its target into the names still to
     ///         walk (relative targets continue from the link's folder, <c>..</c> pops the held folders, absolute targets
-    ///         are mapped by text onto a root and restarted from that root's held handle), and loops on the new final
+    ///         are walked by names from their file-system root and restarted from the held handle of the root whose folder
+    ///         the walk stands in, by identity), and loops on the new final
     ///         name, so a chain of links is resolved by the same loop, bounded by <see cref="MaxLinks"/>, and a loop is
     ///         refused. A target that lies under no root is <see cref="PathFault.OutsideRoots"/>; no folder is created
     ///         from a link's text, so a dangling link resolves to a name that does not exist yet in a folder that does.
@@ -450,7 +451,7 @@ internal sealed class PathWalker
     /// </summary>
     /// <remarks>
     ///     Compares the mount of the entry with the mount of the folder it was opened from, so by induction every entry
-    ///     of a walk is on the mount of the held root the walk started from (or was mapped onto). A crossing into a
+    ///     of a walk is on the mount of the held root the walk started from (or landed under). A crossing into a
     ///     folder that is itself a held root is not reported: the caller allowed that folder explicitly. A mount that
     ///     cannot be read is reported as a crossing (fail closed); whether a crossing is refused is decided by
     ///     <see cref="AccessEvaluator.CheckMount"/> after the locality of the entry. Primitives that cannot report mounts
@@ -484,7 +485,7 @@ internal sealed class PathWalker
     ///     The file-system class of a root is known before anything is walked, so a caller that cannot report a
     ///     reduction can refuse it as a gate (<see cref="ParentWalker"/>) instead of after the walk.
     /// </remarks>
-    /// <param name="root">The root the walk starts from or was mapped onto.</param>
+    /// <param name="root">The root the walk starts from or landed under.</param>
     /// <returns>
     ///     True in the contained modes when the root is not on a known local file system or the primitives are the
     ///     name-based fallback without race-safe reads; false otherwise.
@@ -814,7 +815,7 @@ internal sealed class PathWalker
     ///     <see cref="PathFault.LinkRefused"/> naming the refused link in the caller's text when it is a written
     ///     component, see <see cref="PathDecision.LinkPath"/>); an
     ///     allowed decision is marked <see cref="PathDecision.ReducedGuarantees"/> when a folder passed is not local, or a
-    ///     link target was mapped onto a root that is not local, and reduced guarantees were accepted.
+    ///     link target landed under a root that is not local, and reduced guarantees were accepted.
     /// </returns>
     private (FsHandle? Handle, HeldRoot? Root, PathDecision Decision, bool Crossed) Walk(
         HeldRoot start,
@@ -983,7 +984,7 @@ internal sealed class PathWalker
                         $"remove the link loop (a walk follows at most {MaxLinks} links)"), false);
                 }
 
-                var (splice, mappedRoot) = Splice(target, queue, stack, input, linkPath);
+                var (splice, mappedRoot) = Splice(target, queue, stack, input, linkPath, ref links);
                 if (!splice.IsAllowed)
                 {
                     return (null, null, splice, false);
@@ -1026,10 +1027,15 @@ internal sealed class PathWalker
     ///     Splices a link target into the remaining segments.
     /// </summary>
     /// <remarks>
-    ///     A relative target continues from the link's folder. An absolute target is mapped by text onto a root's
-    ///     requested or real spelling and re-walked from that root's handle, so the mapping can only select another
-    ///     entry under a root. Network, device, drive-relative, and root-relative targets, and absolute targets that
-    ///     map onto no root, are refused: false refusals, never escapes. A refusal of a link the caller wrote names that
+    ///     A relative target continues from the link's folder. An absolute target is walked name by name from its
+    ///     file-system root by the same walk that classifies nested roots (<see cref="RootSet.Land"/>, which reads the links
+    ///     on its way under the same limit), and the root it lands under is the root that holds the first folder the walk
+    ///     stands in with the identity of an open root (<see cref="RootSet.RootAt"/>); the walk then continues below that
+    ///     folder from the root's held handle, so the target can only select another entry under a root, whatever it
+    ///     spells (a case variant, a short name, an alias of the root, a junction to a folder above it) and no text of the
+    ///     target is compared with the text of a root. Network, device, drive-relative, and root-relative targets, and
+    ///     absolute targets that cannot be walked by names or that land under no root, are refused: false refusals, never
+    ///     escapes. A refusal of a link the caller wrote names that
     ///     link in its hint (the caller's own text through it, never the link's target), so the caller can tell which
     ///     component leads outside the roots; the decision's <see cref="PathDecision.LinkPath"/> stays reserved for
     ///     <see cref="PathFault.LinkRefused"/>, so only the message changes.
@@ -1039,11 +1045,18 @@ internal sealed class PathWalker
     /// <param name="stack">The held folder handles below the current root.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <param name="linkPath">The caller's text through the link, or <see langword="null"/> when it cannot be named.</param>
+    /// <param name="links">The links the walk has followed; the links read while walking an absolute target are added.</param>
     /// <returns>
-    ///     Allowed when spliced, with the root an absolute target was mapped onto (or <see langword="null"/> when the
+    ///     Allowed when spliced, with the root an absolute target landed under (or <see langword="null"/> when the
     ///     walk continues under the current root); otherwise the refusal.
     /// </returns>
-    private (PathDecision Decision, HeldRoot? Root) Splice(string target, LinkedList<string> queue, List<FsHandle> stack, string input, string? linkPath)
+    private (PathDecision Decision, HeldRoot? Root) Splice(
+        string target,
+        LinkedList<string> queue,
+        List<FsHandle> stack,
+        string input,
+        string? linkPath,
+        ref int links)
     {
         var interpreted = InterpretTarget(target, Roots.Rules);
         if (interpreted is null)
@@ -1051,25 +1064,26 @@ internal sealed class PathWalker
             return (RefuseLeavingRoots(input, linkPath), null);
         }
 
-        HeldRoot? mappedRoot = null;
+        HeldRoot? landedRoot = null;
         IEnumerable<string> segments;
         if (interpreted.Value.Absolute is { } absolute)
         {
-            // Map the absolute target onto a root by text; the walk restarts from that root's held handle
-            var match = Roots.RootFor(absolute);
-            if (match is null)
+            // Walk the target by names to the first folder that is an open root, by identity; the walk restarts from that
+            // root's held handle with the names still to be walked
+            if (Roots.Land(absolute, MaxLinks - links) is not { } landed)
             {
                 return (RefuseLeavingRoots(input, linkPath), null);
             }
 
+            links += landed.Links;
             foreach (var handle in stack)
             {
                 handle.Dispose();
             }
 
             stack.Clear();
-            mappedRoot = match.Value.Root;
-            segments = match.Value.Relative;
+            landedRoot = landed.Root;
+            segments = landed.Below;
         }
         else
         {
@@ -1081,7 +1095,7 @@ internal sealed class PathWalker
             queue.AddFirst(segment);
         }
 
-        return (PathDecision.Allow(input), mappedRoot);
+        return (PathDecision.Allow(input), landedRoot);
     }
 
     /// <summary>

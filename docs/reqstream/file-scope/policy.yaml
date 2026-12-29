@@ -94,6 +94,24 @@ sections:
             tests:
               - PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity
 
+          - id: FileScope-Policy-LinkTargetsByIdentity
+            title: >-
+              In the within mode the Policy subsystem shall decide which root an absolute link target lands under by
+              the file-system identity of the folders its path stands in, walking it name by name from its file-system
+              root and continuing from the held handle of the root whose folder it first stands in, never by comparing
+              the text of the target with the text of a root, and refuse with the OutsideRoots fault a target that lands
+              under no root or cannot be walked by names.
+            justification: |
+              Decomposes FileScope-System-LinkTargetsByIdentity. A decision by spelling is escaped by any other spelling
+              of a root; the root set asks the file system by the walk that decides nesting, and the walker then
+              decides every step below the root from its held handle, so one grant results whatever the target is
+              written as.
+            children:
+              - FileScope-Policy-RootSet-Land
+              - FileScope-Policy-PathWalker-AbsoluteTarget
+            tests:
+              - PolicySubsystem_LinkTargets_AliasOfRootLandsSiblingAndOutsideRefused
+
           - id: FileScope-Policy-ContainmentCheck
             title: >-
               In the within and block modes the Policy subsystem shall refuse a path with the OutsideRoots fault when
@@ -214,12 +232,12 @@ sections:
           - id: FileScope-Policy-LinkResolution
             title: >-
               In the within mode the Policy subsystem shall follow a link only by walking its target from a held
-              folder handle, mapping an absolute target onto a root and refusing it when it names no root, and shall
-              refuse a walk that follows more than 40 links.
+              folder handle, landing an absolute target under a root by identity and refusing it when it lands under no
+              root, and shall refuse a walk that follows more than 40 links.
             justification: |
               Decomposes FileScope-System-RaceSafeReads and FileScope-System-RaceSafeWrites. The TOCTOU spike
-              proved this walk on Windows, Linux, and macOS; a mismatched spelling causes a false refusal, never
-              an escape.
+              proved this walk on Windows, Linux, and macOS; a target that cannot be shown to be under a root causes a
+              false refusal, never an escape.
             children:
               - FileScope-Policy-PathWalker-Within
               - FileScope-Policy-PathWalker-LinkLimit
@@ -232,7 +250,7 @@ sections:
               In the within and block modes the Policy subsystem shall resolve the folder and final name that a change
               is made at when the final name is a link: refuse it with the LinkRefused fault naming the link in the
               block mode, and in the within mode walk its target from held handles (a chain of links, relative targets
-              with parent segments, absolute targets mapped onto a root, at most 40 links) to the folder and name of
+              with parent segments, absolute targets landed under a root by identity, at most 40 links) to the folder and name of
               the target, refusing a target under no root with OutsideRoots, a target under a file root or in a
               read-only scope with Denied, and a walk with no name left with NotRegularFile, never creating a folder
               from a link's text, and shall refuse with HardLinkRefused a hard-linked file that a write would replace

@@ -253,6 +253,38 @@ sections:
           - FileScope_Contained_NestedRootThroughShortNameOfOuter_CreationRefused
           - FileScope_Contained_NestedRootThroughAliasOfOuterWithoutLink_ReadsAndLists
 
+      - id: FileScope-System-LinkTargetsByIdentity
+        title: >-
+          In the within link mode the library shall decide which root an absolute link target lands under by the file
+          system and never by how the target is written: a target that stands in a root through an alias of the root,
+          through a link to a folder above it, through a chain of such links, with a short (8.3) name, in another case
+          where the folder ignores case, or in the extended form shall land under that root, so a file under the root
+          is read, listed, and written through the link; a target that is a sibling whose name starts with a root's
+          name, that is under no root, that stands in the root only by a trailing dot or space, or that cannot be
+          walked by names (a network, volume, or device form) shall be refused with OutsideRoots; the links read while
+          walking the target shall count against the limit of 40 links; and the block mode shall refuse every such link.
+        tags: [system, security]
+        justification: |
+          A decision made by comparing the text of a link's target with the text of a root is escaped by any other
+          spelling of the root, and a spelling that the text comparison does not match is refused although it is the
+          root. The file system tells which folder a path stands in, so aliases, short names, case, forms, and
+          prefixes cannot change the outcome, the held walk below the root keeps the target under a handle held since the
+          scope was created, and no target that lands under no root is accepted (follow-up to FileScope issue 54, the
+          same class as the nested-root finding of 2026-12-29).
+        children:
+          - FileScope-Policy-LinkTargetsByIdentity
+        tests:
+          - FileScope_AbsoluteTarget_ThroughAliasOfRootOrAncestor_WithinFollowsOutsideAndBlockRefused
+          - FileScope_AbsoluteTarget_CaseVariantOfRoot_LandsByFileSystem
+          - "windows@FileScope_AbsoluteTarget_ShortNameOfRoot_LandsUnderRoot"
+          - FileScope_AbsoluteTarget_SiblingWithRootNameAsPrefix_RefusedRealRootAccepted
+          - "windows@FileScope_AbsoluteTarget_TrailingDotOrSpaceOnRootName_RefusedOutsideRoots"
+          - "windows@FileScope_AbsoluteTarget_ExtendedAndDeviceForms_ExtendedLandsByIdentityOthersRefused"
+          - FileScope_AbsoluteTarget_ChainOfAliases_LinkLimitOfFortyCoversTheWholeWalk
+          - FileScope_WriteThroughLinkAtName_AbsoluteTargetByAlias_WithinWritesTargetSiblingRefusedBlockRefuses
+          - FileScope_WriteThroughSymbolicLink_AbsoluteTargetByAlias_WithinWritesTargetSiblingRefused
+          - FileScope_AbsoluteTarget_RootPathReplacedAfterCreation_NeverReadsTheNewFolder
+
       - id: FileScope-System-SecurityLevels
         title: >-
           Every operation, and every kind of root (a folder or a single file), shall obey the security level the caller
