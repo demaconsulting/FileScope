@@ -80,6 +80,7 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.AbsoluteTargets.cs"  # integration tests (absolute link targets)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.NameOperations.cs"  # integration tests (delete name rules, CreateFolder)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Move.cs"  # integration tests (Move)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.RootProtection.cs"  # integration tests (roots are never changed)
 
   # FileScope-Design Review (one per system)
   - id: FileScope-Design

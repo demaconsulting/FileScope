@@ -2626,6 +2626,42 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates that the facade reports the owner rule that no operation destroys a root (decision C16) in both forms:
+    ///     DeleteTree of a folder that holds a nested root throws a PathAccessException with NotRegularFile and the Try
+    ///     form returns the decision, Delete of the file of a file root throws Denied, and nothing is removed.
+    /// </summary>
+    [Fact]
+    public void Scope_DeleteTreeAndDelete_HolderOfRootAndFileRootFile_RefusedNothingRemoved()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: a/nested is a nested folder root, f/leaf.txt a file root
+            using var tree = new TestTree();
+            tree.Write("a/nested/n.txt", "N");
+            tree.Write("a/sibling.txt", "S");
+            tree.Write("f/leaf.txt", "LEAF");
+            using var scope = tree.OpenScopeRoots(mode, [tree.Root, tree.R("a/nested"), tree.R("f/leaf.txt")]);
+
+            // Act
+            var tree1 = scope.TryDeleteTree("a", out var treeDecision);
+            var thrownTree = Assert.Throws<PathAccessException>(() => scope.DeleteTree("a"));
+            var delete = scope.TryDelete("f/leaf.txt", out var deleteDecision);
+            var thrownDelete = Assert.Throws<PathAccessException>(() => scope.Delete("f/leaf.txt"));
+
+            // Assert
+            var label = mode.ToString();
+            Assert.False(tree1 || delete, label);
+            Assert.Equal(PathFault.NotRegularFile, treeDecision.Fault);
+            Assert.Equal(PathFault.NotRegularFile, thrownTree.Fault);
+            Assert.Equal(PathFault.Denied, deleteDecision.Fault);
+            Assert.Equal(PathFault.Denied, thrownDelete.Fault);
+            Assert.Equal("N", File.ReadAllText(tree.R("a/nested/n.txt")));
+            Assert.Equal("S", File.ReadAllText(tree.R("a/sibling.txt")));
+            Assert.Equal("LEAF", File.ReadAllText(tree.R("f/leaf.txt")));
+        }
+    }
+
+    /// <summary>
     ///     Validates the error guarantees a tool relies on: a missing entry throws FileNotFoundException whose FileName is
     ///     the path as written and whose message is the catalog text, and a refusal carries the fault and the input.
     /// </summary>

@@ -284,6 +284,13 @@ that open the stream through the scope (see its verification design):
 - `Scope_DeleteTree_OutsideRootsAndRoot_RefusedNothingRemoved` - in the within mode `../outside` is refused with
   `OutsideRoots` and `.` (the root itself) is refused; the outside folder and the root remain.
 
+**FileScope-Policy-Scope-RootRule** (decision C16) - the facade reports the rule that a root is never destroyed:
+
+- `Scope_DeleteTreeAndDelete_HolderOfRootAndFileRootFile_RefusedNothingRemoved` - in the within and block modes
+  `TryDeleteTree` of a folder that holds a nested root returns the `NotRegularFile` decision and `DeleteTree` throws a
+  `PathAccessException` with that fault, `TryDelete` and `Delete` of the file of a file root are `Denied`, and the
+  nested root's content, its sibling, and the file remain.
+
 **FileScope-Policy-Scope-DeleteEmptyFolder** - an empty folder is deleted, nothing else:
 
 - `Scope_DeleteEmptyFolder_EmptyNonEmptyLinkFileMissing_PerMode` - in every link mode an empty folder is removed; a

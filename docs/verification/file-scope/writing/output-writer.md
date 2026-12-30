@@ -151,6 +151,15 @@ no temporary file remains after success or failure, and every refusal carries th
     created and written through the stream; an existing file and a folder link are refused with `Exists`; nothing
     changes outside. `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` and
     `OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode` - see *WriteTarget*.
+- `FileScope-Writing-OutputWriter-RootEntries` (decision C16; a file root `f/leaf.txt` under the folder root, and a
+  second hard-link name `hl.txt` of the file, with hard links allowed; the primitives record what they are asked):
+  - `OutputWriter_Delete_DeleteIf_Writes_FileRootLeaf_DeniedByIdentityNothingChanged` - in the within and block modes
+    `Delete` of the file, and of its hard-link name, is `Denied`; `DeleteIf` is `Denied` and the predicate never runs;
+    `WriteFile`, `OpenWriteAtomic`, and `OpenReplace` are `Denied`; and the only removal the primitives were asked for
+    is that of another file (`DeleteName:other.txt`): no temporary file was created, no rename was asked, and the file
+    keeps its content.
+  - `OutputWriter_DeleteStaleTemporaries_FileRootLeaf_Skipped` - a file root with a temporary name is skipped by the
+    cleanup, which still removes the other stale temporary file and reports one removal.
 - `FileScope-Writing-OutputWriter-Delete`:
   - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedOnlyWhereTheModeAllowsLinks` - in every mode a file is
     removed; a folder link is removed (the outside kept) at Within and Follow and refused with `LinkRefused` naming it,

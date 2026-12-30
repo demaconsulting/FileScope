@@ -654,8 +654,10 @@ link that the mode refuses (name the real path; see *Concepts*, *Nested Roots*).
 A root may be one existing regular file, so a host can let a tool read a single file (here a configuration file) and
 nothing else in its folder. A file root behaves like a folder root that contains only that file, so the link mode and
 `AllowHardLinks` apply to it unchanged (for example, a symbolic link at its name is refused in `block`); it is
-read-only, and a write through it (or through a link whose target is its file) is refused with `Denied`; add a folder
-root to write (a folder root of the same scope that contains the file wins, so a file root never narrows it; see
+read-only, and a write through it (or through a link whose target is its file) is refused with `Denied`; so are a
+deletion and a move of its file, even when a folder root of the same scope holds the same file (a root is never
+changed, decided by identity; see *Roots are never changed* in *Concepts*); add a folder root to write (a folder root
+of the same scope that contains the file wins for reading, so a file root never narrows it; see
 *Concepts*, *File Roots*):
 
 ```csharp
@@ -918,7 +920,10 @@ scope.DeleteTree("artifacts");   // removes links as links, never enters them
 `DeleteTree` never follows a link: a symbolic link or Windows junction inside the tree is removed as a link and its
 target is untouched. It clears the read-only attribute on Windows where needed. A missing entry at the top is
 `NotFound` (`TryDeleteTree` returns it); a missing entry found inside the tree is ignored. A read-only scope refuses it,
-and a contained scope refuses a path outside the roots.
+and a contained scope refuses a path outside the roots. **A root is never deleted** (decision C16): a folder that is a
+root or holds a nested root (or the folder of a file root's file) is refused with `NotRegularFile` before anything is
+removed, and the file of a file root is `Denied`; delete the part of the tree that holds no root instead. This is
+decided by file identity, so every spelling of the folder gives the same refusal.
 
 ## Temporary Work
 

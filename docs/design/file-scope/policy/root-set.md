@@ -200,8 +200,10 @@ model R32 (the class of R23).
 the folder with the identity (the folder is a root's folder, or any folder above it, including the folder that holds a
 file root's file), by `StandsInside` of every held root's handle, or when the place of any root cannot be told
 (`StandsInside` is not false): it fails closed. The follow mode holds no roots. A folder that holds a root cannot be
-moved without moving the root away from the path the scope's callers know it by, so `Move` refuses it by identity
-(`NotRegularFile`), never from path text and never by comparing the spelling of a root with the source.
+moved, replaced, or deleted without moving or destroying the root away from the path the scope's callers know it by, so
+`AccessEvaluator.CheckRootEntry` refuses it by identity for `Move`, `DeleteTree`, and every other operation
+(`NotRegularFile`; decision C16), never from path text and never by comparing the spelling of a root with the
+source.
 
 **`Dispose()`** - closes every held handle; it must not race with walks that use them.
 
@@ -234,6 +236,7 @@ arguments throw `ArgumentNullException`. The lookups do not throw for unmatched 
 #### Callers
 
 `AccessEvaluator` (containment and file-system locality decisions), `PathWalker` (the root handle a walk starts from and
-the root an absolute link target lands under, `Land`), `OutputWriter` (`IsRoot`, `IsFileRootLeaf`, `HoldsRoot`, and
-`StandsInside` for `Move`), and the `Scope` facade, which opens, owns, and disposes the set.
-`RootSet` itself calls `PathWalker` while it opens nested roots.
+the root an absolute link target lands under, `Land`), `AccessEvaluator.CheckRootEntry` (`IsRoot`, `IsFileRootLeaf`,
+`HoldsRoot`, for the owner rule that a root is never changed), `OutputWriter` (`StandsInside` for `Move`), and the
+`Scope` facade, which opens, owns, and disposes the set. `RootSet` itself calls `PathWalker` while it opens nested
+roots.

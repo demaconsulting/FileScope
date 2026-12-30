@@ -90,7 +90,9 @@ without the content and the later commit. `Scope` has already checked the change
 
 1. `Parents.ReachWriteTarget(path, createMissing: true, refuseReduced)`; a refusal is returned and nothing is created.
 2. `InspectDestination` as in step 2 of `WriteFile`: a folder or special file is refused with `NotRegularFile`; a
-   hard-linked file is refused with `HardLinkRefused` unless allowed; a regular file's permission bits are kept (Linux
+   hard-linked file is refused with `HardLinkRefused` unless allowed; **the file of a file root, however it was reached,
+   is refused with `Denied` before anything is created** (decision C16, `AccessEvaluator.CheckRootEntry`, by identity);
+   a regular file's permission bits are kept (Linux
    and macOS) less the setuid, setgid, and sticky bits; a missing name needs nothing, and a link at the name was
    already decided by step 1 (at Follow it is replaced as a name).
 3. `CreateTemporary` creates a temporary file of the stable pattern exclusively, owner-only when permissions were kept.
@@ -155,16 +157,17 @@ that is not a link is `NotRegularFile` (the operation's own refusals, first in t
 `AccessEvaluator.CheckNameEntry(metadata, path)` (decision C14, rules G1 and G2): at `Block` a link at the name is
 refused with `LinkRefused` (`PathDecision.RefuseLink(path, path, ...)`, naming the path itself), and in the contained
 modes a file with more than one hard link is refused with `HardLinkRefused` unless the scope allows hard links; the
-follow mode makes no decision. Only then `DeleteName(folder, name, metadata)` of the final name with the metadata the
-decision was made on: `Done` is allowed, `IsFolder` is
-`NotRegularFile`, `Changed` (the name no longer holds the entry decided on) is `Changed` with nothing removed, and
-`NotFound` is `NotFound`. A link is removed as the link at `Within` and `Follow` (never its
-target) and a hard link removes only that name. The entry removed is the entry decided on: on Windows the primitive
-opens the name for deletion without deletion sharing and verifies the decided kind and link count on that very handle
-before marking it for deletion (no window on the entry decided on); on Linux and macOS it reads the name again
+follow mode makes no decision. Then `AccessEvaluator.CheckRootEntry(metadata, path, holdsRoot: false)` (decision C16):
+the file of a file root, reached through a folder root or by a hard-link name of it, is refused with `Denied` by
+identity. Only then `DeleteName(folder, name, metadata)` of the final name with the metadata the decision was made on:
+`Done` is allowed, `IsFolder` is `NotRegularFile`, `Changed` (the name no longer holds the entry decided on) is
+`Changed` with nothing removed, and `NotFound` is `NotFound`. A link is removed as the link at `Within` and `Follow`
+(never its target) and a hard link removes only that name. The entry removed is the entry decided on: on Windows the
+primitive opens the name for deletion without deletion sharing and verifies the decided kind and link count on that very
+handle before marking it for deletion (no window on the entry decided on); on Linux and macOS it reads the name again
 immediately before `unlinkat`, and the window between those two adjacent calls remains: a name swapped in it is removed
-as what it now is, inside the verified folder (threat model R30). `Move` applies the
-same `CheckNameEntry` to both of its names (see below).
+as what it now is, inside the verified folder (threat model R30). `Move` applies the same `CheckNameEntry` to both of
+its names (see below).
 
 **`CreateFolder(string path, bool refuseReduced)`** (requirement `FileScope-Writing-OutputWriter-CreateFolder`,
 issue 56) returns `(bool Created, PathDecision Decision)`:
@@ -225,7 +228,8 @@ follows a link, at the source or at the destination, and never copies:
       1. two folders on different mounted file systems (`GetMountId` of the source's folder and the destination's
          folder, where the primitives report a mount): `MountCrossing` with the hint to copy, then delete the original;
          never copied;
-      2. the roots, by identity and never by path text (`CheckRoots`): the file of a file root
+      2. the roots, by identity and never by path text (`AccessEvaluator.CheckRootEntry`, shared with every other
+         operation, decision C16): the file of a file root
          (`RootSet.IsFileRootLeaf`), as the source or as the destination, is `Denied`; a source or destination folder
          that is a held root (`RootSet.IsRoot`), or a source folder that holds a root (`RootSet.HoldsRoot`), is
          `NotRegularFile`;
@@ -323,7 +327,8 @@ window is `Exists` and never followed or replaced.
    with reduced guarantees on Linux or macOS.
 3. When `refuseReduced` is set and the parent or the opened entry ran with reduced guarantees, refuse with
    `NetworkRefused` before the predicate runs.
-4. Take the facts of the decision as the inspected facts, and run the predicate on an `InspectionStream` over the
+4. Take the facts of the decision as the inspected facts. **The file of a file root is refused with `Denied` here, by
+   identity, before the predicate runs** (decision C16). Run the predicate on an `InspectionStream` over the
    opened handle, disposed when the predicate returns or throws; an exception propagates and the handle is closed, so
    nothing is deleted. A declined file returns `(false, allowed)` (marked reduced when the operation was).
 5. Read the facts again and require the kind, identity, link count, length, last write time, change stamp, and
@@ -350,7 +355,10 @@ report), then the rule of the final name (a link at the name, then in `InspectDe
 `HardLinkRefused` and a folder or special file with `NotRegularFile`), then the operation's own check (`Exists` for
 `CreateNew` and `CreateFolder`, `NotEmpty` for `DeleteEmptyFolder`). `Delete` reads the name once after the walk: a
 missing name (`NotFound`) and a folder (`NotRegularFile`) first, then the name rules of `CheckNameEntry` (`LinkRefused`
-at `Block`, `HardLinkRefused`), then the removal. `Move` decides the gates of both paths, then the walk of the source
+at `Block`, `HardLinkRefused`), then the root rule of `CheckRootEntry` (`Denied` for the file of a file root, decision
+C16), then the removal. `DeleteIf` decides the root rule on the opened entry, after the open decision and before the
+predicate runs, and a replacing write decides it in `InspectDestination` after the name rules and before any
+temporary file is created. `Move` decides the gates of both paths, then the walk of the source
 and of the destination, then the name rules of the source and of the existing destination, then its own checks
 (`NotFound`, the mounts, the roots, a folder into itself, `Exists`) and the seam `CheckMoveEnds`, and only then creates
 folders and renames (requirement `FileScope-Writing-OutputWriter-Move`). A link on the way and a hard-linked name beyond
@@ -377,7 +385,9 @@ an existing entry in a refused folder is the folder's fault, not `Exists`.
    unless `AllowHardLinks`, an entry on another mount, or one not on a known local file system without the opt-in are
    skipped, and so is a name whose open the operating system refuses (`IsEntryRefusal`: an
    `UnauthorizedAccessException`, such as a file the process may not read on Linux and macOS, or on Windows an
-   `IOException` for a sharing violation). The opened facts must still be a `File`, and
+   `IOException` for a sharing violation). The opened facts must still be a `File`, **not the file of a file root**
+   (`RootSet.IsFileRootLeaf`, by identity; decision C16: such a file is skipped like any refused entry, the cleanup
+   never faults for one entry), and
    `DateTime.UtcNow - LastWriteTimeUtc >= minimumAge`, so a time
    in the future is never old enough. The name, identity, and reduced flag are recorded and the handle is closed.
 4. With `refuseReduced` set, any reduced candidate refuses the whole cleanup with `NetworkRefused` before anything is

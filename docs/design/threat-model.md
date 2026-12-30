@@ -461,7 +461,9 @@ its own (see *Design Invariants*):
   exclusive creation in the folder that holds the target, which would put other files into the grant. A write through a
   link whose target is the file of a file root is `Denied` too. A move into a file root, or of the file of a file root
   (`Scope.Move`, as the source or the destination, found by identity through a folder root that reaches it), is `Denied`
-  too (R26). A caller that must
+  too (R26). Every other change operation that reaches the file of a file root through a folder root, however it is
+  spelled (`Delete`, `DeleteIf`, a replacing write, `DeleteTree`, and the stale-temporary cleanup, which skips it), is
+  `Denied` by the same identity (decision C16, R33). A caller that must
   write adds a folder root.
 - **No enumeration.** The folder that holds a file root is never listed, globbed, or opened by any other name, nor
   reached through a link at the file's name (a link to the folder is `OutsideRoots`).
@@ -974,7 +976,12 @@ there is no command line to inject into.
   through a folder root that holds it, as the source or as the destination, is `Denied` too: it is found by the
   identity of the file root's file (`RootSet.IsFileRootLeaf`, the same `LeafIdentity` as a read), never by comparing
   path text, so another spelling or a link to the file cannot move it or replace it. A move of a folder that holds the
-  folder of a file root is refused with `NotRegularFile`, like a folder that holds any root (R32).
+  folder of a file root is refused with `NotRegularFile`, like a folder that holds any root (R32). **Every other change
+  operation is decided the same way** (decision C16, R33): `Delete`, `DeleteIf`, every replacing write (`WriteFile`,
+  `WriteAllText`, `Write`, `OpenWriteAtomic`, `CreateOrReplace`), and `DeleteTree` refuse the file of a file root with
+  `Denied`, by identity, also through a folder root, a link, or a hard-link name, before anything is created or
+  removed; the stale-temporary cleanup skips such a file. Before 0.4.0 this was enforced by path at the gate only, so a
+  folder root that also held the file reached it.
 - **R27 - Nested roots (FileScope issue 54).** A root inside another root is opened through the outer root under the
   link mode; the controls are listed in *Nested Roots*. The residuals are deliberate. **A named link is refused, never
   repaired:** a root that the host wrote through a link inside another root (for example `docs/shared` where `shared` is
@@ -1008,7 +1015,9 @@ there is no command line to inject into.
   names, are refused with `InvalidOption` (fail closed; a host that writes such roots names each by its real path).
   **The outer roots are
   the host's own:** the paths of roots that are not inside another root stay trusted, because the host wrote them (a
-  write access to their ancestors before the scope is created is out of scope).
+  write access to their ancestors before the scope is created is out of scope). **A nested root, and a folder that holds
+  one, is never deleted** (decision C16, R33): `DeleteTree` refuses it with `NotRegularFile` before it deletes anything,
+  decided by identity, so the root and its content are not destroyed from above.
 - **R28 - Writes through links (FileScope issue 55, decision C13).** A write at a name that is a link follows the link
   mode; the controls are in *Decisions on Handles* (writes). The residuals are deliberate. **The retarget race is a
   correctness residual, not an escape:** every hop reads the link on a held folder handle, the target text is walked
@@ -1020,11 +1029,12 @@ there is no command line to inject into.
   there even if the link is retargeted meanwhile; `CreateOrReplace` replaces the target at open. **A link that appears
   at the name after it was looked at** is refused as `Changed` in the contained modes when the name's metadata is read
   again, and a hard link added after the same read only gets its name replaced (a policy decision, not a boundary, see
-  *Hard Links*). **The target's folder needs write access:** replacing the target means creating the temporary file and
-  renaming in its folder, so a write through a link to a file in a folder the process cannot write fails with
-  `UnauthorizedAccessException` where an in-place write would have succeeded; this is the price of never truncating in
-  place and is not worked around. **A crash leftover is in the target's folder:** the temporary `.fs-*.tmp` of a write
-  through a link is created beside the target, which can be another folder than the link's, so
+  *Hard Links*, and the window of that second read is narrowed to the rename itself, not closed: the write decides by
+  reading the name and then renames by name). **The target's folder needs write access:** replacing the target means
+  creating the temporary file and renaming in its folder, so a write through a link to a file in a folder the process
+  cannot write fails with `UnauthorizedAccessException` where an in-place write would have succeeded; this is the price
+  of never truncating in place and is not worked around. **A crash leftover is in the target's folder:** the temporary
+  `.fs-*.tmp` of a write through a link is created beside the target, which can be another folder than the link's, so
   `Scope.DeleteStaleTemporaries` must be pointed at the target's folder (R24 is per folder). **Metadata is the target's
   and the old rule's:** the permission bits kept are the target's (the link's own bits are not changed), setuid, setgid,
   and sticky bits are cleared, and ownership, access-control lists, extended attributes, alternate data streams, and the
@@ -1164,6 +1174,29 @@ there is no command line to inject into.
     test (`MacPrimitives_MoveName_RenameAtxNpExcl_MovesFreeNamesRefusesExisting`) that first run in CI, and this
     document
     claims nothing about macOS until they pass there.
+- **R33 - A scope never destroys or moves a root (FileScope decision C16, owner rule of 2026-12-29).** No operation of a
+  scope deletes, replaces, or moves **a root, the file of a file root, or a folder that holds a root** (a nested folder
+  root anywhere below it, or the folder that holds a file root's file). **Controls:** the decision is made by file
+  identity, never by path text: the entry's own metadata (`RootSet.IsRoot`, `RootSet.IsFileRootLeaf`) and the folders
+  each root's held handle stands in now (`RootSet.HoldsRoot`, read from the handle's real path and walked by names), so
+  every spelling, alias, link, case or short-name variant, and every hard link of a file root's file is found; one
+  function (`AccessEvaluator.CheckRootEntry`) decides it for `Move`, `Delete`, `DeleteIf`, every replacing write, the
+  tree deletion, and the cleanup, so they cannot drift; it is asked **before anything is created or removed** (a tree
+  deletion of a folder that holds a nested root deletes no content first, where it used to remove the root on Linux and
+  to empty it and then fail on Windows); a place that cannot be traced is treated as holding a root (fail closed); the
+  faults are the ones a move uses: `NotRegularFile` for a root or a holder, `Denied` for the file of a file root.
+  `DeleteEmptyFolder` of a root is refused by identity (`NotRegularFile`) and of a holder is `NotEmpty` (a holder is
+  never empty, so nothing is removed). `CreateNew` and `CreateFolder` over a root change nothing. The follow level has
+  no roots, so it is unchanged. **Residuals:** (1) on Linux and macOS a root, or a folder that holds one, swapped or
+  moved into the name between the decision and the call (windows of R23 for `DeleteEmptyFolder`, R30 for `Delete`, R32
+  for a move) by a racer that already has write access to the root's parent and could rename or remove it itself, which
+  is no amplification; on Windows every root is pinned (R9), so there is no window; (2) a `DeleteTree` of a tree into
+  which a root is moved after the decision, which no per-folder re-check inside the walk covers (an `fstat` per folder
+  was considered and rejected as cost without a boundary benefit); (3) a hard-link name of a file root's inode elsewhere
+  in a tree being deleted is removed as a name and does not destroy the root's own name, which is why the interior of a
+  tree is not looked at file by file; (4) false refusals: `DeleteTree` of any folder is `NotRegularFile` while a root's
+  place cannot be traced, as `Move` already behaves. **Consumer impact:** a host that grants a file as a file root
+  **and** writes or deletes it through a folder root now gets `Denied`; it drops the file root.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

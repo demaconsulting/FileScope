@@ -823,7 +823,8 @@ internal sealed class RootSet : IDisposable
     /// </summary>
     /// <remarks>
     ///     A folder that holds a root (the root's folder, or any folder above it, including the folder that holds a file
-    ///     root's file) cannot be moved without moving the root away from the path the scope's callers know it by. Decided
+    ///     root's file) cannot be moved, replaced, or deleted without moving or destroying the root away from the path the
+    ///     scope's callers know it by (decision C16). Decided
     ///     from the folders each root's held handle stands in now (<see cref="StandsInside"/>), never from path text, so a
     ///     root reached by another spelling, a link, or a nested root is found; a root whose place cannot be told is
     ///     treated as held (fail closed). The follow mode holds no roots.

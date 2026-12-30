@@ -27,6 +27,13 @@ internal sealed class AccessEvaluator
     private const string LinkNameOperationHint =
         "the block mode never touches a link, not even to remove it; use the within or follow link mode to act on the link's name";
 
+    /// <summary>The hint of the refusal of a change to the file of a file root.</summary>
+    private const string FileRootLeafHint =
+        "the file of a file root is read-only and is never moved, replaced, or deleted; add a folder root to change files";
+
+    /// <summary>The hint of the refusal of a change to a root, or to a folder that holds a root.</summary>
+    private const string RootEntryHint = "a root, and a folder that holds a root, is never moved, replaced, or deleted";
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="AccessEvaluator"/> class.
     /// </summary>
@@ -198,6 +205,61 @@ internal sealed class AccessEvaluator
         if (Roots.IsContained && existing.Kind == EntryKind.File && existing.LinkCount > 1 && !AllowHardLinks)
         {
             return PathDecision.Refuse(PathFault.HardLinkRefused, input);
+        }
+
+        return PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides whether an entry may be deleted, replaced, or moved, by identity: no operation of a scope ever destroys
+    ///     or moves a root (decision C16).
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The single place of the owner rule that a root is never changed: a folder root, the file of a file root, and
+    ///         a folder that holds a root (a nested folder root anywhere below it, or the folder that holds the file of a
+    ///         file root). The decision is made by file identity read from the entry's metadata and, for a folder that
+    ///         holds a root, from the folders each root's held handle stands in now (<see cref="RootSet.IsRoot"/>,
+    ///         <see cref="RootSet.IsFileRootLeaf"/>, <see cref="RootSet.HoldsRoot"/>), never by path text, so every
+    ///         spelling, alias, link, case or short-name variant, and hard link of the file of a file root is found. The
+    ///         faults are those a move already uses (decision C15): <see cref="PathFault.Denied"/> for the file of a file
+    ///         root, which is read-only, and <see cref="PathFault.NotRegularFile"/> for a root or a folder that holds one.
+    ///         A place that cannot be traced is treated as holding a root (fail closed), as for a move.
+    ///     </para>
+    ///     <para>
+    ///         Every caller asks it before it changes anything: <see cref="OutputWriter.Delete"/>,
+    ///         <see cref="OutputWriter.DeleteIf"/>, the replacing writes, the move, the tree deletion, and the
+    ///         stale-temporary cleanup. The follow mode holds no roots, so nothing is refused there.
+    ///     </para>
+    /// </remarks>
+    /// <param name="entry">The metadata of the entry, or <see langword="null"/> when the name is free or missing.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <param name="holdsRoot">
+    ///     True to also refuse a folder that holds a root somewhere below it: the entry that is removed or moved as a
+    ///     whole (the source of a move, the top entry of a tree deletion). False for an entry that is only replaced or
+    ///     named (a destination, a written name, a deleted file).
+    /// </param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.Denied"/> for the file of a file root, or with
+    ///     <see cref="PathFault.NotRegularFile"/> for a root or a folder that holds one; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
+    public PathDecision CheckRootEntry(ChildMetadata? entry, string input, bool holdsRoot)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (entry is null)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        if (Roots.IsFileRootLeaf(entry.Identity))
+        {
+            return PathDecision.Refuse(PathFault.Denied, input, FileRootLeafHint);
+        }
+
+        if (entry.Kind == EntryKind.Folder && (Roots.IsRoot(entry.Identity) || (holdsRoot && Roots.HoldsRoot(entry.Identity))))
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, input, RootEntryHint);
         }
 
         return PathDecision.Allow(input);

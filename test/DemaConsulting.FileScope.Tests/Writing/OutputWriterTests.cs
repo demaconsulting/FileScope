@@ -3001,6 +3001,90 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates the owner rule that no operation destroys a root (decision C16) for the deletions and the writes of
+    ///     the writer: the file of a file root, reached through a folder root, is Denied by identity for Delete (also by a
+    ///     hard-link name, with hard links allowed) before the primitives are asked to remove anything, for DeleteIf
+    ///     before the predicate runs, and for every replacing write before a temporary file is created; another file of
+    ///     the folder is unaffected.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Delete_DeleteIf_Writes_FileRootLeaf_DeniedByIdentityNothingChanged()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: f/leaf.txt is a file root and also under the folder root; hl.txt is a second name of it
+            using var tree = new TestTree();
+            tree.Write("f/leaf.txt", "LEAF");
+            tree.Write("f/other.txt", "OTHER");
+            tree.HardLink("hl.txt", tree.R("f/leaf.txt"));
+            var operations = new List<string>();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                Before = (operation, name) =>
+                {
+                    if (operation is PrimitiveOperation.DeleteName or PrimitiveOperation.DeleteChild or PrimitiveOperation.CreateFile or PrimitiveOperation.MoveName)
+                    {
+                        operations.Add($"{operation}:{name}");
+                    }
+                },
+            };
+            using var scope = tree.OpenRoots(mode, [tree.Root, tree.R("f/leaf.txt")], primitives, allowHardLinks: true);
+            var calls = 0;
+
+            // Act
+            var delete = scope.Writer.Delete("f/leaf.txt", refuseReduced: false);
+            var deleteHardLink = scope.Writer.Delete("hl.txt", refuseReduced: false);
+            var (deleted, deleteIf) = scope.Writer.DeleteIf("f/leaf.txt", _ => { calls++; return true; }, refuseReduced: false);
+            var write = scope.Writer.WriteFile("f/leaf.txt", "NEW"u8, refuseReduced: false);
+            var open = scope.Writer.OpenWriteAtomic("f/leaf.txt", refuseReduced: false);
+            var replace = scope.Writer.OpenReplace("f/leaf.txt", refuseReduced: false);
+            var other = scope.Writer.Delete("f/other.txt", refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(PathFault.Denied, delete.Fault);
+            Assert.Equal(PathFault.Denied, deleteHardLink.Fault);
+            Assert.False(deleted, label);
+            Assert.Equal(PathFault.Denied, deleteIf.Fault);
+            Assert.Equal(0, calls);
+            Assert.Equal(PathFault.Denied, write.Fault);
+            Assert.Equal(PathFault.Denied, open.Decision.Fault);
+            Assert.Equal(PathFault.Denied, replace.Decision.Fault);
+            Assert.True(other.IsAllowed, label);
+            Assert.Equal(["DeleteName:other.txt"], operations);
+            Assert.Equal("LEAF", File.ReadAllText(tree.R("f/leaf.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the stale-temporary cleanup skips a candidate that is the file of a file root, by identity, and
+    ///     removes the other stale temporary file.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_FileRootLeaf_Skipped()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("g/.fs-0123456789ab.tmp", "ROOT");
+        tree.Write("g/.fs-0123456789ac.tmp", "STALE");
+        foreach (var name in new[] { ".fs-0123456789ab.tmp", ".fs-0123456789ac.tmp" })
+        {
+            File.SetLastWriteTimeUtc(tree.R("g/" + name), DateTime.UtcNow.AddHours(-2));
+        }
+
+        using var scope = tree.OpenRoots(LinkMode.Within, [tree.Root, tree.R("g/.fs-0123456789ab.tmp")]);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("g", TimeSpan.FromHours(1), refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.Equal("ROOT", File.ReadAllText(tree.R("g/.fs-0123456789ab.tmp")));
+        Assert.False(File.Exists(tree.R("g/.fs-0123456789ac.tmp")));
+    }
+
+    /// <summary>
     ///     Validates the qualified claim about folders: a move refused by a decision creates none (see the test above), but
     ///     a failure of the rename itself (here forced after the walk created the folders) leaves the destination folders
     ///     it created, as a write and <c>CreateFolder</c> can, and moves nothing.

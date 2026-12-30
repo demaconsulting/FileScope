@@ -277,3 +277,17 @@ sections:
                   name, from the shared name-entry decision (FileScope-Policy-AccessEvaluator-NameEntry).
                 tests:
                   - AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds
+
+              - id: FileScope-Policy-AccessEvaluator-RootEntry
+                title: >-
+                  The AccessEvaluator unit shall decide, by file identity and never by path text, whether an entry that an
+                  operation deletes, replaces, or moves is a root: refuse the file of a file root with the Denied fault,
+                  and a folder that is a held root, or, for an entry removed or moved as a whole, that holds a root, with
+                  the NotRegularFile fault; allow a free name, every other entry, and every entry in the follow mode; and
+                  refuse a null path.
+                justification: |
+                  Decomposes FileScope-Policy-RootsNeverChanged (decision C16). One function decides the owner rule that a
+                  root is never changed for every operation, so Move, Delete, DeleteIf, the replacing writes, the tree
+                  deletion, and the cleanup cannot drift apart, and the faults are the ones a move already used.
+                tests:
+                  - AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity

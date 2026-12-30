@@ -1484,7 +1484,9 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     link; a hard-linked file is refused with <see cref="PathFault.HardLinkRefused"/> in the contained modes unless
     ///     <see cref="ScopeOptions.AllowHardLinks"/> is set, and then only that name is removed (the other names keep the
     ///     content). A folder is refused (use
-    ///     <see cref="DeleteEmptyFolder"/> for an empty folder and <see cref="DeleteTree"/> for a tree). A deletion that ran with
+    ///     <see cref="DeleteEmptyFolder"/> for an empty folder and <see cref="DeleteTree"/> for a tree), and so is the
+    ///     file of a file root, however it is reached (a folder root that holds it, or a hard-link name), with
+    ///     <see cref="PathFault.Denied"/>: no operation of a scope deletes a root's file (decision C16). A deletion that ran with
     ///     reduced guarantees is performed and marked here; <see cref="Delete"/>, which cannot report it, refuses it before
     ///     anything is removed in a scope that reports race safety.
     /// </remarks>
@@ -1668,7 +1670,11 @@ public sealed class Scope : IDisposable, IResourceResolver
     /// <param name="path">The entry as written.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="path"/> is null.</exception>
     /// <exception cref="PathException">Thrown for an input fault.</exception>
-    /// <exception cref="PathAccessException">Thrown for an access refusal (read-only scope, outside the roots, another mounted file system).</exception>
+    /// <exception cref="PathAccessException">
+    ///     Thrown for an access refusal (read-only scope, outside the roots, another mounted file system, a root or a
+    ///     folder that holds one as <see cref="PathFault.NotRegularFile"/>, and the file of a file root as
+    ///     <see cref="PathFault.Denied"/>).
+    /// </exception>
     /// <exception cref="FileNotFoundException">Thrown when the entry does not exist.</exception>
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a deletion.</exception>
     /// <exception cref="IOException">Thrown for other operating-system errors, such as a sharing violation.</exception>
@@ -1698,6 +1704,14 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///         A refusal or an operating-system error part way leaves the entries already removed removed. In the
     ///         contained modes the path must be below a root (a root itself is refused), and a read-only scope refuses it.
     ///         <see cref="Delete"/> removes one file or link and refuses a folder.
+    ///     </para>
+    ///     <para>
+    ///         No operation of a scope destroys a root (decision C16): a root, a folder that holds a root (a nested
+    ///         folder root anywhere below it, or the folder that holds the file of a file root), and the file of a file
+    ///         root are never deleted, decided by file identity and never by path text, and before anything is removed. A
+    ///         root or a folder that holds one is refused with <see cref="PathFault.NotRegularFile"/>, the file of a file
+    ///         root with <see cref="PathFault.Denied"/>, the faults <see cref="Move"/> uses for the same entries, and
+    ///         nothing is deleted first. The follow mode holds no roots, so it is unchanged.
     ///     </para>
     /// </remarks>
     /// <param name="path">The entry as written.</param>

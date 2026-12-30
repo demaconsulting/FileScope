@@ -375,7 +375,16 @@ release.** They apply to the contained levels only (`follow` is unchanged, excep
 target. **Deleting or moving a hard-linked name is refused** (`HardLinkRefused`) unless the scope sets
 `AllowHardLinks`, and then only that name is removed or moved and the other names keep the file. `DeleteTree` and
 `DeleteEmptyFolder` are not changed by these rules: `DeleteTree` still removes a link inside the tree, or a path that is
-itself a link, as a link at every level.
+itself a link, as a link at every level (the one thing added to it is the refusal of a root, below).
+
+**Roots are never changed** (decision C16). No operation of a scope deletes, replaces, or moves a root, the file of a
+file root, or a folder that holds a root, and the decision is made by file identity, never by path text, before anything
+is removed or created. A tree deletion (`DeleteTree`) of a folder that holds a nested root, or the folder of a file
+root's file, is refused with `NotRegularFile` **and deletes no content first**; `Delete`, `DeleteIf`, a replacing write,
+and `DeleteTree` of the file of a file root are `Denied`, also when a folder root of the same scope holds that file (a
+host that grants a file both ways and writes it through the folder root now gets `Denied`: drop the file root); the
+stale-temporary cleanup skips such a file. These are the faults `Move` gives for the same entries. A root that cannot be
+traced by names makes a tree deletion of any folder refuse, as a move already does.
 
 **`Move` is a link-name operation** (see *Moving or Renaming a File or Folder* in *Usage*). It never follows a link
 and never copies. At `block` a link at the source or at the destination is refused with `LinkRefused`. At `within` and

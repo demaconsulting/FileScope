@@ -134,14 +134,14 @@ public sealed class Scope : IDisposable, IResourceResolver
     public bool TryCreateFolder(string path, out bool created, out PathDecision decision);
     public void Move(string source, string destination, bool overwrite = false);   // a name: file, folder, or link; never follows, never copies
     public bool TryMove(string source, string destination, bool overwrite, out PathDecision decision);
-    public void Delete(string path);                         // one file or link (a link refused at Block; a hard-linked name needs AllowHardLinks)
+    public void Delete(string path);                         // one file or link (a link refused at Block; a hard-linked name needs AllowHardLinks; never the file of a file root)
     public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
     public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deletes the inspected file if accepted
     public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
     public static bool IsTemporaryName(string name);         // exactly .fs-<12 lowercase hex>.tmp (stable from 0.2.0)
     public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge);   // old temporary files of one folder
     public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision);
-    public void DeleteTree(string path);                     // a tree; links are removed as links, never entered
+    public void DeleteTree(string path);                     // a tree; links are removed as links, never entered; a root or a folder that holds one is refused (C16)
     // planned, not available in 0.2.0 (threat model R22)
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
     // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).
@@ -697,7 +697,8 @@ stream disposed without a commit, or a failing action, removes the temporary fil
 **Tree deletion** (`Scope.DeleteTree`) reaches the parent folder without creating folders and removes the target
 depth-first relative to open folder handles: every folder is entered by a no-follow open, every file or link is removed
 by name (a link as the link), and the folder itself last. A folder on another mounted file system is refused with
-`MountCrossing`.
+`MountCrossing`. Before anything is removed the top name is decided by identity (decision C16): a root, a folder that
+holds a root, and the file of a file root are refused (`NotRegularFile`, `Denied`) and nothing is deleted first.
 
 **Scratch workspace** (`ScratchDirectory`) creates a unique folder under the system temporary folder and deletes it with
 the same tree deletion when disposed, unless `DEMA_KEEP_TEMP` is `1`.

@@ -170,4 +170,79 @@ public class TreeDeleterTests
         Assert.Throws<UnauthorizedAccessException>(() => scope.Deleter.DeleteTree("work", refuseReduced: false));
         Assert.True(File.Exists(tree.R("work/a.txt")));
     }
+
+    /// <summary>
+    ///     Validates the rule that a tree deletion never destroys a root (decision C16): a folder that is a nested root or
+    ///     holds one, and the folder that holds the file of a file root, are refused with NotRegularFile before the
+    ///     primitives are asked to remove a single entry (the log of removals stays empty), and everything stays.
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_HolderOfRootOrFileRootFile_RefusedBeforeAnyRemoval()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: a holds the nested root a/nested, f holds the file root's file f/leaf.txt
+            using var tree = new TestTree();
+            tree.Write("a/nested/n.txt");
+            tree.Write("a/sibling.txt");
+            tree.Write("f/leaf.txt");
+            tree.Write("f/other.txt");
+            var removals = new List<string>();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                Before = (operation, name) =>
+                {
+                    if (operation is PrimitiveOperation.DeleteChild or PrimitiveOperation.DeleteName or PrimitiveOperation.DeleteEmptyFolder)
+                    {
+                        removals.Add($"{operation}:{name}");
+                    }
+                },
+            };
+            using var scope = tree.OpenRoots(mode, [tree.Root, tree.R("a/nested"), tree.R("f/leaf.txt")], primitives);
+
+            // Act
+            var holder = scope.Deleter.DeleteTree("a", refuseReduced: false);
+            var nested = scope.Deleter.DeleteTree("a/nested", refuseReduced: false);
+            var fileHolder = scope.Deleter.DeleteTree("f", refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(PathFault.NotRegularFile, holder.Fault);
+            Assert.Equal(PathFault.NotRegularFile, nested.Fault);
+            Assert.Equal(PathFault.NotRegularFile, fileHolder.Fault);
+            Assert.Empty(removals);
+            Assert.True(File.Exists(tree.R("a/nested/n.txt")), label);
+            Assert.True(File.Exists(tree.R("a/sibling.txt")), label);
+            Assert.True(File.Exists(tree.R("f/leaf.txt")), label);
+            Assert.True(File.Exists(tree.R("f/other.txt")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a tree deletion of the file of a file root, however its name is reached, is Denied and the file
+    ///     is kept, while another file of its folder is removed.
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_FileRootLeafAtName_Denied()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f/leaf.txt", "LEAF");
+            tree.Write("f/other.txt", "OTHER");
+            using var scope = tree.OpenRoots(mode, [tree.Root, tree.R("f/leaf.txt")]);
+
+            // Act
+            var leaf = scope.Deleter.DeleteTree("f/leaf.txt", refuseReduced: false);
+            var other = scope.Deleter.DeleteTree("f/other.txt", refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(PathFault.Denied, leaf.Fault);
+            Assert.True(other.IsAllowed, label);
+            Assert.Equal("LEAF", File.ReadAllText(tree.R("f/leaf.txt")));
+            Assert.False(File.Exists(tree.R("f/other.txt")), label);
+        }
+    }
 }

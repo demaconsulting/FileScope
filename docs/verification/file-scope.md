@@ -439,7 +439,42 @@ safety only, and report their outcome counts.
   `FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules` - a read-only scope is `Denied` before the link, a
   link on the way is the fault before a hard-linked name beyond it, a missing name and a folder are `NotFound` and
   `NotRegularFile`, then the name rules, and every refusal removes nothing.
-  `FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel` pins that `DeleteTree` is unchanged.
+  `FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel` pins that the link handling of `DeleteTree` is unchanged
+  (the root refusal is **RootsNeverChanged** below).
+- **RootsNeverChanged** (decision C16, threat model R33; `FileScopeTests.RootProtection.cs`; every test runs at
+  Within and Block over `w` (a folder root), `w/a/nested` (a nested folder root, so `w/a` holds a root), and
+  `w/f/leaf.txt` (a file root, so `w/f` holds one); only the symbolic-link test needs a privilege on Windows):
+  `FileScope_DeleteTree_FolderHoldingNestedRoot_RefusedNotRegularFileNothingDeleted` - `DeleteTree` of `w/a`, spelled as
+  written, with a dot, with `..`, absolutely, with a case variant where case is ignored, through the decision form
+  and the throwing form, is `NotRegularFile` and **nothing is deleted first** (every file under it, the nested root's
+  content, and its siblings remain); through a link on the way it is the link mode's refusal;
+  `FileScope_DeleteTree_NestedRootItself_RefusedNothingDeleted` - the nested root itself, in three spellings (a
+  characterization: a walk to a root already refused it by identity, so it passes with and without the rule);
+  `FileScope_DeleteTree_FolderHoldingFileRootFile_RefusedAndFileRootFileItselfDenied` - `w/f` is `NotRegularFile`, the
+  file of the file root `Denied`, both kept, and another file of the folder is still deleted;
+  `FileScope_DeleteTree_TreeWithoutRootAndWithLinks_StillDeleted` - a guard that passes before and after: a tree that
+  holds no root, with a link inside it, is deleted and the outside is unchanged;
+  `FileScope_Delete_FileRootFile_ThroughFolderRoot_DeniedAndKept` - `Delete` of the file of a file root through the
+  folder root, and by a hard-link name of it (hard links allowed, decided by identity), is `Denied`, a folder is
+  `NotRegularFile`, and another file is deleted;
+  `FileScope_WriteReplace_FileRootFile_ThroughFolderRoot_DeniedContentKept` - `WriteFile`, `WriteAllText`, `Write`,
+  `OpenWriteAtomic`, and `CreateOrReplace` at that file are `Denied` with its content and identity unchanged and no
+  temporary file left, and `FileScope_WriteReplace_FileRootFile_ThroughSymbolicLink_DeniedContentKept` does the same
+  through a symbolic link at Within (skipped where one cannot be made);
+  `FileScope_DeleteIf_FileRootFile_ThroughFolderRoot_DeniedPredicateNotRun` - `Denied` before the predicate runs;
+  `FileScope_DeleteStaleTemporaries_FileRootNamedLikeTemporary_Kept` - a file root named like a temporary file is kept
+  while a second stale temporary file is removed;
+  `FileScope_RootRule_EveryMutatingOperation_SameFaultAsMove` - the matrix: the file of a file root is `Denied` for
+  `Delete`, `DeleteIf`, `DeleteTree`, a replacing write, and `Move` (source and overwritten destination); a root and a
+  holder are `NotRegularFile` for `DeleteTree`, `Move`, `Delete`, and (a root) `DeleteEmptyFolder`; the holder's
+  `DeleteEmptyFolder` is `NotEmpty`, `CreateNew` over a root is refused with its own fault, and `CreateFolder` is a
+  success that creates nothing; nothing changes;
+  `FileScope_RootRule_FollowLevel_Unchanged` - a guard: at Follow, which has no roots, a tree deletion, a deletion, and
+  a replacing write behave as before. Without the rule every test above except the three marked as a characterization
+  or a guard (`..._NestedRootItself_...`, `..._TreeWithoutRootAndWithLinks_...`, and `..._FollowLevel_Unchanged`)
+  fails on Windows and on Linux (checked against the source before the change): Linux removed a nested root and its
+  content, Windows emptied it and then failed on the pinned handle, and the file of a file root was deleted or replaced
+  through the folder root.
 - **CreateFolder** and **CreateFolderLinks** (issue 56, decision C15; no new fault; the symbolic-link test is skipped
   without the privilege on Windows, the others use a junction there):
   `FileScope_CreateFolder_MissingNestedThenExisting_CreatedOnceThenNothingToDo` - in every link mode missing folders are

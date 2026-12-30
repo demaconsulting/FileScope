@@ -1086,8 +1086,9 @@ sections:
           The block level promises that no operation touches a link, and a hard-linked name can be a name of a file
           outside every root, so a deletion decides the entry at the name as a read decides it (decision C14, rules G1
           and G2, owner decision of 2026-12-29). This reverses the rule of 0.1.0 to 0.3.0 that Delete removes a link at
-          every level, and only refuses more; the follow level keeps it. DeleteTree is unchanged and a separate
-          question (FileScope-System-DeleteTree). A move decides its names by the same rules
+          every level, and only refuses more; the follow level keeps it. DeleteTree's link handling is unchanged and a
+          separate question (FileScope-System-DeleteTree); its refusal of a root is
+          FileScope-System-RootsNeverChanged. A move decides its names by the same rules
           (FileScope-System-MoveLinks, FileScope-System-MoveHardLinks).
         children:
           - FileScope-Policy-NameRules
@@ -1227,7 +1228,8 @@ sections:
           A folder that holds a root cannot be moved without moving the root away from the path its callers know it by,
           and the file of a file root is granted by identity (FileScope-System-FileRootByIdentity). Both are decided on
           the folders each root's held handle stands in now, so every spelling of a root, a link or alias on the way,
-          and a nested root is found, and an unknown place fails closed (issue 57, decision C15).
+          and a nested root is found, and an unknown place fails closed (issue 57, decision C15). The decision is the one
+          shared function of FileScope-System-RootsNeverChanged (decision C16), which every other operation uses too.
         children:
           - FileScope-Writing-Move
           - FileScope-Policy-Move
@@ -1400,17 +1402,52 @@ sections:
       - id: FileScope-System-DeleteTree
         title: >-
           The library shall delete a file, a link, or a folder tree without following links: a link inside the tree is
-          removed as the link and what it points to is never listed or deleted.
+          removed as the link and what it points to is never listed or deleted, and a root, a folder that holds a root,
+          or the file of a file root shall never be deleted (FileScope-System-RootsNeverChanged).
         tags: [system]
         justification: |
           Tools and tests remove work folders and scratch workspaces, and a recursive delete that follows a
-          junction or symbolic link removes content outside the tree or fails on some platforms (issue 11).
+          junction or symbolic link removes content outside the tree or fails on some platforms (issue 11). Decision C14
+          did not extend its link rules (G1) to the tree deletion, and that is unchanged; decision C16 adds the one
+          refusal of a root, up front.
         children:
           - FileScope-Writing-TreeDeletion
           - FileScope-Primitives-DeleteBeneath
         tests:
           - FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept
           - FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel
+
+      - id: FileScope-System-RootsNeverChanged
+        title: >-
+          No operation of a scope shall delete, replace, or move a root, the file of a file root, or a folder that holds
+          a root, decided by file identity and never by path text, refusing with the NotRegularFile fault (a root, or a
+          folder that holds one) or the Denied fault (the file of a file root) before any change: a tree deletion of a
+          folder that holds a nested root shall refuse up front and delete no content first, and a deletion, a
+          conditional deletion, and a replacing write of the file of a file root, reached through a folder root or a
+          hard-link name, shall be refused.
+        tags: [system, security]
+        justification: |
+          A root is the grant itself: deleting, replacing, or moving it would change what the scope may reach, and the
+          file of a file root is granted read-only by identity (decision C16, threat model R33, owner decision of
+          2026-12-29). The rule only refuses, uses the faults a move already used, and is decided by the folders each
+          root's held handle stands in, so every spelling, link, alias, and hard link is found and an unknown place
+          fails closed. The follow level has no roots and is unchanged. On Linux and macOS a root swapped in between the
+          decision and the call is the window of R23, R30, and R32; Windows pins every root.
+        children:
+          - FileScope-Writing-RootsNeverChanged
+          - FileScope-Policy-RootsNeverChanged
+        tests:
+          - FileScope_DeleteTree_FolderHoldingNestedRoot_RefusedNotRegularFileNothingDeleted
+          - FileScope_DeleteTree_NestedRootItself_RefusedNothingDeleted
+          - FileScope_DeleteTree_FolderHoldingFileRootFile_RefusedAndFileRootFileItselfDenied
+          - FileScope_DeleteTree_TreeWithoutRootAndWithLinks_StillDeleted
+          - FileScope_Delete_FileRootFile_ThroughFolderRoot_DeniedAndKept
+          - FileScope_WriteReplace_FileRootFile_ThroughFolderRoot_DeniedContentKept
+          - FileScope_WriteReplace_FileRootFile_ThroughSymbolicLink_DeniedContentKept
+          - FileScope_DeleteIf_FileRootFile_ThroughFolderRoot_DeniedPredicateNotRun
+          - FileScope_DeleteStaleTemporaries_FileRootNamedLikeTemporary_Kept
+          - FileScope_RootRule_EveryMutatingOperation_SameFaultAsMove
+          - FileScope_RootRule_FollowLevel_Unchanged
 
       - id: FileScope-System-ScratchWorkspace
         title: >-

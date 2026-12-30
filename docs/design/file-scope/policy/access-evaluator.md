@@ -75,6 +75,17 @@ allowed here (the operation refuses a folder itself, as `NotRegularFile`). One p
 operation, so `Move` (which calls it for its source and for an existing destination, rules G2 and G3) cannot decide
 them differently from `Delete`.
 
+**`CheckRootEntry(ChildMetadata? entry, string input, bool holdsRoot)`** (requirement
+`FileScope-Policy-AccessEvaluator-RootEntry`, decision C16) - the single place of the owner rule that no operation of a
+scope deletes, replaces, or moves a root. By identity, from the entry's metadata and `RootSet`: a free name (`null`)
+is allowed; the file of a file root (`RootSet.IsFileRootLeaf`) is refused with `Denied` (hint: the file of a file root
+is read-only and is never moved, replaced, or deleted; add a folder root to change files); a folder that is a held root
+(`RootSet.IsRoot`), or, when `holdsRoot` is true, that holds a root anywhere below it (`RootSet.HoldsRoot`, which fails
+closed for a place that cannot be traced), is refused with `NotRegularFile` (hint: a root, and a folder that holds a
+root, is never moved, replaced, or deleted); everything else, and everything in the follow mode (no roots), is allowed.
+`holdsRoot` is true for the entry removed or moved as a whole (the source of a move, the top entry of a tree deletion)
+and false for an entry that is only replaced or named. A null `input` throws `ArgumentNullException`. `Move`, `Delete`,
+`DeleteIf`, the replacing writes, `DeleteTree`, and the cleanup call it, so the rule cannot drift between them.
 **`CheckFolderCreation(string input)`** (issue 56, decision C15) - the place where the deny patterns of a scope will
 decide the creation of a folder (planned, issue 58). It is called by `OutputWriter.CreateFolder` once the name is known
 to be free and before the folder is created. There are no deny patterns yet, so it allows every name and decides
@@ -193,7 +204,9 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 
 `PathWalker` calls the walk decisions and `CheckChangeUnder` (in `ResolveParent`); `Scope` calls `CheckChange`.
 `OutputWriter` calls `CheckWriteName` (through `PathWalker.Evaluator`) when it inspects a destination, `CheckNameEntry`
-when it deletes a name or moves one (both of its names), `CheckFolderCreation` when it creates a folder, and
+when it deletes a name or moves one (both of its names), `CheckRootEntry` when it deletes, replaces, or moves an entry
+(`Delete`, `DeleteIf`, a replacing write, `Move`, and the cleanup; `TreeDeleter` calls it too), `CheckFolderCreation`
+when it creates a folder, and
 `CheckMoveEnds` when a move is otherwise decided.
 `ParentWalker` and `OutputWriter` reach entries
 through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call

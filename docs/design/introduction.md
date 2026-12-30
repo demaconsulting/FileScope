@@ -43,7 +43,10 @@ their tests one consistent, safe way to work with the file system.
 > refused and never removed, and a hard-linked name is removed only with `AllowHardLinks`. Decision C14 records the
 > owner's rules for the cases that were still undecided (what a link or hard link means to `Delete` and `Move`, which
 > roots a write may reach, `CreateNew` over any entry, the order in which several faults are reported, and what level 1
-> promises); all of its rules, G1 to G9, are now in effect, those of `Move` (G2, G3, and G6) with `Scope.Move`. Every
+> promises); all of its rules, G1 to G9, are now in effect, those of `Move` (G2, G3, and G6) with `Scope.Move`. Decision
+> C16 adds the rule that no operation of a scope deletes, replaces, or moves a root, the file of a file root, or a
+> folder that holds a root (decided by file identity), and the 0.4.0 `Delete` and `Move` verify, as they act, that the
+> name still holds the entry they decided on. Every
 > API in this document
 > that is not listed above is planned (see *Implementation Plan*), and a
 > planned API, including deny patterns and `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
@@ -299,6 +302,8 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
   56) and `Scope.Move` and `Scope.TryMove` (issue 57): what an existing folder, a link, or a file at the name means,
   that nothing is ever created through a link, and that a move acts on names, never follows a link, and never copies;
   below.
+- **C16 - A scope never destroys or moves a root** (2026-12-29): no operation deletes, replaces, or moves a root, the
+  file of a file root, or a folder that holds a root, decided by file identity; below.
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
 - **D2 - Hard links in contained modes**: Reading or reporting the metadata or existence of a file with more than one
   hard link is refused; so is writing it, as decision C13 states; the planned in-place rewrite will refuse it too.
@@ -381,7 +386,8 @@ already allowed.
   refused with `LinkRefused`, naming the link: `Block` never touches a link, in any operation. **This reverses the rule
   "`Delete` removes the link itself at every level"** of 0.1.0 to 0.3.0 (C13 and the `Delete` design): at `Within` and
   `Follow` the link is still removed, never its target. A tool that removes a stale link at `Block` must use a scope at
-  a lower level, or remove it by other means. `DeleteTree`, `DeleteEmptyFolder`, and `DeleteIf` are unchanged:
+  a lower level, or remove it by other means. `DeleteTree`, `DeleteEmptyFolder`, and `DeleteIf` are unchanged by this
+  rule, except that decision C16 (below) adds the refusal of a root:
   `DeleteEmptyFolder` and `DeleteIf` already refuse a link at the name at every level, and `DeleteTree` still removes a
   link inside the tree, or a path that is itself a link, as the link (never entered); whether `Block` should refuse that
   too is a separate decision, not made here.
@@ -444,7 +450,13 @@ order):
    this order: a missing source (`NotFound`); two folders on different mounts (`MountCrossing`); a root or a folder that
    holds a root (`NotRegularFile`) and the file of a file root (`Denied`); a folder moved into itself or its own subtree
    (`Unsupported`); and an existing destination (`Exists`). The deny seam `CheckMoveEnds` follows these checks and no
-   folder is created before it.
+   folder is created before it. The root refusal of decision C16 is decided at the same place for every operation,
+   by `AccessEvaluator.CheckRootEntry`: after the name rules and after a missing name (`NotFound`) and a folder where a
+   file is meant (`NotRegularFile`), and before anything is created or removed: `Delete` and `DeleteIf` (after the open
+   decision, before the predicate runs) refuse the file of a file root with `Denied`, a replacing write refuses it in
+   `InspectDestination` before any temporary file is created, `DeleteTree` refuses a root or a folder that holds one
+   with `NotRegularFile`, and the file of a file root with `Denied`, before the first removal, and the cleanup skips
+   such a candidate.
 
 Examples: a read-only scope with a link at the name is `Denied`, not a link fault; a link in a folder on the way and a
 hard-linked name beyond it is the link fault of the walk; a link at the name whose target is hard-linked is
@@ -546,7 +558,10 @@ Reusing the write rules keeps the three levels' promises the same for every oper
   handle that is renamed), and `NtSetInformationFile` with `FileRenameInformationEx` (`POSIX_SEMANTICS`, plus
   `REPLACE_IF_EXISTS` when replacing, the destination folder handle as the root directory; `FileRenameInformation` as
   fallback) renames it. A free destination is renamed exclusively, so a name created in between is `Exists` and is never
-  overwritten, and a folder is always renamed exclusively.
+  overwritten, and a folder is always renamed exclusively. Both ends are verified immediately before the rename (the
+  source on the renamed handle on Windows, by a re-read on Linux and macOS; a destination that is replaced is re-read
+  on every platform), and a name that no longer holds the entry decided on is `Changed` with nothing moved (threat model
+  R32, which covers replacing an existing destination).
 - **Fail closed.** A file system or kernel without the exclusive flag (`EINVAL`, `ENOSYS`, `ENOTSUP`, or a missing
   symbol) fails the move and moves nothing: `EINVAL` is `Unsupported` with the hint that a folder cannot be moved into
   itself or its own subtree and that the file system must support an exclusive rename, `ENOSYS` and `ENOTSUP` are an
@@ -559,7 +574,8 @@ Reusing the write rules keeps the three levels' promises the same for every oper
   folder is created; nothing is ever copied.
 - **Roots are decided by identity, live, never by path text.** A source or destination entry that is a held folder root,
   or a source folder that holds a root, is `NotRegularFile`; the file of a file root as the source or the destination is
-  `Denied`; a read-only scope and a file root are `Denied` at the gates. `RootSet.HoldsRoot` answers from the folders
+  `Denied`; a read-only scope and a file root are `Denied` at the gates. The decision is the one every operation shares
+  (`AccessEvaluator.CheckRootEntry`, decision C16 below). `RootSet.HoldsRoot` answers from the folders
   each root's held handle stands in now: the real path is read from the handle and walked by names, and a place that
   cannot be determined fails closed. `RootSet.StandsInside` does the same for a folder moved into itself or its own
   subtree (`Unsupported`; a chain that cannot be read is left to the operating system, which refuses it as `EINVAL` on
@@ -592,6 +608,53 @@ Why (move): tools move their outputs and must not do it by path (a check followe
 or a name be swapped for a link), and a move that silently followed a link or copied across mounts would act outside the
 roots. A name operation needs no decision about where a link leads, so the move needs no new policy and stays at most as
 permissive as a write.
+
+### C16 - A Scope Never Destroys or Moves a Root
+
+Decided by the owner on 2026-12-29, as a rule over every operation of a scope. **No operation of a scope deletes,
+replaces, or moves a root**: a folder root, the file of a file root, or a folder that holds a root (a nested folder root
+anywhere below it, or the folder that holds a file root's file). The decision is made by file identity, read from the
+entry's metadata and from the folders each root's held handle stands in now (`RootSet.IsRoot`,
+`RootSet.IsFileRootLeaf`, `RootSet.HoldsRoot`), **never by path text**, so every spelling, alias, link, case or
+short-name variant, and every hard link of the file of a file root is found. A refusal happens **up front, before
+anything is removed or created**: a tree deletion of a folder that holds a nested root deletes no content first. The
+faults are those `Move` already uses (decision C15), so one rule has one answer: `NotRegularFile` for a root or a folder
+that holds one, `Denied` for the file of a file root (which is read-only). One function decides it for every caller,
+`AccessEvaluator.CheckRootEntry`, so `Move` and the other operations cannot drift apart. The rule is stricter than or
+equal to every earlier rule and adds no policy; the follow level has no roots and is unchanged.
+
+The audit of every mutating operation against the rule (what each did at `ed50507`, and what it does now):
+
+- `Delete` of the file of a file root through a folder root, or by a hard-link name of it: removed it; now `Denied`,
+  after the name rules.
+- `DeleteTree` of a folder that holds a nested root, or the folder of a file root's file: removed it (Linux), or emptied
+  it and then failed (Windows); now `NotRegularFile` up front, nothing deleted first.
+- `DeleteTree` of the file of a file root: removed it; now `Denied` up front.
+- `DeleteIf` of the file of a file root through a folder root: removed it; now `Denied`, before the predicate runs.
+- Replacing writes (`WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, `CreateOrReplace`) at the file of a file
+  root: replaced the name; now `Denied` in `InspectDestination`, before a temporary file exists.
+- `DeleteStaleTemporaries` where a file root's file has a temporary name: would have removed it; now skipped (the
+  cleanup never faults for one entry).
+- `Move` of a root, a holder, or the file of a file root (source or overwritten destination): refused; unchanged, now
+  through the shared function (`NotRegularFile` or `Denied`).
+- `Delete` of a folder (a root included): `NotRegularFile`, unchanged. `DeleteEmptyFolder` of a root: refused by
+  identity (`NotRegularFile`), unchanged.
+- `DeleteEmptyFolder` of a folder that holds a root: refused because a holder is never empty, with `NotEmpty` (kept:
+  nothing is removed, and it is an earlier documented fault).
+- `CreateNew` over a root is refused and `CreateFolder` over a root creates nothing: unchanged, nothing is destroyed.
+Conflicts with earlier decisions, resolved to the most conservative (refusing) reading: *File Roots* said that a file
+root "behaves exactly like a folder root that contains only that file", and `RootSet.RootFor` that a file root never
+narrows a folder root; a host that grants a file both ways used to be able to change it through the folder root. Reads
+are unchanged, but a **change** to the file of a file root is refused by identity even through a folder root, as R26
+always intended (it was enforced by path at the gate only). `DeleteTree` was "unchanged" by decision C14 (G1 is not
+extended to it): its link handling is unchanged, and the root refusal is added. A root that cannot be placed (its path
+cannot be walked by names) makes `DeleteTree` of any folder refuse, exactly as `Move` already behaves (fail closed).
+
+What the rule cannot close on Linux and macOS, because a deletion or a rename has no form by descriptor: a root or a
+folder that holds one swapped or moved into the name between the decision and the call, by a racer that already has
+write access to the root's parent (threat model R23, R30, R32, and R33); on Windows every root is pinned (R9) and there
+is no such window. A hard-link name of the file of a file root elsewhere in a tree being deleted is removed as a name:
+it does not destroy the root's own name, which is why the interior of a tree is not looked at file by file.
 
 ### D1 - Central Type Name
 

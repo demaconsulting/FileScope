@@ -88,7 +88,14 @@ name; a folder never replaces anything and is never replaced. A root, or a folde
 (decided by file identity), and the file of a file root is not moved; a read-only scope refuses every move. A move
 between mounted file systems is refused with `MountCrossing` and never copies. A move refused by a decision creates no
 folder. The move is one rename relative to the verified folders of both ends that never replaces a destination that was
-not meant to be replaced; where the system cannot do that it fails and moves nothing.
+not meant to be replaced; where the system cannot do that it fails and moves nothing. Both names are verified as the
+rename is made (and a deletion verifies its name as it removes it), so a name that was swapped after the decision is
+refused with `Changed` and nothing is moved or removed.
+
+No operation of a scope deletes, replaces, or moves a root, the file of a file root, or a folder that holds a root
+(decided by file identity, never by path text, and before anything is changed): `DeleteTree` of a folder that holds a
+nested root is refused with `NotRegularFile` and deletes nothing first, and `Delete`, `DeleteIf`, a replacing write, or
+a move of the file of a file root is `Denied`, also when a folder root holds the same file.
 
 At level 1 a write never goes through a link **at the final name**, which is replaced as a name, but a link to a
 folder **on the way** is followed like any path there, so a write to `linked-folder/out.pdf` lands wherever the link
@@ -125,6 +132,8 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   allowed
 - 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file, found by its file
   identity (a different file with the same name, or a case variant, is refused); it is read-only
+- 🏛️ **Roots Are Never Changed**: no operation of a scope deletes, replaces, or moves a root, the file of a file root,
+  or a folder that holds a root, decided by file identity and never by path text, before anything is removed
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault

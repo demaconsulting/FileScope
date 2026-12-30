@@ -44,7 +44,10 @@ opened through that root under the link mode (issue 54), a write follows the sco
 the hard-link rule extended to written names (issue 55), `Delete` acts on the name under the owner's rules (decision
 C14, G1 and G2: at `Block` a link is refused, and a hard-linked name needs `AllowHardLinks`), `Scope.CreateFolder` and
 `Scope.TryCreateFolder` create a folder and its missing parents (issue 56), and `Scope.Move` and `Scope.TryMove` move or
-rename a file, a folder, or a link as a name, never following a link and never copying (issue 57); the follow level
+rename a file, a folder, or a link as a name, never following a link and never copying (issue 57), no operation of a
+scope deletes, replaces, or moves a root, the file of a file root, or a folder that holds a root (decision C16, by file
+identity), and `Delete` and `Move` verify the entry they decided on as they act (threat model R30 and R32); the follow
+level
 keeps its behavior (`Delete` still removes a link or a hard-linked name there). It also records the owner's decided
 rules for the remaining cases (decision C14): those for writes, `CreateNew`, `Delete`, `Move` (G3 and G6), and the order
 of faults are all implemented. The generated list above names the changes by pull request; the consumer-facing

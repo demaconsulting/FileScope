@@ -208,3 +208,14 @@ of a folder; the name rules of a move are not here but in *NameEntry*, which a m
   follow mode (roots, segments, and entries as the scope would hand them over), and a null argument throws
   `ArgumentNullException`. The scenario carries no deny logic; it pins that nothing is refused today and keeps the
   call site that part 3 will fill.
+
+**FileScope-Policy-AccessEvaluator-RootEntry** - the one decision of the owner rule that no operation destroys or
+moves a root (decision C16), by identity (the entries are read from a real tree, with a nested folder root and a file
+root):
+
+- `AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity` - the file of a file root is
+  `Denied` with or without the holder question; a nested root is `NotRegularFile` either way; a folder that holds the
+  nested root, and the folder that holds the file root's file, is `NotRegularFile` only when `holdsRoot` is true (and is
+  allowed otherwise); the hint says a root and a holder are never moved, replaced, or deleted; a folder that holds no
+  root, another file, and a free name (`null`) are allowed; a null path throws `ArgumentNullException`; and the follow
+  mode, which has no roots, allows every entry.

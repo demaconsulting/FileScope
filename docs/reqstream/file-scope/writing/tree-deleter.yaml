@@ -46,3 +46,18 @@ sections:
                 tests:
                   - TreeDeleter_DeleteTree_MissingAndOutsideRoots_Refused
                   - TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized
+
+              - id: FileScope-Writing-TreeDeleter-Roots
+                title: >-
+                  The TreeDeleter unit shall, before it removes anything, read the top name without following it and
+                  refuse, by file identity through the shared root decision, a folder that is a root or holds a root
+                  anywhere below it (a nested folder root, or the folder that holds the file of a file root) with the
+                  NotRegularFile fault and the file of a file root with the Denied fault, deleting no content first.
+                justification: |
+                  Decomposes FileScope-Writing-RootsNeverChanged (decision C16). A tree deletion that found a nested root
+                  part way would already have deleted what lies above and beside it (Windows emptied the root and then
+                  failed on the pinned handle; Linux removed it), so the decision is taken once, up front: a folder holds
+                  a root whenever a root's held handle stands in it, so one call covers every nested root.
+                tests:
+                  - TreeDeleter_DeleteTree_HolderOfRootOrFileRootFile_RefusedBeforeAnyRemoval
+                  - TreeDeleter_DeleteTree_FileRootLeafAtName_Denied

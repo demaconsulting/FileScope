@@ -185,7 +185,7 @@ The write side changes one name relative to an open folder handle and never foll
 | `FlushFile` | `FlushFileBuffers` | `fsync` (macOS `F_FULLFSYNC`) | `RandomAccess.FlushToDisk` |
 | `FlushFolder` | nothing (no standard-user API) | `fsync` (macOS `F_FULLFSYNC`) | nothing |
 | `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |
-| `DeleteName` | disposition of the handle after comparing its kind, identity, and link count | `fstatat`, then `unlinkat` | `File.Delete`, no re-check |
+| `DeleteName` | disposition after comparing the handle | `fstatat`, then `unlinkat` | `File.Delete` |
 | `DeleteTreeEntry` | disposition, read-only ignored | `unlinkat`, `AT_REMOVEDIR` | `File.Delete`, `Directory.Delete` |
 | `DeleteEmptyFolder` | disposition of the folder's handle | `unlinkat`, `AT_REMOVEDIR` | `Directory.Delete` |
 | Delete intent | `GENERIC_READ`, `DELETE`, share read | `openat`, `O_NOFOLLOW` | share read, delete |

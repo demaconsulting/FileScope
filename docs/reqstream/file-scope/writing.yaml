@@ -339,6 +339,23 @@ sections:
             tests:
               - WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe
 
+          - id: FileScope-Writing-RootsNeverChanged
+            title: >-
+              The Writing subsystem shall never delete, replace, or move a root, the file of a file root, or a folder
+              that holds a root, deciding it by file identity before it removes or creates anything: refuse the file of a
+              file root in a deletion, a conditional deletion, and every replacing write with the Denied fault, skip it
+              in the stale-temporary cleanup, and refuse a tree deletion of a root or a folder that holds one with the
+              NotRegularFile fault before it deletes any content.
+            justification: |
+              Decomposes FileScope-System-RootsNeverChanged (decision C16, threat model R33). The decision is the
+              Policy subsystem's one shared function; each operation of this subsystem asks it at the place where it
+              inspects its target and before anything is changed, with the faults a move uses for the same entries.
+            children:
+              - FileScope-Writing-OutputWriter-RootEntries
+              - FileScope-Writing-TreeDeleter-Roots
+            tests:
+              - FileScope_RootRule_EveryMutatingOperation_SameFaultAsMove
+
           - id: FileScope-Writing-ScratchWorkspace
             title: >-
               The Writing subsystem shall provide a unique scratch folder under the system temporary folder that is

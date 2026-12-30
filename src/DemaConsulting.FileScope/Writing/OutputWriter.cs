@@ -558,7 +558,9 @@ internal sealed class OutputWriter
     ///         from the held folder without following it (<see cref="PathFault.NotFound"/> for a missing name,
     ///         <see cref="PathFault.NotRegularFile"/> for a folder that is not a link: an empty folder is removed by
     ///         <see cref="DeleteEmptyFolder"/> and a tree by the tree deleter); decide the entry by
-    ///         <see cref="AccessEvaluator.CheckNameEntry"/>; and only then remove the name. A symbolic link or junction at
+    ///         <see cref="AccessEvaluator.CheckNameEntry"/>; refuse, by identity, the file of a file root, which is never
+    ///         deleted however it is reached (<see cref="AccessEvaluator.CheckRootEntry"/>, decision C16:
+    ///         <see cref="PathFault.Denied"/>); and only then remove the name. A symbolic link or junction at
     ///         the name is removed as the link and its target is kept in the within and follow modes, and refused with
     ///         <see cref="PathFault.LinkRefused"/> in the block mode, which never touches a link, so nothing is removed. A
     ///         hard-linked file is refused with <see cref="PathFault.HardLinkRefused"/> in the contained modes unless the
@@ -581,7 +583,8 @@ internal sealed class OutputWriter
     /// <returns>
     ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
     ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
-    ///     <see cref="PathFault.NotRegularFile"/> for a folder, <see cref="PathFault.LinkRefused"/> for a link in the
+    ///     <see cref="PathFault.NotRegularFile"/> for a folder, <see cref="PathFault.Denied"/> for the file of a file root,
+    ///     <see cref="PathFault.LinkRefused"/> for a link in the
     ///     block mode, <see cref="PathFault.HardLinkRefused"/> for a hard-linked file the scope does not allow,
     ///     <see cref="PathFault.Changed"/> for a name that no longer holds the entry that was decided on, and
     ///     <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set and reaching the folder ran
@@ -616,6 +619,13 @@ internal sealed class OutputWriter
         if (!name.IsAllowed)
         {
             return name;
+        }
+
+        // The file of a file root, reached through a folder root or a hard-link name, is never deleted (decision C16)
+        var rooted = Parents.Walker.Evaluator.CheckRootEntry(existing, path, holdsRoot: false);
+        if (!rooted.IsAllowed)
+        {
+            return rooted;
         }
 
         return Primitives.DeleteName(folder, parent.Name, existing) switch
@@ -1096,11 +1106,18 @@ internal sealed class OutputWriter
         }
 
         // Roots, by identity and never by path text: a root cannot be moved or replaced, nor a folder that holds one, and
-        // the file of a file root is read-only
-        var rooted = CheckRoots(sourceEntry, source, roots, holdsRoot: true) ?? CheckRoots(destinationEntry, destination, roots, holdsRoot: false);
-        if (rooted is { } rootRefusal)
+        // the file of a file root is read-only (the one decision every operation shares, decision C16)
+        var evaluator = Parents.Walker.Evaluator;
+        var rooted = evaluator.CheckRootEntry(sourceEntry, source, holdsRoot: true);
+        if (!rooted.IsAllowed)
         {
-            return rootRefusal;
+            return rooted;
+        }
+
+        rooted = evaluator.CheckRootEntry(destinationEntry, destination, holdsRoot: false);
+        if (!rooted.IsAllowed)
+        {
+            return rooted;
         }
 
         // A folder that is itself another mount point cannot be moved (the system refuses it as busy)
@@ -1116,34 +1133,6 @@ internal sealed class OutputWriter
         }
 
         return CheckDestinationEntry(sourceEntry, destinationEntry, overwrite, destination);
-    }
-
-    /// <summary>
-    ///     Decides, by identity, whether an end of a move is a root, holds one, or is the file of a file root.
-    /// </summary>
-    /// <param name="entry">What the name holds, or <see langword="null"/> when the name is free.</param>
-    /// <param name="path">The path as the caller wrote it.</param>
-    /// <param name="roots">The scope's roots.</param>
-    /// <param name="holdsRoot">True to also refuse a folder that holds a root somewhere below it (the source).</param>
-    /// <returns>The refusal, or <see langword="null"/> when the end is none of these.</returns>
-    private static PathDecision? CheckRoots(ChildMetadata? entry, string path, RootSet roots, bool holdsRoot)
-    {
-        if (entry is null)
-        {
-            return null;
-        }
-
-        if (roots.IsFileRootLeaf(entry.Identity))
-        {
-            return PathDecision.Refuse(PathFault.Denied, path, "the file of a file root is read-only and is never moved or replaced; add a folder root to move files");
-        }
-
-        if (entry.Kind == EntryKind.Folder && (roots.IsRoot(entry.Identity) || (holdsRoot && roots.HoldsRoot(entry.Identity))))
-        {
-            return PathDecision.Refuse(PathFault.NotRegularFile, path, "a root, and a folder that holds a root, is never moved or replaced");
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -1293,7 +1282,8 @@ internal sealed class OutputWriter
     ///         <see cref="PathWalker.OpenChild"/> as a read decides (a regular file, not a link, on a local file system and
     ///         under a root in the contained modes, with more than one hard link refused unless allowed, and in the block
     ///         mode the spelling classified as for a path walk, because the caller wrote the name); refuse a reduced
-    ///         operation when asked, before the predicate runs; read the file's facts; run the predicate on a read-only,
+    ///         operation when asked, and refuse, by identity, the file of a file root (<see cref="PathFault.Denied"/>,
+    ///         decision C16), both before the predicate runs; read the file's facts; run the predicate on a read-only,
     ///         seekable stream over the opened handle (see <see cref="InspectionStream"/>), positioned at the start and
     ///         closed when the predicate returns; read the facts again and require the kind, identity, link count,
     ///         length, and write times to be unchanged and the name not removed; then remove the name with
@@ -1317,7 +1307,8 @@ internal sealed class OutputWriter
     ///     Whether the file was deleted, with the allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when
     ///     the operation ran with reduced guarantees) when it was inspected, deleted or declined; or not deleted with the
     ///     refusal: <see cref="PathFault.LinkRefused"/> for a link at the name, <see cref="PathFault.NotRegularFile"/>,
-    ///     <see cref="PathFault.NotFound"/>, <see cref="PathFault.HardLinkRefused"/>, <see cref="PathFault.Changed"/> for
+    ///     <see cref="PathFault.NotFound"/>, <see cref="PathFault.HardLinkRefused"/>, <see cref="PathFault.Denied"/> for the
+    ///     file of a file root, <see cref="PathFault.Changed"/> for
     ///     a file changed or replaced during the inspection, <see cref="PathFault.ShortName"/> for a final name written as
     ///     a short-name alias, the refusals of <see cref="ParentWalker.Reach"/> and of the
     ///     opened entry's decision, and <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set
@@ -1362,8 +1353,15 @@ internal sealed class OutputWriter
             return (false, PathDecision.RefuseUnreported(path));
         }
 
-        // Inspect the opened file; the stream is closed when the predicate returns or throws
+        // The file of a file root is never deleted, however it was reached, and the predicate never sees it (decision C16)
         var before = opened.Facts ?? Primitives.GetInfo(entry);
+        var rooted = Parents.Walker.Evaluator.CheckRootEntry(new ChildMetadata(before.Kind, before.Identity, null, before.LinkCount), path, holdsRoot: false);
+        if (!rooted.IsAllowed)
+        {
+            return (false, rooted);
+        }
+
+        // Inspect the opened file; the stream is closed when the predicate returns or throws
         bool accepted;
         using (var stream = new InspectionStream(entry))
         {
@@ -1595,6 +1593,12 @@ internal sealed class OutputWriter
 
             using var handle = opened.Handle!;
             var facts = opened.Facts ?? Primitives.GetInfo(handle);
+
+            // The file of a file root is never removed, whatever its name (decision C16)
+            if (Parents.Walker.Roots.IsFileRootLeaf(facts.Identity))
+            {
+                continue;
+            }
             if (facts.Kind == EntryKind.File && now - facts.LastWriteTimeUtc >= minimumAge)
             {
                 stale.Add(new StaleTemporary(entry.Name, facts.Identity, opened.Decision.ReducedGuarantees));
@@ -1667,13 +1671,16 @@ internal sealed class OutputWriter
     ///     fails the write before anything is created; it never falls back to default permissions for an existing file.
     ///     The name is the target's (<see cref="ParentWalker.ReachWriteTarget"/> has resolved a link at the written
     ///     name), so the permissions kept are the target's, and a hard-linked file is refused in the contained modes
-    ///     unless the scope allows hard links (<see cref="AccessEvaluator.CheckWriteName"/>).
+    ///     unless the scope allows hard links (<see cref="AccessEvaluator.CheckWriteName"/>). The file of a file root is
+    ///     never replaced, however the name was reached (decision C16): it is refused by identity before anything is
+    ///     created.
     /// </remarks>
     /// <param name="folder">The verified folder.</param>
     /// <param name="name">The destination name.</param>
     /// <param name="input">The path as the caller wrote it.</param>
     /// <returns>
     ///     Refused with <see cref="PathFault.NotRegularFile"/> for a folder or a special file,
+    ///     <see cref="PathFault.Denied"/> for the file of a file root,
     ///     <see cref="PathFault.HardLinkRefused"/> for a hard-linked file the scope does not allow, and
     ///     <see cref="PathFault.Changed"/> for a link that appeared in a contained scope; otherwise allowed, with the
     ///     permission bits of a regular file to keep (Linux and macOS) less the setuid, setgid, and sticky bits, or
@@ -1696,6 +1703,14 @@ internal sealed class OutputWriter
         if (!allowed.IsAllowed)
         {
             return (allowed, null);
+        }
+
+        // The file of a file root is never replaced, however it was reached (a folder root that holds it, a link, or a
+        // hard-link name), and nothing has been created yet (decision C16)
+        var rooted = Parents.Walker.Evaluator.CheckRootEntry(existing, input, holdsRoot: false);
+        if (!rooted.IsAllowed)
+        {
+            return (rooted, null);
         }
 
         // A new name is created with default permissions, and so is a link in the follow mode, which replaces it as a

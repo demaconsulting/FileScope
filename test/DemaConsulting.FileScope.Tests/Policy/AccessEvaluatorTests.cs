@@ -792,6 +792,63 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates the decision of the owner rule that no operation destroys or moves a root (decision C16), from the
+    ///     entry's metadata and by identity: the file of a file root is Denied, a folder root and (when asked) a folder
+    ///     that holds a root, a nested root or the folder of a file root's file, are NotRegularFile, a folder that holds
+    ///     no root, a file, and a free name are allowed, a null input throws, and the follow mode, which has no roots,
+    ///     decides nothing.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity()
+    {
+        // Arrange: a/nested is a folder root, f/leaf.txt a file root; a holds a root, f holds the file root's file
+        using var tree = new TestTree();
+        tree.Write("a/nested/n.txt");
+        tree.Write("f/leaf.txt");
+        tree.Write("f/other.txt");
+        tree.Write("plain/p.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var baseFolder = primitives.OpenRoot(tree.Root);
+        ChildMetadata Read(string relative)
+        {
+            var parts = relative.Split('/');
+            using var folder = parts.Length == 1 ? primitives.OpenRoot(tree.Root) : primitives.OpenRoot(tree.R(string.Join('/', parts[..^1])));
+            return primitives.StatChild(folder, parts[^1])!;
+        }
+
+        using var contained = OpenOnTree(tree, LinkMode.Within, [tree.R("a/nested"), tree.R("f/leaf.txt")]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(primitives, tree.Root, [], LinkMode.Follow, false)));
+        var nested = Read("a/nested");
+        var holder = Read("a");
+        var leaf = Read("f/leaf.txt");
+        var leafHolder = Read("f");
+        var other = Read("f/other.txt");
+        var plain = Read("plain");
+
+        // Act and assert: the file of a file root is Denied however it is asked
+        Assert.Equal(PathFault.Denied, contained.Evaluator.CheckRootEntry(leaf, "f/leaf.txt", holdsRoot: false).Fault);
+        Assert.Equal(PathFault.Denied, contained.Evaluator.CheckRootEntry(leaf, "f/leaf.txt", holdsRoot: true).Fault);
+
+        // A root is NotRegularFile with or without the holder question, a holder only when asked
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(nested, "a/nested", holdsRoot: false).Fault);
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(nested, "a/nested", holdsRoot: true).Fault);
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(holder, "a", holdsRoot: true).Fault);
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(leafHolder, "f", holdsRoot: true).Fault);
+        Assert.True(contained.Evaluator.CheckRootEntry(holder, "a", holdsRoot: false).IsAllowed);
+        Assert.Contains("never moved, replaced, or deleted", contained.Evaluator.CheckRootEntry(holder, "a", holdsRoot: true).Message, StringComparison.Ordinal);
+
+        // Everything else is allowed: a folder that holds no root, another file, a free name
+        Assert.True(contained.Evaluator.CheckRootEntry(plain, "plain", holdsRoot: true).IsAllowed);
+        Assert.True(contained.Evaluator.CheckRootEntry(other, "f/other.txt", holdsRoot: true).IsAllowed);
+        Assert.True(contained.Evaluator.CheckRootEntry(null, "free", holdsRoot: true).IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => contained.Evaluator.CheckRootEntry(plain, null!, holdsRoot: true));
+
+        // The follow mode has no roots: nothing is decided
+        Assert.True(follow.Evaluator.CheckRootEntry(leaf, "f/leaf.txt", holdsRoot: true).IsAllowed);
+        Assert.True(follow.Evaluator.CheckRootEntry(holder, "a", holdsRoot: true).IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates the decision on the name an operation that never follows a link acts on (the owner rules G1 and G2),
     ///     from the name's metadata: a link is refused with LinkRefused naming it (and the hint of the within and follow
     ///     modes) in the block mode and allowed in the within and follow modes; a hard-linked file is refused with

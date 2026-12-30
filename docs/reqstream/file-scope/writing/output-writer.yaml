@@ -241,6 +241,22 @@ sections:
                   - OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions
                   - OutputWriter_Move_NullArgumentsAndOutsideDestination_ThrowOrRefuseBeforeAnyRead
 
+              - id: FileScope-Writing-OutputWriter-RootEntries
+                title: >-
+                  The OutputWriter unit shall refuse, by file identity through the shared root decision, the file of a
+                  file root reached through a folder root or by a hard-link name with the Denied fault: for a deletion
+                  after the name rules, for a conditional deletion before the predicate runs, and for every write that
+                  replaces its destination before any temporary file is created; and shall skip it in the
+                  stale-temporary cleanup; and shall decide both ends of a move through the same decision.
+                justification: |
+                  Decomposes FileScope-Writing-RootsNeverChanged (decision C16). A file root grants one file, read-only
+                  (threat model R26), but a folder root that holds the same file also reached it, so the rule must be
+                  decided on the entry's identity at the one place each operation inspects its target, before anything
+                  is created or removed; the cleanup never faults for one entry.
+                tests:
+                  - OutputWriter_Delete_DeleteIf_Writes_FileRootLeaf_DeniedByIdentityNothingChanged
+                  - OutputWriter_DeleteStaleTemporaries_FileRootLeaf_Skipped
+
               - id: FileScope-Writing-OutputWriter-DeleteEmptyFolder
                 title: >-
                   The OutputWriter unit shall remove a name in its verified folder only when the entry is a folder that

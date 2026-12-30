@@ -388,6 +388,23 @@ sections:
             tests:
               - PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether
 
+          - id: FileScope-Policy-RootsNeverChanged
+            title: >-
+              The Policy subsystem shall decide, in one place and by file identity, never by path text, that no operation
+              of a scope deletes, replaces, or moves a root, the file of a file root, or a folder that holds a root,
+              with the faults a move uses (NotRegularFile for a root or a folder that holds one, Denied for the file of a
+              file root), and shall expose it through the scope's deletions, writes, and move.
+            justification: |
+              Decomposes FileScope-System-RootsNeverChanged (decision C16, threat model R33). The rule is the owner's:
+              a root, however it is reached, is the grant itself, so changing it would change what the scope may reach.
+              It only refuses, and the follow level, which has no roots, is unchanged.
+            children:
+              - FileScope-Policy-AccessEvaluator-RootEntry
+              - FileScope-Policy-Scope-RootRule
+              - FileScope-Policy-RootSet-HoldsRoot
+            tests:
+              - FileScope_RootRule_FollowLevel_Unchanged
+
           - id: FileScope-Policy-NameHazards
             title: >-
               In the within and block modes the Policy subsystem shall refuse paths containing alternate data stream
