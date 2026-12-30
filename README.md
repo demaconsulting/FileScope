@@ -40,9 +40,11 @@ lists, queries, writes, creates, deletes, or moves, however they are reached:
 | 2. I have links but stay under my roots | Enforced on every operation, including both ends of a move |
 | 3. Trust nothing (default) | Enforced on every operation, including both ends of a move |
 
-A deny pattern can only refuse. A denied path is refused with `Denied`, also when it does not exist, and the refusal
-confirms that the path is denied; a listing leaves a denied entry out and reports it as a diagnostic
-(`ScopedListing.Diagnostics`) rather than omitting it silently.
+A deny pattern can only refuse. A denied entry that exists, and the denied final name of a write, a creation, a
+deletion, or a move, are refused with `Denied`, also when nothing is there, and the refusal confirms that the path is
+denied. A read of a name that does not exist is the exception: it stays `NotFound`, as do the missing folders on the way
+to it, because nothing was opened to decide on (a residual that the CHANGELOG and the threat model state). A listing
+leaves a denied entry out and reports it as a diagnostic (`ScopedListing.Diagnostics`) rather than omitting it silently.
 
 A write is made at a name, and a symbolic link or junction at that name means what the level says:
 

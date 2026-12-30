@@ -37,28 +37,29 @@ scope's primitives:
 
 #### Key Methods
 
-**`Create(IReadOnlyList<string> patterns, PathRules rules)`** (requirement `FileScope-Policy-DenyRules-Syntax`) - parses
-every pattern with `PatternSplitter.Split` (a malformed pattern is `InvalidPattern`; a Windows drive-relative,
-root-relative, or device-namespace form is refused with the splitter's own path fault) and refuses, with
-`InvalidPattern` and the hint "write a deny pattern relative to the root, such as `**/.git` or `docs/secrets/**`", every
-pattern that could never match a key below a root and would silently under-block: a rooted or drive pattern, a pattern
-with a leading `..`, and a pattern that names no entry at all (such as `.`). It then compiles each pattern with
-`GlobMatcher.Compile`. A null argument or pattern throws `ArgumentNullException`; no patterns return `None`.
-`Scope.Create` calls it before any root is opened, so a refusal leaks no handle.
+**`Create(IReadOnlyList<string> patterns, PathRules rules)`** (requirements `FileScope-Policy-DenyRules-Syntax`,
+`-InvalidPattern`, `-NullArguments`, and `-NoPatterns`) - parses every pattern with `PatternSplitter.Split` (a malformed
+pattern is `InvalidPattern`; a Windows drive-relative, root-relative, or device-namespace form is refused with the
+splitter's own path fault) and refuses, with `InvalidPattern` and the hint "write a deny pattern relative to the root,
+such as `**/.git` or `docs/secrets/**`", every pattern that could never match a key below a root and would silently
+under-block: a rooted or drive pattern, a pattern with a leading `..`, and a pattern that names no entry at all (such as
+`.`). It then compiles each pattern with `GlobMatcher.Compile`. A null argument or pattern throws
+`ArgumentNullException`; no patterns return `None`. `Scope.Create` calls it before any root is opened, so a refusal
+leaks no handle.
 
-**`IsDenied(IReadOnlyList<string> key)`** (requirement `FileScope-Policy-DenyRules-PrefixRule`) - the prefix rule: the
-key is denied when the key, or any prefix of it (a folder above it), matches a pattern, so a pattern that matches a
-folder withholds everything inside it and a denied ancestor needs no special case. An empty key (the root itself) is
-never denied. The match is the internal `GlobMatcher.IsMatch(PathKey)` on the segments, **never**
-`GlobPattern.IsMatch(string)`, which answers false for text that does not parse as a path (a segment such as `a:b`) and
-would fail open; a segment of odd text is matched as data. `**` matches zero segments, so `secrets/**` matches `secrets`
-itself.
+**`IsDenied(IReadOnlyList<string> key)`** (requirements `FileScope-Policy-DenyRules-PrefixRule`, `-FolderPattern`, and
+`-RootNotDenied`) - the prefix rule: the key is denied when the key, or any prefix of it (a folder above it), matches a
+pattern, so a pattern that matches a folder withholds everything inside it and a denied ancestor needs no special case.
+An empty key (the root itself) is never denied. The match is the internal `GlobMatcher.IsMatch(PathKey)` on the
+segments, **never** `GlobPattern.IsMatch(string)`, which answers false for text that does not parse as a path (a segment
+such as `a:b`) and would fail open; a segment of odd text is matched as data. `**` matches zero segments, so
+`secrets/**` matches `secrets` itself.
 
-**`IsEntryDenied(IReadOnlyList<string> key)`** - whether a pattern matches the whole key, for a caller that has decided
-every folder above (the subtree scan, which checks each level as it goes, and the per-entry re-check of a tree
-deletion).
+**`IsEntryDenied(IReadOnlyList<string> key)`** (requirement `FileScope-Policy-DenyRules-EntryAlone`) - whether a pattern
+matches the whole key, for a caller that has decided every folder above (the subtree scan, which checks each level as it
+goes, and the per-entry re-check of a tree deletion).
 
-**`CouldDenyBelow(IReadOnlyList<string> folder)`** (requirement `FileScope-Policy-DenyRules-Subtree`) - whether a
+**`CouldDenyBelow(IReadOnlyList<string> folder)`** (requirement `FileScope-Policy-DenyRules-Pruning`) - whether a
 pattern could still match an entry strictly below the folder (`GlobMatcher.CouldMatchBelow`), so a subtree that cannot
 hold a denied entry is never listed. `docs/secrets/**` can match below `docs` but not below `other`.
 
@@ -67,25 +68,26 @@ the short (8.3) alias shape (`PathSyntax.IsShortNameShape`, which is independent
 short-name file system mounted on another operating system keeps the rule). *Where* a name is refused for it is the
 caller's decision (see *Short Names*).
 
-**`SegmentsBelow(string realPath, HeldRoot root, PathRules rules)`** (requirement `FileScope-Policy-DenyRules-Anchor`) -
-the key of a real path: the real path is parsed, collapsed, and the segments after the root's real segments are
-prepared into form C. The root's own path gives an empty key. A path that cannot be parsed, or that is shorter than the
-root, returns `null`, and the caller fails closed (`Denied`).
+**`SegmentsBelow(string realPath, HeldRoot root, PathRules rules)`** (requirements `FileScope-Policy-DenyRules-Anchor`,
+`-AnyDepth`, `-RealPathLocation`, and `-OutsideRoot`) - the key of a real path: the real path is parsed, collapsed, and
+the segments after the root's real segments are prepared into form C. The root's own path gives an empty key. A path
+that cannot be parsed, or that is shorter than the root, returns `null`, and the caller fails closed (`Denied`).
 
-**`ScanSubtree(primitives, folder, name, source, destination, input)`** (requirement
-`FileScope-Policy-DenyRules-Subtree`) - the bounded scan. It opens the folder `name` in the held `folder` without
-following a link (`OpenChild` with `ReadFolder`), and walks its subtree with an explicit stack, one frame per level,
-listing each folder with `ListNames`. For every entry at relative path `r` it refuses with `Denied` when the key
-`source + r` is denied or, when a `destination` key is given, `destination + r` is denied: the pre-move and the
-post-move anchor (a root-anchored pattern stops matching when an ancestor moves and starts matching when something moves
-under it). A folder is entered only when a pattern could still match below it at either place (`CouldDenyBelow`), so a
-subtree that provably holds nothing denied is never listed. A link is checked by its own name and never entered (it
-moves and is removed as a link, rule G6); a name that is gone, or is now a link or a file, is not a folder to enter. The
-scan **fails closed** (`Denied` with `UnprovableHint`) when it cannot prove the subtree free: more than `MaxScanEntries`
-entries, deeper than `MaxScanDepth` levels, a folder on another mount (`GetMountId`, when the primitives report it), or
-a folder it may not read. The top name that is no longer a folder is `Changed`. Every handle is closed before the call
-returns, because Windows would refuse the rename of a folder that is held; operating-system errors that are not
-decisions propagate as `IOException`.
+**`ScanSubtree(primitives, folder, name, source, destination, input)`** (requirements
+`FileScope-Policy-DenyRules-Subtree`, `-SubtreeMove`, `-SubtreeLinks`, `-OtherMount`, `-EntryLimit`, `-DepthLimit`,
+`-Changed`, and `-HandlesClosed`) - the bounded scan. It opens the folder `name` in the held `folder` without following
+a link (`OpenChild` with `ReadFolder`), and walks its subtree with an explicit stack, one frame per level, listing each
+folder with `ListNames`. For every entry at relative path `r` it refuses with `Denied` when the key `source + r` is
+denied or, when a `destination` key is given, `destination + r` is denied: the pre-move and the post-move anchor (a
+root-anchored pattern stops matching when an ancestor moves and starts matching when something moves under it). A folder
+is entered only when a pattern could still match below it at either place (`CouldDenyBelow`), so a subtree that provably
+holds nothing denied is never listed. A link is checked by its own name and never entered (it moves and is removed as a
+link, rule G6); a name that is gone, or is now a link or a file, is not a folder to enter. The scan **fails closed**
+(`Denied` with `UnprovableHint`) when it cannot prove the subtree free: more than `MaxScanEntries` entries, deeper than
+`MaxScanDepth` levels, a folder on another mount (`GetMountId`, when the primitives report it), or a folder it may not
+read. The top name that is no longer a folder is `Changed`. Every handle is closed before the call returns, because
+Windows would refuse the rename of a folder that is held; operating-system errors that are not decisions propagate as
+`IOException`.
 
 #### Short Names
 

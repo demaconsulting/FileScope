@@ -42,8 +42,8 @@ open.
 
 Each requirement is followed by the tests that verify it.
 
-**FileScope-Policy-DenyRules-Syntax** - a pattern is a glob that is matched as data, and one that could silently deny
-nothing is refused when the rules are created:
+**FileScope-Policy-DenyRules-Syntax**, **-InvalidPattern**, **-NullArguments**, and **-NoPatterns** - a pattern is a
+glob that is matched as data, and one that could silently deny nothing is refused when the rules are created:
 
 - `DenyRules_IsDenied_Braces_Expanded` - brace alternatives are expanded (`{.git,.ssh}`, `*.{pem,key}`), so a pattern
   denies each alternative and not the literal text with braces, which would silently match nothing.
@@ -57,7 +57,8 @@ nothing is refused when the rules are created:
   embedded null character are refused with `InvalidPattern`; a null pattern, a null list, and null path rules throw
   `ArgumentNullException`; no patterns is the empty rules, and one pattern is not.
 
-**FileScope-Policy-DenyRules-PrefixRule** - a path is denied when it, or a folder above it, matches a pattern:
+**FileScope-Policy-DenyRules-PrefixRule**, **-FolderPattern**, **-RootNotDenied**, and **-EntryAlone** - a path is
+denied when it, or a folder above it, matches a pattern:
 
 - `DenyRules_IsDenied_PrefixRule_AncestorDeniesDescendants` - with the patterns `secrets` and `**/.git`, `secrets`, a
   file below it, a `.git` folder at any depth, and a file below one are denied, while a sibling named `secret`, a
@@ -70,7 +71,7 @@ nothing is refused when the rules are created:
   above (the scan, and the per-entry check of a tree deletion) matches the key and not its ancestors, while `IsDenied`
   of the same child key is denied.
 
-**FileScope-Policy-DenyRules-Case** - case and Unicode form cannot avoid a pattern:
+**FileScope-Policy-DenyRules-Case** and **-Normalization** - case and Unicode form cannot avoid a pattern:
 
 - `DenyRules_IsDenied_CaseAndNormalization_IgnoredOnEveryRuleSet` - under both the Posix and the Windows rules a path
   that differs from the pattern only by case, and a name spelled decomposed (`cafe` and a combining accent) against a
@@ -82,7 +83,8 @@ nothing is refused when the rules are created:
   every operating system (a short-name file system can be mounted anywhere), and `plain`, `key.pem`, `a~b`, and no
   names do not.
 
-**FileScope-Policy-DenyRules-Anchor** - patterns are relative to the deepest root that contains the entry:
+**FileScope-Policy-DenyRules-Anchor**, **-AnyDepth**, **-RealPathLocation**, and **-OutsideRoot** - patterns are
+relative to the deepest root that contains the entry:
 
 - `DenyRules_IsDenied_RootAnchoredVersusNameAnchored_DifferByDepth` - `secrets` denies only the root-level name, while
   `**/secrets` denies the name at any depth, including the root level.
@@ -90,7 +92,8 @@ nothing is refused when the rules are created:
   Unicode normalization form C (a decomposed name is returned composed), the root itself has an empty key, and a path
   above the root yields no key (the caller then fails closed). The real path is read from a real tree.
 
-**FileScope-Policy-DenyRules-Subtree** - the contents of a folder are scanned before and after a move or a deletion:
+**FileScope-Policy-DenyRules-Subtree**, **-SubtreeMove**, **-SubtreeLinks**, and **-Pruning** - the contents of a folder
+are scanned before and after a move or a deletion:
 
 - `DenyRules_CouldDenyBelow_PrunesLiteralBases` - a folder that no pattern could match below is pruned and one that some
   pattern could still match below is not, for the literal base of `docs/secrets/**` (the root, `docs`, and
@@ -108,7 +111,8 @@ nothing is refused when the rules are created:
   listings hold no path under the outside folder), and the same link is `Denied` when a pattern matches the link's own
   name.
 
-**FileScope-Policy-DenyRules-FailClosed** - what cannot be proved free of denied names is refused:
+**FileScope-Policy-DenyRules-OtherMount**, **-EntryLimit**, **-DepthLimit**, **-Changed**, and **-HandlesClosed** - what
+cannot be proved free of denied names is refused, and no scan leaves a folder open:
 
 - `DenyRules_ScanSubtree_OtherMount_Unprovable` - (skipped where the platform reports no mounts) a folder below the top
   that is reported on another mount is refused with `Denied` and the message of the unprovable hint, and no handle is

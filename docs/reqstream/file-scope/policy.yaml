@@ -527,12 +527,30 @@ sections:
               - FileScope-Policy-PathWalker-DenyReal
               - FileScope-Policy-PathWalker-DenyLinks
               - FileScope-Policy-DenyRules-Syntax
+              - FileScope-Policy-DenyRules-InvalidPattern
+              - FileScope-Policy-DenyRules-NullArguments
+              - FileScope-Policy-DenyRules-NoPatterns
               - FileScope-Policy-DenyRules-PrefixRule
+              - FileScope-Policy-DenyRules-FolderPattern
+              - FileScope-Policy-DenyRules-RootNotDenied
+              - FileScope-Policy-DenyRules-EntryAlone
               - FileScope-Policy-DenyRules-Case
+              - FileScope-Policy-DenyRules-Normalization
               - FileScope-Policy-DenyRules-Aliases
               - FileScope-Policy-DenyRules-Anchor
+              - FileScope-Policy-DenyRules-AnyDepth
+              - FileScope-Policy-DenyRules-RealPathLocation
+              - FileScope-Policy-DenyRules-OutsideRoot
               - FileScope-Policy-DenyRules-Subtree
-              - FileScope-Policy-DenyRules-FailClosed
+              - FileScope-Policy-DenyRules-SubtreeMove
+              - FileScope-Policy-DenyRules-SubtreeLinks
+              - FileScope-Policy-DenyRules-Pruning
+              - FileScope-Policy-DenyRules-OtherMount
+              - FileScope-Policy-DenyRules-EntryLimit
+              - FileScope-Policy-DenyRules-DepthLimit
+              - FileScope-Policy-DenyRules-Changed
+              - FileScope-Policy-DenyRules-HandlesClosed
+
             tests:
               - PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether
 
