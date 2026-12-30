@@ -132,7 +132,7 @@ Each requirement is followed by the tests that verify it.
 - `FileAccessCommandLine_CreateContentScope_NoSourceFiles_WorkingDirectoryOnly` - the working directory only.
 - `FileAccessCommandLine_CreateContentScope_InvalidSourceFile_Throws` - an empty or null entry and null arguments throw.
 - `FileAccessCommandLine_CreateContentScope_SourceFolderMissing_RefusedNotFound` - a source folder that does not exist
-  is refused with `NotFound` and is not skipped.
+  is refused with `NotFound` and is not skipped, and the message names the folder and the source file, not a root.
 
 **FileScope-Policy-FileAccessCommandLine-NoReducedGuarantees** - no opt-in:
 

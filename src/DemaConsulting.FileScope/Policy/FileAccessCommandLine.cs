@@ -582,6 +582,15 @@ public sealed class FileAccessCommandLine
                 {
                     continue;
                 }
+                catch (PathException ex) when (ex.Fault == PathFault.NotFound)
+                {
+                    // The user never named this root, so the shared "pass an existing ... as a root" fix would mislead
+                    throw new PathException(
+                        PathFault.NotFound,
+                        folder,
+                        $"it is the folder of '{file}', which the command line names as a document or configuration file; check the path of that file",
+                        ex);
+                }
 
                 scope.Dispose();
                 scope = created;

@@ -130,6 +130,7 @@ Option value '--allow-root' is not valid; it cannot be used with --file-access f
 Option value '--file-access' is not valid; it needs a mode: follow, within, or block.
 Option value '--allow-root' is not valid; it needs a folder or file.
 Path 'build/out' does not exist; pass an existing regular file or folder as a root.
+Path '/work/cfg' does not exist; it is the folder of 'cfg/tool.yaml', which the command line names as a document or configuration file; check the path of that file.
 Path '//server/share' is on a network share or a file system not known to be local; use a root on a local file system, or run with --file-access follow.
 ```
 
@@ -141,7 +142,10 @@ Where each is raised:
 - The conflict is raised by the finish step with `InvalidOption`.
 - The two missing-value messages are raised by `Consume` at the end of the list, by `Accept` for a blank root, and by
   `MissingValue`, with `InvalidOption`.
-- The missing root is the catalog's message of `Scope.Create` (`NotFound`) and never names the option.
+- The missing explicit root is the catalog's message of `Scope.Create` (`NotFound`) and never names the option.
+- The missing folder of a source file (a default root the user never named) is raised by the finish step with
+  `NotFound`: the message names the folder and the source file as given, because the catalog's "pass an existing
+  ... as a root" would name a root the user never gave.
 - The network message is the catalog's with the command-line fix instead of the catalog's, raised by the finish step
   (`NetworkRefused`).
 

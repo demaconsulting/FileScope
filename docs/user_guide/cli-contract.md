@@ -119,13 +119,16 @@ Error: Option value '--allow-root' is not valid; it cannot be used with --file-a
 Error: Option value '--file-access' is not valid; it needs a mode: follow, within, or block.
 Error: Option value '--allow-root' is not valid; it needs a folder or file.
 Error: Path 'build/out' does not exist; pass an existing regular file or folder as a root.
+Error: Path '/work/cfg' does not exist; it is the folder of 'cfg/tool.yaml', which the command line names as a document or configuration file; check the path of that file.
 Error: Path '//server/share' is on a network share or a file system not known to be local; use a root on a local file system, or run with --file-access follow.
 ```
 
 The first message is for any other value, and the next four are for the legacy values (`no-symlinks,roots` gets the
 message of `roots,no-symlinks`). These, the conflict, and the two missing-value messages have the fault
 `InvalidOption`. A missing root has the fault `NotFound`, and a root on a network share has `NetworkRefused`. The
-missing-root message names the root as the user wrote it.
+missing-root message names the root as the user wrote it. When the missing folder is a default root, the folder of a
+source file the user never named as a root, the `NotFound` message names that folder and the source file, and does not
+suggest a root.
 
 - **Printing.** A tool prints the message as is, after `Error: `. A tool whose errors carry a code may put the code
   before the message (`Error: usage-error: Option value ...`), but it must not reword the message or split it into a

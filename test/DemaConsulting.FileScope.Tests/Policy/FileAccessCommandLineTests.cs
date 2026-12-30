@@ -945,7 +945,7 @@ public class FileAccessCommandLineTests
 
     /// <summary>
     ///     Validates that a source folder that does not exist is a real fault, not a skipped candidate: it is refused with
-    ///     NotFound and the catalog message, naming the folder.
+    ///     NotFound and a message that names the folder and the source file, not the advice for an explicit root.
     /// </summary>
     [Fact]
     public void FileAccessCommandLine_CreateContentScope_SourceFolderMissing_RefusedNotFound()
@@ -960,7 +960,11 @@ public class FileAccessCommandLineTests
         // Assert
         Assert.Equal(PathFault.NotFound, error.Fault);
         Assert.Equal(tree.R("absent"), error.Input);
-        Assert.Equal($"Path '{tree.R("absent")}' does not exist; pass an existing regular file or folder as a root.", error.Message);
+        Assert.Equal(
+            $"Path '{tree.R("absent")}' does not exist; it is the folder of 'absent/a.md', which the command line names "
+            + "as a document or configuration file; check the path of that file.",
+            error.Message);
+        Assert.DoesNotContain("as a root", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>
