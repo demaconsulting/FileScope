@@ -284,6 +284,8 @@ The contract for the tool:
 - It calls `CreateContentScope` before it opens any input, so that every mistake is reported first, and disposes the
   scope when the run ends. A tool that needs other settings (`ReadOnly`, for example) calls `CreateContentOptions` and
   builds the scope from the options with `with`; it never sets `AcceptReducedGuarantees` or `AllowHardLinks` on them.
+  The same holds for `DenyPatterns` of a tool that must withhold parts of a root (there is no command-line option for
+  them): set them only when the link mode is not `follow`, because a scope refuses deny patterns at `follow`.
 - It reads and writes host paths through `Scope.Trusted` and content paths through the content scope (see *Host Paths
   and Content Paths*).
 - It prints the help lines of `HelpLines` and the messages of the helper as they are (see *File-Access Messages*).

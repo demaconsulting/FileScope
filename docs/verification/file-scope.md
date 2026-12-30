@@ -15,11 +15,10 @@ in the fault-injecting test seam described in the introduction, and in the fail-
 primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
 local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` and, for the glob, resource, file-root, and file-access scenarios, its
-partials `FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`, `FileScopeTests.FileRoots.cs`, and
-`FileScopeTests.FileAccessOptions.cs` in the
-`DemaConsulting.FileScope.Tests` project; test names
-use the prefix `FileScope`.
+System tests reside in `FileScopeTests.cs` and, for the glob, resource, file-root, file-access, and deny-pattern
+scenarios, its partials `FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`, `FileScopeTests.FileRoots.cs`,
+`FileScopeTests.FileAccessOptions.cs`, and `FileScopeTests.DenyPatterns.cs` in the `DemaConsulting.FileScope.Tests`
+project; test names use the prefix `FileScope`.
 
 ## Test Environment
 
@@ -286,7 +285,7 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `TryMove` performs the move and marks the decision reduced.
 - **AccessRules**: `FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied` - a read-only within scope reads a
   file, refuses a write with `Denied` and leaves the file unchanged, and `Check` reports the same decisions for read
-  and write access.
+  and write access. The deny patterns of an access rule are verified by the scenarios of *Deny Patterns* below.
 - **ContainedListing**: `FileScope_ContainedList_LinkToOutside_ReportedNotFollowed` - in the within and block modes a
   folder is listed with a link to the outside reported as `Link`, no outside name appears, and listing through the
   link is refused. `FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked` (Ubuntu) and
@@ -655,6 +654,75 @@ safety only, and report their outcome counts.
   kind it cannot is reported with a reason and is not one the run requires (so a run with `FILESCOPE_REQUIRE_LINKS=1`
   fails for a supported kind the machine cannot create); a link that would leave the workspace throws `PathException`.
 
+### Deny Patterns
+
+The scenarios below are in `FileScopeTests.DenyPatterns.cs`. Each one builds a real temporary tree whose `root` folder
+holds a denied folder (and, where needed, a denied file) and a sibling that is not denied, opens a contained scope with
+`ScopeOptions.DenyPatterns`, and asserts the fault (`Denied` unless another is named) and that nothing was read,
+created, changed, moved, or deleted, by comparing the tree and the content of the denied files with what they were
+before the call. A sibling that is not denied is the control wherever a refusal could otherwise come from a scope that
+refuses everything.
+
+- **DenyPatterns**: `FileScope_DenyPatterns_AtFollow_ThrowsInvalidOption` - the follow mode has no boundary to anchor
+  patterns to, so a scope with deny patterns is refused with `InvalidOption` at creation, while the same options
+  without patterns create the trusted scope;
+  `FileScope_DenyPatterns_EveryOperation_DeniedAtWithinAndBlock` - at Within and at Block the reads and queries, the
+  listing of a denied folder, every write and creation (also of a new name below a denied folder), every deletion (the
+  predicate of a conditional deletion never runs), and both ends of a move are `Denied`, with nothing created, changed,
+  moved, or deleted, and the sibling works (this scenario is also evidence for *AccessRules*);
+  `FileScope_DenyPatterns_DeniedAncestor_DeniesEverythingBelowIncludingNewNames` - a pattern that matches a folder
+  denies everything below it, including names that do not exist yet: a write, a creation, a folder creation, and a move
+  into a missing chain below a denied folder, whether the denied folder exists or not, are refused before any folder is
+  created;
+  `FileScope_DenyPatterns_NestedRoots_AnchoredToDeepestRoot` - with a nested root, a pattern is anchored to the deepest
+  root that grants the access, so the outer-anchored spelling does not match below the inner root and the inner-anchored
+  one does;
+  `FileScope_DenyPatterns_NoPatterns_BehaviorUnchanged` - the control: without deny patterns the operations that a
+  pattern refuses are allowed in every link mode, so the default path is untouched.
+- **DenyPatternsLinks**: `FileScope_DenyPatterns_LinkIntoDeniedFolder_DeniedAtWithin_LinkRefusedAtBlock` - a link
+  into a denied folder is decided on its target's real path: at Within the read, the listing, and the write through the
+  link are `Denied` and nothing behind the link is read or written, and at Block the link itself is `LinkRefused` before
+  anything behind it is looked at; `FileScope_DenyPatterns_WriteThroughLinkToDeniedTarget_DeniedAtWithin` - a write
+  through a link to a file in a denied folder, and through a link to a denied name in an allowed folder, is `Denied` and
+  the target keeps its content (a symbolic link to a file needs a privilege on Windows, where the scenario is skipped
+  without it and failed instead where the run requires links);
+  `FileScope_DenyPatterns_HardLinkIntoDeniedFile_RefusedByDefault`
+  - the documented residual: a hard link to a denied file is `HardLinkRefused` by default, so the file is not read under
+  another name, and with `AllowHardLinks` the other name reads the file (deny decides by name) while the denied name
+  itself stays `Denied`.
+- **DenyPatternsMoves**: `FileScope_DenyPatterns_MoveIntoAndOutOfDeniedArea_Denied` - a file moved into a denied area
+  (also one that does not exist yet) and a file or a folder moved out of one are `Denied`, and nothing is created or
+  moved; `FileScope_DenyPatterns_FolderMove_AnchorShift_RefusedWhenSubtreeHoldsDenied` - a root-anchored pattern stops
+  matching when an ancestor moves (`docs` to `pub` would make `pub/secrets`) and starts matching when a folder moves
+  under a name (`tmp/docs` to `docs`), so both moves are refused while the subtree holds a denied entry, a folder that
+  no pattern could match below is moved, and the refused folder stays where it was;
+  `FileScope_DenyPatterns_FolderMove_NameAnchoredPatternSurvivesMove` - a name-anchored pattern survives a move: a file
+  moves between allowed folders, a folder that holds the denied name anywhere below it cannot move, and the denied name
+  cannot be renamed away; `FileScope_DenyPatterns_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted` - a tree
+  deletion is refused up front when the subtree holds a denied entry at any depth and nothing is deleted (not even
+  the entries that are not denied), while a tree without one is deleted.
+- **DenyPatternsListings**: `FileScope_DenyPatterns_ListingAndGlob_DeniedEntriesReportedAsDiagnostics` - a listing
+  leaves a denied entry out and names it in `ScopedListing.Diagnostics` as `Refused` with `Denied`, and a glob neither
+  matches nor lists below a denied folder and names the folder or the file in its diagnostics, so nothing is silently
+  omitted.
+- **DenyPatternsAliases**: `FileScope_DenyPatterns_CaseVariants_Denied` - every case variant of the folder, the file,
+  and the pattern's own spelling is denied at Within and Block on every platform (on a case-sensitive file system the
+  variants are other, equally denied names);
+  `FileScope_DenyPatterns_Windows_ShortNameAliasOfDeniedName_Refused` (Windows; skipped where
+  8.3 names are disabled on the volume) - a written alias of a denied name is `ShortName` at the lexical gate, and a
+  junction whose target text is the alias of the denied folder is decided on the long real path and is `Denied`
+  (`LinkRefused` at Block); `FileScope_DenyPatterns_Windows_ShortNameAliasInLinkTarget_Refused` (Windows; needs a
+  symbolic link to a file and 8.3 names) - a link whose target's final name is the alias of a denied name is `ShortName`
+  at Within (the name is text and is never resolved to a real path, so only its shape can be judged) and
+  `LinkRefused` at Block, and the target keeps its content;
+  `FileScope_DenyPatterns_Windows_ExtendedPrefixTrailingDotSpaceAndStream_CannotAvoidDeny` (Windows) - the `\\?\` prefix
+  of a denied path is `Denied` (the same entry, decided on its real path), a trailing dot or space is `InvalidName`, an
+  alternate data stream is `AlternateStream`, and the content is never read through any of them;
+  `FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName` (Ubuntu and macOS; skipped on Windows,
+  where the lexical gate refuses every written alias shape first) - on a file system that is not local (accepted only
+  with reduced guarantees) a name shaped like a short alias is `ShortName` where an alias could name a denied entry,
+  while the same name on a local file system is an ordinary name.
+
 ### Reading Referenced Content
 
 The scenarios below use only the public API (`Scope`, `ContentLocation`, `MemoryResources`, `IResourceResolver` and its
@@ -696,7 +764,6 @@ scenarios:
 
 - **Configuration**: `FileScope_ConfigLocator_RepositoryRootStop_DoesNotSearchAbove`,
   `FileScope_ConfigBase_RelativeEntry_ResolvesAgainstConfigFolder`, `FileScope_Expand_UndefinedVariable_Throws`.
-- **AccessRules** (deny patterns): `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`.
 - **CommandLine**: implemented; its scenarios are *FileAccessOptions* and *FileAccessNoReducedGuarantees* above.
 - **ReplaceInPlace**: `FileScope_ReplaceInPlace_ThroughLink_TargetRewrittenLinkKept`,
   `FileScope_ReplaceInPlace_ContentChanged_ThrowsChanged`.

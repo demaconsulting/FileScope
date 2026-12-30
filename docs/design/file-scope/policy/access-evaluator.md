@@ -5,8 +5,11 @@
 `AccessEvaluator` (internal, `src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs`) is the single place where
 FileScope decides whether a written path, a link met during a walk, or an opened entry is allowed. In the contained
 modes it decides twice: once on the written path before any I/O, and again on the facts of the open handle, which makes
-reads safe against links created or swapped after the first check. It also makes the read-only decision of a scope;
-deny patterns are planned for a later step.
+reads safe against links created or swapped after the first check. It also makes the read-only decision of a scope and
+applies the scope's deny patterns (decision C17, issue 58): on the real path of every opened entry, on the exact name an
+operation will use, at both ends of a move, and on what a listing reports. The patterns themselves, and the bounded
+scan of a subtree, are the `DenyRules` unit (see *DenyRules*); this unit decides where in the order of faults they are
+asked and what they are asked about.
 
 #### Data Model
 
@@ -15,6 +18,8 @@ deny patterns are planned for a later step.
 | `Roots` | `RootSet` | The scope's roots, link mode, base folder, and primitives. |
 | `AllowHardLinks` | `bool` | True to allow files with more than one hard link in the contained modes (decision D2). |
 | `ReadOnly` | `bool` | True when the scope allows only reading. |
+| `Deny` | `DenyRules` | The compiled deny patterns; `DenyRules.None` (denies nothing) when there are none. |
+| `HasDenyRules` | `bool` | True when `Deny` holds a pattern; every deny step is behind it. |
 
 The evaluator is immutable and thread-safe. Every method returns a `PathDecision` (allowed, or refused with a
 `PathFault` and the path as the caller wrote it); none throws for a refusal.
@@ -87,21 +92,72 @@ root, is never moved, replaced, or deleted); everything else, and everything in 
 and false for an entry that is only replaced or named. A null `input` throws `ArgumentNullException`. `Move`, `Delete`,
 `DeleteIf`, the replacing writes, and `DeleteTree` call it; the cleanup and `DeleteEmptyFolder` make the equivalent
 identity decision directly (`IsFileRootLeaf`, `IsHeldRoot`).
-**`CheckFolderCreation(string input)`** (issue 56, decision C15) - the place where the deny patterns of a scope will
-decide the creation of a folder (planned, issue 58). It is called by `OutputWriter.CreateFolder` once the name is known
-to be free and before the folder is created. There are no deny patterns yet, so it allows every name and decides
-nothing; no requirement relies on it.
 
-**`CheckMoveEnds(MoveEnds ends)`** (requirement `FileScope-Policy-AccessEvaluator-MoveEnds`, issue 57, decision C15) -
-the place where the deny patterns of a scope will re-check a move at both ends (planned, issue 58): the source and the
-destination as they will be after the move, and, for a folder, what is inside it. It is the seam of a move, called by
-`OutputWriter.Move` last, after the name rules and the operation's own checks and before any folder is created or
-anything is renamed. `MoveEnds` (internal record) carries what is known of both ends: the source and destination as
-written, the held root each was reached under (`null` in the follow mode) with its segments below that root, what the
-source name holds, what the destination name holds (`null` when it is free), and whether the caller asked to
-overwrite. A null `ends` throws `ArgumentNullException`. There are no deny patterns yet, so the method ships **no deny
-logic**: it allows every pair of ends (the allowed decision names the source) and decides nothing today. The name
-rules of a move (a link at `Block`, a hard-linked name) are not here; they come first, per name, from `CheckNameEntry`.
+**`CheckDeniedName(FsHandle folder, IReadOnlyList<string> names, string input)`** (requirement
+`FileScope-Policy-AccessEvaluator-DenyName`, decision C17) - the rule of the final name for the deny patterns (G7 step
+3). A final name is the one component of a change that the walk does not open, so it has no real path of its own: the
+method reads the real path of the held, verified folder from its handle (`Primitives.GetRealPath`, an extra call made
+only when the scope has deny patterns, never the caller's text), finds the deepest root that contains it
+(`RootSet.RootForRealPath`), and matches the folder's segments below that root plus `names` with the prefix rule of
+`DenyRules`. `names` is one final name, or the folders still to be created followed by the final name (decided once,
+before the first folder is created). The decision does not depend on the name existing, so a denied name is refused
+whether or not anything is there. A folder whose real path is unknown or under no root is `Changed`; a real path that
+cannot be read into segments is `Denied` with the unprovable hint (fail closed). After the match, **a name with the
+short (8.3) alias shape** (`DenyRules.HasAliasShape`, which is independent of the operating system) is refused with
+`ShortName` when `Roots.Rules.IsWindows` or the folder's locality is not `Local`: the name is text (the caller's, or the
+target of a link), so on Windows it could be an alias that the handle walk never resolved to a long real path, and on a
+file system that is not local an alias is echoed as looked up. A scope without deny patterns, or without roots (the
+follow mode), allows every name. Callers: `ParentWalker` (`ReachGated`, `CreateMissing`, `ReachWriteTarget`),
+`CheckFolderCreation`, and `CheckMoveEnds` (through the same private routine, `KeyOfNames`).
+
+**`CheckFolderCreation(FsHandle folder, string name, string input)`** (issue 56, decision C15; requirement
+`FileScope-Policy-AccessEvaluator-FolderCreation`) - the single place where the creation of a folder is decided once its
+name is known to be free. `OutputWriter.CreateFolder` calls it immediately before `Primitives.CreateFolder`, and it
+decides `CheckDeniedName(folder, [name], input)`: the real path of the held folder is **read again** at that moment, so
+a folder above it that was renamed since the reach was decided is caught, and a denied name is refused before anything
+is created, also when the folder already exists (the reach refuses it earlier, whether or not it exists). Nothing is
+decided in a scope without deny patterns.
+
+**`CheckMoveEnds(MoveEnds ends)`** (requirement `FileScope-Policy-AccessEvaluator-MoveEnds`, issue 57, decision C15,
+decision C17) - the operation's own check of a move for the deny patterns, called by `OutputWriter.Move` last, after the
+name rules and `CheckOwn` and before any folder is created or anything is renamed. `MoveEnds` (internal record) carries
+what is known of both ends: the source and destination as written, the held root each was reached under (`null` in the
+follow mode) with its segments below that root, what the source name holds, what the destination name holds (`null` when
+it is free), whether the caller asked to overwrite, and the handles and names the deny rules need: `SourceFolder` and
+`SourceName` (the held folder that holds the source, and its final name), and `DestinationFolder` with
+`DestinationNames` (the held folder that holds the destination, or the deepest existing folder on its way, and the names
+below it: the final name, or the folders still to be created followed by the final name). A null `ends` throws
+`ArgumentNullException`. Without deny patterns every pair of ends is allowed (the allowed decision names the source).
+With them:
+
+1. **Source end.** `KeyOfNames(SourceFolder, [SourceName])` re-reads the held folder's real path and matches the key
+   with the prefix rule: a denied entry is never moved out, because moving is how a denied entry would be un-denied.
+2. **Destination end, as it will be after the move**, from `DestinationFolder` and `DestinationNames`, below the deepest
+   root of *that* folder (which can differ from the source's root): moving into a denied area is refused, also when the
+   area's folders do not exist yet. An alias-shaped name is refused as `CheckDeniedName` refuses it.
+3. **The anchor shift, for a folder source only.** Let `S` be the source's key and `D` the destination's. A pattern is
+   anchored to a root, so `docs/secrets/**` stops matching when `docs` moves to `pub` and starts matching when
+   `tmp/docs` moves to `docs`. The subtree is scanned (`DenyRules.ScanSubtree`, bounded, failing closed) and the move is
+   refused when an entry in it is denied where it is now (`S + r`) or where it will be (`D + r`). The scan is skipped
+   when no pattern could match below `S` or below `D` (`DenyRules.CouldDenyBelow`), so a subtree that is provably free
+   is never listed. A file or a link is covered by the two ends alone.
+
+A refusal is `Denied`, `ShortName` (alias shape), or `Changed` (a held folder no longer under a root). Operating-system
+errors of the scan are not decisions and propagate. The name rules of a move (a link at `Block`, a hard-linked name) are
+not here; they come first, per name, from `CheckNameEntry`.
+
+**`CheckSubtree(FsHandle folder, string name, string input)`** (requirement
+`FileScope-Policy-AccessEvaluator-DenySubtree`) - the decision of the tree deletion: the folder's own key below its root
+is matched first (`KeyOfNames`), then, when a pattern could match below it, its subtree is scanned with no destination
+(`DenyRules.ScanSubtree`). It returns the decision and the key, which `TreeDeleter` keeps for the per-entry re-check
+while it removes. A scope without deny patterns or roots allows and returns an empty key.
+
+**`DeniedListedNames(string? realPath, IReadOnlyList<DirectoryEntry> entries)`** (requirement
+`FileScope-Policy-AccessEvaluator-DenyListing`) - which of the names a listing returned are denied, for `Scope.List`:
+each name is matched as the folder's real path (from the folder's handle) plus the name, below the deepest root. A
+listed name is the name the file system stores, so it is not tested for the alias shape. When the real path is unknown,
+or lies under no root, or cannot be read into segments, nothing can be proved free and **every** name is denied (fail
+closed). An empty list in a scope without deny patterns.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
@@ -171,11 +227,23 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
    exception is for hard-linked files only: a folder's link count counts its entries (APFS) or subfolders (Linux), and
    folders are never hard-linked on the file systems accepted as local (HFS+, which allows it, is refused by step 3 or
    marked reduced), so a folder's real path is always known.
-6. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, `Facts`, or `DeleteFile` is refused
+6. **The deny patterns** (requirement `FileScope-Policy-AccessEvaluator-DenyOpened`, decision C17), when the scope has
+   any: after locality, `Changed`, and the `OutsideRoots` check of step 5 (a real path is trusted only after those) and
+   **before** the hard-link refusal and the block-mode spelling check, so a denied hard-linked file is `Denied` and not
+   `HardLinkRefused` (deny discloses less). The real path is read from the handle, never taken from the caller's text;
+   its segments below the deepest root that contains it (the anchor) are matched with the prefix rule, and the root
+   itself (no segments) is never denied. A real path that cannot name the entry unambiguously (macOS, a hard-linked
+   file, where step 5 left the check walk-only) is `Denied` with the unprovable hint: it fails closed, because the real
+   path may name another link of the file. On Windows the real path has the on-disk long name and case, whatever
+   spelling opened the entry; on a file system that is not local (a scope accepts one only with reduced guarantees) the
+   real path is echoed as it was looked up, so a real-path segment with the short (8.3) alias shape is refused with
+   `ShortName` (non-Windows rules only: Windows handles report long names). Case is ignored by the match on every
+   platform. A match is `Denied`.
+7. A regular file with more than one hard link opened as `ReadFile`, `WriteFile`, `Facts`, or `DeleteFile` is refused
    with `HardLinkRefused` unless `AllowHardLinks` is set: its content and its metadata (size, times, link count) are
    those of a file that may lie outside every root, and a conditional deletion shows that content to the caller's
    predicate.
-7. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
+8. In block mode, when the real path is known and lies below the walk root's real path, its segments must equal the
    requested segments ignoring case and Unicode normalization; otherwise the entry is refused, and the fault names the
    cause (one rule shared by the path walk and the recursive walk). When the first differing requested segment has the
    short-name shape (`PathSyntax.IsShortNameShape`, on every operating system, so a short-name file system mounted on
@@ -191,24 +259,31 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
 
 Refusals are returned as decisions; the caller (`PathWalker`) closes the handle and converts the decision to an
 exception where its throwing form is used. Null required arguments throw `ArgumentNullException`. A real path that
-cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it is refused rather than allowed.
+cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it is refused rather than allowed. A deny
+decision that cannot be taken fails closed (`Denied` with the unprovable hint). Operating-system errors of the real-path
+read or of the subtree scan are not decisions and propagate as `IOException` (the callers close their handles).
 
 #### Dependencies
 
-- `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`).
+- `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`, `RootForRealPath`).
+- `DenyRules` (the compiled patterns, the prefix rule, the alias shape, and the bounded subtree scan).
 - **Paths** - `PathSyntax`, `PathNormalizer` (`FaultOf`, `CollapseSegments`), `PathIdentity`, `FsPath`, `IdentityRules`,
   `PathDecision`, `PathFault`, and `PathHazards`.
 - **Primitives** - `EntryFacts` (including `NameRemoved`, `ChangeStamp`, and `Locality`), `ChildMetadata` (its `Kind`
-  and `LinkCount`, for `CheckWriteName`), `FileSystemLocality`, `FileIdentity`, `EntryKind`, and `OpenIntent`.
+  and `LinkCount`, for `CheckWriteName`), `FileSystemLocality`, `FileIdentity`, `EntryKind`, `OpenIntent`,
+  `DirectoryEntry` (for the listing), and `GetRealPath` and `GetLocality` of a held folder (for the final name).
 
 #### Callers
 
-`PathWalker` calls the walk decisions and `CheckChangeUnder` (in `ResolveParent`); `Scope` calls `CheckChange`.
-`OutputWriter` calls `CheckWriteName` (through `PathWalker.Evaluator`) when it inspects a destination, `CheckNameEntry`
+`PathWalker` calls the walk decisions and `CheckChangeUnder` (in `ResolveParent`); `Scope` calls `CheckChange`, and
+`DeniedListedNames` for a listing. `ParentWalker` calls `CheckDeniedName` for every final name of a change, for the
+chain of folders a change creates, and for the target of a write through a link. `OutputWriter` calls `CheckWriteName`
+(through `PathWalker.Evaluator`) when it inspects a destination, `CheckNameEntry`
 when it deletes a name or moves one (both of its names), `CheckRootEntry` when it deletes, replaces, or moves an entry
 (`Delete`, `DeleteIf`, a replacing write, `Move`, and the cleanup; `TreeDeleter` calls it too), `CheckFolderCreation`
 when it creates a folder, and
-`CheckMoveEnds` when a move is otherwise decided.
+`CheckMoveEnds` when a move is otherwise decided. `TreeDeleter` calls `CheckSubtree` after `CheckRootEntry` and matches
+each entry against `Deny` again while it removes.
 `ParentWalker` and `OutputWriter` reach entries
 through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call
 `CheckListing` and `CheckLink` for the folders and links they meet.

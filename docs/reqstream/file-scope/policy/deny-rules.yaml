@@ -1,0 +1,116 @@
+---
+# Software Unit Requirements for DenyRules
+#
+# These requirements describe the design-level behavior of the DenyRules unit of the Policy
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: DenyRules Requirements
+            requirements:
+              - id: FileScope-Policy-DenyRules-Syntax
+                title: >-
+                  The DenyRules unit shall compile the deny patterns of a scope as glob patterns with brace
+                  alternatives expanded and case ignored, matching a key by its segments as data (a segment with a colon,
+                  a space, a leading dot, a bracket, or a brace is matched as the name it is), and shall refuse with the
+                  InvalidPattern fault, when the rules are created, a pattern that is empty, malformed, rooted, a drive
+                  form, begins with a parent segment, or names no entry, and with an ArgumentNullException a null
+                  pattern or list; no patterns shall be rules that deny nothing.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). The patterns use the one
+                  glob syntax of the library. Brace alternatives are expanded because a literal brace would match nothing
+                  and silently protect nothing, and a pattern that could never match a key below a root is refused for
+                  the same reason; a key is matched by segments and never parsed as path text, so no name can fail open.
+                tests:
+                  - DenyRules_IsDenied_Braces_Expanded
+                  - DenyRules_IsDenied_OddSegmentText_StillMatchesAsData
+                  - DenyRules_Create_RootedDriveDotDotAndEmptyName_InvalidPattern
+                  - DenyRules_Create_EmptyMalformedAndNull_Refused
+
+              - id: FileScope-Policy-DenyRules-PrefixRule
+                title: >-
+                  The DenyRules unit shall decide that an entry is denied when its key below a root, or the key of a
+                  folder above it, matches a pattern (so a pattern that matches a folder withholds everything in it, and
+                  a pattern ending in a double star matches the folder itself), never deny the root itself, and offer the
+                  whole-key match to a caller that has decided every folder above.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A pattern that names a
+                  folder must withhold its contents, new names included, without a second pattern for each depth; the
+                  root is the grant and is never denied.
+                tests:
+                  - DenyRules_IsDenied_PrefixRule_AncestorDeniesDescendants
+                  - DenyRules_IsDenied_ZeroSegmentDoubleStar_MatchesFolderItself
+                  - DenyRules_IsEntryDenied_WholeKeyOnly
+
+              - id: FileScope-Policy-DenyRules-Case
+                title: >-
+                  The DenyRules unit shall ignore case when matching on every platform and file system and compare
+                  names in Unicode normalization form C.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17, threat model R21). Where the
+                  real path is the file system's own spelling the match is exact; where a file system echoes the spelling
+                  that was looked up, ignoring case is the fallback, and over-blocking a name that differs only by case is
+                  safe where under-blocking is not.
+                tests:
+                  - DenyRules_IsDenied_CaseAndNormalization_IgnoredOnEveryRuleSet
+
+              - id: FileScope-Policy-DenyRules-Aliases
+                title: >-
+                  The DenyRules unit shall tell whether a name is shaped like a short (8.3) alias on every platform, so
+                  that the caller can refuse it where an alias could reach a denied entry.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 38, issue 58, decision C17). The pattern match
+                  cannot know an alias of a name, so the only evidence is the shape, and it is the same on every platform
+                  so that a scope behaves the same wherever it runs.
+                tests:
+                  - DenyRules_HasAliasShape_ShortNameShape_FoundOnEveryPlatform
+
+              - id: FileScope-Policy-DenyRules-Anchor
+                title: >-
+                  The DenyRules unit shall build the key of an entry from its real path as the segments below the root
+                  that holds it, in normalization form C and empty for the root itself, matching a pattern that does not
+                  start with a double star from that root and a pattern that does at any depth, and return no key for a
+                  real path that cannot be read as text.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A pattern is anchored to the
+                  root that grants the access, so it means the same in every scope that grants that root, and a name
+                  anchored by a double star survives a move of its folder.
+                tests:
+                  - DenyRules_IsDenied_RootAnchoredVersusNameAnchored_DifferByDepth
+                  - DenyRules_SegmentsBelow_RealPathBelowRoot_KeyInFormC
+
+              - id: FileScope-Policy-DenyRules-Subtree
+                title: >-
+                  The DenyRules unit shall scan the subtree of a folder, with the folder handles open one level at a time
+                  and never following a link, for an entry that a pattern matches as the entries are now and, for a
+                  move, as they will be at the destination key, deciding a link by its own name and never entering it,
+                  and shall not list a folder that no pattern could match below.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A tree deletion and a
+                  move of a folder must know before they act whether a denied entry is inside; a link moves or is removed
+                  as a link, so what it points to is not part of the subtree, and pruning keeps the common case from
+                  listing a tree that no pattern concerns.
+                tests:
+                  - DenyRules_CouldDenyBelow_PrunesLiteralBases
+                  - DenyRules_ScanSubtree_FindsDeniedAtDepthAndPrunes
+                  - DenyRules_ScanSubtree_DestinationKey_DeniedAfterTheMove
+                  - DenyRules_ScanSubtree_Link_CheckedByNameNeverEntered
+
+              - id: FileScope-Policy-DenyRules-FailClosed
+                title: >-
+                  The DenyRules unit shall refuse with the Denied fault a subtree that cannot be proved free of denied
+                  entries (a folder on another mount, an unreadable folder, more than 2000 levels, or more than 1,000,000
+                  entries), with the Changed fault a name that is no longer a folder, skip a name that vanished, and close
+                  every handle it opened.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A scan that could not
+                  finish must not allow: the bounds keep its cost finite, and a refusal says the path cannot be proved
+                  free. A race the scan can describe is a decision, never an exception, and no handle leaks.
+                tests:
+                  - DenyRules_ScanSubtree_OtherMount_Unprovable
+                  - DenyRules_ScanSubtree_NameNotAFolder_Changed
+                  - DenyRules_ScanSubtree_EntryLimit_FailsClosed
+                  - DenyRules_ScanSubtree_DepthLimit_FailsClosed

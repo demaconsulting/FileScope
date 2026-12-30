@@ -27,12 +27,12 @@ layer](architecture.svg)
 > `GlobMatch`, and `PathDiagnostic`), and the resource resolver (`IResourceResolver`, `Scope.TryOpen`,
 > `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of `ResourceResolverExtensions`), and the
 > command-line helper (`FileAccessCommandLine`, 0.4.0) are
-> available. **Planned and not available in the current API**: deny patterns
-> (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`),
-> `ConfigLocator`, and `VariableExpander`. Code samples that use them are marked as
-> planned and must not be relied on. Because the first two do not exist, FileScope 0.2.1 cannot exclude a subtree inside
-> a root and does not detect a file that changes between a tool's read and its write (see *Residual Risks* in the threat
-> model, R21 and R22).
+> available. The unreleased 0.4.0 adds deny patterns (`ScopeOptions.DenyPatterns`, with the listing diagnostics of
+> `ScopedListing.Diagnostics`) and is not frozen until it ships. **Planned and not available in the current API**:
+> in-place rewriting with change detection (`Scope.ReplaceInPlace`), `ConfigLocator`, and `VariableExpander`. Code
+> samples that use them are marked as planned and must not be relied on. Because `ReplaceInPlace` does not exist,
+> FileScope does not detect a file that changes between a tool's read and its write (see *Residual Risks* in the threat
+> model, R22); before 0.4.0 a scope also cannot exclude a subtree inside a root (R21 and R34).
 
 ## Purpose
 

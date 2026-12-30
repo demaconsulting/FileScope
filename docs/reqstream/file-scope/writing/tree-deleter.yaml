@@ -61,3 +61,29 @@ sections:
                 tests:
                   - TreeDeleter_DeleteTree_HolderOfRootOrFileRootFile_RefusedBeforeAnyRemoval
                   - TreeDeleter_DeleteTree_FileRootLeafAtName_Denied
+
+              - id: FileScope-Writing-TreeDeleter-DenyScan
+                title: >-
+                  In the contained modes the TreeDeleter unit shall, after the root decision and before it removes
+                  anything, scan the folder it is asked to delete for an entry that a deny pattern of the scope matches
+                  and refuse with the Denied fault when it finds one or cannot prove there is none, deleting nothing,
+                  and delete a tree without one, and exactly as before when the scope has no deny patterns.
+                justification: |
+                  Decomposes FileScope-Writing-TreeDeletion and FileScope-System-DenyPatternsMoves (FileScope issue 58,
+                  decision C17). A tree deletion that met a denied entry part way would already have removed what lies above
+                  and beside it, so the decision is taken once, up front, and a refusal removes nothing.
+                tests:
+                  - TreeDeleter_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted
+                  - TreeDeleter_DeleteTree_NoPatterns_Unchanged
+
+              - id: FileScope-Writing-TreeDeleter-DenyRemoval
+                title: >-
+                  In the contained modes the TreeDeleter unit shall match each entry against the deny patterns of the
+                  scope again as it removes it, and stop with the Denied fault before it removes an entry that a pattern
+                  matches and that appeared after the scan, never removing a denied entry.
+                justification: |
+                  Decomposes FileScope-Writing-TreeDeletion (FileScope issue 58, decision C17, threat model R34). An actor
+                  that adds a denied entry after the scan can only cause a partial deletion, never the removal of a
+                  denied entry; the match costs no system call.
+                tests:
+                  - TreeDeleter_DeleteTree_DeniedAppearsDuringDeletion_NotRemoved

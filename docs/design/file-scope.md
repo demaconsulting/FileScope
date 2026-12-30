@@ -79,8 +79,8 @@ public sealed record ScopeOptions
     public required string BaseDirectory { get; init; }
     public LinkMode LinkMode { get; init; } = LinkMode.Follow;
     public IReadOnlyList<string> Roots { get; init; } = [];       // folders or single files; copied when set; compared by value
+    public IReadOnlyList<string> DenyPatterns { get; init; } = [];  // 0.4.0 (issue 58, decision C17): paths below a root never reached; copied when set; refused at Follow
     public bool ReadOnly { get; init; }
-    // planned, not available in 0.2.0 (threat model R21): public IReadOnlyList<string> DenyPatterns { get; init; } = [];
     public bool AllowHardLinks { get; init; }
     public bool AcceptReducedGuarantees { get; init; }
     public Durability Durability { get; init; } = Durability.Durable;   // 0.2.0: Relaxed skips every flush
@@ -161,6 +161,7 @@ public sealed class ScopedListing : IReadOnlyList<ScopedEntry>
     public string RequestedPath { get; }
     public string FinalPath { get; }
     public bool ReducedGuarantees { get; }
+    public IReadOnlyList<PathDiagnostic> Diagnostics { get; }   // 0.4.0: one Refused/Denied diagnostic per entry the deny patterns left out
 }
 
 public sealed record ScopedEntry(string FullPath, string Name, EntryKind Kind);
@@ -197,15 +198,16 @@ public sealed class FileAccessCommandLine
 The implemented scope API deviates from the approved sketch in these points (see the Policy subsystem design for the
 reasons): `PathDecision`, `ScopedFile`, `ScopedListing`, and `ScopedEntryInfo` carry `ReducedGuarantees`; `List` returns
 a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`, and `IsReadOnly` are added; `Delete`
-removes one entry while `DeleteTree` arrives with a later step; `DeleteEmptyFolder` and `DeleteIf` (0.2.0) add the
-safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it;
-`IsTemporaryName` and `DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed
-writes; `CreateFolder` and `TryCreateFolder` (0.4.0, decision C15) create a folder and its missing parents, `Move` and
-`TryMove` (0.4.0, decision C15) move or rename a file, a folder, or a link as a name, and `Delete`
-decides the entry at the name first (0.4.0, decision C14, G1 and G2); and `DenyPatterns` and `ReplaceInPlace` arrive
-with later steps. `FileAccessCommandLine` (0.4.0) deviates from the sketch in these points:
-`IsOption` is static; `Consume` and `MissingValue` are added for tools that parse an argument list or find a missing
-value themselves; `Accept` takes the `source` that its messages name (an environment variable, for example);
+removes one entry while `DeleteTree` arrives with a later step; `DeleteEmptyFolder` and `DeleteIf` (0.2.0) add the safe
+deletion of an empty folder and the deletion of a file bound to the caller's inspection of it; `IsTemporaryName` and
+`DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed writes; `CreateFolder` and
+`TryCreateFolder` (0.4.0, decision C15) create a folder and its missing parents, `Move` and `TryMove` (0.4.0, decision
+C15) move or rename a file, a folder, or a link as a name, and `Delete` decides the entry at the name first (0.4.0,
+decision C14, G1 and G2); `ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics` (0.4.0, issue 58, decision C17)
+add the deny patterns of a scope and the report of the entries a listing left out; and `ReplaceInPlace` arrives with a
+later step. `FileAccessCommandLine` (0.4.0) deviates from the sketch in these points: `IsOption` is static; `Consume`
+and `MissingValue` are added for tools that parse an argument list or find a missing value themselves; `Accept` takes
+the `source` that its messages name (an environment variable, for example);
 `CreateContentScope(workingDirectory, sourceFiles)` replaces `CreateScope(workingDirectory, configurationFolder)`,
 because the default roots are the folders of every file the tool reads as a document or configuration file, not of one
 configuration file; `CreateContentOptions` offers the same run as options; and the legacy values `any`, `roots`, and
@@ -540,6 +542,9 @@ and the following segregation controls the security risks identified in the *Thr
   or is refused when its form cannot carry the report in a scope that reports race safety.
 - **Decide on handles** - in the contained modes no decision is made from path text alone after the lexical
   pre-check; the final decision uses the facts of the open handle.
+- **Narrowing only** - the deny patterns of a scope (decision C17) can only refuse. They are decided on the real path
+  read from a handle, or on the exact name an operation will use below a held folder, never on the spelling the caller
+  wrote, and at every operation alike, both ends of a move included.
 - **Classify references before any access** - reference text that is never a local file (remote, network, device,
   stream, blank, or with a control character) is refused by one classifier in the Resources subsystem before any
   lookup, and a reference is then opened through `Scope.TryOpenRead`, so it gets the decisions of an ordinary read; a
@@ -552,12 +557,12 @@ and the following segregation controls the security risks identified in the *Thr
 
 1. **Input**: the path as the caller wrote it.
 2. **Lexical check**: Paths classifies and normalizes it; forms refused in the mode end here with a fault.
-3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (deny patterns are planned and not yet
-   applied).
+3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (the deny patterns are not decided here:
+   a lexical check cannot see the real path they are matched against).
 4. **Open**: `PathWalker` walks from the held root handle, using a kernel fast path where available, and opens the
    final name without following it (in within mode a link target is re-walked from a held handle).
 5. **Decision**: `AccessEvaluator` checks the handle's file-system locality (and that of every folder walked), real
-   path, kind, and link count.
+   path, the scope's deny patterns on that real path (decision C17), kind, and link count.
 6. **Output**: a `ScopedFile` wrapping the handle and marked `ReducedGuarantees` when the walk relied on a reduced
    guarantee, or a refusal after the handle is closed.
 
@@ -653,8 +658,14 @@ follows a link at the source or at the destination and never copies (decision C1
    (a link to a folder included), which is then replaced as a name in one step; a folder never replaces an entry and
    nothing replaces a folder, a special file at the destination is `Exists`, and so is a destination that is the source
    (the same entry, so a case-only rename is refused and a two-step rename works).
-5. **Deny seam**: `AccessEvaluator.CheckMoveEnds` is called with both ends after these checks and before anything is
-   created or renamed; it carries no deny logic yet (the deny patterns are planned, issue 58) and allows every pair.
+5. **Deny patterns**: with the scope's deny patterns (decision C17), `AccessEvaluator.CheckMoveEnds` is called with both
+   ends after these checks and before anything is created or renamed: the real path of each held folder is read again,
+   a denied source or a denied destination (as it will be after the move, the folders still to be created included) is
+   `Denied`, and for a folder its subtree is scanned, bounded and failing closed, for entries that are denied where they
+   are now or where they will be (a root-anchored pattern stops matching when an ancestor moves and starts matching
+   when something moves under it). Each name was already decided in steps 2 and 3 (a denied folder on the way is the
+   walk's fault, and a denied final name or a chain of folders to create is decided before any folder is created). A
+   scope without deny patterns allows every pair.
 6. **Rename**: the missing destination folders are created, then one operation relative to the held folders of both
    ends renames the name: an exclusive rename for a free destination (a name created in between is `Exists`, never
    overwritten; a folder is always exclusive) and a replacing rename only for `overwrite` over an existing file or link
@@ -753,7 +764,7 @@ guarantee). The test project targets the same four frameworks.
 - **Input faults** (an invalid form, an escape, an invalid name, a remote reference) throw `PathException`, which
   derives from `ArgumentException`.
 - **Access refusals** (outside the roots, a refused link, a hard link, a write to a read-only scope, a resource over a
-  size or count limit; a deny pattern once deny patterns are implemented)
+  size or count limit; a path that a deny pattern matches)
   throw `PathAccessException`, which derives from `UnauthorizedAccessException`.
 - **Operating-system errors** that are not decisions (a missing file, a sharing violation, a full disk) keep their
   .NET exception type (`FileNotFoundException`, `IOException`), with the path as the caller wrote it in the message.

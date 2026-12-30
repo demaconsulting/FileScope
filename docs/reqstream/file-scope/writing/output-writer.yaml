@@ -187,7 +187,8 @@ sections:
                 title: >-
                   The OutputWriter unit shall create one folder, and the folders missing on the way, relative to the
                   verified handle of its parent, reading the final name without following it: create a missing name (after
-                  the single place that decides the creation) and flush its parent when durable, report a folder that is
+                  the single place that decides the creation, which reads the folder's real path again and refuses a name
+                  that a deny pattern of the scope matches) and flush its parent when durable, report a folder that is
                   there and a root spelled directly as a success that created nothing, judge what another creator left when
                   it loses a race for the name, open the name without following it so a link swapped in after the creation is
                   never entered, refuse a file or any other entry, a link to a file, and a dangling link with the Exists
@@ -212,8 +213,9 @@ sections:
                   two mounted file systems, a root or a folder holding one by identity, the file of a file root, a folder
                   moved into itself, and the destination entry), refuse an existing destination with the Exists fault
                   unless the caller asked to overwrite and it is a file or a link name, a folder at the destination, a
-                  folder replacing anything, and a destination that is the source, take the decision of the deny-pattern
-                  place for both ends, and only then create the missing destination folders and rename, exclusively for a
+                  folder replacing anything, and a destination that is the source, decide both ends against the deny
+                  patterns of the scope at the one place for them (FileScope-Writing-OutputWriter-DenyMove), and only then
+                  create the missing destination folders and rename, exclusively for a
                   free destination and for every folder, so that a name created in between is Exists and never replaced, and
                   failing the move where the system cannot rename exclusively; flush both folders once each when durable;
                   where opened names are not pinned, confirm that the destination holds the entry that was decided on and
@@ -240,6 +242,46 @@ sections:
                   - OutputWriter_Move_RenameFails_DestinationFoldersRemain
                   - OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions
                   - OutputWriter_Move_NullArgumentsAndOutsideDestination_ThrowOrRefuseBeforeAnyRead
+
+              - id: FileScope-Writing-OutputWriter-DenyChanges
+                title: >-
+                  In the contained modes the OutputWriter unit shall refuse with the Denied fault, before it creates a
+                  temporary file or a folder or removes anything, a replacing write, an exclusive creation, a folder
+                  creation, a deletion, a conditional deletion, and an empty-folder deletion whose name or folder a deny
+                  pattern of the scope matches, leaving the previous content of a destination in place, and report a
+                  denied name that does not exist as Denied and not as missing.
+                justification: |
+                  Decomposes FileScope-Writing-DenyPatterns (FileScope issue 58, decision C17). The writer asks the parent
+                  walker for the folder and the decided name, so every form refuses at the same place and nothing is
+                  created or read first; a deletion that said a denied name was missing would let a caller tell what the
+                  scope withholds.
+                tests:
+                  - OutputWriter_WriteFile_DeniedName_NothingCreatedPreviousKept
+                  - OutputWriter_Delete_DeniedMissingName_DeniedNotNotFound
+
+              - id: FileScope-Writing-OutputWriter-DenyMove
+                title: >-
+                  In the contained modes the OutputWriter unit shall refuse with the Denied fault a move whose source or
+                  destination (with the folders still to be created) a deny pattern of the scope matches, or whose folder
+                  would hold a denied entry after the move, before it creates a folder or renames anything.
+                justification: |
+                  Decomposes FileScope-Writing-DenyPatterns and FileScope-Writing-Move (FileScope issue 58, decision C17).
+                  The decision of both ends is made at the move's single decision place, after the names were decided and
+                  before the first folder is created, so a denied move leaves the tree as it was.
+                tests:
+                  - OutputWriter_Move_DeniedEnds_NothingCreatedNothingMoved
+
+              - id: FileScope-Writing-OutputWriter-DenyCleanup
+                title: >-
+                  In the contained modes the OutputWriter unit shall skip, in the stale-temporary cleanup, a candidate
+                  that a deny pattern of the scope matches and remove the other candidates, and refuse with the Denied
+                  fault a folder that a deny pattern matches without removing anything.
+                justification: |
+                  Decomposes FileScope-Writing-DenyPatterns (FileScope issue 58, decision C17). The cleanup is a change
+                  made through the scope, so it never removes a denied entry; a candidate is one entry among many, so
+                  it is skipped as the file root's leaf is, while a denied folder is refused as a whole.
+                tests:
+                  - OutputWriter_DeleteStaleTemporaries_DeniedCandidateSkipped_DeniedFolderRefused
 
               - id: FileScope-Writing-OutputWriter-RootEntries
                 title: >-

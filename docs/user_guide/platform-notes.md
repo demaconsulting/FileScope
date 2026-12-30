@@ -199,8 +199,8 @@ entry by the spelling it was last looked up by, so the real path can be the alia
 FAT driver). Contained scopes refuse the FAT family as an unknown file system (above), so on Linux and macOS an alias
 reaches an entry only in the `follow` mode (including `Scope.Trusted()`), in the `within` mode with
 `AcceptReducedGuarantees`, and in the `block` mode with `AcceptReducedGuarantees` when the real path spells the alias;
-the last two are reported as reduced. No current rule refuses an entry by matching its name against a pattern, so the
-alias has no effect today; the planned deny patterns must account for it (issue #38, threat model R21). Covered: the
+the last two are reported as reduced. Deny patterns (issue #38, threat model R21 and R34) refuse an alias-shaped name
+on such a volume instead of matching it; see *Deny Patterns and Alternate Spellings*. Covered: the
 `block`-mode spelling check, with injected real paths on every platform; the behavior of real FAT volumes is
 documented only.
 
@@ -209,3 +209,45 @@ links and names, so FileScope cannot give the contained-mode guarantees on it. I
 `AcceptReducedGuarantees` it is used with the report. In the `follow` mode no guarantee is promised, and the real path
 of an entry on such a file system may be unavailable, in which case the lexically resolved path is used (see *Concepts*,
 *Real Paths and File Identity*). Documented only.
+
+## Deny Patterns and Alternate Spellings
+
+A deny pattern names an entry, and several spellings can name the same entry. A scope therefore never matches the
+patterns against the spelling that was written: it matches the real path of the entry that was opened (the name the file
+system reports for the open handle), and for a name that an operation will use without opening it, the real path of the
+folder that was opened plus that name. What the real path is differs by platform, and that is what decides which
+spellings can avoid a pattern. Issue #38 (a short alias that avoids a pattern) is resolved by this rule.
+
+**Windows.** The real path of an opened entry is the on-disk long name in the on-disk case, whatever spelling opened it:
+measured on NTFS, a case variant (`DOCS/SECRETS/KEY.TXT`) and a short (8.3) alias both report the long name. A spelling
+therefore cannot avoid a pattern, and matching ignores case anyway. A name that an operation will use without opening it
+is text, and an alias can name it, so a name of the short-name shape (`SECRET~1`) is refused with `ShortName`; this
+holds for the final name of a write, a creation, a deletion, or a move, and for the final name of a link target (which
+is read as text and is never resolved to a real path by the walk). The other spellings are refused or judged the same
+way: the `\\?\` prefix names the same real path and is `Denied`, a trailing dot or space is `InvalidName`, and an
+alternate data stream (`key.txt:stream`, `key.txt::$DATA`) is `AlternateStream`, so none of them reaches a denied entry
+without being judged. Covered on Windows (NTFS) by the system tests of deny patterns; they skip on Linux and macOS.
+
+**Linux and macOS.** A file system that ignores case, or finds an entry by a short alias, can return the spelling that
+the lookup used as the real path instead of the stored name. This was measured on a Windows volume mounted in WSL: the
+real path echoes the written spelling. Matching ignores case and Unicode form on these platforms for that reason (a
+pattern for `secrets` also denies `SECRETS`), which covers the case and normalization of any volume. It does not cover
+an alias, and so a name of the short-name shape in the real path is refused with `ShortName` on a file system that is
+not a known local one (the ones that can have aliases, such as FAT and a Windows volume mounted in WSL). A name listed
+from a folder is the stored name and is not checked for the alias shape. Contained scopes refuse those file systems
+unless `AcceptReducedGuarantees` is set (see *Network and unknown file systems*), so the rule matters only with that
+opt-in. Covered with injected file-system types on Linux and macOS (the alias rule skips on Windows); the behavior of
+real FAT and NTFS volumes on Linux is documented only, apart from the measurement on the mounted Windows volume.
+
+**Hard links.** Deny patterns match names, not content. A hard link to a denied file has a name that is not denied, so
+the same content can be reached under it. It is refused unless the scope sets `AllowHardLinks`, and then the content of
+the denied file is readable through the other name: a host that sets `AllowHardLinks` and relies on a deny pattern for
+a file that has other names does not get the protection it expects. On macOS the real path of a hard-linked file can
+name any of its links (see *macOS hard links*), so with deny patterns set a hard-linked file whose real path cannot be
+told is refused with `Denied`.
+
+**Not verified.** The macOS behavior is not verified: the real path of an entry on a FAT volume (the macOS FAT driver)
+and the call that reads a real path from a handle on macOS (`F_GETPATH`) were not run on a Mac by the author, and their
+tests run first in CI. Case-insensitive file systems other than the ones named above, and Unicode folding wider than the
+ordinal ignoring of case that FileScope uses, are residual risks of a volume that is not a known local file system
+(threat model R34).

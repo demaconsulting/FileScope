@@ -34,21 +34,34 @@ The unit holds no other state and is thread-safe while the scope's root set is o
    or a special file is never traced, so a deletion of those costs nothing more. A missing name falls through to the
    `NotFound` of the next step. No folder inside the walk is decided again (a root moved into the tree after the
    decision is the window of threat model R33; Windows pins every root).
-3. `DeleteName(folder, name)` on the verified parent; the result is the allowed decision (marked reduced when reaching
-   the folder was) or the refusal.
+3. **The deny scan (decision C17), before anything is removed** (requirement `FileScope-Writing-TreeDeleter-DenyScan`):
+   when the scope has deny patterns and the top name is a real folder,
+   `AccessEvaluator.CheckSubtree(folder, name, path)` matches the folder's own key below its deepest root and, when a
+   pattern could still match below it, scans its subtree (`DenyRules.ScanSubtree`: bounded to 2000 levels and 1,000,000
+   entries, a link checked by its name and never entered, failing closed with `Denied` for a folder on another mount or
+   one that cannot be read). A tree that holds a denied entry, or whose subtree cannot be proved free of one, is refused
+   with `Denied` up front and **nothing is deleted**; the call returns the key of the top folder. A top name that is a
+   file or a link is decided by the reach alone (the name check and the walk), and without deny patterns the step does
+   nothing.
+4. `DeleteName(folder, name, depth: 0, key)` on the verified parent; the result is the allowed decision (marked reduced
+   when reaching the folder was) or the refusal.
 
-**`DeleteName(folder, name)`** opens the name with `OpenChild(ReadFolder)`, which never follows a link:
+**`DeleteName(folder, name, depth, key)`** opens the name with `OpenChild(ReadFolder)`, which never follows a link:
 `NotFound` is the refusal `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`; `Opened` (a real folder)
 empties the folder through its handle and closes the handle (Windows cannot remove a folder that is still held); any
 other result (a file, a link, or another kind of entry) goes straight to removal. The name itself is then removed with
 `Remove`.
 
-**`Empty(parent, folder, depth)`** refuses a folder deeper than `MaxDepth` with `Changed` and a folder that is on
-another mounted file system than its parent with `MountCrossing` (both mount identifiers are read, where the platform
-reports them, and compared). Otherwise it lists the folder with `ListNames`; every entry that is a folder is deleted
-recursively with `DeleteName`, every other entry with `Remove`; a missing entry (`NotFound`) is ignored because someone
-else removed it; any other refusal stops the deletion. The listing is repeated until it is empty, at most `EmptyRounds`
-times, then the deletion is refused with `Changed` because another writer keeps adding entries.
+**`Empty(parent, folder, input, depth, key)`** refuses a folder deeper than `MaxDepth` with `Changed` and a folder that
+is on another mounted file system than its parent with `MountCrossing` (both mount identifiers are read, where the
+platform reports them, and compared). Otherwise it lists the folder with `ListNames`. **Before an entry is removed** its
+key (the folder's key plus the entry's name in Unicode form C) is matched against the deny patterns again
+(`DenyRules.IsEntryDenied`, no system call; requirement `FileScope-Writing-TreeDeleter-DenyRemoval`), so a denied entry
+that appeared after the scan is never removed and the deletion stops with `Denied` (only that race can leave a partial
+deletion). Every entry that is a folder is deleted recursively with `DeleteName` (with its own key), every other entry
+with `Remove`; a missing entry (`NotFound`) is ignored because someone else removed it; any other refusal stops the
+deletion. The listing is repeated until it is empty, at most `EmptyRounds` times, then the deletion is refused with
+`Changed` because another writer keeps adding entries.
 
 **`Remove(folder, name)`** calls `IFileSystemPrimitives.DeleteTreeEntry`: `Done` and `NotFound` are allowed;
 `AccessDenied` throws `UnauthorizedAccessException` naming the path as written; `IsFolder` (a folder that gained
@@ -63,8 +76,9 @@ entries inside the tree are touched, because nothing is followed.
 #### Error Handling
 
 Decisions are returned. `NotFound` is returned for a missing target or a missing folder on the way, `NotRegularFile` for
-a root or a folder that holds one and `Denied` for the file of a file root (before anything is removed, decision C16),
-`MountCrossing` for
+a root or a folder that holds one and `Denied` for the file of a file root (before anything is removed, decision C16)
+and for a path that a deny pattern matches or a subtree that holds a denied entry or cannot be proved free of one
+(before anything is removed, decision C17; a denied entry that appears during the removal stops it), `MountCrossing` for
 a folder on another mounted file system (entries before it may already be removed), and `Changed` for a tree that keeps
 changing or is deeper than the limit. An `AccessDenied` from the primitives throws `UnauthorizedAccessException`; other
 operating-system errors (`IOException`) propagate, and the tree is then partly deleted. The entries already removed stay
@@ -73,7 +87,8 @@ removed after any refusal or error.
 #### Dependencies
 
 - **Writing** - `ParentWalker` (and through it the `PathWalker`, `AccessEvaluator`, and `RootSet` of the scope, whose
-  primitives it uses; the `AccessEvaluator` decides the root rule).
+  primitives it uses; the `AccessEvaluator` decides the root rule and the deny patterns: `CheckSubtree`, and `Deny` for
+  the per-entry re-check).
 - **Paths** - `PathDecision`, `PathFault`.
 - **Primitives** - `OpenChild`, `ListNames`, `StatChild`, `DeleteTreeEntry`, `GetMountId`, `Capabilities`
   (`HandleMount`), and `FsHandle`.

@@ -6,8 +6,8 @@ This section describes the verification of the Policy subsystem.
 
 The Policy subsystem is verified at two levels:
 
-- **Unit level** - `RootSet`, `AccessEvaluator`, `PathWalker`, `ScopeOptions`, and `Scope` each have their own tests,
-  described in the unit verification designs that follow.
+- **Unit level** - `RootSet`, `AccessEvaluator`, `DenyRules`, `PathWalker`, `ScopeOptions`, and `Scope` each have their
+  own tests, described in the unit verification designs that follow.
 - **Subsystem level** - `test/DemaConsulting.FileScope.Tests/Policy/PolicySubsystemTests.cs` (prefix
   `PolicySubsystem`) exercises the units together, through the `Scope` facade or, for the walk decisions, through a
   `RootSet`, an `AccessEvaluator`, and a `PathWalker` built over the same roots, which is the path every `Scope`
@@ -192,7 +192,8 @@ Each requirement is followed by the test that verifies it.
   no privilege): through the evaluator, the walker, and the writer together, a link to a folder at the name is
   `LinkRefused` at Block and a folder that exists at Within when it leads under the root, a link to the outside is
   `OutsideRoots`, a root spelled directly creates nothing, missing folders are created, a read-only evaluator is
-  `Denied`, and the deny-pattern seam allows the name.
+  `Denied`, and a denied name (a deny pattern matches it) is `Denied` before the folder is created (see
+  *DenyPatterns* below).
 - **FileScope-Policy-Move** (issue 57, decision C15; also covers its children *Scope-Move*, *AccessEvaluator-MoveEnds*,
   and *RootSet-HoldsRoot*) - `PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether` (needs no privilege, a
   junction on Windows): through the evaluator, the walker, the root set, and the writer together, with `root/in` a link
@@ -200,14 +201,16 @@ Each requirement is followed by the test that verifies it.
   naming it at Block and moves the link as a name at Within; a hard-linked source is `HardLinkRefused` unless hard links
   are allowed, and then only its name is moved (the outside file keeps its content); moving the root itself (`.`) is
   `NotRegularFile`, decided by identity through the root set; and a read-only evaluator refuses the change with
-  `Denied` before anything is walked. The deny-pattern seam for part 3 (issue 58) is verified by the unit test of
-  *AccessEvaluator*.
+  `Denied` before anything is walked. The deny patterns of a move (both ends, and the anchor shift of a folder) are
+  verified by *DenyPatterns* below and by the unit tests of *AccessEvaluator* and *DenyRules*.
 - **FileScope-Policy-FaultPrecedence** - `PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins`
   (decision C14, rule G7; needs no privilege): through the evaluator and the walker together, with `root/esc` a folder
   link to the outside folder and `root/hl.txt` a hard-linked name, a read-only evaluator is `Denied` for
   `esc/secret.txt` without a walk (the gate), the walk of `esc/secret.txt` is `OutsideRoots` (Within) or `LinkRefused`
   (Block), and the
-  hard-linked name, when the walk is clean, is `HardLinkRefused` only from the evaluator's rule of the final name.
+  hard-linked name, when the walk is clean, is `HardLinkRefused` only from the evaluator's rule of the final name. The
+  place of the deny step in this order is verified by *DenyPatterns* below and by
+  `AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst`.
 - **FileScope-Policy-FileAccessOptions** - `PolicySubsystem_FileAccessOptions_ArgumentsToContainedScope`: a realistic
   argument array with the tool's own arguments and the two shared options is split with `IsOption` and `Consume`, the
   scope is created from the helper over a real tree, a file in the root is read, a path outside is refused with
@@ -216,5 +219,16 @@ Each requirement is followed by the test that verifies it.
   `PolicySubsystem_FileAccessOptions_NetworkAndHardLink_RefusedWithoutOptIn`: with primitives that report one folder as
   not local, a root there is refused with `NetworkRefused` and the fix "run with --file-access follow", and a
   hard-linked file in the helper's scope is refused with `HardLinkRefused`.
+- **FileScope-Policy-DenyPatterns** (issue 58, decision C17) -
+  `PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether`: through the evaluator, the walker, the
+  writer, and the scope together, with a denied folder, a denied file, and a sibling that is not denied, a read, a
+  query, a listing, a write, a move at each end, and a deletion of a denied entry are all refused with `Denied` in both
+  contained modes, the lexical `Scope.Check` allows the path (it cannot see the real path), every operation on the
+  sibling works, and the follow level refuses the patterns at creation with `InvalidOption`. The unit tests of
+  *DenyRules*, *AccessEvaluator*, *PathWalker*, *ScopeOptions*, and *Scope* verify the rules, the order, and the
+  refusals one by one; the race scenarios `ScopeRace_CreateFolder_AncestorRenamedBeforeCreation_Denied` and
+  `ScopeRace_Move_AncestorRenamedBetweenReachAndSeam_Denied` (skipped on Windows, where a held folder cannot be renamed)
+  show that a folder above the held folder, renamed to a denied name after the walk decided it, is caught when the
+  real path of the held folder is read again right before the change.
 
-The deny patterns are not yet implemented; their scenarios arrive with the step that implements them.
+Further scenarios arrive with later steps: `ConfigLocator` and `VariableExpander`.

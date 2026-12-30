@@ -88,6 +88,22 @@ sections:
               - TraversalSubsystem_Reporting_CountsMissingLiteralsAndUnreadable
               - TraversalSubsystem_Reporting_PathLongerThan260_ListedNotCrashed
 
+          - id: FileScope-Traversal-DeniedEntries
+            title: >-
+              In the within and block modes the Traversal subsystem shall not list a folder, and not select a file, that
+              a deny pattern of the scope refuses, and shall report each as a Refused diagnostic with the Denied fault,
+              sorted with the other diagnostics by path and kind, while it selects the entries that are not denied.
+            justification: |
+              Decomposes FileScope-System-DenyPatternsListings (FileScope issue 58, decision C17). Every folder and file
+              of a walk is opened through the scope's decision, so a denied entry is refused where any refusal is, and
+              it is reported rather than hidden: a match that silently left out an entry would be a short result that does
+              not say so (decision C6). The diagnostic names the entry (threat model R34).
+            children:
+              - FileScope-Traversal-TreeWalker-Denied
+              - FileScope-Traversal-GlobEnumerator-Denied
+            tests:
+              - TraversalSubsystem_Glob_DeniedEntriesReportedAsRefusedDiagnostics
+
           - id: FileScope-Traversal-ContainedListing
             title: >-
               In the within and block modes the Traversal subsystem shall descend from an open folder handle into

@@ -404,6 +404,27 @@ requested segment is short-name-shaped and written by the caller, and `Changed` 
 - `PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder` - also listed above: the real rename of a parent folder
   is refused with `Changed` in the block mode.
 
+**FileScope-Policy-PathWalker-DenyReal** (issue 58, decision C17) - the walk applies the deny patterns to the real path
+of every entry it opens, through the evaluator it holds (the deny rules themselves are verified in *DenyRules Unit
+Verification Design*); the roots are opened without them, so nested roots are never subject to a pattern:
+
+- `PathWalker_TryOpen_DeniedRealPath_RefusedAtEveryIntent` - an entry whose real path a pattern matches is refused with
+  `Denied` for every intent that opens an entry (a read, a folder, a query of the facts), as is everything below a
+  denied folder, while an entry that is not denied is opened; the refused handle is closed.
+- `PathWalker_OpenChild_DeniedChild_Refused` - a child opened from a held folder, as a recursive walk, a conditional
+  deletion, or the proof of a folder creation opens it, is decided on the real path of the opened child: a denied child
+  is `Denied` and a sibling is opened.
+
+**FileScope-Policy-PathWalker-DenyLinks** (issue 58, decision C17) - a link is decided on its target's real path at
+Within and refused as a link at Block:
+
+- `PathWalker_TryOpen_WithinLinkIntoDenied_Refused` - at Within a link whose target is a denied folder is decided on
+  the target's real path, for a read of a file below it, of the folder, and of the link itself, and nothing behind the
+  link is opened.
+- `PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst` - at Block a link into a denied folder is `LinkRefused`
+  before the entry behind it is opened, so the denied content is never read and the refusal names the link, not the
+  denied path.
+
 **FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
 
 - `PathWalker_Open_RefusalAndSuccess_ThrowOrReturn` - `Open` returns a readable handle when allowed and throws

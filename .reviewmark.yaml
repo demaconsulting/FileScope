@@ -82,7 +82,7 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Move.cs"  # integration tests (Move)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.RootProtection.cs"  # integration tests (roots are never changed)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.FileAccessOptions.cs"  # integration tests (file-access options)
-
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.DenyPatterns.cs"  # integration tests (deny patterns)
   # FileScope-Design Review (one per system)
   - id: FileScope-Design
     title: Review that FileScope Design is Consistent and Complete
@@ -410,6 +410,19 @@ reviews:
       - "docs/verification/file-scope/policy/access-evaluator.md"  # unit verification
       - "src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Policy/AccessEvaluatorTests.cs"  # unit tests
+
+  # FileScope-Policy-DenyRules Review (one per unit)
+  - id: FileScope-Policy-DenyRules
+    title: Review that FileScope DenyRules Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+    paths:
+      - "docs/reqstream/file-scope/policy/deny-rules.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/deny-rules.md"  # unit design
+      - "docs/verification/file-scope/policy/deny-rules.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/DenyRules.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Policy/DenyRulesTests.cs"  # unit tests
 
   # FileScope-Policy-PathWalker Review (one per unit)
   - id: FileScope-Policy-PathWalker

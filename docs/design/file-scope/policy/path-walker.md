@@ -71,7 +71,7 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    refused with `OutsideRoots` when the stack is empty, which only a link target can produce); under a file root only
    the file's name is looked at from the root's folder (`HeldRoot.Selects`: a selection that can only refuse), any other
    name a link target produces is refused with `OutsideRoots`, and a walk that would end on the folder itself is refused
-   the same way; the entry the name opens must be the file itself, by identity (`AccessEvaluator.CheckOpened`, step 6),
+   the same way; the entry the name opens must be the file itself, by identity (`AccessEvaluator.CheckOpened`, step 1),
    so a file root behaves as a folder root that contains only that file; otherwise `OpenChild` opens the name without
    following it (`ReadFolder` for intermediate names, the caller's intent for the last). `NotFound` and `NotDirectory`
    become `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`. Every folder opened is classified with
@@ -138,7 +138,10 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
      `Changed`. Other decisions do not compare the two, because macOS reports whichever name of a hard-linked file its
      name cache last saw, which can move between readings.
    - `CheckOpened` decides on the last facts, the last real path, the root the walk ended under, and the requested
-     segments.
+     segments. This is the one place where the scope's deny patterns are decided for an opened entry (decision C17):
+     the entry's real path, as the handle reports it, is matched below the deepest root, so every operation that ends a
+     walk (reads, metadata, listings, a glob's folders and files, the folder of every change, `DeleteIf`'s file, the
+     cleanup's candidates) is decided the same way, and a link is decided on its target's real path.
 
    A refused handle is closed before the refusal is returned. The follow mode reads the facts and the real path once.
    The folder settling closes the Linux window in which a removal of the opened name has dropped the link count but
@@ -199,7 +202,7 @@ spelling against `requested`), marked reduced when the root is not local or the 
 fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result whose `LinkPath` is `input` (the named
 entry is the link) and is never opened; a missing name or a
 non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. The
-spelling is classified by `CheckOpened` (step 7 of `CheckOpened`) as for a path walk, with `requestedFromListing`
+spelling is classified by `CheckOpened` (step 8 of `CheckOpened`) as for a path walk, with `requestedFromListing`
 passed through. By default it is true: the requested names are a base the path walk already checked plus names from
 the held folder's own listing, so in the block mode a real path that no longer spells them is always `Changed` (the
 entry or a folder above it was renamed or exchanged after it was listed or opened), never `ShortName`. A caller that

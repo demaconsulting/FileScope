@@ -77,10 +77,17 @@ report a reduced guarantee), a folder reached with reduced guarantees is refused
 reached, before any folder is created inside it, and the change that `OutputWriter` would make next is not made. The
 order of the decisions is fixed (decision C14, rule G7, the Policy design's *Fault Precedence*): the gates (a file root,
 and with `refuseReduced` a root that runs with reduced guarantees) before any folder is opened, then the first fault of
-the walk, then the rules of the final name (so a refused folder on the way is reported before a reserved name, and
-no folder is created for a refused name). An operation with two paths (`Move`) decides the gates of both first
-(`ParentWalker.Gate`) and creates the destination's missing folders only after everything is decided (`ReachGated` with
-`beforeCreate`). See *ParentWalker* below.
+the walk, then the rules of the final name (so a refused folder on the way is reported before a reserved name, and no
+folder is created for a refused name). The deny patterns of the scope (decision C17) sit at two places that already
+exist: a folder reached by the walk is decided on its real path at the end of the walk (so a denied ancestor refuses a
+change before the name is looked at), and the final name is decided by `AccessEvaluator.CheckDeniedName` right after the
+Windows name rules and before anything is changed, on the real path of the held folder plus the name, whether or not the
+name exists. When folders are still to be created, the whole chain of missing folders plus the final name is decided
+once, before the first folder is created, so a denied name creates no folder at all. The target of a write through a
+link is decided the same way, on the target folder's real path and the target's name. An operation with two paths
+(`Move`) decides the gates of both first (`ParentWalker.Gate`) and creates the destination's missing folders only after
+everything is decided (`ReachGated` with `beforeCreate`, which receives the deepest existing folder and the names below
+it that lead to the destination). See *ParentWalker* below.
 
 #### OutputWriter
 
@@ -156,7 +163,9 @@ below). See *OutputWriter* below.
 folders created, through `ParentWalker.ReachWriteTarget` with the root outcome allowed (a root spelled directly is
 returned without any I/O and is a success that creates nothing). It reads the final name's metadata relative to the
 parent without following it. A missing name is created with the primitive `CreateFolder` relative to the parent after
-`AccessEvaluator.CheckFolderCreation` (the place deny patterns will decide, issue 58; it allows every name today), the
+`AccessEvaluator.CheckFolderCreation` (which decides the scope's deny patterns on the real path of the held parent read
+again immediately before the creation, so a folder above it that was renamed since the reach is caught; a denied name is
+refused earlier by the reach, whether or not it exists), the
 parent is flushed when durable, and the new name is opened again from the parent with `PathWalker.OpenChild` (a
 folder swapped in for a link after the creation is the walker's decision, never entered); a creation that loses a race
 to another creator judges what the other left. A folder is opened the same way and is a success that creates nothing.
@@ -180,7 +189,9 @@ G3; with it only that name is moved or replaced), and then the operation's own c
 (`NotFound`), the two folders on different mounted file systems (`MountCrossing`, never copied), the roots by identity
 (a root, or a folder that holds one, is `NotRegularFile`; the file of a file root is `Denied`), a folder moved into
 itself or its own subtree (`Unsupported`), and the entry at the destination (`Exists`). Only then
-`AccessEvaluator.CheckMoveEnds` (the place deny patterns will decide, issue 58; it allows everything today), the
+`AccessEvaluator.CheckMoveEnds` (the scope's deny patterns, decision C17: the real path of both held folders read again,
+the source and the destination as it will be after the move including the folders still to be created, and, for a
+folder, a bounded scan of its subtree for entries that are denied where they are or where they will be), the
 creation of the missing folders, and one rename relative to both held folders (`MoveName`). A link source at `Within`
 and `Follow` is moved as a name and its target is not checked again at move time (G6); a link at the destination, a
 folder link included, is replaced as a name, never followed, only with `overwrite`, and is `Exists` otherwise. An
@@ -270,15 +281,20 @@ write-only and not seekable (`CanSeek` is false, `Position` and `Length` are the
 
 `DeleteTree(path)` reaches the parent of the target without creating folders and deletes the final name depth-first
 relative to open folder handles. Each folder is entered by opening its name without following links
-(`OpenChild(ReadFolder)`); a link is not entered and is removed as a link with `DeleteTreeEntry`, so its target is
-never listed or touched. A folder is emptied recursively (listing it with `ListNames`, up to a bounded number of rounds
-while entries keep appearing, then `Changed`) and then removed after its own handle is closed; a file is removed, on
-Windows also when it is read-only (only entries inside the tree are touched, because nothing is followed). Every
-removal is `IFileSystemPrimitives.DeleteTreeEntry`. The deleter refuses to enter a folder that is on another mounted
-file system than its parent with `MountCrossing` (entries before it may already be removed), and a tree deeper than a
-fixed limit with `Changed`. On Windows a sharing violation is retried a small, fixed number of times before it is
-reported. A missing entry inside the tree is not an error, so two concurrent deletions do not fail each other; a missing
-target is `NotFound`.
+(`OpenChild(ReadFolder)`); a link is not entered and is removed as a link with `DeleteTreeEntry`, so its target is never
+listed or touched. A folder is emptied recursively (listing it with `ListNames`, up to a bounded number of rounds while
+entries keep appearing, then `Changed`) and then removed after its own handle is closed; a file is removed, on Windows
+also when it is read-only (only entries inside the tree are touched, because nothing is followed). Every removal is
+`IFileSystemPrimitives.DeleteTreeEntry`. The deleter refuses to enter a folder that is on another mounted file system
+than its parent with `MountCrossing` (entries before it may already be removed), and a tree deeper than a fixed limit
+with `Changed`. On Windows a sharing violation is retried a small, fixed number of times before it is reported. A
+missing entry inside the tree is not an error, so two concurrent deletions do not fail each other; a missing target is
+`NotFound`. With deny patterns (decision C17) the reach decides the top name and every folder above it, and a folder is
+then scanned for denied entries (`AccessEvaluator.CheckSubtree`, bounded, failing closed) after the root rule and before
+the first removal: a tree that holds a denied entry, or whose subtree cannot be proved free of one, is refused with
+`Denied` and nothing is deleted. While removing, each entry is matched against the patterns again before it is removed,
+so a denied entry that appeared after the scan is never deleted (the deletion stops with `Denied`; only that race can
+leave a partial deletion).
 
 #### ScratchDirectory
 
