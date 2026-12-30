@@ -1133,7 +1133,9 @@ there is no command line to inject into.
     Windows never replaces a folder).
   - **A root swapped in during the window (decision C16, R33).** On Linux and macOS a root, or a folder that holds one,
     moved into the source name in the window is moved by a racer who already has write access to the root's parent and
-    could rename or remove it itself: no amplification. On Windows every root is pinned (R9), so there is no window.
+    could rename or remove it itself: no amplification. On Windows a folder root is pinned (R9), so there is no window
+    for it; the file of a file root is not held, so it can be moved to an `overwrite` destination in the re-read window
+    by a racer that could already delete it: no amplification.
   - **The root decision reads the chain at move time.** Whether a source or destination is a root, or a folder holds a
     root, and whether a folder is moved into itself, is decided by identity from the folders each root's held handle
     stands in now (`RootSet.HoldsRoot`, `RootSet.StandsInside`), read from the handle's real path and walked by names; a
@@ -1180,8 +1182,9 @@ there is no command line to inject into.
   identity, never by path text: the entry's own metadata (`RootSet.IsRoot`, `RootSet.IsFileRootLeaf`) and the folders
   each root's held handle stands in now (`RootSet.HoldsRoot`, read from the handle's real path and walked by names), so
   every spelling, alias, link, case or short-name variant, and every hard link of a file root's file is found; one
-  function (`AccessEvaluator.CheckRootEntry`) decides it for `Move`, `Delete`, `DeleteIf`, every replacing write, the
-  tree deletion, and the cleanup, so they cannot drift; it is asked **before anything is created or removed** (a tree
+  function (`AccessEvaluator.CheckRootEntry`) decides it for `Move`, `Delete`, `DeleteIf`, every replacing write and the
+  tree deletion (the cleanup and `DeleteEmptyFolder` make the same identity decision through `IsFileRootLeaf` and
+  `IsHeldRoot`); it is asked **before anything is created or removed** (a tree
   deletion of a folder that holds a nested root deletes no content first, where it used to remove the root on Linux and
   to empty it and then fail on Windows); a place that cannot be traced is treated as holding a root (fail closed); the
   faults are the ones a move uses: `NotRegularFile` for a root or a holder, `Denied` for the file of a file root.
@@ -1190,7 +1193,8 @@ there is no command line to inject into.
   no roots, so it is unchanged. **Residuals:** (1) on Linux and macOS a root, or a folder that holds one, swapped or
   moved into the name between the decision and the call (windows of R23 for `DeleteEmptyFolder`, R30 for `Delete`, R32
   for a move) by a racer that already has write access to the root's parent and could rename or remove it itself, which
-  is no amplification; on Windows every root is pinned (R9), so there is no window; (2) a `DeleteTree` of a tree into
+  is no amplification; on Windows a folder root is pinned (R9), so there is no window for it, while the file of a file
+  root is not held and is covered by the same no-amplification argument; (2) a `DeleteTree` of a tree into
   which a root is moved after the decision, which no per-folder re-check inside the walk covers (an `fstat` per folder
   was considered and rejected as cost without a boundary benefit); (3) a hard-link name of a file root's inode elsewhere
   in a tree being deleted is removed as a name and does not destroy the root's own name, which is why the interior of a

@@ -154,7 +154,8 @@ and `Delete` and `Move` verify the entry they decided on as they act (*Race re-c
     use a descriptor: an entry swapped between the metadata read and the rename is moved as what it now is, inside the
     verified folder (the class of R23), and the check after the rename then reports `Changed` (the move may already
     have happened). A destination planted in the window is `Exists`, never followed or replaced. On Windows the
-    decision is made on the renamed handle.
+    decision is made on the renamed handle. The source and an overwritten destination are read again immediately
+    before the rename; see *Race re-checks* above for what remains.
   - **Consumer impact:** none for existing code, since the members are new. A tool that renames with
     `System.IO.File.Move` or `Directory.Move` gets the scope's link, hard-link, root, and mount rules by using
     `Scope.Move`; a case-only rename needs two steps.
