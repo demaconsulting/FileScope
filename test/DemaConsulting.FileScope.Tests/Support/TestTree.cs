@@ -336,6 +336,7 @@ internal sealed class TestTree : IDisposable
     ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
     /// </param>
     /// <param name="durability">What the writers over the core promise after a power loss.</param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The opened scope core.</returns>
     public TestScope Open(
         LinkMode mode,
@@ -343,12 +344,13 @@ internal sealed class TestTree : IDisposable
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
         bool acceptReducedGuarantees = false,
-        Durability durability = Durability.Durable)
+        Durability durability = Durability.Durable,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var roots = mode == LinkMode.Follow ? Array.Empty<string>() : new[] { Root };
         var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees || primitives is ManagedPrimitives);
-        var evaluator = new AccessEvaluator(rootSet, allowHardLinks);
+        var evaluator = new AccessEvaluator(rootSet, allowHardLinks, deny: DenyRules.Create(denyPatterns ?? [], rootSet.Rules));
         return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath)) { Durability = durability };
     }
 
@@ -364,6 +366,7 @@ internal sealed class TestTree : IDisposable
     /// </param>
     /// <param name="readOnly">True for a read-only scope.</param>
     /// <param name="durability">What the scope's atomic writes promise after a power loss.</param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The scope; dispose it before the tree.</returns>
     public Scope OpenScope(
         LinkMode mode,
@@ -372,7 +375,8 @@ internal sealed class TestTree : IDisposable
         bool allowHardLinks = false,
         bool acceptReducedGuarantees = false,
         bool readOnly = false,
-        Durability durability = Durability.Durable)
+        Durability durability = Durability.Durable,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var options = new ScopeOptions
@@ -384,6 +388,7 @@ internal sealed class TestTree : IDisposable
             AcceptReducedGuarantees = acceptReducedGuarantees || primitives is ManagedPrimitives,
             ReadOnly = readOnly,
             Durability = durability,
+            DenyPatterns = denyPatterns ?? [],
         };
         return Scope.Create(options, primitives, useKernelFastPath);
     }
@@ -400,6 +405,7 @@ internal sealed class TestTree : IDisposable
     /// <param name="acceptReducedGuarantees">
     ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
     /// </param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The opened scope core.</returns>
     public TestScope OpenRoots(
         LinkMode mode,
@@ -407,11 +413,12 @@ internal sealed class TestTree : IDisposable
         IFileSystemPrimitives? primitives = null,
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
-        bool acceptReducedGuarantees = false)
+        bool acceptReducedGuarantees = false,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees || primitives is ManagedPrimitives);
-        var evaluator = new AccessEvaluator(rootSet, allowHardLinks);
+        var evaluator = new AccessEvaluator(rootSet, allowHardLinks, deny: DenyRules.Create(denyPatterns ?? [], rootSet.Rules));
         return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath));
     }
 
@@ -424,6 +431,7 @@ internal sealed class TestTree : IDisposable
     /// <param name="useKernelFastPath">False to force the component walk.</param>
     /// <param name="allowHardLinks">True to allow hard-linked files.</param>
     /// <param name="readOnly">True for a read-only scope.</param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The scope; dispose it before the tree.</returns>
     public Scope OpenScopeRoots(
         LinkMode mode,
@@ -431,7 +439,8 @@ internal sealed class TestTree : IDisposable
         IFileSystemPrimitives? primitives = null,
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
-        bool readOnly = false)
+        bool readOnly = false,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var options = new ScopeOptions
@@ -442,6 +451,7 @@ internal sealed class TestTree : IDisposable
             AllowHardLinks = allowHardLinks,
             AcceptReducedGuarantees = primitives is ManagedPrimitives,
             ReadOnly = readOnly,
+            DenyPatterns = denyPatterns ?? [],
         };
         return Scope.Create(options, primitives, useKernelFastPath);
     }

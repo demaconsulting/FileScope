@@ -1,0 +1,428 @@
+namespace DemaConsulting.FileScope.Tests.Policy;
+
+/// <summary>
+///     Unit tests of the DenyRules unit: the compiled patterns, the prefix rule, case and Unicode normalization, the
+///     refusal of patterns that could never match below a root, the alias shape, the keys of real paths, and the bounded
+///     fail-closed scan of a subtree.
+/// </summary>
+public class DenyRulesTests
+{
+    /// <summary>
+    ///     Validates the prefix rule: a path is denied when it, or any folder above it, matches a pattern, so a pattern
+    ///     that matches a folder withholds everything inside it; a sibling and the root itself (an empty key) are not
+    ///     denied.
+    /// </summary>
+    [Fact]
+    public void DenyRules_IsDenied_PrefixRule_AncestorDeniesDescendants()
+    {
+        // Arrange
+        var rules = DenyRules.Create(["secrets", "**/.git"], PathRules.Posix);
+
+        // Act / Assert
+        Assert.True(rules.IsDenied(["secrets"]));
+        Assert.True(rules.IsDenied(["secrets", "a", "b.txt"]));
+        Assert.True(rules.IsDenied(["x", "y", ".git"]));
+        Assert.True(rules.IsDenied(["x", ".git", "config"]));
+        Assert.False(rules.IsDenied(["pub", "secrets"]));
+        Assert.False(rules.IsDenied(["secret"]));
+        Assert.False(rules.IsDenied([]));
+        Assert.False(DenyRules.None.IsDenied(["secrets"]));
+    }
+
+    /// <summary>
+    ///     Validates that case and Unicode normalization form cannot avoid a pattern: the match ignores case on every
+    ///     rule set and compares names in form C.
+    /// </summary>
+    [Fact]
+    public void DenyRules_IsDenied_CaseAndNormalization_IgnoredOnEveryRuleSet()
+    {
+        // Arrange
+        foreach (var platform in new[] { PathRules.Posix, PathRules.Windows })
+        {
+            var rules = DenyRules.Create(["Docs/SECRETS/**", "caf\u00e9"], platform);
+
+            // Act / Assert
+            Assert.True(rules.IsDenied(["docs", "secrets", "k"]));
+            Assert.True(rules.IsDenied(["DOCS", "Secrets"]));
+            Assert.True(rules.IsDenied(["CAF\u00c9"]));
+            Assert.True(rules.IsDenied([PathKey.Prepare("cafe\u0301")]));
+            Assert.False(rules.IsDenied(["docs", "public"]));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that '**' may match zero segments, so 'secrets/**' denies the folder 'secrets' itself and not just
+    ///     what is below it.
+    /// </summary>
+    [Fact]
+    public void DenyRules_IsDenied_ZeroSegmentDoubleStar_MatchesFolderItself()
+    {
+        // Arrange
+        var rules = DenyRules.Create(["secrets/**"], PathRules.Posix);
+
+        // Act / Assert
+        Assert.True(rules.IsDenied(["secrets"]));
+        Assert.True(rules.IsDenied(["secrets", "a"]));
+        Assert.False(rules.IsDenied(["other", "secrets"]));
+    }
+
+    /// <summary>
+    ///     Validates that a pattern is anchored to the root while a pattern that starts with '**' matches at any depth.
+    /// </summary>
+    [Fact]
+    public void DenyRules_IsDenied_RootAnchoredVersusNameAnchored_DifferByDepth()
+    {
+        // Arrange
+        var anchored = DenyRules.Create(["secrets"], PathRules.Posix);
+        var anywhere = DenyRules.Create(["**/secrets"], PathRules.Posix);
+
+        // Act / Assert
+        Assert.True(anchored.IsDenied(["secrets", "x"]));
+        Assert.False(anchored.IsDenied(["docs", "secrets", "x"]));
+        Assert.True(anywhere.IsDenied(["secrets", "x"]));
+        Assert.True(anywhere.IsDenied(["docs", "secrets", "x"]));
+    }
+
+    /// <summary>
+    ///     Validates that a segment that is not a valid path part on its own (a colon, spaces, a leading dot, brackets,
+    ///     braces) is matched as data and never makes the rules fail open, because the key is matched by segments and
+    ///     never parsed as text.
+    /// </summary>
+    [Fact]
+    public void DenyRules_IsDenied_OddSegmentText_StillMatchesAsData()
+    {
+        // Arrange
+        var rules = DenyRules.Create(["**/a:b", "**/ spaced ", "**/*.PEM", "**/[x]y"], PathRules.Posix);
+
+        // Act / Assert
+        Assert.True(rules.IsDenied(["d", "a:b"]));
+        Assert.True(rules.IsDenied(["d", " spaced "]));
+        Assert.True(rules.IsDenied(["d", ".hidden.pem"]));
+        Assert.True(rules.IsDenied(["d", "xy"]));
+        Assert.False(rules.IsDenied(["d", "a", "b"]));
+    }
+
+    /// <summary>
+    ///     Validates that brace alternatives are expanded, so '{a,b}' denies both names instead of silently matching
+    ///     nothing.
+    /// </summary>
+    [Fact]
+    public void DenyRules_IsDenied_Braces_Expanded()
+    {
+        // Arrange
+        var rules = DenyRules.Create(["**/{.git,.ssh}", "keys/*.{pem,key}"], PathRules.Posix);
+
+        // Act / Assert
+        Assert.True(rules.IsDenied(["a", ".git"]));
+        Assert.True(rules.IsDenied([".ssh", "id"]));
+        Assert.True(rules.IsDenied(["keys", "a.PEM"]));
+        Assert.True(rules.IsDenied(["keys", "b.key"]));
+        Assert.False(rules.IsDenied(["keys", "c.txt"]));
+        Assert.False(rules.IsDenied(["a", ".{git,ssh}"]));
+    }
+
+    /// <summary>
+    ///     Validates that a pattern that could never match a key below a root is refused when the rules are created,
+    ///     because it would silently deny nothing: a rooted pattern, a Windows drive pattern, a leading '..', and a
+    ///     pattern that names no entry.
+    /// </summary>
+    [Fact]
+    public void DenyRules_Create_RootedDriveDotDotAndEmptyName_InvalidPattern()
+    {
+        // Act / Assert
+        foreach (var pattern in new[] { "/etc/**", "../x", "a/../../x", ".", "./", "**/../x" })
+        {
+            var error = Assert.Throws<PathException>(() => DenyRules.Create([pattern], PathRules.Posix));
+            Assert.True(error.Fault is PathFault.InvalidPattern or PathFault.Escapes, pattern + " " + error.Fault);
+        }
+
+        foreach (var pattern in new[] { @"C:\x\**", "C:/x", @"\\server\share\x", "C:x", @"\x" })
+        {
+            Assert.Throws<PathException>(() => DenyRules.Create([pattern], PathRules.Windows));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an empty or malformed pattern, and a null pattern or list, are refused when the rules are
+    ///     created, and that no patterns is the rules that deny nothing.
+    /// </summary>
+    [Fact]
+    public void DenyRules_Create_EmptyMalformedAndNull_Refused()
+    {
+        // Act / Assert
+        foreach (var pattern in new[] { "", "a[b", "a**b", "a\0b" })
+        {
+            Assert.Equal(PathFault.InvalidPattern, Assert.Throws<PathException>(() => DenyRules.Create([pattern], PathRules.Posix)).Fault);
+        }
+
+        Assert.Throws<ArgumentNullException>(() => DenyRules.Create([null!], PathRules.Posix));
+        Assert.Throws<ArgumentNullException>(() => DenyRules.Create(null!, PathRules.Posix));
+        Assert.Throws<ArgumentNullException>(() => DenyRules.Create([], null!));
+        Assert.True(DenyRules.Create([], PathRules.Posix).IsEmpty);
+        Assert.False(DenyRules.Create(["a"], PathRules.Posix).IsEmpty);
+    }
+
+    /// <summary>
+    ///     Validates that a folder that no pattern could match below is pruned (never scanned) and one that some pattern
+    ///     could still match below is not, for literal bases, name-anchored patterns, and the folder itself.
+    /// </summary>
+    [Fact]
+    public void DenyRules_CouldDenyBelow_PrunesLiteralBases()
+    {
+        // Arrange
+        var rules = DenyRules.Create(["docs/secrets/**"], PathRules.Posix);
+        var anywhere = DenyRules.Create(["**/.git"], PathRules.Posix);
+
+        // Act / Assert
+        Assert.True(rules.CouldDenyBelow([]));
+        Assert.True(rules.CouldDenyBelow(["docs"]));
+        Assert.True(rules.CouldDenyBelow(["DOCS", "secrets"]));
+        Assert.False(rules.CouldDenyBelow(["other"]));
+        Assert.False(rules.CouldDenyBelow(["docs", "public"]));
+        Assert.True(anywhere.CouldDenyBelow(["any", "where"]));
+        Assert.False(DenyRules.None.CouldDenyBelow(["docs"]));
+    }
+
+    /// <summary>
+    ///     Validates the whole-key match used by a caller that has decided every folder above: only the key itself is
+    ///     matched, not its ancestors.
+    /// </summary>
+    [Fact]
+    public void DenyRules_IsEntryDenied_WholeKeyOnly()
+    {
+        // Arrange
+        var rules = DenyRules.Create(["secrets"], PathRules.Posix);
+
+        // Act / Assert
+        Assert.True(rules.IsEntryDenied(["secrets"]));
+        Assert.False(rules.IsEntryDenied(["secrets", "child"]));
+        Assert.True(rules.IsDenied(["secrets", "child"]));
+    }
+
+    /// <summary>
+    ///     Validates the alias shape rule: a name shaped like a short (8.3) alias is found whatever the operating system,
+    ///     and an ordinary name is not.
+    /// </summary>
+    [Fact]
+    public void DenyRules_HasAliasShape_ShortNameShape_FoundOnEveryPlatform()
+    {
+        // Act / Assert
+        Assert.True(DenyRules.HasAliasShape(["a", "PROGRA~1"]));
+        Assert.True(DenyRules.HasAliasShape(["LONGKE~1.PEM"]));
+        Assert.False(DenyRules.HasAliasShape(["plain", "key.pem", "a~b"]));
+        Assert.False(DenyRules.HasAliasShape([]));
+    }
+
+    /// <summary>
+    ///     Validates the key of a real path: its segments below the root that contains it, in form C, empty for the root
+    ///     itself, and unreadable text yields no key.
+    /// </summary>
+    [Fact]
+    public void DenyRules_SegmentsBelow_RealPathBelowRoot_KeyInFormC()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        using var scope = tree.Open(LinkMode.Within);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var below = DenyRules.SegmentsBelow(tree.R("docs/cafe\u0301/x"), root, scope.Roots.Rules);
+        var itself = DenyRules.SegmentsBelow(tree.Root, root, scope.Roots.Rules);
+        var shorter = DenyRules.SegmentsBelow(Path.GetPathRoot(tree.Root)!, root, scope.Roots.Rules);
+
+        // Assert
+        Assert.Equal(["docs", "caf\u00e9", "x"], below!);
+        Assert.Empty(itself!);
+        Assert.Null(shorter);
+    }
+
+    /// <summary>
+    ///     Validates that a scan finds a denied entry at depth and refuses, prunes folders that cannot hold one (never
+    ///     listing them), and allows a clean subtree.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_FindsDeniedAtDepthAndPrunes()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("top/a/b/c/.git/HEAD");
+        tree.Write("top/pruned/x.txt");
+        tree.Write("clean/a/b/f.txt");
+        tree.Write("literal/deep/er/f.txt");
+        tree.Write("literal/secrets/k.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives);
+        using var folder = primitives.OpenRoot(tree.Root);
+        var anywhere = DenyRules.Create(["**/.git"], PathRules.Current);
+        var literal = DenyRules.Create(["literal/secrets/**"], PathRules.Current);
+
+        // Act
+        var found = anywhere.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+        var clean = anywhere.ScanSubtree(primitives, folder, "clean", ["clean"], null, "clean");
+        primitives.ListedRealPaths.Clear();
+        var pruned = literal.ScanSubtree(primitives, folder, "literal", ["literal"], null, "literal");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, found.Fault);
+        Assert.True(clean.IsAllowed);
+        Assert.Equal(PathFault.Denied, pruned.Fault);
+        Assert.DoesNotContain(primitives.ListedRealPaths, path => path.EndsWith("deep", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).Append(folder).ToArray()));
+    }
+
+    /// <summary>
+    ///     Validates the destination key of a move: an entry is refused when a pattern matches it where it will be after
+    ///     the move, even though it is not denied where it is now.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_DestinationKey_DeniedAfterTheMove()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("tmp/vault/secrets/x.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var folder = primitives.OpenRoot(tree.R("tmp"));
+        var rules = DenyRules.Create(["vault/secrets/**"], PathRules.Current);
+
+        // Act
+        var staying = rules.ScanSubtree(primitives, folder, "vault", ["tmp", "vault"], ["tmp", "vault"], "tmp/vault");
+        var moving = rules.ScanSubtree(primitives, folder, "vault", ["tmp", "vault"], ["vault"], "tmp/vault");
+        var notMoving = rules.ScanSubtree(primitives, folder, "vault", ["tmp", "vault"], null, "tmp/vault");
+
+        // Assert
+        Assert.True(staying.IsAllowed);
+        Assert.Equal(PathFault.Denied, moving.Fault);
+        Assert.True(notMoving.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a link in the subtree is checked by its own name and never entered: a link to a folder that
+    ///     holds a denied name is allowed (and the target is never listed) unless the link's own name is denied.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_Link_CheckedByNameNeverEntered()
+    {
+        // Arrange: top/lnk links to the outside folder, which holds a .git folder
+        using var tree = new TestTree();
+        tree.Write("top/f.txt");
+        tree.FolderLink("top/lnk", tree.Outside);
+        Directory.CreateDirectory(tree.O(".git"));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var folder = primitives.OpenRoot(tree.Root);
+        var byContent = DenyRules.Create(["**/.git"], PathRules.Current);
+        var byName = DenyRules.Create(["**/lnk"], PathRules.Current);
+
+        // Act
+        var content = byContent.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+        var name = byName.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.True(content.IsAllowed);
+        Assert.Equal(PathFault.Denied, name.Fault);
+        Assert.DoesNotContain(primitives.ListedRealPaths, path => path.StartsWith(tree.Outside, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    ///     Validates that a folder on another mount cannot be proved free of denied names and fails closed.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_OtherMount_Unprovable()
+    {
+        // Arrange
+        Assert.SkipWhen((FileSystemPrimitives.ForCurrentPlatform().Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
+        using var tree = new TestTree();
+        tree.Write("top/inner/f.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("top/inner")),
+        };
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var decision = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, decision.Fault);
+        Assert.Contains(DenyRules.UnprovableHint, decision.Message, StringComparison.Ordinal);
+        Assert.Empty(primitives.Leaked(folder));
+    }
+
+    /// <summary>
+    ///     Validates that a name that is no longer a folder fails as changed and a missing name inside the subtree is
+    ///     skipped, so a scan never throws for a race it can describe.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_NameNotAFolder_Changed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("file.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var file = rules.ScanSubtree(primitives, folder, "file.txt", ["file.txt"], null, "file.txt");
+        var missing = rules.ScanSubtree(primitives, folder, "gone", ["gone"], null, "gone");
+
+        // Assert
+        Assert.Equal(PathFault.Changed, file.Fault);
+        Assert.Equal(PathFault.Changed, missing.Fault);
+    }
+
+    /// <summary>
+    ///     Validates the entry bound of a scan: a subtree with more entries than the bound cannot be proved free of denied
+    ///     names and is refused (fail closed), while a subtree within the bound is scanned.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_EntryLimit_FailsClosed()
+    {
+        // Arrange: every listing reports one more entry than the bound, none of them denied
+        using var tree = new TestTree();
+        tree.Folder("top");
+        var many = Enumerable.Range(0, DenyRules.MaxScanEntries + 1).Select(index => new DirectoryEntry("f" + index, EntryKind.File)).ToList();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform()) { MapEntries = _ => many };
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var over = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+        primitives.MapEntries = _ => many.Take(DenyRules.MaxScanEntries).ToList();
+        var within = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, over.Fault);
+        Assert.Contains(DenyRules.UnprovableHint, over.Message, StringComparison.Ordinal);
+        Assert.True(within.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates the depth bound of a scan: a subtree nested deeper than the bound cannot be proved free of denied
+    ///     names and is refused (fail closed), and every handle the scan opened is closed.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_DepthLimit_FailsClosed()
+    {
+        // Arrange: every listing reports one folder, and every open of it succeeds with the root folder's handle
+        using var tree = new TestTree();
+        tree.Folder("top");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapEntries = _ => [new DirectoryEntry("d", EntryKind.Folder)],
+            MapOpenChild = (name, result) => name == "d" ? new ChildResult(platform.OpenRoot(tree.Root), ChildStatus.Opened) : result,
+        };
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var decision = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, decision.Fault);
+        Assert.Contains(DenyRules.UnprovableHint, decision.Message, StringComparison.Ordinal);
+        Assert.Empty(primitives.Leaked(folder));
+    }
+}

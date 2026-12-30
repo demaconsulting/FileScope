@@ -48,20 +48,24 @@ public enum Durability
 }
 
 /// <summary>
-///     The caller's description of a scope: its base folder, link mode, allowed roots, write access, and opt-ins.
+///     The caller's description of a scope: its base folder, link mode, allowed roots, deny patterns, write access, and
+///     opt-ins.
 /// </summary>
 /// <remarks>
 ///     A scope is created from these options with <see cref="Scope.Create(ScopeOptions)"/>, which validates them. The
 ///     defaults describe the trusted scope of a command-line tool (decision C12): links are followed and no roots are
 ///     enforced. An agent host that uses the scope as a security boundary selects <see cref="FileScope.LinkMode.Within"/>
-///     or <see cref="FileScope.LinkMode.Block"/> and gives the allowed roots. The record is immutable (the roots are
-///     copied when they are set) and compares by value, the roots included in order with ordinal comparison, so it may be
-///     shared between threads and used as a key.
+///     or <see cref="FileScope.LinkMode.Block"/> and gives the allowed roots. The record is immutable (the roots and the
+///     deny patterns are copied when they are set) and compares by value, the roots and the patterns included in order
+///     with ordinal comparison, so it may be shared between threads and used as a key.
 /// </remarks>
 public sealed record ScopeOptions
 {
     /// <summary>The copy of the roots that the options own.</summary>
-    private readonly IReadOnlyList<string> _roots = RootList.None;
+    private readonly IReadOnlyList<string> _roots = StringList.None;
+
+    /// <summary>The copy of the deny patterns that the options own.</summary>
+    private readonly IReadOnlyList<string> _denyPatterns = StringList.None;
 
     /// <summary>
     ///     Gets the fully qualified folder that relative paths are resolved against; the process working directory is
@@ -99,7 +103,47 @@ public sealed record ScopeOptions
     public IReadOnlyList<string> Roots
     {
         get => _roots;
-        init => _roots = RootList.Copy(value);
+        init => _roots = StringList.Copy(value);
+    }
+
+    /// <summary>
+    ///     Gets the deny patterns: paths below a root that the scope never reads, lists, queries, writes, creates,
+    ///     deletes, or moves, however they are reached; empty by default.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A deny pattern is a narrowing rule (threat model R21): it can only refuse. Patterns are FileScope globs
+    ///         (<see cref="GlobPattern"/>) written relative to a root with '/' as the separator, matched ignoring case on
+    ///         every platform (over-blocking is safe, under-blocking is not) with brace alternatives expanded. Each is
+    ///         anchored to the deepest root that grants the access, so <c>docs/secrets/**</c> is the folder
+    ///         <c>secrets</c> below the root's <c>docs</c> and <c>**/.git</c> is a <c>.git</c> entry at any depth; for
+    ///         nested roots the pattern is written for the root that contains the entry. An entry is denied when its path
+    ///         below the root, or any folder above it, matches, so a pattern that matches a folder withholds everything in
+    ///         it. The root itself is never denied.
+    ///     </para>
+    ///     <para>
+    ///         The patterns are matched against the real on-disk path of the opened entry (the resolved target for a link),
+    ///         never against the spelling the caller wrote, and a scope applies them to every operation alike: reads,
+    ///         metadata, listings and globs (a denied entry is reported as a diagnostic, never silently omitted),
+    ///         writes and every change of a name, including both ends of a move and the targets of writes through links.
+    ///         A name shaped like a short (8.3) alias is refused where an alias could reach a denied name. A refusal is
+    ///         <see cref="PathFault.Denied"/> and confirms that the path is denied.
+    ///     </para>
+    ///     <para>
+    ///         There is no boundary in the <see cref="FileScope.LinkMode.Follow"/> mode, so deny patterns are refused
+    ///         there with <see cref="PathFault.InvalidOption"/> when the scope is created, as roots are. An empty or
+    ///         malformed pattern, a rooted or drive pattern, and a pattern with a leading '..' are refused with
+    ///         <see cref="PathFault.InvalidPattern"/>, because they could never match below a root. The options keep a
+    ///         copy of the given collection, made when it is set (also through <c>with</c>), so changing that collection
+    ///         later does not change the options; the copy is read-only, compares by value (in order, ordinal), and cannot
+    ///         be cast back to a mutable list.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">Thrown when the value set is null.</exception>
+    public IReadOnlyList<string> DenyPatterns
+    {
+        get => _denyPatterns;
+        init => _denyPatterns = StringList.Copy(value);
     }
 
     /// <summary>
@@ -144,7 +188,7 @@ public sealed record ScopeOptions
     public Durability Durability { get; init; } = Durability.Durable;
 
     /// <summary>
-    ///     The read-only copy of the roots the options own, compared by value.
+    ///     The read-only copy of the roots or the deny patterns the options own, compared by value.
     /// </summary>
     /// <remarks>
     ///     The record's synthesized equality compares each field with its default equality comparer, which calls this
@@ -152,13 +196,13 @@ public sealed record ScopeOptions
     ///     equality that could miss a property added later. The roots are held in a private array that no caller can
     ///     reach; the base class refuses every change through <see cref="IList{T}"/>.
     /// </remarks>
-    private sealed class RootList : ReadOnlyCollection<string>
+    private sealed class StringList : ReadOnlyCollection<string>
     {
         /// <summary>
-        ///     Initializes a new instance of the <see cref="RootList"/> class over a private copy.
+        ///     Initializes a new instance of the <see cref="StringList"/> class over a private copy.
         /// </summary>
         /// <param name="roots">The private copy of the roots.</param>
-        private RootList(string[] roots)
+        private StringList(string[] roots)
             : base(roots)
         {
         }
@@ -166,7 +210,7 @@ public sealed record ScopeOptions
         /// <summary>
         ///     Gets the empty roots of options that set none.
         /// </summary>
-        public static RootList None { get; } = new([]);
+        public static StringList None { get; } = new([]);
 
         /// <summary>
         ///     Copies roots into a new read-only list, so later changes of the source are not seen.
@@ -174,10 +218,10 @@ public sealed record ScopeOptions
         /// <param name="roots">The roots as given; a null element is copied and refused when a scope is created.</param>
         /// <returns>The copy.</returns>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="roots"/> is null.</exception>
-        public static RootList Copy(IReadOnlyList<string> roots)
+        public static StringList Copy(IReadOnlyList<string> roots)
         {
             ArgumentNullException.ThrowIfNull(roots);
-            return new RootList([.. roots]);
+            return new StringList([.. roots]);
         }
 
         /// <summary>
@@ -186,7 +230,7 @@ public sealed record ScopeOptions
         /// <param name="obj">The other object.</param>
         /// <returns>True for a root list with equal roots in the same order.</returns>
         public override bool Equals(object? obj) =>
-            obj is RootList other && this.SequenceEqual(other, StringComparer.Ordinal);
+            obj is StringList other && this.SequenceEqual(other, StringComparer.Ordinal);
 
         /// <summary>
         ///     Combines the ordinal hash codes of the roots in order, consistent with <see cref="Equals(object?)"/>.

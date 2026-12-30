@@ -65,6 +65,16 @@ internal sealed class TreeDeleter
     ///         holding a root (fail closed). A root moved into the tree after that decision is the window of threat model
     ///         R33 (Windows pins every root); no folder inside the walk is decided again.
     ///     </para>
+    ///     <para>
+    ///         The scope's deny patterns (decision C17) are decided before anything is removed: the reach decides the top
+    ///         name and every folder above it, and a folder is then scanned (<see cref="AccessEvaluator.CheckSubtree"/>,
+    ///         bounded, failing closed) after the root rule and before the first removal. A subtree that holds a denied
+    ///         entry, or that cannot be proved free of one, is refused with <see cref="PathFault.Denied"/> and nothing is
+    ///         deleted. While removing, each entry is matched against the deny patterns again before it is removed, so a
+    ///         denied entry that appeared after the scan is never deleted and the deletion stops with
+    ///         <see cref="PathFault.Denied"/> (only that race can leave a partial deletion). A top name that is a file or
+    ///         a link is decided by the reach alone.
+    ///     </para>
     /// </remarks>
     /// <param name="path">The entry as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
@@ -72,7 +82,8 @@ internal sealed class TreeDeleter
     ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
     ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
     ///     <see cref="PathFault.NotRegularFile"/> for a root or a folder that holds one,
-    ///     <see cref="PathFault.Denied"/> for the file of a file root,
+    ///     <see cref="PathFault.Denied"/> for the file of a file root, for a path the deny patterns refuse, and for a subtree
+    ///     that holds a denied entry or cannot be proved free of one (nothing is deleted),
     ///     <see cref="PathFault.MountCrossing"/> for a folder on another mounted file system (entries before it may
     ///     already be deleted), <see cref="PathFault.Changed"/> when another writer keeps adding entries or the tree is
     ///     deeper than the limit, and <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set
@@ -94,6 +105,7 @@ internal sealed class TreeDeleter
         // A root, a folder that holds one (a nested folder root anywhere below it), and the file of a file root are never
         // deleted, decided by identity before anything is removed, so no content is deleted first (decision C16)
         var top = StatTopEntry(folder, parent.Name, path);
+        IReadOnlyList<string>? key = null;
         if (top is not null)
         {
             var rooted = Parents.Walker.Evaluator.CheckRootEntry(top, path, holdsRoot: true);
@@ -101,9 +113,22 @@ internal sealed class TreeDeleter
             {
                 return rooted;
             }
+
+            // A folder whose subtree holds a denied entry is refused up front and nothing is deleted: the scan comes after
+            // the root rule and before the first removal (decision C17)
+            if (top.Kind == EntryKind.Folder && Parents.Walker.Evaluator.HasDenyRules)
+            {
+                var (subtree, topKey) = Parents.Walker.Evaluator.CheckSubtree(folder, parent.Name, path);
+                if (!subtree.IsAllowed)
+                {
+                    return subtree;
+                }
+
+                key = topKey;
+            }
         }
 
-        var decision = DeleteName(folder, parent.Name, path, depth: 0);
+        var decision = DeleteName(folder, parent.Name, path, depth: 0, key);
         return decision.IsAllowed ? PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees) : decision;
     }
 
@@ -135,8 +160,12 @@ internal sealed class TreeDeleter
     /// <param name="name">The name.</param>
     /// <param name="input">The path as the caller wrote it, for decisions.</param>
     /// <param name="depth">The number of folders entered to reach <paramref name="folder"/>.</param>
+    /// <param name="key">
+    ///     The key of the name below its root for the scope's deny patterns, or <see langword="null"/> when the scope has
+    ///     none or the name is not a folder the scan covered.
+    /// </param>
     /// <returns>Allowed when the name is gone; otherwise the refusal.</returns>
-    private PathDecision DeleteName(FsHandle folder, string name, string input, int depth)
+    private PathDecision DeleteName(FsHandle folder, string name, string input, int depth, IReadOnlyList<string>? key)
     {
         // Enter a real folder (never a link) and empty it, then remove the name itself
         var child = Primitives.OpenChild(folder, name, OpenIntent.ReadFolder);
@@ -149,7 +178,7 @@ internal sealed class TreeDeleter
             case ChildStatus.Opened:
                 using (var handle = child.Handle!)
                 {
-                    var emptied = Empty(folder, handle, input, depth);
+                    var emptied = Empty(folder, handle, input, depth, key);
                     if (!emptied.IsAllowed)
                     {
                         return emptied;
@@ -171,8 +200,13 @@ internal sealed class TreeDeleter
     /// <param name="folder">The open folder to empty.</param>
     /// <param name="input">The path as the caller wrote it, for decisions.</param>
     /// <param name="depth">The number of folders entered to reach <paramref name="parent"/>.</param>
+    /// <param name="key">
+    ///     The key of <paramref name="folder"/> below its root for the scope's deny patterns, or <see langword="null"/>
+    ///     when the scope has none. Each entry is matched against it before it is removed, so a denied entry that appeared
+    ///     after the scan is never deleted (only a race can leave a partial deletion).
+    /// </param>
     /// <returns>Allowed when the folder is empty; otherwise the refusal.</returns>
-    private PathDecision Empty(FsHandle parent, FsHandle folder, string input, int depth)
+    private PathDecision Empty(FsHandle parent, FsHandle folder, string input, int depth, IReadOnlyList<string>? key)
     {
         if (depth >= MaxDepth || CrossesMount(parent, folder))
         {
@@ -189,8 +223,19 @@ internal sealed class TreeDeleter
 
             foreach (var entry in entries)
             {
+                // A denied entry is never removed, whenever it appeared: the match needs no system call
+                IReadOnlyList<string>? entryKey = null;
+                if (key is not null)
+                {
+                    entryKey = [.. key, PathKey.Prepare(entry.Name)];
+                    if (Parents.Walker.Evaluator.Deny.IsEntryDenied(entryKey))
+                    {
+                        return PathDecision.Refuse(PathFault.Denied, input, DenyRules.DeniedHint);
+                    }
+                }
+
                 var removed = entry.Kind == EntryKind.Folder
-                    ? DeleteName(folder, entry.Name, input, depth + 1)
+                    ? DeleteName(folder, entry.Name, input, depth + 1, entryKey)
                     : Remove(folder, entry.Name, input);
 
                 // A missing entry was removed by someone else; anything else stops the deletion

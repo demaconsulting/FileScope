@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-
 namespace DemaConsulting.FileScope;
 
 /// <summary>
@@ -12,7 +10,11 @@ namespace DemaConsulting.FileScope;
 ///     safe against links created or swapped after the first check. Every fact of the second decision is observed on
 ///     the open handle and the facts are read again after the real path, so nothing that can change between the open
 ///     and the decision is trusted unconfirmed; whatever cannot be confirmed is refused. The read-only rule refuses
-///     every change of a read-only scope; deny patterns are planned with the Glob subsystem. Immutable and thread-safe.
+///     every change of a read-only scope. The deny patterns of a scope (decision C17, issue #58) narrow every operation
+///     alike and are decided on the real path of the opened entry (<see cref="CheckOpened"/>), on the exact name an
+///     operation will use (<see cref="CheckDeniedName"/>), on both ends of a move (<see cref="CheckMoveEnds"/>), and on
+///     what a listing reports (<see cref="DeniedListedNames"/>), never on a spelling the caller wrote. Immutable and
+///     thread-safe.
 /// </remarks>
 internal sealed class AccessEvaluator
 {
@@ -40,14 +42,26 @@ internal sealed class AccessEvaluator
     /// <param name="roots">The scope's roots and link mode.</param>
     /// <param name="allowHardLinks">True to allow files with more than one hard link in the contained modes.</param>
     /// <param name="readOnly">True when the scope allows only reading, so every change is refused.</param>
+    /// <param name="deny">The scope's compiled deny patterns, or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="roots"/> is null.</exception>
-    public AccessEvaluator(RootSet roots, bool allowHardLinks = false, bool readOnly = false)
+    public AccessEvaluator(RootSet roots, bool allowHardLinks = false, bool readOnly = false, DenyRules? deny = null)
     {
         ArgumentNullException.ThrowIfNull(roots);
         Roots = roots;
         AllowHardLinks = allowHardLinks;
         ReadOnly = readOnly;
+        Deny = deny ?? DenyRules.None;
     }
+
+    /// <summary>
+    ///     Gets the scope's compiled deny patterns (empty when the scope has none).
+    /// </summary>
+    public DenyRules Deny { get; }
+
+    /// <summary>
+    ///     Gets a value indicating whether the scope has deny patterns, so every decision below the roots also asks them.
+    /// </summary>
+    public bool HasDenyRules => !Deny.IsEmpty;
 
     /// <summary>
     ///     Gets the scope's roots and link mode.
@@ -271,21 +285,173 @@ internal sealed class AccessEvaluator
     /// </summary>
     /// <remarks>
     ///     The single place where a creation of a folder is decided once its name is known to be free. The deny patterns
-    ///     of a scope (planned with the Glob subsystem, issue #58) check the folder to be created here, so a denied name
-    ///     is refused before anything is created; there are no deny patterns yet and nothing is refused, so this decides
-    ///     nothing today and keeps the place where the rule will go.
+    ///     of a scope (decision C17) check the folder to be created here, immediately before it is created: the real path
+    ///     of the held folder is read again, so a folder above it that was renamed since the reach was decided is caught,
+    ///     and a denied name is refused before anything is created. A scope without deny patterns decides nothing here.
     /// </remarks>
+    /// <param name="folder">The held, verified folder the new folder is created in.</param>
+    /// <param name="name">The name of the folder to create.</param>
     /// <param name="input">The path as the caller wrote it.</param>
-    /// <returns>An allowed decision until deny patterns exist.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="input"/> is null.</exception>
-    [SuppressMessage(
-        "Major Code Smell",
-        "S2325:Methods and properties that don't access instance data should be static",
-        Justification = "The place where the scope's deny patterns (issue #58) will decide a creation: they are instance data of the scope's evaluator, so the call site is fixed now.")]
-    public PathDecision CheckFolderCreation(string input)
+    /// <returns>
+    ///     Refused with <see cref="PathFault.Denied"/> for a denied name or a folder that cannot be proved free of denied
+    ///     names, with <see cref="PathFault.ShortName"/> for an alias-shaped name where an alias could reach a denied
+    ///     name, and with <see cref="PathFault.Changed"/> when the folder is no longer under a root; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public PathDecision CheckFolderCreation(FsHandle folder, string name, string input)
     {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(input);
-        return PathDecision.Allow(input);
+        return CheckDeniedName(folder, [name], input);
+    }
+
+    /// <summary>
+    ///     Decides whether the names below a held folder, exactly as an operation will use them, are denied by the scope's
+    ///     deny patterns.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A final name is the one component of a change that the walk does not open, so it has no real path of its
+    ///         own: it is matched as the real path of the held folder (read from the handle, never from the caller's text)
+    ///         plus the names, below the deepest root that contains the folder. The decision does not depend on the name
+    ///         existing, so a denied name is refused whether or not anything is there (no existence oracle at the final
+    ///         name). Several names are the folders still to be created and the final name of a write, a creation, or a
+    ///         move, decided together once before the first folder is created.
+    ///     </para>
+    ///     <para>
+    ///         A name shaped like a short (8.3) alias is refused with <see cref="PathFault.ShortName"/> where an alias
+    ///         could reach a denied name and the walk never resolves the name to a real path: under Windows rules (a name
+    ///         from a link's target is text), and on a file system that is not local (the Linux and macOS primitives accept
+    ///         only local file systems that have no aliases, and report an alias as the caller looked it up). Nothing is
+    ///         decided when the scope has no deny patterns.
+    ///     </para>
+    /// </remarks>
+    /// <param name="folder">The held, verified folder that holds the first name.</param>
+    /// <param name="names">The names below the folder, in order; at least one.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.Denied"/> for a denied path or one that cannot be proved free of denied
+    ///     names, with <see cref="PathFault.ShortName"/> for an alias-shaped name as above, and with
+    ///     <see cref="PathFault.Changed"/> when the folder is no longer under a root; allowed otherwise.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public PathDecision CheckDeniedName(FsHandle folder, IReadOnlyList<string> names, string input)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(input);
+        return HasDenyRules && Roots.IsContained ? KeyOfNames(folder, names, input).Decision : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Decides which of the names listed in a folder are denied, so a listing can report them instead of listing them.
+    /// </summary>
+    /// <remarks>
+    ///     The folder was decided on its open handle; each listed name is matched as the folder's real path plus the name.
+    ///     A listed name is the name the file system stores, so it is not tested for an alias shape. When the real path
+    ///     is unknown or lies under no root, nothing can be proved free, so every name is denied (fail closed).
+    /// </remarks>
+    /// <param name="realPath">The real path of the listed folder, as reported from its handle, or <see langword="null"/>.</param>
+    /// <param name="entries">The entries the folder holds.</param>
+    /// <returns>The denied names; empty when the scope has no deny patterns.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="entries"/> is null.</exception>
+    public IReadOnlyList<string> DeniedListedNames(string? realPath, IReadOnlyList<DirectoryEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (!HasDenyRules || !Roots.IsContained)
+        {
+            return [];
+        }
+
+        var root = realPath is null ? null : Roots.RootForRealPath(realPath);
+        var below = root is null ? null : DenyRules.SegmentsBelow(realPath!, root, Roots.Rules);
+        if (below is null)
+        {
+            return entries.Select(entry => entry.Name).ToList();
+        }
+
+        return entries
+            .Where(entry => Deny.IsDenied([.. below, PathKey.Prepare(entry.Name)]))
+            .Select(entry => entry.Name)
+            .ToList();
+    }
+
+    /// <summary>
+    ///     Decides whether a folder may be deleted as a tree, or moved, from what its subtree holds, before anything is
+    ///     removed.
+    /// </summary>
+    /// <remarks>
+    ///     Used by the tree deletion: the folder is scanned (see <see cref="DenyRules.ScanSubtree"/>) and refused with
+    ///     <see cref="PathFault.Denied"/> when it holds a denied entry or cannot be proved free of them, so a deletion
+    ///     that would remove a denied entry deletes nothing. A scope without deny patterns decides nothing here.
+    /// </remarks>
+    /// <param name="folder">The held folder that holds <paramref name="name"/>.</param>
+    /// <param name="name">The name of the folder whose subtree is scanned.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The decision and the key of the folder below its root (empty without deny patterns).</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
+    public (PathDecision Decision, IReadOnlyList<string> Key) CheckSubtree(FsHandle folder, string name, string input)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(input);
+        if (!HasDenyRules || !Roots.IsContained)
+        {
+            return (PathDecision.Allow(input), []);
+        }
+
+        // The folder's own place below its root, then what is below it
+        var (decision, key) = KeyOfNames(folder, [name], input);
+        if (!decision.IsAllowed)
+        {
+            return (decision, key);
+        }
+
+        var scan = Deny.CouldDenyBelow(key)
+            ? Deny.ScanSubtree(Roots.Primitives, folder, name, key, destination: null, input)
+            : PathDecision.Allow(input);
+        return (scan, key);
+    }
+
+    /// <summary>
+    ///     Reads the real path of a held folder again and builds the key of names below it for the deny rules, deciding
+    ///     whether that key is denied.
+    /// </summary>
+    /// <param name="folder">The held folder.</param>
+    /// <param name="names">The names below the folder as an operation will use them.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The decision and, when allowed, the key: the folder's segments below its deepest root plus the names.</returns>
+    private (PathDecision Decision, IReadOnlyList<string> Key) KeyOfNames(FsHandle folder, IReadOnlyList<string> names, string input)
+    {
+        // The folder's real path from its handle, never a path of the caller's: the deepest root that contains it anchors the key
+        var real = Roots.Primitives.GetRealPath(folder);
+        var root = real is null ? null : Roots.RootForRealPath(real);
+        if (real is null || root is null)
+        {
+            return (PathDecision.Refuse(PathFault.Changed, input), []);
+        }
+
+        var below = DenyRules.SegmentsBelow(real, root, Roots.Rules);
+        if (below is null)
+        {
+            return (PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnprovableHint), []);
+        }
+
+        List<string> key = [.. below, .. names.Select(PathKey.Prepare)];
+        if (Deny.IsDenied(key))
+        {
+            return (PathDecision.Refuse(PathFault.Denied, input, DenyRules.DeniedHint), key);
+        }
+
+        // A name that is text (not a name the file system listed) could be an alias of a denied name
+        if (DenyRules.HasAliasShape(names) && (Roots.Rules.IsWindows || Roots.Primitives.GetLocality(folder) != FileSystemLocality.Local))
+        {
+            return (PathDecision.Refuse(PathFault.ShortName, input, DenyRules.AliasHint), key);
+        }
+
+        return (PathDecision.Allow(input), key);
     }
 
     /// <summary>
@@ -295,25 +461,58 @@ internal sealed class AccessEvaluator
     /// <remarks>
     ///     <para>
     ///         The single place where the scope's own rules for a move are applied to the source and the destination
-    ///         together. The deny patterns of a scope (planned with the Glob subsystem, issue #58) re-check both ends here,
-    ///         the source and the destination as they will be after the move, and, for a folder, what is inside it; there
-    ///         are no deny patterns yet and nothing is refused, so this decides nothing today and keeps the place where the
-    ///         rule will go. The name rules of a move (a link at a name in the block mode, a hard-linked name) are not
-    ///         here: they come first, per name, from <see cref="CheckNameEntry"/>, the rule the other name operations
-    ///         share (decision C14, G7).
+    ///         together. The deny patterns of a scope (decision C17) are re-checked at both ends, the real path of each
+    ///         held folder read again: the source (a denied entry is never moved out, because moving is how a denied entry
+    ///         would be un-denied) and the destination as it will be after the move, including the folders still to be
+    ///         created (moving into a denied area is refused whether or not the area exists yet). For a folder the
+    ///         anchor shift is decided too: a root-anchored pattern such as <c>docs/secrets/**</c> stops matching when
+    ///         <c>docs</c> moves to <c>pub</c> and starts matching when <c>tmp/docs</c> moves to <c>docs</c>, so the
+    ///         subtree is scanned (<see cref="DenyRules.ScanSubtree"/>, bounded, failing closed) and the move is refused
+    ///         when an entry in it is denied where it is now or where it will be. A subtree that no pattern could match
+    ///         below, at either place, is not listed. The name rules of a move (a link at a name in the block mode, a
+    ///         hard-linked name) are not here: they come first, per name, from <see cref="CheckNameEntry"/>, the rule the
+    ///         other name operations share (decision C14, G7). A scope without deny patterns decides nothing here.
     ///     </para>
     /// </remarks>
     /// <param name="ends">Both ends of the move, with what is known of them.</param>
-    /// <returns>An allowed decision until deny patterns exist.</returns>
+    /// <returns>
+    ///     Refused with <see cref="PathFault.Denied"/> for a denied end, a denied entry inside a folder, or a subtree that
+    ///     cannot be proved free of denied names; with <see cref="PathFault.ShortName"/> for an alias-shaped name as
+    ///     <see cref="CheckDeniedName"/> decides it; with <see cref="PathFault.Changed"/> when a folder is no longer
+    ///     where it was; allowed otherwise.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="ends"/> is null.</exception>
-    [SuppressMessage(
-        "Major Code Smell",
-        "S2325:Methods and properties that don't access instance data should be static",
-        Justification = "The place where the scope's deny patterns (issue #58) will re-check a move at both ends: they are instance data of the scope's evaluator, so the call site is fixed now.")]
+    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions.</exception>
     public PathDecision CheckMoveEnds(MoveEnds ends)
     {
         ArgumentNullException.ThrowIfNull(ends);
-        return PathDecision.Allow(ends.Source);
+        if (!HasDenyRules || !Roots.IsContained)
+        {
+            return PathDecision.Allow(ends.Source);
+        }
+
+        // Both ends, each from the real path of its held folder read now
+        var (sourceDecision, source) = KeyOfNames(ends.SourceFolder, [ends.SourceName], ends.Source);
+        if (!sourceDecision.IsAllowed)
+        {
+            return sourceDecision;
+        }
+
+        var (destinationDecision, destination) = KeyOfNames(ends.DestinationFolder, ends.DestinationNames, ends.Destination);
+        if (!destinationDecision.IsAllowed)
+        {
+            return destinationDecision;
+        }
+
+        // Only a folder has a subtree whose entries change their place; one that no pattern could match below, before or
+        // after the move, is provably free
+        if (ends.SourceEntry.Kind != EntryKind.Folder || !(Deny.CouldDenyBelow(source) || Deny.CouldDenyBelow(destination)))
+        {
+            return PathDecision.Allow(ends.Source);
+        }
+
+        var scan = Deny.ScanSubtree(Roots.Primitives, ends.SourceFolder, ends.SourceName, source, destination, ends.Source);
+        return scan.IsAllowed ? PathDecision.Allow(ends.Source) : scan;
     }
 
     /// <summary>
@@ -543,7 +742,10 @@ internal sealed class AccessEvaluator
     ///     file system unless reduced guarantees were accepted (see <see cref="CheckLocality"/>); the name the handle was
     ///     opened by must still exist (not removed, at least one link) and the real path must be known, or the entry is
     ///     refused as changed, because containment can no longer be verified; the real path (when unambiguous) must be
-    ///     under a root; a file with more than one hard link is refused for reading, for rewriting, for a query of its
+    ///     under a root; the real path must not be denied by the scope's deny patterns (<see cref="PathFault.Denied"/>,
+    ///     or <see cref="PathFault.ShortName"/> for an alias-shaped segment on a file system that is not local), decided
+    ///     before the hard-link refusal and the spelling check, and a real path that cannot name the entry unambiguously
+    ///     is denied when deny patterns are set; a file with more than one hard link is refused for reading, for rewriting, for a query of its
     ///     facts (metadata and existence), and for a conditional deletion unless allowed; and in block mode the real path must spell the requested
     ///     segments (other than case), or the entry is refused. The refusal names the cause: a first differing
     ///     requested segment of the short (8.3) name shape, written by the caller, is an alias and is refused with
@@ -643,6 +845,16 @@ internal sealed class AccessEvaluator
             return PathDecision.Refuse(PathFault.OutsideRoots, input);
         }
 
+        // The deny patterns decide on the real path just verified, before the hard-link rule and the spelling check (deny
+        // discloses less), never on the spelling the caller wrote
+        if (HasDenyRules)
+        {
+            var denied = CheckDeniedOpened(facts, realPath, realRoot, input);
+            if (!denied.IsAllowed)
+            {
+                return denied;
+            }
+        }
         // A hard link inside a root can name a file outside every root; only the link count reveals it. Its content
         // and its metadata (size, times, link count) are the outside file's, so both are refused
         if (hardLinked && facts.Kind == EntryKind.File && RefusesHardLinksFor(intent) && !AllowHardLinks)
@@ -667,6 +879,49 @@ internal sealed class AccessEvaluator
 
         // An entry allowed only because reduced guarantees were accepted keeps the marker of its locality decision
         return PathDecision.Allow(input).WithReducedGuarantees(locality.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     Decides whether the real path of an opened entry is denied by the scope's deny patterns.
+    /// </summary>
+    /// <remarks>
+    ///     The key is the real path below the deepest root that contains it (the anchor); the root itself is never denied.
+    ///     Windows reports the long name in its on-disk case for whatever spelling opened the entry, and the Linux and
+    ///     macOS primitives accept only local file systems, which have no aliases; on a file system that is not local
+    ///     (which a scope accepts only with reduced guarantees) the path is echoed as it was looked up, so a segment shaped
+    ///     like a short (8.3) alias is refused with <see cref="PathFault.ShortName"/> instead of being trusted. Case is
+    ///     ignored by the match, so a spelling that differs only by case is denied wherever the file system reports it.
+    ///     When the real path cannot name the entry unambiguously (macOS, a hard-linked file) nothing can be proved, so the
+    ///     entry is denied (fail closed).
+    /// </remarks>
+    /// <param name="facts">The facts of the open handle.</param>
+    /// <param name="realPath">The real path of the open handle.</param>
+    /// <param name="realRoot">The deepest root that contains the real path, or <see langword="null"/> when the real path is ambiguous.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>Refused with <see cref="PathFault.Denied"/> or <see cref="PathFault.ShortName"/> as above; allowed otherwise.</returns>
+    private PathDecision CheckDeniedOpened(EntryFacts facts, string realPath, HeldRoot? realRoot, string input)
+    {
+        // An ambiguous real path cannot be matched
+        var below = realRoot is null ? null : DenyRules.SegmentsBelow(realPath, realRoot, Roots.Rules);
+        if (below is null)
+        {
+            return PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnprovableHint);
+        }
+
+        // The root itself has no name below it
+        if (below.Count == 0)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        if (Deny.IsDenied(below))
+        {
+            return PathDecision.Refuse(PathFault.Denied, input, DenyRules.DeniedHint);
+        }
+
+        return !Roots.Rules.IsWindows && facts.Locality != FileSystemLocality.Local && DenyRules.HasAliasShape(below)
+            ? PathDecision.Refuse(PathFault.ShortName, input, DenyRules.AliasHint)
+            : PathDecision.Allow(input);
     }
 
     /// <summary>
@@ -784,6 +1039,13 @@ internal sealed class AccessEvaluator
 /// <param name="DestinationSegments">The destination's segments below <paramref name="DestinationRoot"/> (below the volume root in the follow mode).</param>
 /// <param name="DestinationEntry">What the destination name holds, or <see langword="null"/> when it is free.</param>
 /// <param name="Overwrite">True when the caller allowed an existing destination to be replaced.</param>
+/// <param name="SourceFolder">The held, verified folder that holds the source name.</param>
+/// <param name="SourceName">The source's final name in <paramref name="SourceFolder"/>.</param>
+/// <param name="DestinationFolder">The held folder that holds the destination, or the deepest existing folder on its way.</param>
+/// <param name="DestinationNames">
+///     The names below <paramref name="DestinationFolder"/> that lead to the destination: the final name, or the folders
+///     still to be created and then the final name.
+/// </param>
 internal sealed record MoveEnds(
     string Source,
     string Destination,
@@ -793,4 +1055,8 @@ internal sealed record MoveEnds(
     HeldRoot? DestinationRoot,
     IReadOnlyList<string> DestinationSegments,
     ChildMetadata? DestinationEntry,
-    bool Overwrite);
+    bool Overwrite,
+    FsHandle SourceFolder,
+    string SourceName,
+    FsHandle DestinationFolder,
+    IReadOnlyList<string> DestinationNames);
