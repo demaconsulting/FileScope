@@ -164,6 +164,9 @@ sections:
                   - FileAccessCommandLine_CreateContentScope_NoSourceFiles_WorkingDirectoryOnly
                   - FileAccessCommandLine_CreateContentScope_InvalidSourceFile_Throws
                   - FileAccessCommandLine_CreateContentScope_SourceFolderMissing_RefusedNotFound
+                  - FileAccessCommandLine_CreateContentScope_ManySourceFolders_CreatesTheScopeOnce
+                  - FileAccessCommandLine_CreateContentScope_WorkingDirectoryMissing_NotBlamedOnSourceFile
+                  - FileAccessCommandLine_CreateContentScope_MissingRootOfAnotherSource_BlamesThatSourceOnly
 
               - id: FileScope-Policy-FileAccessCommandLine-NoReducedGuarantees
                 title: >-

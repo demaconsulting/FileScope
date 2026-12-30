@@ -88,16 +88,21 @@ that only repeats what is valid.
 
 **Default roots.** The roots are the working directory plus the folder of each source file, where a source file is a
 file named on the command line that the tool reads as a document or configuration file (a file whose content names other
-files). The algorithm builds them incrementally:
+files). The algorithm collects the candidates first and creates the scope once:
 
 1. The working directory is the first root. Its creation must succeed.
 2. For each source file, its folder is found lexically (`FsPath.Resolve` of the file against the working directory,
-   then of `..`). A folder whose text equals one already tried is skipped: this saves work and decides nothing,
+   then of `..`). A folder whose text equals one already collected is skipped: this saves work and decides nothing,
    because a repeat would be harmless.
-3. The scope is created over the roots chosen so far plus the folder. On success the folder is kept and the previous
-   scope is disposed. When creation is refused by the nesting rules (see below), the folder is skipped and the run goes
-   on with the roots chosen so far. Any other failure propagates.
-4. The last successful scope is the result; the options of the chosen roots describe the same run.
+3. The scope is created once over the working directory plus every distinct folder, so the cost is that of one scope
+   however many source files a document tool passes. A `NotFound` is blamed on a source file only when its
+   `PathException.Input` is the folder of that file (the text is compared for the wording of the message, never for a
+   decision); a missing working directory or any other root propagates unchanged.
+4. When that creation is refused by the nesting rules (see below), the refusal does not say which folder to leave
+   out, so the folders are added one at a time on top of the working directory: a folder refused by the nesting rules
+   is skipped and the run goes on with the roots chosen so far; the previous scope is disposed when the next succeeds.
+   Any other failure propagates. Only this case costs one scope per folder.
+5. The scope that succeeded is the result; the options of the chosen roots describe the same run.
 
 **Why a default root is skipped and not fatal.** The owner's rule is that a run must not fail only because one default
 root lies inside another. `Scope.Create` opens a root that lies inside another through the outer one, under the link

@@ -133,6 +133,12 @@ Each requirement is followed by the tests that verify it.
 - `FileAccessCommandLine_CreateContentScope_InvalidSourceFile_Throws` - an empty or null entry and null arguments throw.
 - `FileAccessCommandLine_CreateContentScope_SourceFolderMissing_RefusedNotFound` - a source folder that does not exist
   is refused with `NotFound` and is not skipped, and the message names the folder and the source file, not a root.
+- `FileAccessCommandLine_CreateContentScope_ManySourceFolders_CreatesTheScopeOnce` - many distinct source folders (and
+  repeats) ask the scope factory once, so building the default roots is linear in the number of source files.
+- `FileAccessCommandLine_CreateContentScope_WorkingDirectoryMissing_NotBlamedOnSourceFile` - a missing working
+  directory keeps the catalog message and is not blamed on a source file.
+- `FileAccessCommandLine_CreateContentScope_MissingRootOfAnotherSource_BlamesThatSourceOnly` - a missing root is
+  blamed on the source file whose folder it is, and a missing root that is no source folder is propagated unchanged.
 
 **FileScope-Policy-FileAccessCommandLine-NoReducedGuarantees** - no opt-in:
 

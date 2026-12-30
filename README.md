@@ -170,9 +170,10 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   refused before any I/O
 - 🧱 **Resolver Decorators**: `Overlay` (unsaved memory over files, with `Hide`), `WithLimits`, `Recording`, `Filter`,
   `WithSearchFolders`, and `WithCancellation` compose and never weaken the resolver they wrap
-- 🎛️ **Shared Command-Line Options**: `FileAccessCommandLine` parses `--file-access` and `--allow-root` for every tool
-  with the same values, defaults, help lines, and messages, validates them before any input is read, and creates the
-  content scope of the run; it never accepts reduced guarantees or hard links
+- 🎛️ **Shared Command-Line Options**: `FileAccessCommandLine` parses `--file-access` and `--allow-root` for tools that
+  open files named by documents or configuration files (tools that only open user-named or own-state files do not
+  expose them), with the same values, defaults, help lines, and messages, validates them before any input is read,
+  and creates the content scope of the run; it never accepts reduced guarantees or hard links
 - 🧮 **Deterministic Results**: Matches are deduplicated and in ordinal order, with counts and diagnostics
 - 🧪 **In-Memory Matching**: Match zip entries or report paths with the same engine and no disk access
 - 🚫 **Banned-API List for Adopters**: An opt-in list that keeps `System.IO` file APIs from bypassing FileScope

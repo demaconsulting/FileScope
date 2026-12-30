@@ -4,13 +4,16 @@ namespace DemaConsulting.FileScope;
 
 /// <summary>
 ///     The one parser, help text, message set, and content-scope factory of the shared file-access command line
-///     (<c>--file-access</c> and <c>--allow-root</c>) that every DEMA Consulting tool offers.
+///     (<c>--file-access</c> and <c>--allow-root</c>) that a DEMA Consulting tool offers when it opens files named by
+///     documents or configuration files.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         The values, the defaults, the conflicts, the help lines, and the messages of the two options are decided here
-///         once, so every tool that uses the helper behaves and speaks identically (the contract in
-///         <c>cli-contract.md</c>). A tool feeds it the options it meets (<see cref="Consume"/> from an argument list,
+///         once, so every tool that uses the helper behaves and speaks identically. A tool that only opens files the user
+///         names or files of its own state does not expose the options (the contract in
+///         <c>cli-contract.md</c>). A tool that does expose them feeds the helper the options it meets
+///         (<see cref="Consume"/> from an argument list,
 ///         <see cref="Accept"/> for one option and value, for example from an environment variable), and before it opens
 ///         any input it creates the scope that the files named by documents or configuration files are read through
 ///         (<see cref="CreateContentScope"/>, or <see cref="CreateContentOptions"/> for a tool that adds its own scope
@@ -477,11 +480,11 @@ public sealed class FileAccessCommandLine
         }
 
         // Two tokens: roots and no-symlinks, in either order
-        if (tokens.Length == 2
-            && ((Is(tokens[0], LegacyRoots) && Is(tokens[1], LegacyNoLinks))
-                || (Is(tokens[0], LegacyNoLinks) && Is(tokens[1], LegacyRoots))))
+        if (tokens.Length == 2)
         {
-            return (BlockValue, string.Empty);
+            var rootsThenNoLinks = Is(tokens[0], LegacyRoots) && Is(tokens[1], LegacyNoLinks);
+            var noLinksThenRoots = Is(tokens[0], LegacyNoLinks) && Is(tokens[1], LegacyRoots);
+            return rootsThenNoLinks || noLinksThenRoots ? (BlockValue, string.Empty) : null;
         }
 
         return null;
@@ -537,12 +540,25 @@ public sealed class FileAccessCommandLine
     ///     Creates the scope over the default roots: the working directory plus the folder of each source file.
     /// </summary>
     /// <remarks>
-    ///     The working directory comes first and must succeed. Each source folder is then tried on top of the roots chosen
-    ///     so far; <see cref="Scope.Create(ScopeOptions)"/> opens a root that lies inside another through the outer one and
-    ///     decides on file identity, so the helper compares no path text. Only equal text is skipped, to save work: a
-    ///     repeat would be harmless. A folder whose creation fails with a nesting refusal is dropped and the roots chosen so
-    ///     far are kept, so a run never fails only because one default root lies inside another; the narrower grant is
-    ///     enforced again when a file in the dropped folder is used.
+    ///     <para>
+    ///         The working directory comes first, then the folder of each source file, and the scope is created once over
+    ///         all of them: <see cref="Scope.Create(ScopeOptions)"/> opens a root that lies inside another through the
+    ///         outer one and decides on file identity, so the helper compares no path text to decide anything, and the
+    ///         cost is that of one scope however many source files a document tool passes. Only equal text is dropped from
+    ///         the candidates, to save work: a repeat would be harmless.
+    ///     </para>
+    ///     <para>
+    ///         When that one creation is refused by the nesting rules (a default root reached through a link that the mode
+    ///         refuses), the helper cannot tell from the refusal which candidate to leave out, so it falls back to adding
+    ///         the folders one at a time on top of the working directory and keeps those that are not refused. A run never
+    ///         fails only because one default root lies inside another; the narrower grant is enforced again when a file
+    ///         in the dropped folder is used. Only this refusal case pays for more than one scope.
+    ///     </para>
+    ///     <para>
+    ///         A <see cref="PathFault.NotFound"/> is blamed on a source file only when the path it names is the folder of
+    ///         that file. The text is compared for the message alone, never for a decision. A missing working directory,
+    ///         or any other root, is propagated as it is.
+    ///     </para>
     /// </remarks>
     /// <param name="workingDirectory">The fully qualified working directory.</param>
     /// <param name="sourceFiles">The document and configuration files of the run.</param>
@@ -557,39 +573,77 @@ public sealed class FileAccessCommandLine
         LinkMode mode,
         Func<ScopeOptions, Scope> create)
     {
+        // Collect the distinct candidate folders first, each with the first source file that proposed it. The folder is
+        // found lexically, which only proposes a root; Scope.Create decides whether it is one. Equal text is a repeat
+        var candidates = new List<(string Folder, string File)>();
+        var proposed = new HashSet<string>(StringComparer.Ordinal) { workingDirectory };
+        foreach (var file in sourceFiles)
+        {
+            var folder = FsPath.Resolve(FsPath.Resolve(workingDirectory, file), "..");
+            if (proposed.Add(folder))
+            {
+                candidates.Add((folder, file));
+            }
+        }
+
+        // One scope over the working directory and every candidate: the common case costs a single creation
+        var all = new ScopeOptions
+        {
+            BaseDirectory = workingDirectory,
+            LinkMode = mode,
+            Roots = [workingDirectory, .. candidates.Select(candidate => candidate.Folder)],
+        };
+        try
+        {
+            return CreateBlamingSourceFile(all, create, candidates);
+        }
+        catch (Exception ex) when (IsNestingRefusal(ex))
+        {
+            // The refusal does not say which candidate to leave out; select them one at a time instead
+        }
+
+        return BuildDefaultRootsOneByOne(workingDirectory, mode, create, candidates);
+    }
+
+    /// <summary>
+    ///     Creates the scope over the working directory and then each candidate folder in turn, dropping a folder that the
+    ///     nesting rules refuse.
+    /// </summary>
+    /// <remarks>
+    ///     This is the slow path of <see cref="BuildDefaultRoots"/>, taken only when creating one scope over every
+    ///     candidate was refused by the nesting rules. Each step creates a scope over the roots chosen so far plus one
+    ///     folder, so it costs one scope per candidate; the previous scope is disposed when the next one succeeds, and
+    ///     every scope is disposed when a failure propagates.
+    /// </remarks>
+    /// <param name="workingDirectory">The fully qualified working directory.</param>
+    /// <param name="mode">The contained link mode.</param>
+    /// <param name="create">The factory that creates a scope from options.</param>
+    /// <param name="candidates">The distinct candidate folders with the source file that proposed each.</param>
+    /// <returns>The options of the chosen roots and the scope over them.</returns>
+    /// <exception cref="PathException">Thrown for a failure that is not a nesting refusal.</exception>
+    /// <exception cref="PathAccessException">Thrown for a failure that is not a nesting refusal.</exception>
+    private (ScopeOptions Options, Scope Scope) BuildDefaultRootsOneByOne(
+        string workingDirectory,
+        LinkMode mode,
+        Func<ScopeOptions, Scope> create,
+        IReadOnlyList<(string Folder, string File)> candidates)
+    {
         // The working directory is the first root and must be usable
         var options = new ScopeOptions { BaseDirectory = workingDirectory, LinkMode = mode, Roots = [workingDirectory] };
         var scope = CreateOne(options, create).Scope;
-        var tried = new HashSet<string>(StringComparer.Ordinal) { workingDirectory };
         try
         {
-            foreach (var file in sourceFiles)
+            foreach (var (folder, _) in candidates)
             {
-                // The folder is found lexically, which only proposes a root; Scope.Create decides whether it is one
-                var folder = FsPath.Resolve(FsPath.Resolve(workingDirectory, file), "..");
-                if (!tried.Add(folder))
-                {
-                    continue;
-                }
-
                 var candidate = options with { Roots = [.. options.Roots, folder] };
                 Scope created;
                 try
                 {
-                    created = CreateOne(candidate, create).Scope;
+                    created = CreateBlamingSourceFile(candidate, create, candidates).Scope;
                 }
                 catch (Exception ex) when (IsNestingRefusal(ex))
                 {
                     continue;
-                }
-                catch (PathException ex) when (ex.Fault == PathFault.NotFound)
-                {
-                    // The user never named this root, so the shared "pass an existing ... as a root" fix would mislead
-                    throw new PathException(
-                        PathFault.NotFound,
-                        folder,
-                        $"it is the folder of '{file}', which the command line names as a document or configuration file; check the path of that file",
-                        ex);
                 }
 
                 scope.Dispose();
@@ -605,6 +659,50 @@ public sealed class FileAccessCommandLine
 
         return (options, scope);
     }
+
+    /// <summary>
+    ///     Creates a scope, explaining a missing default root by the source file that proposed it.
+    /// </summary>
+    /// <remarks>
+    ///     The user never named a default root, so the shared "pass an existing ... as a root" fix would mislead. The
+    ///     message is rewritten only for a <see cref="PathFault.NotFound"/> whose <see cref="PathException.Input"/> is the
+    ///     folder of a candidate; a missing working directory, or any root that is not a candidate, is propagated as it
+    ///     is. The comparison of text chooses the message only and decides nothing about access.
+    /// </remarks>
+    /// <param name="options">The options to create the scope from.</param>
+    /// <param name="create">The factory.</param>
+    /// <param name="candidates">The distinct candidate folders with the source file that proposed each.</param>
+    /// <returns>The options and the scope.</returns>
+    /// <exception cref="PathException">Thrown with the source file named for a missing candidate folder; others are forwarded.</exception>
+    /// <exception cref="PathAccessException">Forwarded from <see cref="CreateOne"/>.</exception>
+    private (ScopeOptions Options, Scope Scope) CreateBlamingSourceFile(
+        ScopeOptions options,
+        Func<ScopeOptions, Scope> create,
+        IReadOnlyList<(string Folder, string File)> candidates)
+    {
+        try
+        {
+            return CreateOne(options, create);
+        }
+        catch (PathException ex) when (ex.Fault == PathFault.NotFound && IsCandidateFolder(ex.Input, candidates))
+        {
+            var file = candidates.First(candidate => string.Equals(candidate.Folder, ex.Input, StringComparison.Ordinal)).File;
+            throw new PathException(
+                PathFault.NotFound,
+                ex.Input,
+                $"it is the folder of '{file}', which the command line names as a document or configuration file; check the path of that file",
+                ex);
+        }
+    }
+
+    /// <summary>
+    ///     Decides whether a path named by a fault is the folder of one of the candidates, for the wording of a message.
+    /// </summary>
+    /// <param name="input">The path the fault names.</param>
+    /// <param name="candidates">The distinct candidate folders with the source file that proposed each.</param>
+    /// <returns>True when a candidate has exactly that folder text.</returns>
+    private static bool IsCandidateFolder(string input, IReadOnlyList<(string Folder, string File)> candidates) =>
+        candidates.Any(candidate => string.Equals(candidate.Folder, input, StringComparison.Ordinal));
 
     /// <summary>
     ///     Creates a scope through the factory, replacing the catalog's fix for a root that is not local by the one a

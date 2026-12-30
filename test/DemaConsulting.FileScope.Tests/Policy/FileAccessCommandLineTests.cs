@@ -968,6 +968,86 @@ public class FileAccessCommandLineTests
     }
 
     /// <summary>
+    ///     Validates that many distinct source folders cost one scope creation, not one per folder: the factory is asked
+    ///     once, for every candidate, and the roots are the working directory and each folder in order.
+    /// </summary>
+    [Fact]
+    public void FileAccessCommandLine_CreateContentScope_ManySourceFolders_CreatesTheScopeOnce()
+    {
+        // Arrange: eight source files in eight distinct folders, two of them repeated, and one in the working directory
+        using var tree = new TestTree();
+        var sources = new List<string>();
+        for (var index = 0; index < 8; index++)
+        {
+            tree.Write($"d{index}/doc.md", "D");
+            sources.Add($"d{index}/doc.md");
+        }
+
+        sources.Add("d0/other.md");
+        sources.Add("d7/other.md");
+        sources.Add("top.md");
+        var seen = new List<ScopeOptions>();
+        var access = With("block");
+
+        // Act
+        using var scope = CreateUsing(access, tree.Root, sources, FileSystemPrimitives.ForCurrentPlatform(), seen);
+
+        // Assert: one creation over every distinct root
+        Assert.Single(seen);
+        Assert.Equal([tree.Root, .. Enumerable.Range(0, 8).Select(index => tree.R($"d{index}"))], scope.Roots);
+        Assert.Equal("D", scope.ReadAllText(tree.R("d5/doc.md")));
+    }
+
+    /// <summary>
+    ///     Validates that a missing working directory is reported as the catalog does, not as a missing source folder,
+    ///     even though the source files are named.
+    /// </summary>
+    [Fact]
+    public void FileAccessCommandLine_CreateContentScope_WorkingDirectoryMissing_NotBlamedOnSourceFile()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var access = With("within");
+
+        // Act
+        var error = Assert.Throws<PathException>(() => access.CreateContentScope(tree.R("gone"), ["docs/a.md"]));
+
+        // Assert
+        Assert.Equal(PathFault.NotFound, error.Fault);
+        Assert.Equal(tree.R("gone"), error.Input);
+        Assert.DoesNotContain("folder of", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("a.md", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Validates that a missing root is blamed on the source file whose folder it is, whichever candidate that is, and
+    ///     that a missing root that is not the folder of any source file is propagated unchanged.
+    /// </summary>
+    [Fact]
+    public void FileAccessCommandLine_CreateContentScope_MissingRootOfAnotherSource_BlamesThatSourceOnly()
+    {
+        // Arrange: a factory that reports a given path as missing, as when a root vanishes while the scope is created
+        using var tree = new TestTree();
+        var access = With("block");
+        string[] sources = ["one/a.md", "two/b.md"];
+        Scope Missing(string path) => throw new PathException(PathFault.NotFound, path, "it is gone");
+
+        // Act
+        var earlier = Assert.Throws<PathException>(
+            () => access.CreateContentScopeUsing(tree.Root, sources, _ => Missing(tree.R("one"))));
+        var other = Assert.Throws<PathException>(
+            () => access.CreateContentScopeUsing(tree.Root, sources, _ => Missing(tree.R("elsewhere"))));
+
+        // Assert
+        Assert.Equal(PathFault.NotFound, earlier.Fault);
+        Assert.Equal(tree.R("one"), earlier.Input);
+        Assert.Contains("it is the folder of 'one/a.md'", earlier.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("b.md", earlier.Message, StringComparison.Ordinal);
+        Assert.Equal(tree.R("elsewhere"), other.Input);
+        Assert.Equal(new PathException(PathFault.NotFound, tree.R("elsewhere"), "it is gone").Message, other.Message);
+    }
+
+    /// <summary>
     ///     Validates that a root that is not on a known local file system is refused with NetworkRefused and the fix a
     ///     command-line user can follow, naming the root as written, with no handle leaked.
     /// </summary>
