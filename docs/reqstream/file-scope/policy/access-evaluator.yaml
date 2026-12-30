@@ -287,7 +287,8 @@ sections:
                   refuse a null path.
                 justification: |
                   Decomposes FileScope-Policy-RootsNeverChanged (decision C16). One function decides the owner rule that a
-                  root is never changed for every operation, so Move, Delete, DeleteIf, the replacing writes, the tree
-                  deletion, and the cleanup cannot drift apart, and the faults are the ones a move already used.
+                  root is never changed for Move, Delete, DeleteIf, the replacing writes, and the tree deletion, so they
+                  cannot drift apart (the cleanup and DeleteEmptyFolder make the equivalent identity decision directly),
+                  and the faults are the ones a move already used.
                 tests:
                   - AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity

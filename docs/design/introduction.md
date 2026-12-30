@@ -614,14 +614,16 @@ permissive as a write.
 Decided by the owner on 2026-12-29, as a rule over every operation of a scope. **No operation of a scope deletes,
 replaces, or moves a root**: a folder root, the file of a file root, or a folder that holds a root (a nested folder root
 anywhere below it, or the folder that holds a file root's file). The decision is made by file identity, read from the
-entry's metadata and from the folders each root's held handle stands in now (`RootSet.IsRoot`,
-`RootSet.IsFileRootLeaf`, `RootSet.HoldsRoot`), **never by path text**, so every spelling, alias, link, case or
-short-name variant, and every hard link of the file of a file root is found. A refusal happens **up front, before
-anything is removed or created**: a tree deletion of a folder that holds a nested root deletes no content first. The
-faults are those `Move` already uses (decision C15), so one rule has one answer: `NotRegularFile` for a root or a folder
-that holds one, `Denied` for the file of a file root (which is read-only). One function decides it for every caller,
-`AccessEvaluator.CheckRootEntry`, so `Move` and the other operations cannot drift apart. The rule is stricter than or
-equal to every earlier rule and adds no policy; the follow level has no roots and is unchanged.
+entry's metadata and from the folders each root's held handle stands in now (`RootSet.IsRoot`, `RootSet.IsFileRootLeaf`,
+`RootSet.HoldsRoot`), **never by path text**, so every spelling, alias, link, case or short-name variant, and every hard
+link of the file of a file root is found. A refusal happens **up front, before anything is removed or created**: a tree
+deletion of a folder that holds a nested root deletes no content first. The faults are those `Move` already uses
+(decision C15), so one rule has one answer: `NotRegularFile` for a root or a folder that holds one, `Denied` for the
+file of a file root (which is read-only). One function decides it for every caller, `AccessEvaluator.CheckRootEntry` for
+`Move`, `Delete`, `DeleteIf`, the replacing writes, and `DeleteTree`; the stale temporary cleanup (`IsFileRootLeaf`) and
+`DeleteEmptyFolder` (`IsHeldRoot`) make the equivalent identity decision directly, because they skip or refuse an entry
+rather than fault. The rule is stricter than or equal to every earlier rule and adds no policy; the follow level has no
+roots and is unchanged.
 
 The audit of every mutating operation against the rule (what each did at `ed50507`, and what it does now):
 
@@ -652,9 +654,11 @@ cannot be walked by names) makes `DeleteTree` of any folder refuse, exactly as `
 
 What the rule cannot close on Linux and macOS, because a deletion or a rename has no form by descriptor: a root or a
 folder that holds one swapped or moved into the name between the decision and the call, by a racer that already has
-write access to the root's parent (threat model R23, R30, R32, and R33); on Windows every root is pinned (R9) and there
-is no such window. A hard-link name of the file of a file root elsewhere in a tree being deleted is removed as a name:
-it does not destroy the root's own name, which is why the interior of a tree is not looked at file by file.
+write access to the root's parent (threat model R23, R30, R32, and R33); on Windows every folder root is pinned (R9) and
+there is no such window for it, while the file of a file root is not held and is covered by the no-amplification
+argument of R33 (a racer who could move it could already delete it). A hard-link name of the file of a file root
+elsewhere in a tree being deleted is removed as a name: it does not destroy the root's own name, which is why the
+interior of a tree is not looked at file by file.
 
 ### D1 - Central Type Name
 

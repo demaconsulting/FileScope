@@ -115,8 +115,9 @@ it is read-only. It works in the `within` and `block` modes:
   `GetInfo`, `GetRealPath`, and `IsSameFile` on the file itself work.
 - **Read-only.** Every write, create, replace, delete, delete-tree, delete-empty-folder, conditional delete, and
   stale-temporary cleanup through a file root is refused with `Denied` (*a file root is read-only; add a folder root to
-  write*), whether or not `ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Writes under the folder roots
-  of the same scope still work.
+  write*), whether or not `ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. A change to the file root's
+  own file through a folder root of the same scope is refused too, because the decision is made by file identity and
+  never by path (decision C16). Writes to every other file under the folder roots of the same scope still work.
 - **Links and hard links follow the level you chose**, as for a file in a folder root:
 
   | | `block` | `within` |

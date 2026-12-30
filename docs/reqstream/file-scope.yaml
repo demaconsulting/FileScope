@@ -1432,7 +1432,8 @@ sections:
           2026-12-29). The rule only refuses, uses the faults a move already used, and is decided by the folders each
           root's held handle stands in, so every spelling, link, alias, and hard link is found and an unknown place
           fails closed. The follow level has no roots and is unchanged. On Linux and macOS a root swapped in between the
-          decision and the call is the window of R23, R30, and R32; Windows pins every root.
+          decision and the call is the window of R23, R30, and R32; Windows pins every folder root, while the file of
+          a file root is not held there (threat model R33).
         children:
           - FileScope-Writing-RootsNeverChanged
           - FileScope-Policy-RootsNeverChanged

@@ -40,7 +40,8 @@ and `Delete` and `Move` verify the entry they decided on as they act (*Race re-c
   writes or deletes it through a folder root now gets `Denied`: drop the file root. A root whose place cannot be traced
   by names makes `DeleteTree` of any folder refuse (fail closed, as `Move` already did). On Linux and macOS a root
   swapped or moved into the name between the decision and the call, by a racer that already has write access to the
-  root's parent, is not caught (R23, R30, R32, R33); on Windows every root is pinned.
+  root's parent, is not caught (R23, R30, R32, R33); on Windows every folder root is pinned, while the file of a file
+  root is not held there (R33).
 
 - **`Delete` acts on the name under the owner's rules G1 and G2 (decision C14).** `Scope.Delete` and `TryDelete` read
   the name's metadata from the held folder, without following it, and decide it before removing it. In the contained

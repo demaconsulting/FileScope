@@ -85,7 +85,8 @@ closed for a place that cannot be traced), is refused with `NotRegularFile` (hin
 root, is never moved, replaced, or deleted); everything else, and everything in the follow mode (no roots), is allowed.
 `holdsRoot` is true for the entry removed or moved as a whole (the source of a move, the top entry of a tree deletion)
 and false for an entry that is only replaced or named. A null `input` throws `ArgumentNullException`. `Move`, `Delete`,
-`DeleteIf`, the replacing writes, `DeleteTree`, and the cleanup call it, so the rule cannot drift between them.
+`DeleteIf`, the replacing writes, and `DeleteTree` call it; the cleanup and `DeleteEmptyFolder` make the equivalent
+identity decision directly (`IsFileRootLeaf`, `IsHeldRoot`).
 **`CheckFolderCreation(string input)`** (issue 56, decision C15) - the place where the deny patterns of a scope will
 decide the creation of a folder (planned, issue 58). It is called by `OutputWriter.CreateFolder` once the name is known
 to be free and before the folder is created. There are no deny patterns yet, so it allows every name and decides
