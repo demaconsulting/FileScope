@@ -10,6 +10,20 @@ DemaConsulting.FileScope.ContentLocation.Name.get -> string!
 DemaConsulting.FileScope.ContentLocation.Path.get -> string!
 DemaConsulting.FileScope.ContentLocation.TryResolve(string! reference, out DemaConsulting.FileScope.ContentLocation target, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.ContentLocation.TryResolveInFolder(string! reference, out DemaConsulting.FileScope.ContentLocation target, out DemaConsulting.FileScope.PathDecision decision) -> bool
+const DemaConsulting.FileScope.FileAccessCommandLine.ModeOption = "--file-access" -> string!
+const DemaConsulting.FileScope.FileAccessCommandLine.RootOption = "--allow-root" -> string!
+DemaConsulting.FileScope.FileAccessCommandLine
+DemaConsulting.FileScope.FileAccessCommandLine.Accept(string! option, string! value, string? source = null) -> void
+DemaConsulting.FileScope.FileAccessCommandLine.Consume(System.Collections.Generic.IReadOnlyList<string!>! args, int index) -> int
+DemaConsulting.FileScope.FileAccessCommandLine.CreateContentOptions(string! workingDirectory, System.Collections.Generic.IReadOnlyList<string!>! sourceFiles) -> DemaConsulting.FileScope.ScopeOptions!
+DemaConsulting.FileScope.FileAccessCommandLine.CreateContentScope(string! workingDirectory, System.Collections.Generic.IReadOnlyList<string!>! sourceFiles) -> DemaConsulting.FileScope.Scope!
+DemaConsulting.FileScope.FileAccessCommandLine.FileAccessCommandLine() -> void
+DemaConsulting.FileScope.FileAccessCommandLine.IsContained.get -> bool
+DemaConsulting.FileScope.FileAccessCommandLine.Mode.get -> DemaConsulting.FileScope.LinkMode
+DemaConsulting.FileScope.FileAccessCommandLine.Roots.get -> System.Collections.Generic.IReadOnlyList<string!>!
+static DemaConsulting.FileScope.FileAccessCommandLine.HelpLines.get -> System.Collections.Generic.IReadOnlyList<(string! Usage, string! Description)>!
+static DemaConsulting.FileScope.FileAccessCommandLine.IsOption(string! argument) -> bool
+static DemaConsulting.FileScope.FileAccessCommandLine.MissingValue(string! option, string? source = null) -> DemaConsulting.FileScope.PathException!
 DemaConsulting.FileScope.IResourceResolver
 DemaConsulting.FileScope.IResourceResolver.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.MemoryResources

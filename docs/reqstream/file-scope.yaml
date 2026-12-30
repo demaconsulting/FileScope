@@ -1693,3 +1693,36 @@ sections:
           of the build job, like FileScope_Package_HasNoDependencies.
         tests:
           - FileScope_Package_ShipsBannedApiList
+
+      - id: FileScope-System-FileAccessOptions
+        title: >-
+          The library shall give every tool one parser for the options --file-access and --allow-root, with the same
+          values, defaults, conflicts, help lines, and messages, that refuses every mistake, and the values of earlier
+          tools with the replacement named, before any input is read, and creates from them the content scope of the
+          run.
+        tags: [system]
+        justification: |
+          Every DEMA Consulting tool that opens files named by documents or configuration files offers the same two
+          options; three tools had parsers that diverged in values, messages, help text, and default roots (FileScope
+          issue 60). One implementation makes the contract identical and reviews its security-relevant decisions once.
+        children:
+          - FileScope-Policy-FileAccessOptions
+        tests:
+          - FileScope_FileAccessOptions_CommandLineToContentScope_ConfinesDocumentNamedFiles
+          - FileScope_FileAccessOptions_MistakesRefusedBeforeAnyInputRead
+
+      - id: FileScope-System-FileAccessNoReducedGuarantees
+        title: >-
+          A scope that the shared file-access options select shall never accept reduced guarantees or hard links: a
+          root on a network share or a file system not known to be local, and a platform without race-safe operations,
+          shall be refused with a message that tells the user to use a local root or to run with follow, and a
+          hard-linked content file shall be refused.
+        tags: [system, security]
+        justification: |
+          There is no command-line switch for reduced guarantees or hard links until a real user needs one (decision 5
+          of FileScope issue 60). Accepting them silently under a mode the user chose would give a weaker boundary than
+          the one asked for; the user can run with follow or move the files.
+        children:
+          - FileScope-Policy-FileAccessNoReducedGuarantees
+        tests:
+          - FileScope_FileAccessOptions_HardLinkedContentFile_RefusedWithoutSwitch

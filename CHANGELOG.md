@@ -6,19 +6,56 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.4.0 (unreleased)
 
-A release that changes how a contained scope opens its roots (issue 54), where an absolute link target lands, what a
-write does at a name that is a link (issue 55), and what `Delete` does with a link or a hard-linked name at the block
-level (rules G1 and G2 of decision C14), and that adds `Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56) and
-`Scope.Move` and `Scope.TryMove` (issue 57). The public API gains those four members (`PublicAPI.Unshipped.txt` of
-every target framework; `PublicAPI.Shipped.txt` is untouched) and no `PathFault` value is added; what changes besides
-is which scopes are created, and what a write or a deletion in a contained scope does at a symbolic link, a junction,
-or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) keeps its behavior in this
-release**: a link at a written name is replaced as a name, exactly as before, and `Delete` still removes a link or a
-hard-linked name there. The owner decided on 2026-12-29 (comment on issue 55) that Follow keeps "replace the name,
-never write through" at the final name; a link to a folder on the way is followed like any path there (rule G9 below).
-`Move` is new, so it changes no existing behavior; its rules, the owner's G3 and G6, are in effect (see below). Two
+A release that adds the shared file-access command-line helper `FileAccessCommandLine` (issue 60), changes how a
+contained scope opens its roots (issue 54), where an absolute link target lands, what a write does at a name that is a
+link (issue 55), and what `Delete` does with a link or a hard-linked name at the block level (rules G1 and G2 of
+decision C14), and that adds `Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56) and `Scope.Move` and
+`Scope.TryMove` (issue 57). The public API gains those four members and the type `FileAccessCommandLine`
+(`PublicAPI.Unshipped.txt` of every target framework; `PublicAPI.Shipped.txt` is untouched) and no `PathFault` value is
+added; what changes besides is which scopes are created, and what a write or a deletion in a contained scope does at a
+symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) keeps its
+behavior in this release**: a link at a written name is replaced as a name, exactly as before, and `Delete` still
+removes a link or a hard-linked name there. The owner decided on 2026-12-29 (comment on issue 55) that Follow keeps
+"replace the name, never write through" at the final name; a link to a folder on the way is followed like any path
+there (rule G9 below). `Move` is new, so it changes no existing behavior; its rules, the owner's G3 and G6, are in
+effect (see below). Two
 further rules are in this release: **no operation of a scope deletes, replaces, or moves a root** (decision C16, below),
 and `Delete` and `Move` verify the entry they decided on as they act (*Race re-checks*, below).
+
+### Additions in 0.4.0
+
+- **`FileAccessCommandLine` (issue 60): one implementation of the file-access command-line contract.** Three tools had
+  three parsers that drifted apart in values, messages, help text, and default roots. The helper parses `--file-access`
+  (`follow`, `within`, `block`; trimmed; case-insensitive; the last value wins) and the repeatable `--allow-root`
+  (alone it implies `within`; with an explicit `follow` it is an error, in either order), offers the two help lines as
+  usage and description (`HelpLines`), owns the message texts (see the *Command-Line Contract* chapter of the user
+  guide), and creates the content scope of the run (`CreateContentScope`, or its options with `CreateContentOptions`)
+  before any
+  input is read. A tool adopts it at its FileScope 0.4.0 upgrade (PrintMark, DictionaryMark, CanvasNet, FileAssert,
+  Ste100Mark, and SbomMark); a tool that implements the options itself does not conform.
+  - **The legacy values are refused, never mapped.** `any`, `roots`, `no-symlinks`, `roots,no-symlinks`, and
+    `no-symlinks,roots` (shipped earlier by DictionaryMark and CanvasNet) fail with a message that names the
+    replacement (`follow`, `within`, `block`). They are not equivalent: the old `no-symlinks` refused links without
+    confining files to the roots, while `block` also confines (the message says so), and CanvasNet's `roots` accepted
+    reduced guarantees silently, which `within` never does.
+  - **Default roots** of a contained mode without `--allow-root` are the working directory plus the folder of each file
+    named on the command line that the tool reads as a document or configuration file. A default root that lies inside
+    another is never an error, and a default root that the nesting rules refuse (reached through a link the mode
+    refuses) is skipped, which only narrows what the run may read.
+  - **No reduced guarantees and no hard links from the command line.** The scope never sets `AcceptReducedGuarantees` or
+    `AllowHardLinks`. A root on a network share or a file system not known to be local is refused with a message that
+    tells the user to use a local root or to run with `--file-access follow` (the catalog's hint, "accept reduced
+    guarantees explicitly", cannot be followed on a command line and stays for library callers); a hard-linked content
+    file is refused when it is used. CanvasNet's silent acceptance under `roots` therefore becomes a refusal.
+  - **Host paths and content paths.** The contract now states that paths named on the command line are trusted and
+    never judged by `--file-access`, and paths named by documents or configuration files are confined. It replaces "the
+    output must be under a root" for outputs named on the command line, which no tool did.
+  - **Contract fixes.** One missing-root message (`pass an existing regular file or folder as a root`), the provenance
+    of the earlier values (DictionaryMark and CanvasNet), the legacy values no longer called aliases, a definition of
+    the default roots for a tool without a configuration file, and a minimum version (the contract applies from 0.4.0).
+    Only a tool that opens files named by content offers the options; ApiMark, PdfKit, and DocDown do not.
+  - **Extras.** `CreateContentOptions` for a tool that needs other scope settings, and `MissingValue` for a parser
+    that finds a missing value itself.
 
 ### Behavior Changes in 0.4.0
 

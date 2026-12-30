@@ -30,6 +30,7 @@ includes:
   - docs/reqstream/file-scope/policy/path-walker.yaml
   - docs/reqstream/file-scope/policy/scope-options.yaml
   - docs/reqstream/file-scope/policy/scope.yaml
+  - docs/reqstream/file-scope/policy/file-access-command-line.yaml
   - docs/reqstream/file-scope/resources.yaml
   - docs/reqstream/file-scope/resources/reference-syntax.yaml
   - docs/reqstream/file-scope/resources/content-location.yaml

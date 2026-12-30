@@ -1,8 +1,9 @@
 ---
 # Subsystem Requirements for Policy
 #
-# The Policy subsystem owns scopes: base folder, roots, link mode, and the race-safe access decision.
-# The command-line options and deny patterns are added with the pull requests that implement them.
+# The Policy subsystem owns scopes: base folder, roots, link mode, and the race-safe access decision, and the shared
+# command-line options that select them (FileAccessCommandLine).
+# The deny patterns are added with the pull request that implements them.
 
 sections:
   - title: FileScope Requirements
@@ -645,3 +646,41 @@ sections:
               - FileScope-Policy-PathWalker-OpenChild
             tests:
               - PolicySubsystem_Glob_LinkModesApplied
+
+          - id: FileScope-Policy-FileAccessOptions
+            title: >-
+              The Policy subsystem shall provide the shared file-access options: parse --file-access and --allow-root
+              from a command line with one set of values, defaults, conflicts, help lines, and messages, validate them
+              before any input is read, and create from them the contained or trusted scope of the run.
+            justification: |
+              Decomposes FileScope-System-FileAccessOptions: the options are parsed once, here, so every tool that
+              uses the helper behaves and speaks identically, and the scope they select is the scope the rest of the
+              subsystem enforces.
+            children:
+              - FileScope-Policy-FileAccessCommandLine-Options
+              - FileScope-Policy-FileAccessCommandLine-Modes
+              - FileScope-Policy-FileAccessCommandLine-InvalidValue
+              - FileScope-Policy-FileAccessCommandLine-LegacyValues
+              - FileScope-Policy-FileAccessCommandLine-MissingValue
+              - FileScope-Policy-FileAccessCommandLine-Source
+              - FileScope-Policy-FileAccessCommandLine-HelpLines
+              - FileScope-Policy-FileAccessCommandLine-FollowConflict
+              - FileScope-Policy-FileAccessCommandLine-TrustedFollow
+              - FileScope-Policy-FileAccessCommandLine-Roots
+              - FileScope-Policy-FileAccessCommandLine-DefaultRoots
+              - FileScope-Policy-FileAccessCommandLine-ScopeOptions
+            tests:
+              - PolicySubsystem_FileAccessOptions_ArgumentsToContainedScope
+
+          - id: FileScope-Policy-FileAccessNoReducedGuarantees
+            title: >-
+              The Policy subsystem shall never accept reduced guarantees or hard links for a scope that the shared
+              file-access options select: a root not on a known local file system, and a platform without race-safe
+              operations, are refused with a message a command-line user can follow, and a hard-linked file is refused.
+            justification: |
+              Decomposes FileScope-System-FileAccessNoReducedGuarantees: no command-line switch accepts either, so the
+              user's chosen mode must never relax silently.
+            children:
+              - FileScope-Policy-FileAccessCommandLine-NoReducedGuarantees
+            tests:
+              - PolicySubsystem_FileAccessOptions_NetworkAndHardLink_RefusedWithoutOptIn

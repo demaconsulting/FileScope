@@ -9,7 +9,7 @@ whether an access is allowed. It is the only place where such decisions are made
 the library: it resolves paths, decides, and delegates walks to the Traversal subsystem and changes to the Writing
 subsystem. It also provides the shared command-line options that build a tool run's scope.
 
-It contains these units; all but the command-line options are implemented:
+It contains these units, all implemented:
 
 - **ScopeOptions** (implemented) - the caller's description of a scope, with the `LinkMode` and `ScopeAccess`
   enumerations
@@ -20,7 +20,8 @@ It contains these units; all but the command-line options are implemented:
 - **PathWalker** (implemented) - the shared, handle-based resolution walk that applies the link mode on every operating
   system
 - **Scope** (implemented) - the public facade, and the place where a contained scope fails closed
-- **FileAccessCommandLine** (planned) - the shared `--file-access` and `--allow-root` options
+- **FileAccessCommandLine** (implemented, 0.4.0) - the shared `--file-access` and `--allow-root` options: parsing, help
+  lines, messages, and the content scope of a tool run
 
 The focused view below shows the decision unit and the units that rely on it; `PathErrors`, which most units use, is
 omitted.
@@ -31,7 +32,8 @@ omitted.
 
 - **Exposes** `Scope`, `ScopeOptions`, `ScopeAccess`, `LinkMode`, `ScopedFile`, `ScopedListing`, `ScopedEntry`, and
   `ScopedEntryInfo`; `Scope` is also an `IResourceResolver` of the Resources subsystem (`Scope.TryOpen`, 0.2.1);
-  `FileAccessCommandLine` is planned (see *External Interfaces* in the system design).
+  `FileAccessCommandLine` (0.4.0) parses `--file-access` and `--allow-root` and creates the content scope of a tool run
+  (see *FileAccessCommandLine* below).
 - **Exposes internally** `Scope.Create(options, primitives, useKernelFastPath)` (the substitution point for tests),
   `RootSet.Open(primitives, baseDirectory, roots, mode, acceptReducedGuarantees)`,
   `RootSet.RootFor(ResolvedPath)` and `RootSet.RootForRealPath(string)`, which find the held root a walk starts from or
@@ -152,19 +154,30 @@ below.
 `ScopeOptions` is the immutable record above; `ScopeAccess` (`Read`, `Write`) names the access `Scope.Check` decides on.
 See *ScopeOptions* below.
 
-#### FileAccessCommandLine (Planned)
+#### FileAccessCommandLine
 
-A small state machine over the shared options:
+A small state machine over the shared options (0.4.0, FileScope issue 60); the contract it implements is the user
+guide's *Command-Line Contract*. It makes no security decision of its own: it records the options and delegates every
+decision about roots, nesting, locality, and links to `Scope.Create`, which decides on file identity.
 
-- `Accept("--file-access", value)` maps `follow`, `within`, and `block` (case-insensitive) and the aliases `any`,
-  `roots`, `no-symlinks`, and `roots,no-symlinks`; any other value throws `PathException` with `InvalidOption` and the
-  shared message listing the valid values. The last value wins.
-- `Accept("--allow-root", value)` records the folder; it implies `within` unless a mode is given.
-- `CreateScope(workingDirectory, configurationFolder)` rejects `--allow-root` combined with `follow`, resolves relative
-  roots against the working directory, rejects a root that does not exist, applies the default roots (the working
-  directory and the configuration folder) in the contained modes when none was given, and creates the scope with the
-  working directory as the base.
+- `IsOption`, `Consume`, and `Accept` read the options. `Accept("--file-access", value)` trims the value and maps
+  `follow`, `within`, and `block` (case-insensitive); the last value wins. The values of earlier tools (`any`, `roots`,
+  `no-symlinks`, `roots,no-symlinks`, and `no-symlinks,roots`) are refused with a message that names the replacement and
+  are never mapped, because they are not equivalent; any other value is refused with the shared message that lists the
+  valid values. Both refusals are `PathException` with `InvalidOption`, raised before any input is read.
+- `Accept("--allow-root", value)` records the folder or file as written; it implies `within` unless a mode is given.
+  Whether the root exists is decided when the scope is created.
+- `CreateContentScope(workingDirectory, sourceFiles)` rejects `--allow-root` combined with an explicit `follow`, in
+  either order, on the final state of the options. For `follow` it creates the trusted scope over the working
+  directory. For `within` and `block` it creates a contained scope over the roots as written, resolved against the
+  working directory, or, when none was given, over the default roots: the working directory and the folder of each
+  source file (a file named on the command line that the tool reads as a document or configuration file). A default
+  root that the nesting rules refuse is skipped, so a run never fails only because one default root lies inside another.
+  It never accepts reduced guarantees or hard links, and it replaces the catalog's `NetworkRefused` fix, which no
+  command-line switch can follow, with one that does. `CreateContentOptions` returns the options of the same run.
 - `HelpLines` returns the two usage lines and descriptions shared by every tool.
+
+See *FileAccessCommandLine* below.
 
 #### Deviations from the Approved Design
 
@@ -200,8 +213,7 @@ The implementation of the Policy subsystem differs from the approved design prop
   `OpenWriteAtomic`, and `Write(path, action)` were added after the first beta on adopter feedback (issue 11).
 - **Glob**: `Scope.Glob` reports every refusal as a `PathDiagnostic` with its fault and never throws for one, so no
   `TryGlob` form is needed; its result carries `ReducedGuarantees` like the other result objects.
-- **Not yet available**: `DenyPatterns`, `ReplaceInPlace` (planned `InPlaceRewriter`), and `FileAccessCommandLine`
-  arrive in later steps.
+- **Not yet available**: `DenyPatterns` and `ReplaceInPlace` (planned `InPlaceRewriter`) arrive in later steps.
 - **Throwing forms**: no operation runs with reduced guarantees without a report. The forms whose result cannot carry
   the reduced flag (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`, `GetRealPath`, `IsSameFile`,
   `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateFolder`, `Move`, `Delete`, `DeleteEmptyFolder`,

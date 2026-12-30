@@ -1,0 +1,193 @@
+---
+# Software Unit Requirements for FileAccessCommandLine
+#
+# These requirements describe the design-level behavior of the FileAccessCommandLine unit of the Policy subsystem:
+# the one parser, help text, message set, and content-scope factory of the shared --file-access and --allow-root
+# options that every DEMA Consulting tool offers (FileScope issue 60). The unit makes no security decision of its
+# own: it records the options and forwards what the scope creation decides.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Policy Requirements
+        sections:
+          - title: FileAccessCommandLine Requirements
+            requirements:
+              - id: FileScope-Policy-FileAccessCommandLine-Options
+                title: >-
+                  The FileAccessCommandLine unit shall recognize exactly the options --file-access and --allow-root,
+                  read each with its value from an argument list or as one option and value, and report the position
+                  after the value.
+                justification: |
+                  A tool decides in one place which arguments belong to the shared contract and hands them over, so no
+                  tool parses the options itself.
+                tests:
+                  - FileAccessCommandLine_IsOption_ExactNamesOnly_Recognized
+                  - FileAccessCommandLine_Consume_ModeAndRoot_ReturnsIndexAfterValue
+                  - FileAccessCommandLine_Consume_InvalidIndexOrNotAnOption_Throws
+                  - FileAccessCommandLine_Accept_UnknownOptionOrNullArguments_Throws
+
+              - id: FileScope-Policy-FileAccessCommandLine-Modes
+                title: >-
+                  The FileAccessCommandLine unit shall accept the mode values follow, within, and block,
+                  case-insensitively after trimming white space, let the last value win, default to follow, and imply
+                  within when only roots were given.
+                justification: |
+                  One set of values, one default, and one implication for every tool (decision C12 as revised by
+                  FileScope issue 60); the last value wins so that a wrapper script can override a default.
+                tests:
+                  - FileAccessCommandLine_Accept_ModeValues_CaseInsensitiveAndTrimmed
+                  - FileAccessCommandLine_Accept_ModeGivenTwice_LastWins
+                  - FileAccessCommandLine_Defaults_NoOptions_FollowNotContainedNoRoots
+                  - FileAccessCommandLine_Accept_RootsAlone_ImpliesWithinAndKeepsOrderAsWritten
+                  - FileAccessCommandLine_Accept_RootsThenExplicitMode_ExplicitModeWins
+
+              - id: FileScope-Policy-FileAccessCommandLine-InvalidValue
+                title: >-
+                  The FileAccessCommandLine unit shall refuse any other mode value with the shared invalid-value
+                  message that names the valid values, and leave its options unchanged.
+                justification: |
+                  A mistake is reported with the same words by every tool, and a refused value must not leave a
+                  half-changed state that a later step then acts on.
+                tests:
+                  - FileAccessCommandLine_Accept_UnknownModeValue_RefusedWithSharedMessage
+                  - FileAccessCommandLine_Accept_RefusedValue_LeavesStateUnchanged
+
+              - id: FileScope-Policy-FileAccessCommandLine-LegacyValues
+                title: >-
+                  The FileAccessCommandLine unit shall refuse the values of earlier tools (any, roots, no-symlinks,
+                  roots,no-symlinks, and no-symlinks,roots, with trimmed tokens in any case) with a message that names
+                  the replacement value, and never map one to a mode.
+                justification: |
+                  The old values are not equivalent to the new ones (the old no-symlinks refused links without
+                  confining files to roots), so a silent mapping would change behavior without telling the user;
+                  the owner decided on 2026-12-29 that using one fails with the replacement named.
+                tests:
+                  - FileAccessCommandLine_Accept_LegacyValues_RefusedNamingReplacement
+                  - FileAccessCommandLine_Accept_LegacyValue_NeverChangesTheMode
+
+              - id: FileScope-Policy-FileAccessCommandLine-MissingValue
+                title: >-
+                  The FileAccessCommandLine unit shall refuse an option without a value, at the end of the arguments
+                  or as a blank root, with a message that says what the option needs, and offer that message to
+                  parsers that find the missing value themselves.
+                justification: |
+                  A tool whose argument parser finds the gap itself, such as a command-line framework, raises the
+                  identical message instead of wording its own.
+                tests:
+                  - FileAccessCommandLine_Consume_ModeAtEnd_RefusedNeedsMode
+                  - FileAccessCommandLine_Consume_RootAtEnd_RefusedNeedsFolderOrFile
+                  - FileAccessCommandLine_Accept_BlankRoot_RefusedNeedsFolderOrFile
+                  - FileAccessCommandLine_MissingValue_BuildsTheSameMessage
+
+              - id: FileScope-Policy-FileAccessCommandLine-Source
+                title: >-
+                  The FileAccessCommandLine unit shall name the source a value came from, such as an environment
+                  variable, instead of the option in every message about that value.
+                justification: |
+                  A tool that reads the same values from an environment variable (the Pandoc filter of CanvasNet) shows
+                  the user the name that the user can correct.
+                tests:
+                  - FileAccessCommandLine_Accept_WithSource_MessagesNameTheSource
+                  - FileAccessCommandLine_Accept_BlankSource_Throws
+
+              - id: FileScope-Policy-FileAccessCommandLine-HelpLines
+                title: >-
+                  The FileAccessCommandLine unit shall provide the two help lines every tool prints, as separate usage
+                  and description texts.
+                justification: |
+                  The words are normative and the column width is the tool's own, which ends the drift of the padded
+                  lines between versions (FileScope issue 60, finding F7).
+                tests:
+                  - FileAccessCommandLine_HelpLines_TwoLinesWithNormativeWords
+
+              - id: FileScope-Policy-FileAccessCommandLine-FollowConflict
+                title: >-
+                  The FileAccessCommandLine unit shall refuse roots combined with an explicit follow mode, in either
+                  order, when the content scope is created, and accept the combination when a later mode value
+                  replaces follow.
+                justification: |
+                  Roots confine, which follow does not, so the combination has no meaning; "the last value wins" can
+                  only be decided on the final state, which is why the refusal comes at the finish step.
+                tests:
+                  - FileAccessCommandLine_CreateContentScope_RootsWithExplicitFollow_RefusedInEitherOrder
+                  - FileAccessCommandLine_CreateContentScope_FollowThenWithinWithRoots_Accepted
+                  - FileAccessCommandLine_CreateContentScope_ConflictWithSource_NamesTheModeSource
+
+              - id: FileScope-Policy-FileAccessCommandLine-TrustedFollow
+                title: >-
+                  The FileAccessCommandLine unit shall create, for the follow mode, the trusted scope over the working
+                  directory, with links followed and no roots, and refuse a working directory that is not fully
+                  qualified as the trusted scope does.
+                justification: |
+                  The follow mode keeps today's behavior of the command-line tools (decision C12).
+                tests:
+                  - FileAccessCommandLine_CreateContentScope_Follow_TrustedScopeOnWorkingDirectory
+                  - FileAccessCommandLine_CreateContentScope_RelativeWorkingDirectory_Refused
+                  - FileAccessCommandLine_CreateContentOptions_Follow_TrustedOptions
+
+              - id: FileScope-Policy-FileAccessCommandLine-Roots
+                title: >-
+                  The FileAccessCommandLine unit shall create, for the within and block modes with roots, a contained
+                  scope over the roots as written, resolved against the working directory, with the selected link mode,
+                  ignoring the source files, and refuse a root that does not exist, before any input is read, with the
+                  shared message.
+                justification: |
+                  The roots are the user's grant; naming them as the user wrote them lets the user find the mistake,
+                  and a missing root is reported with the one catalog message every tool shows.
+                tests:
+                  - FileAccessCommandLine_CreateContentScope_RelativeRoot_ResolvedAgainstWorkingDirectory
+                  - FileAccessCommandLine_CreateContentScope_ModeApplied_WithinFollowsInsideLinkBlockRefuses
+                  - FileAccessCommandLine_CreateContentScope_FileRoot_ReadsFileAndRefusesWrite
+                  - FileAccessCommandLine_CreateContentScope_MissingRoot_RefusedWithSharedNotFoundMessage
+                  - FileAccessCommandLine_CreateContentScope_ExplicitRootsIgnoreSourceFiles
+                  - FileAccessCommandLine_CreateContentScope_ExplicitNestedRootThroughLink_RefusedNamingTheRealPathFix
+
+              - id: FileScope-Policy-FileAccessCommandLine-DefaultRoots
+                title: >-
+                  When the mode is contained and no root was given, the FileAccessCommandLine unit shall use as roots
+                  the working directory and the folder of each source file, without failing because one of them lies
+                  inside another, skipping only a folder that the nesting rules of scope creation refuse, and raising
+                  every other fault.
+                justification: |
+                  Without roots a run still has to read the documents the user named; a default root that lies inside
+                  another, or is reached through a link the mode refuses, must not fail a run the user never
+                  configured. Which folder lies inside which is decided by the file system when the scope is created,
+                  never by comparing path text, and skipping a folder only narrows the grant, which is enforced again
+                  when a file in it is used. A folder that does not exist or is on a network share is a real fault.
+                tests:
+                  - FileAccessCommandLine_CreateContentScope_NoRoots_WorkingDirectoryAndSourceFolders
+                  - FileAccessCommandLine_CreateContentScope_SourceFolderInsideWorkingDirectory_Succeeds
+                  - FileAccessCommandLine_CreateContentScope_SourceFolderAboveWorkingDirectory_Succeeds
+                  - FileAccessCommandLine_CreateContentScope_SameSourceFolderTwice_Succeeds
+                  - FileAccessCommandLine_CreateContentScope_SourceFolderReachedThroughLink_SkippedNotFailed
+                  - FileAccessCommandLine_CreateContentScope_NoSourceFiles_WorkingDirectoryOnly
+                  - FileAccessCommandLine_CreateContentScope_InvalidSourceFile_Throws
+                  - FileAccessCommandLine_CreateContentScope_SourceFolderMissing_RefusedNotFound
+
+              - id: FileScope-Policy-FileAccessCommandLine-NoReducedGuarantees
+                title: >-
+                  The FileAccessCommandLine unit shall never accept reduced guarantees or hard links for the scope it
+                  creates: it shall refuse a root on a network share or a file system not known to be local with a
+                  message that tells the user to use a local root or to run with follow, refuse a platform without
+                  race-safe operations, and leave a hard-linked file refused.
+                justification: |
+                  There is no command-line switch for either until a real user needs one (decision 5 of FileScope
+                  issue 60); the catalog's fix, "accept reduced guarantees explicitly", cannot be followed on a command
+                  line, so the unit replaces it for the scopes it creates.
+                tests:
+                  - FileAccessCommandLine_CreateContentScope_RootNotLocal_NetworkRefusedWithCommandLineFix
+                  - FileAccessCommandLine_CreateContentScope_DefaultRootNotLocal_NetworkRefusedNotSkipped
+                  - FileAccessCommandLine_CreateContentScope_RootNotLocalWithSource_NamesTheSource
+                  - FileAccessCommandLine_CreateContentScope_PrimitivesWithoutRaceSafety_RefusedNeverManaged
+                  - FileAccessCommandLine_CreateContentScope_HardLinkedFile_RefusedInWithinAndBlock
+
+              - id: FileScope-Policy-FileAccessCommandLine-ScopeOptions
+                title: >-
+                  The FileAccessCommandLine unit shall offer the options of the content scope, validated, describing
+                  the same run as the scope without the opt-ins.
+                justification: |
+                  A tool that needs a read-only scope or another durability builds its scope from the options with
+                  its own changes, and still gets every refusal of the contract.
+                tests:
+                  - FileAccessCommandLine_CreateContentOptions_Contained_DescribesTheRunWithoutOptIns

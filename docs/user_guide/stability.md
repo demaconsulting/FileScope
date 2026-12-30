@@ -35,8 +35,9 @@ candidate, and the release notes in `CHANGELOG.md` are complete.
 
 The planned items below are **not provided** by any beta and are not part of the frozen API. They are additive and do
 not block a stable release, and the stable releases `0.1.0`, `0.2.0`, and `0.2.1` do not provide them either: deny
-patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the shared
-command-line options (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. They are added in later
+patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`),
+`ConfigLocator`, and `VariableExpander`. (The shared command-line options, `FileAccessCommandLine`, are added in 0.4.0.)
+They are added in later
 releases without changing the existing API. The two that are security controls leave residual risks in 0.1.0, 0.2.0, and
 0.2.1: FileScope cannot exclude a subtree inside a root, and it does not detect a file that changes between a tool's
 read and its write. The threat model states both (R21 and R22) and what a host or tool must do meanwhile.
@@ -177,8 +178,9 @@ unchanged.
 
 **Behavior changes and additions in 0.4.0 (unreleased): nested roots, writes at link names, link targets, file roots,
 `Delete`, `CreateFolder`, and `Move`.** The public API gains four members, `Scope.CreateFolder` and
-`Scope.TryCreateFolder` (issue 56, decision C15) and `Scope.Move` and `Scope.TryMove` (issue 57, decision C15), added to
-`PublicAPI.Unshipped.txt` of every target framework; no `PathFault` value is added (a `Move` refusal uses the existing
+`Scope.TryCreateFolder` (issue 56, decision C15) and `Scope.Move` and `Scope.TryMove` (issue 57, decision C15), and
+the command-line helper `FileAccessCommandLine` (issue 60), added to `PublicAPI.Unshipped.txt` of every target
+framework; no `PathFault` value is added (a `Move` refusal uses the existing
 values). `Move` is new, so it changes no existing behavior. Six behaviors change, all on the contained (`within` and
 `block`) levels and none reaching anything outside the roots; the follow level is unchanged. (1) A root inside another
 root of the same scope is opened through that root under the link mode (issue 54): a root named through a link inside
@@ -219,7 +221,7 @@ a link, a moved link is not checked again, and a hard-linked name needs `AllowHa
 changes per consumer.
 
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
-`FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
+`ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values
 `UndefinedVariable` and `InvalidOption` already exist (`InvalidOption` is raised by `Scope.Create`); `UndefinedVariable`
 is reserved for the planned `VariableExpander`. The `PathFault` and `PathDiagnosticKind` enumerations may gain values
 in a later release, so a `switch` over them needs a default case; `PathFault` gained `RemoteRefused`, `TooLarge`,
@@ -287,7 +289,8 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   change: a root that used to fail with `NotFound` because it was a file now behaves as a folder root that contains only
   that file, read-only. The release moves the 0.2.1 declarations to the shipped files.
 - **0.4.0 (unreleased)**: additive public API and behavior changes. New public members `Scope.CreateFolder` and
-  `Scope.TryCreateFolder` (issue 56) and `Scope.Move` and `Scope.TryMove` (issue 57), in `PublicAPI.Unshipped.txt` of
+  `Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), and the command-line helper
+  `FileAccessCommandLine` (issue 60), in `PublicAPI.Unshipped.txt` of
   every target framework (no existing member changes and no `PathFault` value is added). Behavior changes: nested roots
   are opened through their outer root under the link mode (issue 54), a write follows the scope's link mode at its final
   name in `within` and `block` (issue 55), `Delete` decides a link and a hard-linked name (decision C14, rules G1 and

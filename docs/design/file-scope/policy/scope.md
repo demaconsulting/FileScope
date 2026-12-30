@@ -343,4 +343,4 @@ after `Dispose` throws `ObjectDisposedException`.
 
 Tools and agent hosts (the public API), including every consumer of a scope as an `IResourceResolver` and the decorators
 of the Resources subsystem that wrap one; `ScratchDirectory`, which keeps a trusted scope over its folder and deletes
-the folder through a trusted scope over its parent. The planned `FileAccessCommandLine` will create scopes.
+the folder through a trusted scope over its parent. `FileAccessCommandLine` creates the content scope of a tool run.
