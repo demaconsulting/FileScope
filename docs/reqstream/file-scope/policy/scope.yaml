@@ -128,15 +128,63 @@ sections:
               - id: FileScope-Policy-Scope-Write
                 title: >-
                   The Scope unit shall write files and text (UTF-8 without a byte-order mark) atomically, create files
-                  exclusively, and delete single files or links through the Writing subsystem, applying the link mode.
+                  exclusively, and delete single files or links through the Writing subsystem, applying the link mode,
+                  and, in a deletion, refusing a link at the block level and a hard-linked name unless hard links are
+                  allowed.
                 justification: |
-                  The facade is the only public entry to the Writing subsystem.
+                  The facade is the only public entry to the Writing subsystem. A deletion decides the name it removes
+                  by the rules of decision C14 (G1 and G2).
                 tests:
                   - Scope_Write_NewExistingAndHardLinked_ReplacedOrRefusedPerMode
                   - Scope_Write_FolderLinkToOutside_AppliedPerMode
                   - Scope_Write_NameBasedFallback_WrittenAndReported
                   - Scope_CreateNew_NewExistingAndLink_CreatedOrExists
                   - Scope_Delete_FileLinkFolderMissing_PerMode
+
+              - id: FileScope-Policy-Scope-CreateFolder
+                title: >-
+                  The Scope unit shall create a folder and its missing parents through the Writing subsystem in every
+                  link mode, in a throwing form that returns whether the folder was created and a decision-returning form
+                  that reports it with the decision, treating a folder that exists as a success that creates nothing,
+                  refusing a file at the name with the Exists fault, a read-only scope and a file root with the Denied
+                  fault before anything is walked, and a path outside the roots, refusing a null path with an
+                  ArgumentNullException and a disposed scope with an ObjectDisposedException, and refusing in the throwing
+                  form, before any change, a creation reached with reduced guarantees in a scope that reports race safety.
+                justification: |
+                  The facade is the only public entry to the creation (issue 56, decision C15); the forms and refusals match
+                  those of the other writes, and no new fault is added.
+                tests:
+                  - Scope_CreateFolder_CreatedExistingFileAndArguments_PerMode
+                  - Scope_CreateFolder_ReadOnlyScopeAndFileRoot_DeniedNothingCreated
+
+              - id: FileScope-Policy-Scope-Move
+                title: >-
+                  The Scope unit shall move a file, a folder, or a link through the Writing subsystem in every link mode,
+                  in a throwing form and a decision-returning form that reports whether the entry was moved with the
+                  decision, replacing an existing file or link name at the destination as a name only when the caller asked
+                  to overwrite and refusing every other existing destination with the Exists fault, refusing a missing
+                  source, a read-only scope and a file root with the Denied fault before anything is walked, and a path
+                  outside the roots, refusing a null path with an ArgumentNullException and a disposed scope with an
+                  ObjectDisposedException, and refusing in the throwing form, before any change, a move reached with
+                  reduced guarantees in a scope that reports race safety.
+                justification: |
+                  The facade is the only public entry to the move (issue 57, decision C15); the forms and refusals match
+                  those of the other writes, the overwrite is explicit (false by default), and no new fault is added.
+                tests:
+                  - Scope_Move_FileFolderExistingMissingAndArguments_PerMode
+                  - Scope_Move_ReadOnlyScope_DeniedNothingMovedOrCreated
+
+              - id: FileScope-Policy-Scope-RootRule
+                title: >-
+                  The Scope unit shall report the rule that no operation destroys a root through its throwing and
+                  decision-returning forms of the tree deletion and the deletion: refuse a folder that is a root or holds
+                  one with the NotRegularFile fault and the file of a file root with the Denied fault, removing nothing,
+                  and document it.
+                justification: |
+                  Decomposes FileScope-Policy-RootsNeverChanged (decision C16). The facade is the public entry to the
+                  deletions; the faults are the ones a move uses for the same entries and no fault is new.
+                tests:
+                  - Scope_DeleteTreeAndDelete_HolderOfRootAndFileRootFile_RefusedNothingRemoved
 
               - id: FileScope-Policy-Scope-WriteLinks
                 title: >-
@@ -446,7 +494,8 @@ sections:
                   - ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed
                   - ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside
                   - ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside
-                  - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_Delete_ParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_Delete_NameSwappedAfterDecision_ChangedNothingRemoved
                   - ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteStaleTemporaries_FolderSwappedForLinkToOutside_NeverDeletesOutside

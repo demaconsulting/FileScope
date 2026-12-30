@@ -115,8 +115,9 @@ it is read-only. It works in the `within` and `block` modes:
   `GetInfo`, `GetRealPath`, and `IsSameFile` on the file itself work.
 - **Read-only.** Every write, create, replace, delete, delete-tree, delete-empty-folder, conditional delete, and
   stale-temporary cleanup through a file root is refused with `Denied` (*a file root is read-only; add a folder root to
-  write*), whether or not `ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Writes under the folder roots
-  of the same scope still work.
+  write*), whether or not `ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. A change to the file root's
+  own file through a folder root of the same scope is refused too, because the decision is made by file identity and
+  never by path (decision C16). Writes to every other file under the folder roots of the same scope still work.
 - **Links and hard links follow the level you chose**, as for a file in a folder root:
 
   | | `block` | `within` |
@@ -330,9 +331,12 @@ Consequences to know:
   is opened.
 - `CreateNew` never follows anything, at any level: any existing entry at the name, a link of any kind (to a file or to
   a folder, even a dangling one) or a hard-linked file included, is `Exists`, with or without `AllowHardLinks`.
-  `Delete` removes the link itself at every level in this release (decided for a later release: `block` will refuse to
-  delete a link, and a hard-linked name will be deleted only with `AllowHardLinks`; see *Decided Rules for Delete and
-  Move* below).
+  `Delete` acts on the name and never follows it (decision C14, rules G1 and G2): it removes a link itself, never its
+  target, at `within` and `follow`, refuses a link at `block` with `LinkRefused` (`block` never touches a link), and
+  refuses a hard-linked name in the contained levels with `HardLinkRefused` unless `AllowHardLinks` (see *Rules for
+  Delete and Move* below). `CreateFolder` decides a link at the name as a write does and never creates anything through
+  it (see *Creating a Folder* in *Usage*). `Move` is a name operation too: it moves a link as a name and replaces a link
+  at the destination as a name (never followed, only with `overwrite`), and refuses a link at either end at `block`.
 - `Scope.Check(path, ScopeAccess.Write)` is lexical, as it is for a read: it does not look at the file system, so it
   allows a link name and a hard-linked name that the write then refuses. An allowed check is not a promise; use the
   `Try` form of the write to learn the outcome.
@@ -352,23 +356,49 @@ A write can meet several faults at once. The one reported is fixed, so the same 
 2. **The walk** from the root, folder by folder: the first fault met is reported (a link the level refuses,
    `OutsideRoots`, `MountCrossing`, a missing folder, a file system that is not local).
 3. **The rule of the final name**, for a name the walk reached: a link at the name, a hard-linked name
-   (`HardLinkRefused`), and under Windows rules a reserved device name.
-4. **The operation's own check**: `Exists` for `CreateNew`, `NotRegularFile` for a folder where a file is written.
+   (`HardLinkRefused`), and under Windows rules a reserved device name. `Delete` reports a missing name (`NotFound`) and
+   a folder (`NotRegularFile`) before these rules, because it decides a name that exists and can be deleted.
+4. **The operation's own check**: `Exists` for `CreateNew`, for `CreateFolder` over a file, and for `Move` onto an
+   existing destination (a missing source is `NotFound`, then `MountCrossing`, the roots, and a folder moved into
+   itself, before the existing destination), `NotRegularFile` for a folder where a file is written.
 
 So a read-only scope with a link at the name is `Denied`; a link on the way and a hard-linked name beyond it is the
 link's fault; a link at the name whose target is hard-linked is `LinkRefused` at `block` and `HardLinkRefused` at
 `within`; and `CreateNew` over an existing entry in a folder the level refuses reports the folder, not `Exists`.
 
-### Decided Rules for Delete and Move
+### Rules for Delete and Move
 
-These rules are decided and **not in effect in this release**: it does not change `Delete` and has no `Move`. They take
-effect with the release that adds `Move`, in the contained levels only (`follow` is unchanged), and are listed here so
-that a tool can plan for them. **Deleting a link at `block` will be refused** (`LinkRefused`; `block` never touches a
-link), which reverses today's "`Delete` removes the link itself at every level"; `within` and `follow` still remove the
-link and never its target. **Deleting or moving a hard-linked name will be refused** (`HardLinkRefused`) unless the
-scope sets `AllowHardLinks`, and then the operation acts on the name; a move with overwrite onto a hard-linked
-destination follows the same rule. **A moved link is not checked again when it is moved**: a link is decided when it is
-used, as everywhere.
+These are the owner's rules (decision C14, with decision C15 for `Move`) for an operation that acts on a name and never
+follows a link. **`Delete` follows G1 and G2, and `Move` follows G2, G3, and G6, and all are in effect in this
+release.** They apply to the contained levels only (`follow` is unchanged, except that it moves a link as a name).
+**Deleting a link at `block` is refused** (`LinkRefused`; `block` never touches a link), which reverses what 0.1.0 to
+0.3.0 did (`Delete` removed the link itself at every level); `within` and `follow` still remove the link and never its
+target. **Deleting or moving a hard-linked name is refused** (`HardLinkRefused`) unless the scope sets
+`AllowHardLinks`, and then only that name is removed or moved and the other names keep the file. `DeleteTree` and
+`DeleteEmptyFolder` are not changed by these rules: `DeleteTree` still removes a link inside the tree, or a path that is
+itself a link, as a link at every level (the one thing added to it is the refusal of a root, below).
+
+**Roots are never changed** (decision C16). No operation of a scope deletes, replaces, or moves a root, the file of a
+file root, or a folder that holds a root, and the decision is made by file identity, never by path text, before anything
+is removed or created. A tree deletion (`DeleteTree`) of a folder that holds a nested root, or the folder of a file
+root's file, is refused with `NotRegularFile` **and deletes no content first**; `Delete`, `DeleteIf`, a replacing write,
+and `DeleteTree` of the file of a file root are `Denied`, also when a folder root of the same scope holds that file (a
+host that grants a file both ways and writes it through the folder root now gets `Denied`: drop the file root); the
+stale-temporary cleanup skips such a file. These are the faults `Move` gives for the same entries. A root that cannot be
+traced by names makes a tree deletion of any folder refuse, as a move already does.
+
+**`Move` is a link-name operation** (see *Moving or Renaming a File or Folder* in *Usage*). It never follows a link
+and never copies. At `block` a link at the source or at the destination is refused with `LinkRefused`. At `within` and
+`follow` a link source is moved as a name, its target untouched, and **a moved link is not checked again when it is
+moved** (G6): a link is decided when it is used, as everywhere, so a link that no longer resolves inside the roots is
+refused by the next read. A link at the destination is **replaced as a name, never followed, and only with
+`overwrite`**; a write at `within` follows a link at the final name and a move replaces the link name, and the outside
+target is untouched. A link to a folder at the destination is replaced as a name too (the plan to refuse it was not
+adopted: Windows replaces a junction name like any other). A move with overwrite onto a hard-linked destination follows
+the hard-link rule (G3), and the existing hard-linked destination is refused also when `overwrite` is `false`. **A
+folder never replaces an existing entry and nothing replaces a folder.** A root and a folder that holds a root are
+refused by file identity, never by path text, and a move between mounted file systems is `MountCrossing` and never
+copies.
 
 ## Existence Checks
 

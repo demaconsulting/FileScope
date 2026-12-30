@@ -109,6 +109,103 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates the root outcome of a reach: a root spelled directly (by a relative or an absolute path) is refused
+    ///     with NotRegularFile by default and returned as an allowed result without a folder, name, or I/O when the caller
+    ///     allows it, in the contained modes; a path below the root is not the root outcome. The follow mode has no roots:
+    ///     the same spelling is an ordinary entry of its parent folder there.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_RootSpelledDirectly_RefusedUnlessAllowedAsRootOutcome()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/f.txt");
+            using var scope = tree.Open(mode);
+
+            // Act
+            using var refused = scope.Parents.Reach(".", createMissing: true, refuseReduced: false);
+            using var relative = scope.Parents.Reach(".", createMissing: true, refuseReduced: false, allowRoot: true);
+            using var absolute = scope.Parents.Reach(tree.Root, createMissing: true, refuseReduced: false, allowRoot: true);
+            using var below = scope.Parents.Reach("a/f.txt", createMissing: true, refuseReduced: false, allowRoot: true);
+            using var viaWriteTarget = scope.Parents.ReachWriteTarget(".", createMissing: true, refuseReduced: false, allowRoot: true);
+
+            // Assert
+            var label = mode.ToString();
+            if (mode == LinkMode.Follow)
+            {
+                Assert.All(new[] { refused, relative, absolute, viaWriteTarget }, result =>
+                {
+                    Assert.True(result.Decision.IsAllowed, label);
+                    Assert.False(result.IsRoot, label);
+                    Assert.Equal("root", result.Name);
+                });
+            }
+            else
+            {
+                Assert.Equal(PathFault.NotRegularFile, refused.Decision.Fault);
+                Assert.False(refused.IsRoot);
+                Assert.All(new[] { relative, absolute, viaWriteTarget }, result =>
+                {
+                    Assert.True(result.Decision.IsAllowed, label);
+                    Assert.True(result.IsRoot, label);
+                    Assert.Null(result.Folder);
+                    Assert.Equal(string.Empty, result.Name);
+                });
+            }
+
+            Assert.True(below.Decision.IsAllowed, label);
+            Assert.False(below.IsRoot);
+            Assert.NotNull(below.Folder);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a file root is Denied before the root outcome is considered, even when the caller allows it.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_FileRootSpelledDirectly_DeniedBeforeRootOutcome()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("holder/secret.txt");
+        using var scope = tree.OpenRoots(LinkMode.Within, ["holder/secret.txt"]);
+
+        // Act
+        using var result = scope.Parents.Reach("holder/secret.txt", createMissing: true, refuseReduced: false, allowRoot: true);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, result.Decision.Fault);
+        Assert.False(result.IsRoot);
+    }
+
+    /// <summary>
+    ///     Validates that reaching the target of a write marks a target reached through a link in the within mode (the
+    ///     link stays; the name is the target's) and nothing else.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_LinkInWithin_MarkedViaLink()
+    {
+        // Arrange: root/in is a link to root/real, which holds file.txt
+        using var tree = new TestTree();
+        tree.Write("real/file.txt");
+        tree.FolderLink("in", tree.R("real"));
+        using var within = tree.Open(LinkMode.Within);
+
+        // Act
+        using var viaLink = within.Parents.ReachWriteTarget("in", createMissing: false, refuseReduced: false);
+        using var plain = within.Parents.ReachWriteTarget("real/file.txt", createMissing: false, refuseReduced: false);
+
+        // Assert
+        Assert.True(viaLink.Decision.IsAllowed);
+        Assert.True(viaLink.ViaLink);
+        Assert.Equal("real", viaLink.Name);
+        Assert.True(plain.Decision.IsAllowed);
+        Assert.False(plain.ViaLink);
+    }
+
+    /// <summary>
     ///     Validates that reaching the target of a write is the plain reach for everything that is not a link: a regular
     ///     file and a name that does not exist return the same folder, name, root, and segments as the plain reach in every
     ///     mode, and a missing folder of the written path is created.
@@ -693,5 +790,94 @@ public class ParentWalkerTests
         Assert.Equal(PathFault.OutsideRoots, above.Decision.Fault);
         Assert.True(folder.Decision.IsAllowed);
         Assert.Equal(PathFault.OutsideRoots, mixedParent.Decision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates the gates of a reach decided before any folder is opened (what an operation with two paths decides for
+    ///     both before it walks either): the lexical decision (a path outside the roots), a file root (Denied), and, for a
+    ///     caller that cannot report a reduction, a root that runs with reduced guarantees; an allowed gate carries the
+    ///     resolved path, the root, and the segments below it, and reaching from it is the reach of the path.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Gate_RefusalsAndAllowed_DecidedBeforeAnyWalk()
+    {
+        // Arrange: root/ro.txt is a file root, root/rw a folder root, and the folder root is reported on an unknown file system
+        using var tree = new TestTree();
+        tree.Write("ro.txt");
+        tree.Write("rw/sub/f.txt");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var unknown = new FaultInjectingPrimitives(platform) { MapLocality = (_, _) => FileSystemLocality.Unknown };
+        using var scope = tree.OpenRoots(LinkMode.Within, ["ro.txt", "rw"]);
+        using var reduced = tree.OpenRoots(LinkMode.Within, ["rw"], unknown, acceptReducedGuarantees: true);
+
+        // Act
+        var outside = scope.Parents.Gate(tree.Outside, refuseReduced: false);
+        var fileRoot = scope.Parents.Gate("ro.txt", refuseReduced: false);
+        var allowed = scope.Parents.Gate("rw/sub/f.txt", refuseReduced: true);
+        var unreported = reduced.Parents.Gate("rw/sub/f.txt", refuseReduced: true);
+        var reportable = reduced.Parents.Gate("rw/sub/f.txt", refuseReduced: false);
+        using var reached = scope.Parents.ReachGated(allowed, "rw/sub/f.txt", createMissing: false, refuseReduced: false);
+        using var direct = scope.Parents.Reach("rw/sub/f.txt", createMissing: false, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.OutsideRoots, outside.Refusal?.Fault);
+        Assert.Equal(PathFault.Denied, fileRoot.Refusal?.Fault);
+        Assert.Null(allowed.Refusal);
+        Assert.Equal(["sub", "f.txt"], allowed.Segments);
+        Assert.Same(scope.Roots.Roots[1], allowed.Root);
+        Assert.Equal(tree.R("rw/sub/f.txt"), allowed.Resolved?.Text);
+        Assert.Equal(PathFault.NetworkRefused, unreported.Refusal?.Fault);
+        Assert.Null(reportable.Refusal);
+        Assert.True(reached.Decision.IsAllowed);
+        Assert.Equal("f.txt", reached.Name);
+        Assert.Equal(direct.Name, reached.Name);
+        Assert.Equal(scope.Roots.Primitives.GetRealPath(direct.Folder!), scope.Roots.Primitives.GetRealPath(reached.Folder!));
+    }
+
+    /// <summary>
+    ///     Validates the step before the first creation of a reach: it is called once, with the deepest existing folder
+    ///     open, after the walk and the final-name rule and before any folder is created; a refusal from it ends the reach
+    ///     with nothing created; it is not called when the parent already exists or when an earlier fault (a link on the way
+    ///     in the block mode) ends the walk.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachGated_BeforeCreate_CalledOnceWithDeepestFolderRefusalCreatesNothing()
+    {
+        // Arrange: root/a exists with a link to the outside folder in it; a/x/y does not
+        using var tree = new TestTree();
+        tree.Write("a/keep.txt");
+        tree.FolderLink("a/lnk", tree.Outside);
+        using var scope = tree.Open(LinkMode.Block);
+        var primitives = scope.Roots.Primitives;
+        var seen = new List<string?>();
+
+        PathDecision Observe(FsHandle deepest)
+        {
+            seen.Add(primitives.GetRealPath(deepest));
+            return PathDecision.Allow("a/x/y/f.txt");
+        }
+
+        PathDecision Refuse(FsHandle deepest)
+        {
+            seen.Add(primitives.GetRealPath(deepest));
+            return PathDecision.Refuse(PathFault.Exists, "a/x/y/f.txt");
+        }
+
+        // Act
+        using var created = scope.Parents.ReachGated(scope.Parents.Gate("a/x/y/f.txt", false), "a/x/y/f.txt", true, false, beforeCreate: Observe);
+        using var exists = scope.Parents.ReachGated(scope.Parents.Gate("a/f.txt", false), "a/f.txt", true, false, beforeCreate: Observe);
+        using var refused = scope.Parents.ReachGated(scope.Parents.Gate("a/p/q/f.txt", false), "a/p/q/f.txt", true, false, beforeCreate: Refuse);
+        using var onTheWay = scope.Parents.ReachGated(scope.Parents.Gate("a/lnk/n/f.txt", false), "a/lnk/n/f.txt", true, false, beforeCreate: Observe);
+
+        // Assert: called once for the creation, with the deepest existing folder, and not for the others
+        Assert.True(created.Decision.IsAllowed);
+        Assert.True(Directory.Exists(tree.R("a/x/y")));
+        Assert.Equal([tree.R("a"), tree.R("a")], seen);
+        Assert.True(exists.Decision.IsAllowed);
+        Assert.Equal(PathFault.Exists, refused.Decision.Fault);
+        Assert.Null(refused.Folder);
+        Assert.False(Directory.Exists(tree.R("a/p")));
+        Assert.Equal(PathFault.LinkRefused, onTheWay.Decision.Fault);
+        Assert.False(Directory.Exists(tree.O("n")));
     }
 }

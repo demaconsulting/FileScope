@@ -125,6 +125,16 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
         throw new IOException("The scripted primitives replace nothing.");
 
     /// <inheritdoc/>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        ChildMetadata expectedSource,
+        ChildMetadata? replacing) =>
+        throw new IOException("The scripted primitives move nothing.");
+
+    /// <inheritdoc/>
     /// <remarks>The pure fake counts the flush; it has no storage.</remarks>
     public void FlushFile(FsHandle file) => FileFlushes++;
 
@@ -134,6 +144,9 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
 
     /// <inheritdoc/>
     public ChangeStatus DeleteChild(FsHandle folder, string name) => ChangeStatus.NotFound;
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => ChangeStatus.NotFound;
 
     /// <inheritdoc/>
     public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => ChangeStatus.NotFound;

@@ -112,6 +112,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>The entry cannot be deleted, for example because it is read-only (STATUS_CANNOT_DELETE).</summary>
     private const int StatusCannotDelete = unchecked((int)0xC0000121);
 
+    /// <summary>The two folders of a rename are on different volumes (STATUS_NOT_SAME_DEVICE).</summary>
+    private const int StatusNotSameDevice = unchecked((int)0xC00000D4);
+
     /// <summary>Wait on the handle for synchronous I/O (SYNCHRONIZE).</summary>
     private const uint Synchronize = 0x00100000;
 
@@ -708,6 +711,152 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     Opens the source name relative to the held source folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c>,
+    ///     so a junction or symbolic link is the entry that is renamed and a file or folder is held; compares the opened
+    ///     entry's kind, identity, and (for a file) link count with <paramref name="expectedSource"/> (a different entry
+    ///     is <see cref="ChangeStatus.Changed"/>, decided on the handle that is then renamed, so there is no window); when
+    ///     <paramref name="replacing"/> is set reads the destination name again immediately before the rename (a name that
+    ///     is gone, or another kind, identity, or link count, is <see cref="ChangeStatus.Changed"/>; the destination
+    ///     cannot be held, because a hold without delete sharing would fail the replacing rename itself, so this narrows
+    ///     the window on the destination and does not close it, threat model R32); and renames the source handle with
+    ///     <c>FileRenameInformationEx</c> (<c>POSIX_SEMANTICS</c>, with <c>REPLACE_IF_EXISTS</c> when replacing) and the held
+    ///     destination folder as the root directory of the new name, so no name above either folder is resolved. Without
+    ///     <paramref name="replacing"/> an existing destination fails with <c>STATUS_OBJECT_NAME_COLLISION</c>. A file system
+    ///     that does not know the extended class falls back to <c>FileRenameInformation</c> with the same replace flag.
+    ///     A folder at the destination is never replaced (the system refuses it and the move reports
+    ///     <see cref="ChangeStatus.Exists"/>); a junction or symbolic link at the destination is a name like any other and is
+    ///     replaced as a name, never followed, so its target is untouched. A source another process holds open without
+    ///     sharing deletion, and a folder another process holds open itself without sharing deletion, fail the open or the
+    ///     rename with a sharing violation (an <see cref="IOException"/> with error 32); a folder with a file open
+    ///     anywhere inside it is denied by the system (<see cref="ChangeStatus.AccessDenied"/>).
+    /// </remarks>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        ChildMetadata expectedSource,
+        ChildMetadata? replacing)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFolder);
+        ArgumentNullException.ThrowIfNull(sourceName);
+        ArgumentNullException.ThrowIfNull(destinationFolder);
+        ArgumentNullException.ThrowIfNull(destinationName);
+        ArgumentNullException.ThrowIfNull(expectedSource);
+
+        var opened = OpenRelative(
+            sourceFolder,
+            sourceName,
+            DeleteAccess | FileReadAttributes | Synchronize,
+            FileOpenReparsePoint | FileSynchronousIoNonAlert,
+            out var raw);
+        if (IsGone(opened))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (opened == StatusAccessDenied)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(opened, sourceName);
+        using var source = new FsHandle(raw);
+
+        // The decision was made on an entry of this kind, identity, and link count: a name that now holds another entry
+        // is not moved (the handle is held without delete sharing, so it keeps holding what was just compared)
+        var info = GetInfo(source);
+        if (!expectedSource.StillHolds(info.Kind, info.Identity, info.LinkCount))
+        {
+            return ChangeStatus.Changed;
+        }
+
+        // A destination to replace must still be the entry that was decided on (it cannot be held; see the remarks)
+        if (replacing is not null)
+        {
+            ChildMetadata? now;
+            try
+            {
+                now = StatChild(destinationFolder, destinationName);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return ChangeStatus.AccessDenied;
+            }
+
+            if (!replacing.StillHolds(now))
+            {
+                return ChangeStatus.Changed;
+            }
+        }
+
+        var replace = replacing is not null;
+        var status = SetRenameInformation(
+            destinationFolder,
+            source,
+            destinationName,
+            FileRenameInformationEx,
+            FileRenamePosixSemantics | (replace ? FileRenameReplaceIfExists : 0));
+        if (status is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported)
+        {
+            status = SetRenameInformation(destinationFolder, source, destinationName, FileRenameInformation, replace ? 1u : 0u);
+        }
+
+        if (status >= 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        if (status is StatusObjectNameCollision or StatusFileIsADirectory or StatusNotADirectory or StatusDirectoryNotEmpty)
+        {
+            return ChangeStatus.Exists;
+        }
+
+        if (status == StatusNotSameDevice)
+        {
+            return ChangeStatus.CrossDevice;
+        }
+
+        if (IsGone(status))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (status is StatusAccessDenied or StatusCannotDelete)
+        {
+            // The system refuses to replace a folder with another entry: the destination is not free for this move; any
+            // other denial (a read-only file, for one) is the caller's
+            return replace && HoldsFolder(destinationFolder, destinationName) ? ChangeStatus.Exists : ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(status, destinationName, "Moving to");
+        return ChangeStatus.Done;
+    }
+
+    /// <summary>
+    ///     Decides whether a name holds a folder, from the entry's own attributes, without following it.
+    /// </summary>
+    /// <remarks>
+    ///     A junction or directory symbolic link also has the folder attribute, but a rename that replaces it succeeds (it
+    ///     is replaced as a name), so only a real folder reaches this decision.
+    /// </remarks>
+    /// <param name="folder">The held folder.</param>
+    /// <param name="name">A single name.</param>
+    /// <returns>True when the entry has the folder attribute; false for any other entry and for a missing name.</returns>
+    private static bool HoldsFolder(FsHandle folder, string name)
+    {
+        var status = OpenRelative(folder, name, FileReadAttributes | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
+        if (status < 0)
+        {
+            return false;
+        }
+
+        using var handle = new FsHandle(raw);
+        return (QueryTag(handle).Attributes & FileAttributeDirectory) != 0;
+    }
+
+    /// <inheritdoc/>
     /// <remarks><c>FlushFileBuffers</c> through <c>RandomAccess.FlushToDisk</c>.</remarks>
     public void FlushFile(FsHandle file) => FileSystemPrimitives.FlushToDisk(file);
 
@@ -730,7 +879,24 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     back to <c>FileDispositionInformation</c>, so the decision and the deletion use one handle. A read-only file is
     ///     not overridden.
     /// </remarks>
-    public ChangeStatus DeleteChild(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.Single);
+    public ChangeStatus DeleteChild(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.Single, expected: null);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     The deletion decided on the deleting handle: the name is opened relative to the held folder with
+    ///     <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c> and the default sharing (reading and writing, never deletion),
+    ///     so once it is open nobody can rename or remove the name; the kind, identity, and link count of that very handle
+    ///     are compared with <paramref name="expected"/> (a difference is <see cref="ChangeStatus.Changed"/>, nothing
+    ///     removed); and only then is the same handle marked for deletion. A folder that is not a link is
+    ///     <see cref="ChangeStatus.IsFolder"/> first, as for <see cref="DeleteChild"/>. There is no window on the entry
+    ///     that was decided on; a hard link added to the file after the handle was read only adds a name, which the
+    ///     deletion does not touch (threat model R30).
+    /// </remarks>
+    public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        return DeleteEntry(folder, name, DeleteMode.Single, expected);
+    }
 
     /// <summary>
     ///     Gets a value indicating whether the deletion skips <c>FileDispositionInformationEx</c> and uses the legacy
@@ -748,7 +914,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     the extended disposition class is unavailable, the legacy class is used after the read-only attribute is
     ///     cleared through the handle (and restored when the deletion fails), so the tree semantics are the same.
     /// </remarks>
-    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.Tree);
+    public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.Tree, expected: null);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -763,7 +929,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     access: it is classified through an attributes-only open, as a link or as not a folder. The read-only attribute
     ///     is not ignored.
     /// </remarks>
-    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.EmptyFolder);
+    public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name) => DeleteEntry(folder, name, DeleteMode.EmptyFolder, expected: null);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -817,8 +983,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <param name="folder">The open folder.</param>
     /// <param name="name">A single name without separators.</param>
     /// <param name="mode">Which entries the deletion removes.</param>
+    /// <param name="expected">
+    ///     The metadata the caller decided on, compared with the opened handle before the deletion (a difference is
+    ///     <see cref="ChangeStatus.Changed"/>), or <see langword="null"/> for a deletion that decided nothing.
+    /// </param>
     /// <returns>The outcome; see <see cref="DeleteChild"/>, <see cref="DeleteTreeEntry"/>, and <see cref="DeleteEmptyFolder"/>.</returns>
-    private ChangeStatus DeleteEntry(FsHandle folder, string name, DeleteMode mode)
+    private ChangeStatus DeleteEntry(FsHandle folder, string name, DeleteMode mode, ChildMetadata? expected)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(name);
@@ -870,6 +1040,16 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         if (mode == DeleteMode.EmptyFolder && !isFolder)
         {
             return ChangeStatus.NotFolder;
+        }
+
+        // A deletion that was decided on a reading of the name proves, on this very handle, that it is that entry
+        if (expected is not null)
+        {
+            var info = GetInfo(handle);
+            if (!expected.StillHolds(info.Kind, info.Identity, info.LinkCount))
+            {
+                return ChangeStatus.Changed;
+            }
         }
 
         var flags = FileDispositionDelete | FileDispositionPosixSemantics | (tree ? FileDispositionIgnoreReadOnly : 0);

@@ -818,6 +818,244 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a junction at the destination is a name like any other: the exclusive move onto it is reported
+    ///     as existing, and the replacing move replaces the junction itself (the file takes its name) and never follows it,
+    ///     so the junction's target and everything in it are untouched; a real folder at the destination is never replaced,
+    ///     with or without replace.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_MoveName_JunctionAtDestination_NameReplacedNeverFollowedFolderNeverReplaced()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: root/j is a junction to the outside folder, root/d a real folder
+        using var tree = new TestTree();
+        tree.Write("f.txt", "F");
+        tree.Folder("d");
+        tree.Junction("j", tree.Outside);
+        var before = tree.OutsideSnapshot();
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        var identity = primitives.StatChild(root, "f.txt")!;
+        var folderEntry = primitives.StatChild(root, "d")!;
+        var junctionEntry = primitives.StatChild(root, "j")!;
+
+        // Act
+        var exclusive = primitives.MoveName(root, "f.txt", root, "j", identity, replacing: null);
+        var ontoFolder = primitives.MoveName(root, "f.txt", root, "d", identity, replacing: folderEntry);
+        var replacing = primitives.MoveName(root, "f.txt", root, "j", identity, replacing: junctionEntry);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Exists, exclusive);
+        Assert.Equal(ChangeStatus.Exists, ontoFolder);
+        Assert.Equal(ChangeStatus.Done, replacing);
+        Assert.Equal("F", File.ReadAllText(tree.R("j")));
+        Assert.Null(new FileInfo(tree.R("j")).LinkTarget);
+        Assert.True(Directory.Exists(tree.R("d")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+        Assert.True(Directory.Exists(tree.Outside));
+    }
+
+    /// <summary>
+    ///     Validates that a deletion decided on a name's metadata is verified on the handle that deletes: the unchanged
+    ///     name is removed, and a name that now holds a junction, another file, or a file with another link count is
+    ///     reported as changed with nothing removed; a folder that is not a link is reported as a folder.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_DeleteName_EntryReplacedAfterDecision_ChangedNothingDeleted()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("match.txt", "M");
+        tree.Write("linked.txt", "L");
+        tree.Write("other.txt", "O");
+        tree.Write("hard.txt", "H");
+        tree.Folder("d");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        ChildMetadata Read(string name) => primitives.StatChild(root, name)!;
+        var match = Read("match.txt");
+        var linked = Read("linked.txt");
+        var other = Read("other.txt");
+        var hard = Read("hard.txt");
+        var folder = Read("d");
+
+        // Act: change each name after its metadata was read (an original is kept under another name)
+        File.Move(tree.R("linked.txt"), tree.R("linked.keep"));
+        tree.Junction("linked.txt", tree.Outside);
+        File.Move(tree.R("other.txt"), tree.R("other.keep"));
+        File.WriteAllText(tree.R("other.txt"), "NEW");
+        tree.HardLink("hard.second", tree.R("hard.txt"));
+        var matchStatus = primitives.DeleteName(root, "match.txt", match);
+        var linkedStatus = primitives.DeleteName(root, "linked.txt", linked);
+        var otherStatus = primitives.DeleteName(root, "other.txt", other);
+        var hardStatus = primitives.DeleteName(root, "hard.txt", hard);
+        var folderStatus = primitives.DeleteName(root, "d", folder);
+        var missing = primitives.DeleteName(root, "missing.txt", match);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, matchStatus);
+        Assert.Equal([ChangeStatus.Changed, ChangeStatus.Changed, ChangeStatus.Changed], [linkedStatus, otherStatus, hardStatus]);
+        Assert.Equal(ChangeStatus.IsFolder, folderStatus);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.False(File.Exists(tree.R("match.txt")));
+        Assert.NotNull(new DirectoryInfo(tree.R("linked.txt")).LinkTarget);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("other.txt")));
+        Assert.True(File.Exists(tree.R("hard.txt")));
+        Assert.True(Directory.Exists(tree.R("d")));
+        Assert.True(Directory.Exists(tree.Outside));
+    }
+
+    /// <summary>
+    ///     Validates that a move compares the kind, identity, and link count of the source on the handle that is renamed
+    ///     (a hard link added after the decision, or a junction in the place, is changed and nothing is moved), and that a
+    ///     destination to replace is read again immediately before the rename (another file, a junction, or a missing
+    ///     name is changed, the destination kept), while an unchanged destination is replaced.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_MoveName_SourceOrDestinationChanged_ChangedNothingMoved()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("src-hard.txt", "S");
+        tree.Write("src-link.txt", "S2");
+        tree.Write("dst-other.txt", "D");
+        tree.Write("dst-link.txt", "D2");
+        tree.Write("dst-gone.txt", "D3");
+        tree.Write("dst-ok.txt", "OLD");
+        tree.Write("mv.txt", "M");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        ChildMetadata Read(string name) => primitives.StatChild(root, name)!;
+        var srcHard = Read("src-hard.txt");
+        var srcLink = Read("src-link.txt");
+        var dstOther = Read("dst-other.txt");
+        var dstLink = Read("dst-link.txt");
+        var dstGone = Read("dst-gone.txt");
+        var dstOk = Read("dst-ok.txt");
+        var mv = Read("mv.txt");
+
+        // Act
+        tree.HardLink("src-hard.second", tree.R("src-hard.txt"));
+        File.Move(tree.R("src-link.txt"), tree.R("src-link.keep"));
+        tree.Junction("src-link.txt", tree.Outside);
+        File.Move(tree.R("dst-other.txt"), tree.R("dst-other.keep"));
+        File.WriteAllText(tree.R("dst-other.txt"), "NEW");
+        File.Move(tree.R("dst-link.txt"), tree.R("dst-link.keep"));
+        tree.Junction("dst-link.txt", tree.Outside);
+        File.Delete(tree.R("dst-gone.txt"));
+        var sourceHard = primitives.MoveName(root, "src-hard.txt", root, "n1.txt", srcHard, replacing: null);
+        var sourceLink = primitives.MoveName(root, "src-link.txt", root, "n2.txt", srcLink, replacing: null);
+        var destinationOther = primitives.MoveName(root, "mv.txt", root, "dst-other.txt", mv, replacing: dstOther);
+        var destinationLink = primitives.MoveName(root, "mv.txt", root, "dst-link.txt", mv, replacing: dstLink);
+        var destinationGone = primitives.MoveName(root, "mv.txt", root, "dst-gone.txt", mv, replacing: dstGone);
+        var matching = primitives.MoveName(root, "mv.txt", root, "dst-ok.txt", mv, replacing: dstOk);
+
+        // Assert
+        Assert.Equal([ChangeStatus.Changed, ChangeStatus.Changed], [sourceHard, sourceLink]);
+        Assert.Equal([ChangeStatus.Changed, ChangeStatus.Changed, ChangeStatus.Changed], [destinationOther, destinationLink, destinationGone]);
+        Assert.Equal(ChangeStatus.Done, matching);
+        Assert.False(File.Exists(tree.R("n1.txt")) || File.Exists(tree.R("n2.txt")));
+        Assert.Equal("NEW", File.ReadAllText(tree.R("dst-other.txt")));
+        Assert.NotNull(new DirectoryInfo(tree.R("dst-link.txt")).LinkTarget);
+        Assert.False(File.Exists(tree.R("dst-gone.txt")));
+        Assert.Equal("M", File.ReadAllText(tree.R("dst-ok.txt")));
+        Assert.True(Directory.Exists(tree.Outside));
+    }
+
+    /// <summary>
+    ///     Validates that a source name that now holds another entry than the one decided on is not moved
+    ///     (<see cref="ChangeStatus.Changed"/>), decided on the handle that would be renamed; that a source another
+    ///     process holds without sharing deletion, and a folder that another process holds open itself, fail with a
+    ///     sharing violation and move nothing; and that a folder with a file open inside it is denied by the system.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_MoveName_OtherEntryOrHeldSource_ChangedOrSharingViolationNothingMoved()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: a file, another file, a held file, and a folder with a held file inside
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("b.txt", "B");
+        tree.Write("held.txt", "H");
+        tree.Write("dir/inner.txt", "I");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        var other = primitives.StatChild(root, "b.txt")!;
+        var directory = primitives.StatChild(root, "dir")!;
+        var held = primitives.StatChild(root, "held.txt")!;
+
+        // Act
+        var changed = primitives.MoveName(root, "a.txt", root, "moved.txt", other, replacing: null);
+        IOException? heldFile;
+        using (LinkFactory.HoldExclusively(tree.R("held.txt")))
+        {
+            heldFile = Assert.Throws<IOException>(() => primitives.MoveName(root, "held.txt", root, "moved-held.txt", held, replacing: null));
+        }
+
+        IOException? heldTree;
+        using (LinkFactory.HoldExclusively(tree.R("dir")))
+        {
+            heldTree = Assert.Throws<IOException>(() => primitives.MoveName(root, "dir", root, "moved-dir", directory, replacing: null));
+        }
+
+        // A file open inside the folder: the system denies the rename of the folder, and nothing is moved
+        ChangeStatus insideStatus;
+        using (LinkFactory.HoldExclusively(tree.R("dir/inner.txt")))
+        {
+            insideStatus = primitives.MoveName(root, "dir", root, "moved-dir", directory, replacing: null);
+        }
+
+        // Assert: nothing moved by a refusal; the sharing violations are ERROR_SHARING_VIOLATION (32)
+        Assert.Equal(ChangeStatus.Changed, changed);
+        Assert.Equal(32, heldFile.HResult);
+        Assert.Equal(32, heldTree.HResult);
+        Assert.Equal(ChangeStatus.AccessDenied, insideStatus);
+        Assert.True(File.Exists(tree.R("a.txt")));
+        Assert.True(File.Exists(tree.R("held.txt")));
+        Assert.False(File.Exists(tree.R("moved.txt")));
+        Assert.True(File.Exists(tree.R("dir/inner.txt")));
+        Assert.False(Directory.Exists(tree.R("moved-dir")));
+    }
+
+    /// <summary>
+    ///     Validates that a folder with content is renamed with one operation on Windows (POSIX-semantics rename) and
+    ///     keeps its content, also into another folder, and that a read-only destination file is not overridden.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_MoveName_FolderAndReadOnlyDestination_FolderMovedReadOnlyNotOverridden()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/dir/inner.txt", "I");
+        tree.Write("a/new.txt", "NEW");
+        tree.Write("b/readonly.txt", "OLD");
+        File.SetAttributes(tree.R("b/readonly.txt"), FileAttributes.ReadOnly);
+        var primitives = new WindowsPrimitives();
+        using var from = primitives.OpenRoot(tree.R("a"));
+        using var to = primitives.OpenRoot(tree.R("b"));
+
+        // Act
+        var folder = primitives.MoveName(from, "dir", to, "moved", primitives.StatChild(from, "dir")!, replacing: null);
+        var readOnly = primitives.MoveName(from, "new.txt", to, "readonly.txt", primitives.StatChild(from, "new.txt")!, primitives.StatChild(to, "readonly.txt")!);
+        File.SetAttributes(tree.R("b/readonly.txt"), FileAttributes.Normal);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, folder);
+        Assert.Equal("I", File.ReadAllText(tree.R("b/moved/inner.txt")));
+        Assert.Equal(ChangeStatus.AccessDenied, readOnly);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("b/readonly.txt")));
+        Assert.True(File.Exists(tree.R("a/new.txt")));
+    }
+
+    /// <summary>
     ///     Validates that replacing a destination that another process holds open without sharing deletion fails with an
     ///     I/O error and leaves both names in place, and that a read-only file is not deleted (access denied).
     /// </summary>

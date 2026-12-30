@@ -12,8 +12,8 @@ temporary file is created in the folder of the link's target and the commit repl
 target is **pinned when the stream is opened** ("linearized at open"): the stream owns the target's verified folder
 handle, so a link retargeted during a long write does not change where the commit goes. A hard-linked destination is
 refused at open in the contained modes unless the scope allows hard links, and then only its name is replaced. There is
-deliberately no stream that truncates the destination in place and no public `Move` or `Replace` (decision C10, whose
-reason C13 keeps for in-place writes).
+deliberately no stream that truncates the destination in place and no public `Replace` (decision C10, whose
+reason C13 keeps for in-place writes); `Move` (decision C15) renames a name and writes no content.
 
 #### Data Model
 

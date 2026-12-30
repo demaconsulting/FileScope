@@ -57,8 +57,28 @@ refusal carries the expected `PathFault`.
     exclusive creation at an existing name is `Exists` (the operation's own check), and the outside is unchanged.
     Without the change the first case reports `LinkRefused` and the test fails.
 - `FileScope-Writing-DeleteEntry`:
-  - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept` - a folder link and a file are deleted; the
-    folder is empty afterwards and the outside folder is unchanged.
+  - `WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedOnlyWhereAllowedTargetKept` - Block refuses a folder link with
+    `LinkRefused` naming it and keeps the link and the outside; Within removes the link itself; a file is deleted; the
+    outside folder is unchanged.
+  - `WritingSubsystem_DeleteEntry_HardLinkedName_RefusedUnlessAllowedThenOnlyNameRemoved` - a second name of an outside
+    file is refused with `HardLinkRefused` (kept) and, with hard links allowed, only that name is removed and the
+    outside file keeps its content.
+- `FileScope-Writing-CreateFolder`:
+  - `WritingSubsystem_CreateFolder_MissingExistingAndLink_CreatedOrDecidedByMode` - missing folders are created, a
+    second call creates nothing, a link to a folder under the root is a folder that exists at Within (the link stays and
+    its target gets nothing) and `LinkRefused` at Block.
+  - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - a creation or a move in a folder reached with reduced
+    guarantees is `NetworkRefused` when asked and creates and moves nothing; otherwise it is created or moved and marked
+    reduced (the test is also linked to *Move*).
+- `FileScope-Writing-Move` (issue 57, decision C15; symbolic links are not needed: the links are junctions on Windows):
+  - `WritingSubsystem_Move_FilesFoldersAndLinks_MovedAsNamesDecidedByMode` - through the verified folders of both
+    names, a file is renamed into a folder that does not exist yet (created by the walk once the move is decided), a
+    folder with content is moved with it, an existing destination is `Exists` without `overwrite` and replaced as a
+    name with it, a link to a folder under the root is moved as a link at Within (its target keeps its content) and
+    refused with `LinkRefused` naming the link as written at Block, a file moved over a link to the outside replaces the
+    link name (the outside folder is unchanged and the file is now a regular file), and the outside snapshot is
+    unchanged.
+  - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - see above.
 - `FileScope-Writing-DeleteEmptyFolder`:
   - `WritingSubsystem_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - through the verified folder an
     empty folder is removed, a folder with a file is refused with `NotEmpty`, and a link to an empty outside folder is

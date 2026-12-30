@@ -25,7 +25,16 @@ The unit holds no other state and is thread-safe while the scope's root set is o
 
 1. `Parents.Reach(path, createMissing: false, refuseReduced)`; a refusal is returned, so with `refuseReduced` set and a
    folder reached with reduced guarantees (`NetworkRefused`) nothing is removed.
-2. `DeleteName(folder, name)` on the verified parent; the result is the allowed decision (marked reduced when reaching
+2. **The root rule (decision C16), before anything is removed**: the top name is read with `StatChild` (without
+   following a link; a denial of the metadata throws `UnauthorizedAccessException` naming the path as written) and
+   decided by `AccessEvaluator.CheckRootEntry(metadata, path, holdsRoot: true)`. A folder that is a root, or that holds
+   a root anywhere below it (`RootSet.HoldsRoot`: a nested folder root, or the folder that holds a file root's file), is
+   refused with `NotRegularFile`, and the file of a file root with `Denied`; nothing is deleted first. The one call
+   covers every nested root, because a folder holds a root whenever a root's held handle stands in it; a file, a link,
+   or a special file is never traced, so a deletion of those costs nothing more. A missing name falls through to the
+   `NotFound` of the next step. No folder inside the walk is decided again (a root moved into the tree after the
+   decision is the window of threat model R33; Windows pins every root).
+3. `DeleteName(folder, name)` on the verified parent; the result is the allowed decision (marked reduced when reaching
    the folder was) or the refusal.
 
 **`DeleteName(folder, name)`** opens the name with `OpenChild(ReadFolder)`, which never follows a link:
@@ -53,7 +62,9 @@ entries inside the tree are touched, because nothing is followed.
 
 #### Error Handling
 
-Decisions are returned. `NotFound` is returned for a missing target or a missing folder on the way, `MountCrossing` for
+Decisions are returned. `NotFound` is returned for a missing target or a missing folder on the way, `NotRegularFile` for
+a root or a folder that holds one and `Denied` for the file of a file root (before anything is removed, decision C16),
+`MountCrossing` for
 a folder on another mounted file system (entries before it may already be removed), and `Changed` for a tree that keeps
 changing or is deeper than the limit. An `AccessDenied` from the primitives throws `UnauthorizedAccessException`; other
 operating-system errors (`IOException`) propagate, and the tree is then partly deleted. The entries already removed stay
@@ -61,10 +72,11 @@ removed after any refusal or error.
 
 #### Dependencies
 
-- **Writing** - `ParentWalker` (and through it the `PathWalker` and `RootSet` of the scope, whose primitives it uses).
+- **Writing** - `ParentWalker` (and through it the `PathWalker`, `AccessEvaluator`, and `RootSet` of the scope, whose
+  primitives it uses; the `AccessEvaluator` decides the root rule).
 - **Paths** - `PathDecision`, `PathFault`.
-- **Primitives** - `OpenChild`, `ListNames`, `DeleteTreeEntry`, `GetMountId`, `Capabilities` (`HandleMount`), and
-  `FsHandle`.
+- **Primitives** - `OpenChild`, `ListNames`, `StatChild`, `DeleteTreeEntry`, `GetMountId`, `Capabilities`
+  (`HandleMount`), and `FsHandle`.
 
 #### Callers
 

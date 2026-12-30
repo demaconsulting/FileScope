@@ -233,5 +233,18 @@ only choose a root or refuse; where a link target lands is decided by identity, 
 - `RootSet_Open_RootIdentity_IsRoot` - with scripted identities for `/a` and `/b`, both roots report their
   identities, `IsRoot` is true for each and false for an identity that differs only in the file identifier.
 
+**FileScope-Policy-RootSet-HoldsRoot** - the identity decisions of a move of a folder, told live and by identity, never
+by path text (issue 57, decision C15; covers `IsFileRootLeaf` and `StandsInside` too, over the platform primitives on a
+real tree, which need no privilege):
+
+- `RootSet_HoldsRoot_RootHolderAndOthers_ToldByIdentity` - with the folder root `root/outer/inner` and the file root
+  `root/outer/file.txt`, the root itself and every folder above it (`outer`, `root`, and the base folder) hold a root,
+  and a child of the root, a sibling, and the outside folder do not; a folder stands inside itself and its ancestors and
+  not inside a child or a sibling; and the file of the file root is recognized by its identity, a folder is not.
+- `RootSet_HoldsRoot_UnknownPlace_FailsClosed` - when the real path of a root's handle cannot be read (injected), the
+  place of the root is unknown: `HoldsRoot` is true for any folder (no folder is moved on a guess; it was false when the
+  place was known) and `StandsInside` is unknown (`null`, never a no), while a scope without roots (the follow mode)
+  holds none.
+
 The refusals that `RootSet.Open` made before this step (`Unsupported` without race safety, `NetworkRefused` for a root
 that is not local) are verified at scope creation (see *Scope Unit Verification Design*).

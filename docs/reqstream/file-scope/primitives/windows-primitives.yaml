@@ -248,3 +248,49 @@ sections:
                   threat model R25 (issue 33).
                 tests:
                   - "windows@WindowsPrimitives_FlushFileAndFolder_HeldHandles_SucceedFolderUnchanged"
+
+              - id: FileScope-Primitives-WindowsPrimitives-MoveName
+                title: >-
+                  On Windows the WindowsPrimitives unit shall move a name by opening it relative to the held source
+                  folder with DELETE and FILE_READ_ATTRIBUTES access and FILE_OPEN_REPARSE_POINT, so that a junction or
+                  symbolic link is the entry that is renamed, comparing the kind, identity, and (for a file) link count of
+                  the opened entry with the entry the caller decided on (a different entry is Changed, decided on the
+                  handle that is renamed), reading a destination that is to be replaced again immediately before the
+                  rename (a name that is gone, or another entry, is Changed and kept), and renaming
+                  that handle with FileRenameInformationEx (POSIX semantics, and REPLACE_IF_EXISTS only when replacing,
+                  falling back to FileRenameInformation for a file system without the extended class) with the held
+                  destination folder as the root directory of the new name; an existing destination without the replace
+                  flag, and a real folder at the destination, shall be reported as existing and kept, a junction or
+                  symbolic link at the destination shall be replaced as a name and never followed, two volumes shall be
+                  reported as two mounted file systems, a folder moved into itself as a folder that cannot be moved there,
+                  and a denial as such, and a sharing violation shall be an IOException.
+                justification: |
+                  Windows renames an open handle, so the entry is decided and renamed on the same handle with no
+                  window. The destination to replace cannot be held (a hold without delete sharing would fail the
+                  replacing rename itself), so it is read again immediately before the rename, which narrows the window
+                  and does not close it (threat model R32). The platform probe on NTFS showed that
+                  FileRenameInformationEx with POSIX semantics and
+                  REPLACE_IF_EXISTS replaces a junction name, so every link name, a folder link included, is replaced as a
+                  name here, and that a real folder at the destination is never replaced. A folder with a file open
+                  inside it is denied by the system, a source or folder another process holds open without sharing
+                  deletion fails with a sharing violation (error 32), and a read-only destination file is not overridden;
+                  these are reported, not worked around.
+                tests:
+                  - "windows@WindowsPrimitives_MoveName_JunctionAtDestination_NameReplacedNeverFollowedFolderNeverReplaced"
+                  - "windows@WindowsPrimitives_MoveName_OtherEntryOrHeldSource_ChangedOrSharingViolationNothingMoved"
+                  - "windows@WindowsPrimitives_MoveName_FolderAndReadOnlyDestination_FolderMovedReadOnlyNotOverridden"
+                  - "windows@WindowsPrimitives_MoveName_SourceOrDestinationChanged_ChangedNothingMoved"
+
+              - id: FileScope-Primitives-WindowsPrimitives-DeleteName
+                title: >-
+                  On Windows the WindowsPrimitives unit shall remove a name that a caller decided on its metadata by
+                  opening it relative to the held folder with DELETE and FILE_OPEN_REPARSE_POINT and the default sharing
+                  (no deletion sharing), refusing a folder that is not a link, comparing the kind, identity, and (for a
+                  file) link count of that handle with the decided entry and reporting a difference as changed without
+                  removing anything, and only then marking that same handle for deletion.
+                justification: |
+                  The decision is verified on the handle that is deleted, so a name swapped after the caller read it is
+                  never removed (threat model R30); with no deletion sharing nobody can rename or remove the name once the
+                  handle is open, so there is no window on the entry that was decided on.
+                tests:
+                  - "windows@WindowsPrimitives_DeleteName_EntryReplacedAfterDecision_ChangedNothingDeleted"

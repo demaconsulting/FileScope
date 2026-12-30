@@ -158,8 +158,31 @@ Each requirement is followed by the tests that verify it.
   scope, which reports no race safety, and no `.fs-*.tmp` file remains.
 - `Scope_CreateNew_NewExistingAndLink_CreatedOrExists` - a new file is created through the returned stream (with
   missing folders), and an existing file or a link at the name is refused with `Exists`, in every mode.
-- `Scope_Delete_FileLinkFolderMissing_PerMode` - a file and a link to the outside are deleted (the target kept), a
-  folder is refused with `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
+- `Scope_Delete_FileLinkFolderMissing_PerMode` - a file is deleted in every mode; a link to the outside is deleted (the
+  target kept) at Within and Follow and refused with `LinkRefused`, kept, at Block; a folder is refused with
+  `NotRegularFile`, and a missing entry throws `FileNotFoundException`, in every mode.
+
+**FileScope-Policy-Scope-CreateFolder** (issue 56, decision C15):
+
+- `Scope_CreateFolder_CreatedExistingFileAndArguments_PerMode` - in every mode the throwing form returns true for a
+  created folder and false for one that exists, the `Try` form reports the same with `created` and the decision, a file
+  at the name is a `PathException` with `Exists` (and `Exists` from the `Try` form), a file on the way is a
+  `FileNotFoundException`, a null path is an `ArgumentNullException`, and a disposed scope an `ObjectDisposedException`
+  that creates nothing.
+- `Scope_CreateFolder_ReadOnlyScopeAndFileRoot_DeniedNothingCreated` - a read-only scope is `Denied` in both forms in
+  every mode, the name of a file root is `Denied`, and a folder beside it is `OutsideRoots`; nothing is created.
+
+**FileScope-Policy-Scope-Move** (issue 57, decision C15; needs no privilege; no new fault):
+
+- `Scope_Move_FileFolderExistingMissingAndArguments_PerMode` - in every mode the throwing form moves a file into a
+  folder that does not exist yet (created) and a folder with its content, the `Try` form moves and reports an allowed
+  decision, an existing destination is a `PathException` with `Exists` and kept, the same move with `overwrite` replaces
+  the destination file as a name, a missing source is a `FileNotFoundException` (`NotFound` from the `Try` form), a null
+  source or destination is an `ArgumentNullException` naming `source` or `destination`, and a disposed scope throws
+  `ObjectDisposedException` from both forms and moves nothing.
+- `Scope_Move_ReadOnlyScope_DeniedNothingMovedOrCreated` - in every mode a read-only scope refuses a move with `Denied`
+  in both forms (`PathAccessException` from the throwing form), also for a missing source, as a gate before anything is
+  read, so the file is kept and no destination folder is created.
 
 **FileScope-Policy-Scope-FaultPrecedence** (decision C14, rule G7; needs no privilege):
 
@@ -261,6 +284,13 @@ that open the stream through the scope (see its verification design):
 - `Scope_DeleteTree_OutsideRootsAndRoot_RefusedNothingRemoved` - in the within mode `../outside` is refused with
   `OutsideRoots` and `.` (the root itself) is refused; the outside folder and the root remain.
 
+**FileScope-Policy-Scope-RootRule** (decision C16) - the facade reports the rule that a root is never destroyed:
+
+- `Scope_DeleteTreeAndDelete_HolderOfRootAndFileRootFile_RefusedNothingRemoved` - in the within and block modes
+  `TryDeleteTree` of a folder that holds a nested root returns the `NotRegularFile` decision and `DeleteTree` throws a
+  `PathAccessException` with that fault, `TryDelete` and `Delete` of the file of a file root are `Denied`, and the
+  nested root's content, its sibling, and the file remain.
+
 **FileScope-Policy-Scope-DeleteEmptyFolder** - an empty folder is deleted, nothing else:
 
 - `Scope_DeleteEmptyFolder_EmptyNonEmptyLinkFileMissing_PerMode` - in every link mode an empty folder is removed; a
@@ -337,7 +367,7 @@ that open the stream through the scope (see its verification design):
 **FileScope-Policy-Scope-ReadOnly** - a read-only scope refuses changes:
 
 - `Scope_ReadOnly_ChangesDeniedReadsAllowed` - every change, including `TryDeleteEmptyFolder` and `TryDeleteIf`, is
-  refused with `Denied` before any I/O in both forms, and reads are allowed.
+  refused with `Denied` before any I/O in both forms, and reads are allowed. The move is a change too (see *Move*).
 
 **FileScope-Policy-Scope-CheckAccess** - an undefined access kind is an argument error:
 
@@ -350,7 +380,7 @@ that open the stream through the scope (see its verification design):
 
 - `Scope_TryForms_SameFaultAndMessageAsThrowingForms` - every `Try` form, including `TryCreateOrReplace`, `TryExists`,
   `TryFileExists`, `TryFolderExists`, `TryDeleteEmptyFolder`, and `TryDeleteIf`, reports the fault and message of the
-  exception of its throwing form.
+  exception of its throwing form; `TryMove` is covered by *Move*.
 - `Scope_CheckAndResolve_LexicalOnly` - `Check` decides on the form and the roots without I/O and is never marked
   reduced, and `Resolve` resolves against the base folder; `Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed`
   pins that this holds for a write at a link name and at a hard-linked name (see *WriteLinks*).
@@ -392,8 +422,15 @@ tests of the Resources subsystem's *ScopeResolution* unit, which reach it throug
 - `ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside` - a link to the outside planted at the
   final name between the look at the name and the inspection of its metadata is refused as `Changed` in both contained
   modes and never written through.
-- `ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - a final name swapped for a link is removed as
-  the link, and a parent folder swapped for a link never makes the deletion reach outside.
+- `ScopeRace_Delete_ParentSwappedBeforeDelete_NeverDeletesOutside` - a parent folder swapped for a link just before the
+  removal never makes the deletion reach outside (the name is removed in the verified folder; on Windows the held folder
+  cannot be swapped).
+- `ScopeRace_Delete_NameSwappedAfterDecision_ChangedNothingRemoved` (the system scenario *DeleteRace*, threat model R30)
+  - on every native primitives row, with and without the kernel fast path, at Within and Block, a final name that is
+  swapped right after its decision read it (after the `StatChild` of the name) for a link to the outside, for another
+  file (the original kept under another name), or given a hard link is `Changed` and nothing is removed: the swapped
+  entry is still there, the outside is unchanged, and no handle leaks. Before the re-check existed, this removed the
+  swapped entry on Windows and on Linux.
 - `ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside` - an empty folder swapped for a
   link to an empty outside folder just before the removal is refused with `LinkRefused` and the outside folder kept; a
   parent folder swapped for a link is removed in the verified folder (Linux and macOS) or cannot be swapped (Windows),
@@ -412,6 +449,28 @@ tests of the Resources subsystem's *ScopeResolution* unit, which reach it throug
 - `ScopeRace_CreateOrReplace_FolderSwappedForLinkToOutside_NothingOutsideChanged` - the destination folder of a
   replacement stream replaced by a link to the outside before it is opened, before the temporary file is created, and
   before the replacement is refused or opened in the verified folder, never outside (deterministic race injection).
+- `ScopeRace_Move_ParentSwappedForLinkBeforeRename_NeverMovesOutside` (issue 57; the system scenario *MoveRace*) - on
+  every native primitives row, with and without the kernel fast path, at Within and Block, the destination folder, and
+  then the source folder, replaced by a link to the outside just before the rename (deterministic race injection) never
+  makes the move land in or take from the outside: the rename is made relative to the two held folders, so the file
+  lands in the folder that was verified wherever it is named now (on Windows the held folder cannot be renamed, so the
+  swap fails and the move completes in place), the outside is unchanged, and no handle leaks.
+- `ScopeRace_Move_NamesSwappedBeforeRename_ChangedOrExistsNeverFollowedNeverReplaced` - on the same rows, a destination
+  name taken by a file, or planted as a link to the outside, just before the exclusive rename is `Exists` and the source
+  is kept; nothing is replaced or followed, the outside is unchanged, and no handle leaks.
+- `ScopeRace_Move_SourceSwappedAfterDecision_ChangedNothingMoved` - on the same rows, a source name swapped just before
+  the rename (inside the primitive call, after the decision) for a link to the outside, for another file (the original
+  kept under another name), or given a hard link is `Changed` and nothing is moved: the swapped entry is still at the
+  source, nothing is at the destination, the outside is unchanged. Before the re-check, Linux and macOS moved the
+  swapped entry and reported `Changed` afterwards, and Windows moved a source that had gained a hard link.
+- `ScopeRace_Move_OverwriteDestinationSwapped_ChangedDestinationKept` - on the same rows, with `overwrite`, an existing
+  destination swapped just before the rename for a link to the outside, for another file, or given a hard link is
+  `Changed`: the destination keeps what it holds now, the source stays, the outside is unchanged. Before the re-read
+  of the destination, every platform replaced the swapped entry as a name.
+- `ScopeRace_Move_FolderSwapAttack_NeverChangesOutside` - a real attacker swapping a folder with a link to the outside,
+  while the scope renames a file in the folder to another name and back and moves it out of the folder and back with
+  `overwrite`, never changes the outside, although the folder and the outside hold a file of the same name (real race;
+  the outcome counts are reported, not asserted).
 
 **FileScope-Policy-Scope-FileRoots** - a scope over a file root answers for exactly that file
 (`TestTree.OpenScopeRoots`):

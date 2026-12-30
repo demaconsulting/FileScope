@@ -37,6 +37,14 @@ fault.
     the link.
   - `TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept` - a symbolic link to an outside file inside the
     tree is removed and the file is kept.
+- `FileScope-Writing-TreeDeleter-Roots` (decision C16; the roots are given to `OpenRoots`):
+  - `TreeDeleter_DeleteTree_HolderOfRootOrFileRootFile_RefusedBeforeAnyRemoval` - with the roots the tree itself, a
+    nested folder root `a/nested`, and a file root `f/leaf.txt`, `DeleteTree` of `a` (a holder), of `a/nested` (the
+    root), and of `f` (the folder of the file root's file) is `NotRegularFile` in the within and block modes, **the log
+    of the primitives records no removal at all** (no `DeleteChild`, `DeleteName`, or `DeleteEmptyFolder`), and every
+    file stays.
+  - `TreeDeleter_DeleteTree_FileRootLeafAtName_Denied` - the file of a file root is `Denied` and kept, and another file
+    of its folder is removed.
 - `FileScope-Writing-TreeDeleter-Refusals`:
   - `TreeDeleter_DeleteTree_MissingAndOutsideRoots_Refused` - a missing path is `NotFound`, `../outside` in the within
     mode is `OutsideRoots`, and the outside folder remains.

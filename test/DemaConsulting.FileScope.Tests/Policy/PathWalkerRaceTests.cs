@@ -1175,6 +1175,16 @@ public class PathWalkerRaceTests
             inner.ReplaceName(folder, source, sourceName, destinationName);
 
         /// <inheritdoc/>
+        public ChangeStatus MoveName(
+            FsHandle sourceFolder,
+            string sourceName,
+            FsHandle destinationFolder,
+            string destinationName,
+            ChildMetadata expectedSource,
+            ChildMetadata? replacing) =>
+            inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing);
+
+        /// <inheritdoc/>
         public void FlushFile(FsHandle file) => inner.FlushFile(file);
 
         /// <inheritdoc/>
@@ -1182,6 +1192,9 @@ public class PathWalkerRaceTests
 
         /// <inheritdoc/>
         public ChangeStatus DeleteChild(FsHandle folder, string name) => inner.DeleteChild(folder, name);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => inner.DeleteName(folder, name, expected);
 
         /// <inheritdoc/>
         public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => inner.DeleteTreeEntry(folder, name);

@@ -19,6 +19,10 @@ no operating-system calls of its own; the platform units implement the interface
   raw value -1. `IsDisposed` is true once the handle was disposed or its ownership was transferred to a stream.
 - **`ChildResult(FsHandle? Handle, ChildStatus Status)`** - `Handle` is set only when `Status` is `Opened`;
   `ChildStatus` is `Opened`, `Link`, `NotFound`, `NotDirectory`, or `AccessDenied`.
+- **`ChangeStatus`** - the result of a write-side operation: `Done`, `Exists`, `NotFound`, `IsFolder`, `AccessDenied`,
+  `Link`, `NotFolder`, `NotEmpty`, `Changed`, and, since `MoveName`, `CrossDevice` (the two folders of a move are on
+  different mounted file systems; nothing is copied) and `InvalidTarget` (a folder cannot be moved there, for example
+  into its own subtree). Nothing is changed unless the status is `Done`.
 - **`KernelResult(FsHandle? Handle, KernelStatus Status)`** - `KernelStatus` is `Opened`, `Refused`, or `Defer`; the
   static `KernelResult.Defer` is the common deferral.
 - **`OpenIntent`** - `ReadFile`, `ReadFolder`, `WriteFile` (opened read-only for its facts in this version), and
@@ -38,7 +42,8 @@ no operating-system calls of its own; the platform units implement the interface
   metadata, read without opening it, reports another device than the folder: a mount point, which the policy decides
   on before reporting the listing.
 - **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
-  `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing
+  `HandleEnumeration`, `RelativeCreate`, `RelativeReplace` (replace a name, and move one between folders),
+  `RelativeDelete` (the last three planned with the Writing
   subsystem), `KernelResolve` (performance only), `HandleMount` (the mount identifier of a handle, `GetMountId`), and
   the composites `RaceSafeRead` (`NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration | HandleMount`;
   without the real path of a handle containment cannot be verified, and without its mount a bind mount inside a root
@@ -76,15 +81,27 @@ only for a positively identified local file system.
 `CreateResult` (`ChangeStatus.Done`), or reports `Exists` (any entry, including a link, has the name), `NotFound` (the
 folder was removed), or `AccessDenied`. `CreateFolder` does the same for a folder without opening it, so the caller
 reaches it again without following a link. `ReplaceName(folder, source, sourceName, destinationName)` replaces the
-destination name with the source entry of the same folder in one step, as a name. `DeleteChild(folder, name)` removes
-one name without following it and reports `IsFolder` for a folder that is not a link. `DeleteTreeEntry(folder, name)`
-is the removal step of the tree deletion: it removes a file, a link (as the link, never its target), or a folder that
-is empty, ignores the read-only attribute on Windows, reports `IsFolder` for a folder that still has entries (nothing
-is removed), and reports `NotFound` for a missing name. `DeleteEmptyFolder(folder, name)` removes the name only when it
-is a folder that is not a link and has no entries, decided on the entry in the same step as the removal, and otherwise
-reports `Link`, `NotFolder`, `NotEmpty`, or `NotFound` without removing anything (the read-only attribute is not
-ignored). `DeleteOpened(folder, name, entry, expected)` is the last step of a conditional deletion: `entry` was opened
-with `OpenIntent.DeleteFile` and inspected, and the name is removed only while it still holds that file with the facts
+destination name with the source entry of the same folder in one step, as a name.
+`MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing)` (0.4.0, issue 57)
+moves one name, a file, a folder, or a link as the link itself, between two open folders (or within one) in one step and
+returns a `ChangeStatus`: `Done`, `Exists` (the destination is not free for this move: an entry has the name and
+`replacing` is null, or the destination is a folder, which nothing replaces, or the source is a folder and the
+destination is not free), `NotFound`, `CrossDevice` (different mounted file systems, never copied), `InvalidTarget` (a
+folder moved into its own subtree, or no exclusive rename on the file system), `Changed` (the source name holds another
+entry than `expectedSource`, or the destination to replace is gone or another entry than `replacing`), or
+`AccessDenied`. With `replacing` null the move is exclusive and fails closed; `replacing` (the metadata of the decided
+destination) is passed only for a destination that is a file or a link name. It belongs to the `RelativeReplace`
+capability. `DeleteName(folder, name, expected)` removes one name without following it only while it still holds the
+entry decided on (a difference is `Changed`; a folder that is not a link is `IsFolder`): Windows decides on the deleting
+handle, Linux and macOS read the name again immediately before `unlinkat`. `DeleteChild(folder, name)` removes one name
+without following it and reports `IsFolder` for a folder that is not a link. `DeleteTreeEntry(folder, name)` is the
+removal step of the tree deletion: it removes a file, a link (as the link, never its target), or a folder that is empty,
+ignores the read-only attribute on Windows, reports `IsFolder` for a folder that still has entries (nothing is removed),
+and reports `NotFound` for a missing name. `DeleteEmptyFolder(folder, name)` removes the name only when it is a folder
+that is not a link and has no entries, decided on the entry in the same step as the removal, and otherwise reports
+`Link`, `NotFolder`, `NotEmpty`, or `NotFound` without removing anything (the read-only attribute is not ignored).
+`DeleteOpened(folder, name, entry, expected)` is the last step of a conditional deletion: `entry` was opened with
+`OpenIntent.DeleteFile` and inspected, and the name is removed only while it still holds that file with the facts
 `expected` (`Changed` otherwise, `NotFound` for a missing name); Windows deletes through the held handle, which shares
 reading only, and Linux and macOS compare the name's metadata immediately before `unlinkat` (threat model R23).
 `EntryFacts.ModifyStamp` reports the modification time in nanoseconds for that comparison. `GetPermissions` and
@@ -93,13 +110,12 @@ reading only, and Linux and macOS compare the name's metadata immediately before
 following a link (`null` for a missing name, `UnauthorizedAccessException` when the metadata is denied), so an output's
 destination is inspected and confirmed even when the process may not read it. The link count (`st_nlink`, or the
 `nNumberOfLinks` of the by-handle information on Windows; one on the name-based fallback, threat model R11) lets a write
-refuse a hard-linked destination as a read does. `FsHandle.Write` writes content at the start of the
-entry with `RandomAccess.Write` (it no longer flushes, 0.2.0); `FlushFile` flushes an open file and `FlushFolder` an
-open folder's entries (issue 33), the file flush shared by every implementation as the static
-`FileSystemPrimitives.FlushToDisk` (`RandomAccess.FlushToDisk`, refusing a handle without a native file handle with
-`InvalidOperationException`); `FsHandle.OpenWriteStream`
-returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite adds `RelativeCreate`,
-`RelativeReplace`, and `RelativeDelete` to `RaceSafeRead`.
+refuse a hard-linked destination as a read does. `FsHandle.Write` writes content at the start of the entry with
+`RandomAccess.Write` (it no longer flushes, 0.2.0); `FlushFile` flushes an open file and `FlushFolder` an open folder's
+entries (issue 33), the file flush shared by every implementation as the static `FileSystemPrimitives.FlushToDisk`
+(`RandomAccess.FlushToDisk`, refusing a handle without a native file handle with `InvalidOperationException`);
+`FsHandle.OpenWriteStream` returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite adds
+`RelativeCreate`, `RelativeReplace`, and `RelativeDelete` to `RaceSafeRead`.
 
 #### Error Handling
 
@@ -108,7 +124,9 @@ returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite a
 `InvalidOperationException` when there is no native handle. Platform selection never throws: a platform without a
 native implementation receives the managed one, which reports no capability, so a contained scope fails closed in the
 Policy subsystem (decision D5). Operation errors are defined by the interface contract and mapped by each
-implementation (see their sections).
+implementation (see their sections). `MoveName` reports a refused or impossible move as a `ChangeStatus` and throws
+`IOException` for any other operating-system error, for example a file system without the exclusive rename (nothing is
+moved); a `null` argument throws `ArgumentNullException`.
 
 #### Dependencies
 

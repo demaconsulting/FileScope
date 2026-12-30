@@ -74,6 +74,15 @@ kernel headers.
   - `PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata` - see *PosixPrimitives*; it verifies the x64 layout end to
     end on the Ubuntu runner and under WSL.
   - CI has no Linux Arm64 runner, so the Arm64 layout is verified by the pure test only.
+- `FileScope-Primitives-LinuxPrimitives-MoveName` (Ubuntu; issue 57, decision C15):
+  - `LinuxPrimitives_MoveName_Renameat2NoReplace_MovesFreeNamesRefusesExisting` - the exclusive rename for `MoveName`,
+    `renameat2` with `RENAME_NOREPLACE` through `syscall` (316 on x64, 276 on Arm64: no library wrapper is needed),
+    relative to two open folders: a file, a folder with content, and a link to the outside folder are moved to free
+    names (`Done`; the link still names the outside folder, the outside is unchanged); a file onto an existing file and
+    onto a dangling symbolic link is `Exists` with both entries kept; and a folder moved into its own subtree is
+    `InvalidTarget` (`EINVAL`). This is the platform probe of the move: it fails, rather than skips, on a file system
+    without the exclusive flag, and it was run on ext4 under WSL 2 (kernel 6.6) while the feature was developed. The
+    replacing move uses plain `renameat` and is verified in *PosixPrimitives*.
 - Supplementary, not linked to a requirement (WSL only):
   - `LinuxPrimitives_GetLocality_WslWindowsDrive_Network` - `/mnt/c`, a Windows drive served over 9P, is `Network`;
     skipped outside WSL.

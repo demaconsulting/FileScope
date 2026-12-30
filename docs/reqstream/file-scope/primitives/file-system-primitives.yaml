@@ -118,3 +118,39 @@ sections:
                   operation over every implementation through the subsystem.
                 tests:
                   - PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt
+
+              - id: FileScope-Primitives-FileSystemPrimitives-MoveName
+                title: >-
+                  The FileSystemPrimitives unit shall define the move of one name from an open folder to a name of
+                  another open folder (or of the same one), given the metadata of the entry the caller decided on at the
+                  source and of the existing destination to be replaced (none for an exclusive move), as a part of the
+                  relative-replacement capability,
+                  and shall report the outcome as moved, destination exists, source or folder missing, two mounted file
+                  systems (CrossDevice), a folder that cannot be moved there, for example into its own subtree
+                  (InvalidTarget), a source name or a destination to replace that holds another entry than the one decided
+                  on (Changed), or an
+                  access denial, moving nothing unless it is moved.
+                justification: |
+                  A move needs one operation that names both held folders and decides on the entry it moves, so that no
+                  check is followed by a separate rename. Passing the decided destination, instead of a flag, means a
+                  replacement without a decided destination cannot be expressed. The two outcomes added to the shared
+                  status (CrossDevice and
+                  InvalidTarget) let the policy refuse a crossing and a folder moved into itself without guessing from an
+                  error number. The tests drive the operation, and the test doubles that record, force, and script it,
+                  through the subsystem.
+                tests:
+                  - PrimitivesSubsystem_MoveName_TestDoubles_HooksRecordForcedOutcomeAndScriptedMovesNothing
+                  - PrimitivesSubsystem_MoveName_MissingSourceAndFolderIntoItself_NothingMoved
+
+              - id: FileScope-Primitives-FileSystemPrimitives-DeleteName
+                title: >-
+                  The FileSystemPrimitives unit shall define the removal of one name beneath an open folder only while it
+                  still holds the entry the caller decided on from the name's metadata (the kind, the identity, and for a
+                  file the link count), reporting a name that holds another entry as changed, a folder that is not a link
+                  as a folder, and a missing name as missing, removing nothing unless it is removed.
+                justification: |
+                  A deletion that was decided from a reading of the name must remove the entry that was read, not
+                  whatever the name holds by then (threat model R30). The tests drive the operation over every
+                  implementation through the subsystem.
+                tests:
+                  - PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved

@@ -519,6 +519,199 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the name-based move: a move that must not replace fails closed with an I/O error where the name is
+    ///     free (.NET has no exclusive rename, and a check and a rename is never made), is reported as existing where it is
+    ///     not, a missing source is missing, and a move that replaces a file moves it by name, a link at the destination
+    ///     replaced as a name.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_MoveName_ExclusiveFailsClosedReplaceMovesByName()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("old.txt", "OLD");
+        tree.Folder("d");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        var identity = primitives.StatChild(root, "a.txt")!;
+        var directory = primitives.StatChild(root, "d")!;
+        var oldEntry = primitives.StatChild(root, "old.txt")!;
+
+        // Act
+        var free = Record.Exception(() => primitives.MoveName(root, "a.txt", root, "free.txt", identity, replacing: null));
+        var taken = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replacing: null);
+        var missing = primitives.MoveName(root, "nothing", root, "x", identity, replacing: null);
+        var folder = primitives.MoveName(root, "d", root, "old.txt", directory, replacing: oldEntry);
+        var replaced = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replacing: oldEntry);
+
+        // Assert
+        Assert.IsType<IOException>(free);
+        Assert.False(File.Exists(tree.R("free.txt")));
+        Assert.Equal(ChangeStatus.Exists, taken);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.Equal(ChangeStatus.Exists, folder);
+        Assert.Equal(ChangeStatus.Done, replaced);
+        Assert.Equal("A", File.ReadAllText(tree.R("old.txt")));
+        Assert.False(File.Exists(tree.R("a.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a link to a folder is classified as a link, never reported as a folder (existing): because
+    ///     .NET cannot move a folder link by replacing a name on any operating system, and deleting the destination first
+    ///     would be a check and then an act, the move fails closed with an I/O error and nothing is moved.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_MoveName_FolderLinkSource_FailsClosedNothingMoved()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.FolderLink("link", tree.Outside);
+        tree.Write("old.txt", "OLD");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        var source = primitives.StatChild(root, "link")!;
+        var oldEntry = primitives.StatChild(root, "old.txt")!;
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        ChangeStatus? status = null;
+        var failure = Record.Exception(() => status = primitives.MoveName(root, "link", root, "old.txt", source, replacing: oldEntry));
+
+        // Assert
+        Assert.Equal(EntryKind.Link, source.Kind);
+        Assert.IsType<IOException>(failure);
+        Assert.Null(status);
+        Assert.NotNull(new DirectoryInfo(tree.R("link")).LinkTarget);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("old.txt")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link to a file is moved as the link name, replacing the file at the destination, and
+    ///     its target is kept (skipped locally where symbolic links are unavailable).
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_MoveName_SymbolicLinkToFile_MovedAsLinkNameTargetKept()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.SymbolicLink("file-link", tree.O("secret.txt"));
+        tree.Write("old.txt", "OLD");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        var source = primitives.StatChild(root, "file-link")!;
+        var oldEntry = primitives.StatChild(root, "old.txt")!;
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        var status = primitives.MoveName(root, "file-link", root, "old.txt", source, replacing: oldEntry);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Done, status);
+        Assert.False(File.Exists(tree.R("file-link")) || new FileInfo(tree.R("file-link")).LinkTarget is not null);
+        Assert.NotNull(new FileInfo(tree.R("old.txt")).LinkTarget);
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that a source removed between the check of the name and the move, and a destination folder removed
+    ///     in that window, are reported as not found rather than as an exception, with the destination left unchanged.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_MoveName_SourceRemovedDuringMove_NotFound()
+    {
+        // Arrange: the seam removes the source file, or the destination folder, after the checks and before the move
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("old.txt", "OLD");
+        tree.Write("b.txt", "B");
+        tree.Write("sub/old.txt", "SUB");
+        var primitives = new ManagedPrimitives
+        {
+            BeforeNameMove = path =>
+            {
+                if (path.EndsWith("a.txt", StringComparison.Ordinal))
+                {
+                    File.Delete(path);
+                }
+                else
+                {
+                    Directory.Delete(tree.R("sub"), recursive: true);
+                }
+            },
+        };
+        using var root = primitives.OpenRoot(tree.Root);
+        using var sub = primitives.OpenChild(root, "sub", OpenIntent.ReadFolder).Handle!;
+        var aEntry = primitives.StatChild(root, "a.txt")!;
+        var oldEntry = primitives.StatChild(root, "old.txt")!;
+        var bEntry = primitives.StatChild(root, "b.txt")!;
+        var subOldEntry = primitives.StatChild(sub, "old.txt")!;
+
+        // Act
+        var sourceGone = primitives.MoveName(root, "a.txt", root, "old.txt", aEntry, replacing: oldEntry);
+        var folderGone = primitives.MoveName(root, "b.txt", sub, "old.txt", bEntry, replacing: subOldEntry);
+
+        // Assert
+        Assert.Equal(ChangeStatus.NotFound, sourceGone);
+        Assert.Equal("OLD", File.ReadAllText(tree.R("old.txt")));
+        Assert.Equal(ChangeStatus.NotFound, folderGone);
+        Assert.Equal("B", File.ReadAllText(tree.R("b.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a name, or the folder holding it, removed between the check of the name and its deletion is
+    ///     reported as not found by both the deletion of a child and the deletion of a decided name, never as an
+    ///     exception; where a folder link is removed with a folder deletion (Windows) a link removed in that window is
+    ///     not found too.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_DeleteChild_NameOrFolderRemovedDuringDelete_NotFound()
+    {
+        // Arrange: the seam removes the folder holding the file, or the folder link itself, after the name is checked
+        using var tree = new TestTree();
+        tree.Write("c/h.txt");
+        tree.Write("e/i.txt");
+        var withLink = OperatingSystem.IsWindows();
+        if (withLink)
+        {
+            tree.FolderLink("link", tree.Outside);
+        }
+
+        var primitives = new ManagedPrimitives
+        {
+            BeforeNameDeletion = path =>
+            {
+                if (path.EndsWith("link", StringComparison.Ordinal))
+                {
+                    Directory.Delete(path);
+                }
+                else
+                {
+                    Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+                }
+            },
+        };
+        using var root = primitives.OpenRoot(tree.Root);
+        using var c = primitives.OpenChild(root, "c", OpenIntent.ReadFolder).Handle!;
+        using var e = primitives.OpenChild(root, "e", OpenIntent.ReadFolder).Handle!;
+        var iEntry = primitives.StatChild(e, "i.txt")!;
+
+        // Act
+        var child = primitives.DeleteChild(c, "h.txt");
+        var name = primitives.DeleteName(e, "i.txt", iEntry);
+        var link = withLink ? primitives.DeleteChild(root, "link") : ChangeStatus.NotFound;
+
+        // Assert
+        Assert.Equal(ChangeStatus.NotFound, child);
+        Assert.Equal(ChangeStatus.NotFound, name);
+        Assert.Equal(ChangeStatus.NotFound, link);
+        Assert.False(Directory.Exists(tree.R("c")));
+        Assert.False(Directory.Exists(tree.R("e")));
+        Assert.True(Directory.Exists(tree.Outside));
+    }
+
+    /// <summary>
     ///     Validates that the managed primitives report no mount identifier (System.IO cannot identify a mount) and do not
     ///     claim HandleMount.
     /// </summary>

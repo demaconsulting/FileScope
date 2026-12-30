@@ -1,11 +1,12 @@
 package FileScope_TreeDeleter {
     private import FileScope_ParentWalker::ParentWalker;
+    private import FileScope_AccessEvaluator::AccessEvaluator;
     private import FileScope_FileSystemPrimitives::FileSystemPrimitives;
     private import FileScope_PathErrors::PathErrors;
     private import SoftwareItemMetadata::*;
 
     part def TreeDeleter {
-        doc /* Deletes a file, a link, or a folder tree depth-first relative to open folder handles, removing links as links, never entering one or a folder on another mounted file system, and retrying sharing violations on Windows. */
+        doc /* Deletes a file, a link, or a folder tree depth-first relative to open folder handles, removing links as links, never entering one or a folder on another mounted file system, and retrying sharing violations on Windows; before anything is removed it refuses, by identity, a root, a folder that holds a root, and the file of a file root (decision C16). */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Writing/TreeDeleter.cs");
@@ -18,6 +19,7 @@ package FileScope_TreeDeleter {
 
     // Collaborators used to reach folders safely and change them.
     dependency TreeDeleter to ParentWalker;
+    dependency TreeDeleter to AccessEvaluator;
     dependency TreeDeleter to FileSystemPrimitives;
     dependency TreeDeleter to PathErrors;
 }

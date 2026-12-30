@@ -174,7 +174,36 @@ selects the segments below it), or `null` (also for a real path that cannot be p
 `Open`). `PathWalker` uses it for the one exception to the mount boundary: an entry on another mount than its folder
 is allowed when it is itself a held root, because the caller allowed that folder explicitly (threat model R3). A root
 inside another root is never such an entry: it is opened through the outer root and is refused with `MountCrossing` when
-it is on another mount.
+it is on another mount. `OutputWriter` also uses it to refuse a move or replacement of a root.
+
+**`IsFileRootLeaf(FileIdentity)`** (requirement `FileScope-Policy-RootSet-HoldsRoot`, issue 57) - true when a file root
+was opened on a file with the identity (`HeldRoot.IsFile` and `HeldRoot.LeafIdentity`). What a file root grants is its
+file, by identity, however the entry was reached or spelled, so `Move` refuses it as the source or as the destination
+(`Denied`).
+
+**`StandsInside(FsHandle folder, FileIdentity ancestor)`** (requirement `FileScope-Policy-RootSet-HoldsRoot`) -
+whether an open folder is the folder with the identity or lies inside it, decided live from the folders its path stands
+in now:
+the real path is read from the handle (`GetRealPath`), resolved against the base, and walked name by name from the
+file-system root with the shared `Trace` (the walk `Land` and `TraceRoot` use, with its rules for links, `..`, and the
+link limit), comparing the identity of every folder the walk stands in with `ancestor`. It returns true when the walk
+stands in the ancestor (the folder itself included), false when it does not, and `null` when that cannot be told: no
+real path is reported, a name is gone, a folder cannot be opened, or the path cannot be walked by names (an
+`IOException`,
+`UnauthorizedAccessException`, or `PathException` is the unknown answer, never a no). No text is compared with the text
+of any other path, so every spelling, a link or junction on the way, an alias, and a case or short-name variant are the
+folders they are. There is no trace made when the scope is created (no stored ancestors): the chain is read when the
+move is made, and a folder inserted above a root between that read and the rename is the correctness window of threat
+model R32 (the class of R23).
+
+**`HoldsRoot(FileIdentity folder)`** (requirement `FileScope-Policy-RootSet-HoldsRoot`) - true when a root stands inside
+the folder with the identity (the folder is a root's folder, or any folder above it, including the folder that holds a
+file root's file), by `StandsInside` of every held root's handle, or when the place of any root cannot be told
+(`StandsInside` is not false): it fails closed. The follow mode holds no roots. A folder that holds a root cannot be
+moved, replaced, or deleted without moving or destroying the root away from the path the scope's callers know it by, so
+`AccessEvaluator.CheckRootEntry` refuses it by identity for `Move`, `DeleteTree`, and every other operation
+(`NotRegularFile`; decision C16), never from path text and never by comparing the spelling of a root with the
+source.
 
 **`Dispose()`** - closes every held handle; it must not race with walks that use them.
 
@@ -197,7 +226,8 @@ arguments throw `ArgumentNullException`. The lookups do not throw for unmatched 
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `PathIdentity`, `IdentityRules`, `ResolvedPath`, and
   `PathException`.
 - **Primitives** - `IFileSystemPrimitives` (`OpenRoot`, `OpenChild`, `OpenFolderToSearch`, `ReadLink`, `GetInfo`,
-  `GetRealPath`, `Capabilities`) and `FsHandle`; `OpenFolderToSearch` and `ReadLink` walk the path of a root by names.
+  `GetRealPath`, `Capabilities`) and `FsHandle`; `OpenFolderToSearch` and `ReadLink` walk the path of a root by names,
+  and `GetRealPath` of a root's held handle starts the walk of `StandsInside`.
 - `PathWalker`, `AccessEvaluator`, `WalkResult`, `PathDecision`, and `OpenIntent` - to open a nested root from the
   roots already open (the walker uses the root set for its roots, so the two units depend on each other);
   `PathWalker.InterpretTarget` reads a link's target for the walk of a root's path and of an absolute link target.
@@ -206,5 +236,7 @@ arguments throw `ArgumentNullException`. The lookups do not throw for unmatched 
 #### Callers
 
 `AccessEvaluator` (containment and file-system locality decisions), `PathWalker` (the root handle a walk starts from and
-the root an absolute link target lands under, `Land`), and the `Scope` facade, which opens, owns, and disposes the set.
-`RootSet` itself calls `PathWalker` while it opens nested roots.
+the root an absolute link target lands under, `Land`), `AccessEvaluator.CheckRootEntry` (`IsRoot`, `IsFileRootLeaf`,
+`HoldsRoot`, for the owner rule that a root is never changed), `OutputWriter` (`StandsInside` for `Move`), and the
+`Scope` facade, which opens, owns, and disposes the set. `RootSet` itself calls `PathWalker` while it opens nested
+roots.

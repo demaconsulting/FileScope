@@ -792,6 +792,155 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates the decision of the owner rule that no operation destroys or moves a root (decision C16), from the
+    ///     entry's metadata and by identity: the file of a file root is Denied, a folder root and (when asked) a folder
+    ///     that holds a root, a nested root or the folder of a file root's file, are NotRegularFile, a folder that holds
+    ///     no root, a file, and a free name are allowed, a null input throws, and the follow mode, which has no roots,
+    ///     decides nothing.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity()
+    {
+        // Arrange: a/nested is a folder root, f/leaf.txt a file root; a holds a root, f holds the file root's file
+        using var tree = new TestTree();
+        tree.Write("a/nested/n.txt");
+        tree.Write("f/leaf.txt");
+        tree.Write("f/other.txt");
+        tree.Write("plain/p.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var baseFolder = primitives.OpenRoot(tree.Root);
+        ChildMetadata Read(string relative)
+        {
+            var parts = relative.Split('/');
+            using var folder = parts.Length == 1 ? primitives.OpenRoot(tree.Root) : primitives.OpenRoot(tree.R(string.Join('/', parts[..^1])));
+            return primitives.StatChild(folder, parts[^1])!;
+        }
+
+        using var contained = OpenOnTree(tree, LinkMode.Within, [tree.R("a/nested"), tree.R("f/leaf.txt")]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(primitives, tree.Root, [], LinkMode.Follow, false)));
+        var nested = Read("a/nested");
+        var holder = Read("a");
+        var leaf = Read("f/leaf.txt");
+        var leafHolder = Read("f");
+        var other = Read("f/other.txt");
+        var plain = Read("plain");
+
+        // Act and assert: the file of a file root is Denied however it is asked
+        Assert.Equal(PathFault.Denied, contained.Evaluator.CheckRootEntry(leaf, "f/leaf.txt", holdsRoot: false).Fault);
+        Assert.Equal(PathFault.Denied, contained.Evaluator.CheckRootEntry(leaf, "f/leaf.txt", holdsRoot: true).Fault);
+
+        // A root is NotRegularFile with or without the holder question, a holder only when asked
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(nested, "a/nested", holdsRoot: false).Fault);
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(nested, "a/nested", holdsRoot: true).Fault);
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(holder, "a", holdsRoot: true).Fault);
+        Assert.Equal(PathFault.NotRegularFile, contained.Evaluator.CheckRootEntry(leafHolder, "f", holdsRoot: true).Fault);
+        Assert.True(contained.Evaluator.CheckRootEntry(holder, "a", holdsRoot: false).IsAllowed);
+        Assert.Contains("never moved, replaced, or deleted", contained.Evaluator.CheckRootEntry(holder, "a", holdsRoot: true).Message, StringComparison.Ordinal);
+
+        // Everything else is allowed: a folder that holds no root, another file, a free name
+        Assert.True(contained.Evaluator.CheckRootEntry(plain, "plain", holdsRoot: true).IsAllowed);
+        Assert.True(contained.Evaluator.CheckRootEntry(other, "f/other.txt", holdsRoot: true).IsAllowed);
+        Assert.True(contained.Evaluator.CheckRootEntry(null, "free", holdsRoot: true).IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => contained.Evaluator.CheckRootEntry(plain, null!, holdsRoot: true));
+
+        // The follow mode has no roots: nothing is decided
+        Assert.True(follow.Evaluator.CheckRootEntry(leaf, "f/leaf.txt", holdsRoot: true).IsAllowed);
+        Assert.True(follow.Evaluator.CheckRootEntry(holder, "a", holdsRoot: true).IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates the decision on the name an operation that never follows a link acts on (the owner rules G1 and G2),
+    ///     from the name's metadata: a link is refused with LinkRefused naming it (and the hint of the within and follow
+    ///     modes) in the block mode and allowed in the within and follow modes; a hard-linked file is refused with
+    ///     HardLinkRefused in both contained modes unless hard links are allowed and is never decided in the follow mode;
+    ///     a missing name, a single-link file, a folder, and a special file are allowed (the operation's own refusals).
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var within = OpenOnTree(tree, LinkMode.Within, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+        var single = new ChildMetadata(EntryKind.File, new FileIdentity(1, 2), null, 1);
+        var hardLinked = single with { LinkCount = 2 };
+        var link = new ChildMetadata(EntryKind.Link, default, null, 1);
+        var hardLinkedLink = link with { LinkCount = 2 };
+
+        // Act
+        var blockLink = block.Evaluator.CheckNameEntry(link, "out/latest");
+
+        // Assert: a link at Block is refused, named by the written path, in every operation that acts on a name
+        Assert.Equal(PathFault.LinkRefused, blockLink.Fault);
+        Assert.Equal("out/latest", blockLink.LinkPath);
+        Assert.Contains("never touches a link", blockLink.Message, StringComparison.Ordinal);
+        Assert.Equal(PathFault.LinkRefused, block.Evaluator.CheckNameEntry(hardLinkedLink, "x").Fault);
+        Assert.True(within.Evaluator.CheckNameEntry(link, "x").IsAllowed);
+        Assert.True(within.Evaluator.CheckNameEntry(hardLinkedLink, "x").IsAllowed);
+        Assert.True(follow.Evaluator.CheckNameEntry(link, "x").IsAllowed);
+
+        // Assert: a hard-linked file needs the option in the contained modes and is no decision in the follow mode
+        foreach (var scope in new[] { block, within })
+        {
+            var allowing = new AccessEvaluator(scope.Roots, allowHardLinks: true);
+            Assert.Equal(PathFault.HardLinkRefused, scope.Evaluator.CheckNameEntry(hardLinked, "a.txt").Fault);
+            Assert.True(allowing.CheckNameEntry(hardLinked, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(null, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(single, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(single with { Kind = EntryKind.Folder, LinkCount = 5 }, "a.txt").IsAllowed);
+            Assert.True(scope.Evaluator.CheckNameEntry(hardLinked with { Kind = EntryKind.Other }, "a.txt").IsAllowed);
+        }
+
+        Assert.True(follow.Evaluator.CheckNameEntry(hardLinked, "a.txt").IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckNameEntry(single, null!));
+    }
+
+    /// <summary>
+    ///     Validates the seam where deny patterns will decide the creation of a folder: it allows every name today (no
+    ///     deny logic exists yet) in every link mode and refuses a null path.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+
+        // Act / Assert
+        Assert.True(block.Evaluator.CheckFolderCreation("a/new").IsAllowed);
+        Assert.True(follow.Evaluator.CheckFolderCreation("a/new").IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckFolderCreation(null!));
+    }
+
+    /// <summary>
+    ///     Validates the seam where the deny patterns of issue 58 will re-check a move at both ends: with no deny patterns
+    ///     yet it allows every pair of ends in every link mode (with and without an existing destination, overwriting or
+    ///     not), carries the ends it was given, and refuses a null.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+        var file = new ChildMetadata(EntryKind.File, new FileIdentity(1, 1), null, 1);
+        var link = new ChildMetadata(EntryKind.Link, new FileIdentity(1, 2), null, 1);
+        var free = new MoveEnds("a.txt", "b.txt", null, ["a.txt"], file, null, ["b.txt"], null, false);
+        var replacing = new MoveEnds("a.txt", "b.txt", null, ["a.txt"], link, null, ["b.txt"], file, true);
+
+        // Act / Assert
+        Assert.True(block.Evaluator.CheckMoveEnds(free).IsAllowed);
+        Assert.True(block.Evaluator.CheckMoveEnds(replacing).IsAllowed);
+        Assert.True(follow.Evaluator.CheckMoveEnds(free).IsAllowed);
+        Assert.True(follow.Evaluator.CheckMoveEnds(replacing).IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckMoveEnds(null!));
+    }
+
+    /// <summary>
     ///     Validates the change decision for a target whose root is known (a target reached through a link): a file root
     ///     is refused with Denied and the hint to add a folder root, a folder root and the follow mode (no root) are
     ///     allowed, and a read-only scope refuses every root.

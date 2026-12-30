@@ -105,6 +105,17 @@ an open) is overridden the same way on Arm64, with six unused arguments after th
 creation still clears any bit beyond the requested mode. `ParseStat` reads `st_mtimespec` at offset 48 and `st_size` at
 offset 96. The capabilities include `RelativeCreate`, `RelativeReplace`, and `RelativeDelete`.
 
+**Move** (0.4.0, issue 57) - `MoveName` is the shared PosixPrimitives method; this unit supplies the exclusive rename
+`RenameExclusive`: `renameatx_np(fromfd, from, tofd, to, RENAME_EXCL)` (`RENAME_EXCL` is `0x00000004`, `sys/stdio.h`;
+macOS 10.12 and later), imported with a 32-bit flags argument, so it passes through the fixed-arity convention on both
+architectures. An existing destination, a dangling link included, fails with `EEXIST` and nothing is moved; a volume
+that does not support the flag fails with `ENOTSUP`, which the move reports as an `IOException` and never turns into a
+check and a rename (`EINVAL` is `InvalidTarget`). A replacement uses plain `renameat` of the base class, which replaces
+a file or a link name as a name. **This path could not be run in the environment the unit was written in** (the
+Linux and Windows probes above and in *LinuxPrimitives* and *WindowsPrimitives* were): the code and its test
+(`MacPrimitivesTests`, free names moved and an existing destination refused) first run on the macOS CI runner, and the
+behavior stated here is the documented behavior of `renameatx_np`, not a measurement.
+
 #### Error Handling
 
 The probes never throw: an `IOException`, `UnauthorizedAccessException`, or missing entry point removes the capability.
@@ -119,8 +130,8 @@ on a kernel without the flag, `ENOENT`), and a path that names another file all 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
 - The macOS C library through source-generated `LibraryImport`: `fstat`, `fstatat`, `fstatfs`, their `$INODE64` forms,
-  `fdopendir$INODE64`, `readdir$INODE64`, the process identifier call, `proc_pidfdinfo`, and the shared POSIX
-  entry points
+  `fdopendir$INODE64`, `readdir$INODE64`, `renameatx_np`, the process identifier call, `proc_pidfdinfo`, and the shared
+  POSIX entry points
 
 #### Callers
 

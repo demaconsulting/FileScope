@@ -514,7 +514,8 @@ and hard links. A stream that must have the new file at its name from the first 
 `CreateOrReplace`, which replaces the destination when it is opened instead of truncating it (see *Writing a Log That
 Survives a Crash*). An output that must keep its previous content until the new one is complete uses `OpenWriteAtomic`
 or `Write`, which also replace a delete-and-`CreateNew` sequence that loses the old content when the second step fails.
-There is no public move or replace operation; `OpenWriteAtomic` and `Write` cover those uses.
+There is no public in-place replace operation; `OpenWriteAtomic` and `Write` cover that use, and `Move` renames a name
+(see *Moving or Renaming a File or Folder*).
 
 ## Writing a Log That Survives a Crash
 
@@ -653,8 +654,10 @@ link that the mode refuses (name the real path; see *Concepts*, *Nested Roots*).
 A root may be one existing regular file, so a host can let a tool read a single file (here a configuration file) and
 nothing else in its folder. A file root behaves like a folder root that contains only that file, so the link mode and
 `AllowHardLinks` apply to it unchanged (for example, a symbolic link at its name is refused in `block`); it is
-read-only, and a write through it (or through a link whose target is its file) is refused with `Denied`; add a folder
-root to write (a folder root of the same scope that contains the file wins, so a file root never narrows it; see
+read-only, and a write through it (or through a link whose target is its file) is refused with `Denied`; so are a
+deletion and a move of its file, even when a folder root of the same scope holds the same file (a root is never
+changed, decided by identity; see *Roots are never changed* in *Concepts*); add a folder root to write (a folder root
+of the same scope that contains the file wins for reading, so a file root never narrows it; see
 *Concepts*, *File Roots*):
 
 ```csharp
@@ -701,10 +704,10 @@ No operation runs with reduced guarantees without a report:
 - When `HasRaceSafety` is false, the scope's report covers every operation, and every form proceeds.
 - When `HasRaceSafety` is true, the operation reports it: every `Try` form in its decision, and `OpenRead`, `List`,
   `GetInfo`, and `Glob` in their result objects.
-- The forms whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`,
-  `WriteAllText`, `CreateNew`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf`) refuse such an operation in a scope that
-  reports race safety with `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A write,
-  creation, or deletion is refused before anything is changed, and `DeleteIf` before its predicate runs.
+- The forms whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`, `WriteAllText`,
+  `CreateNew`, `CreateFolder`, `Move`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf`) refuse such an operation in a
+  scope that reports race safety with `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A
+  write, creation, move, or deletion is refused before anything is changed, and `DeleteIf` before its predicate runs.
 
 A host that accepts reduced guarantees therefore uses the `Try` forms or the result objects wherever a mount inside a
 root may be met. Where the platform reports mounts, reduced guarantees never cover a mount of a local file system inside
@@ -722,16 +725,107 @@ the name, a link of any kind (to a file or a folder, dangling or not) or a hard-
 `Exists` at every level, with or without `AllowHardLinks`. When durable, a failure to flush the folder
 after the creation on Linux and macOS throws `IOException` after the file was created; the new, empty file stays.
 
+## Creating a Folder
+
+```csharp
+var created = scope.CreateFolder("artifacts/2026/reports");   // true when it made the folder, false when it was there
+
+if (!scope.TryCreateFolder("artifacts/cache", out var made, out var decision))
+{
+    log.Info($"No folder: {decision.Message}");
+}
+```
+
+`CreateFolder` creates the folder and any missing parents, each relative to the verified handle of its parent (never by
+path), so a folder on the way swapped for a link cannot redirect it, and the new folder is opened again without
+following links before it counts. It is **idempotent**, like `Directory.CreateDirectory`: a real folder that is already
+there, a root spelled directly included, is a success that creates nothing (`created` is `false`). A file or any other
+entry at the name is `Exists`. A symbolic link or junction at the name, or on the way, is decided by the link mode as a
+write decides it: `block` refuses it with `LinkRefused`, naming it; `within` accepts a link to a folder under a folder
+root as a folder that exists (nothing is created and the link stays) and refuses a link to the outside with
+`OutsideRoots`; `follow` accepts a link to a folder. **Nothing is ever created through a link**: a link to a file, or a
+dangling link, is `Exists` (or `NotFound` at `within` when the folder where its target would be is missing too), and no
+folder is created from a link's text. A file root or a read-only scope is `Denied`. When durable, the parent of each
+created folder is flushed on Linux and macOS. The throwing form refuses a creation reached with reduced guarantees with
+`NetworkRefused`, before anything is created, in a scope that reports race safety; the `Try` form performs and marks it.
+No fault is new, and `ScratchDirectory.CreateFolder` is a different method: a fixture helper that returns a path.
+
+## Moving or Renaming a File or Folder
+
+```csharp
+scope.Move("artifacts/draft.md", "artifacts/2026/final.md");                    // Exists if the destination exists
+scope.Move("artifacts/draft.md", "artifacts/2026/final.md", overwrite: true);   // replaces a file or link there
+
+if (!scope.TryMove("build/output", "artifacts/output", overwrite: false, out var decision))
+{
+    log.Info($"Not moved: {decision.Message}");
+}
+```
+
+`Move` moves or renames a file, a folder, or a link: one method for all three. It is a **name operation**: it never
+follows a link, at the source or at the destination, and it never copies. The missing folders of the destination are
+created, but only after every decision is made, so a move refused by a decision creates no folder (a failure of the
+rename itself, for example a destination taken in between, can leave the folders already created, as a write and
+`CreateFolder` can). The move itself is one rename
+relative to the verified handles of both folders (never by path), so a folder on the way swapped for a link cannot
+redirect it, and a destination that someone creates in the meantime is `Exists` and is never overwritten.
+
+**Links** follow the link mode:
+
+| Link mode | A link at the source | A link at the destination |
+| --- | --- | --- |
+| `follow` | Moved as a name, its target untouched | Replaced as a name with `overwrite`, never followed |
+| `within` | Moved as a name, its target untouched | Replaced as a name with `overwrite`, never followed |
+| `block` | Refused with `LinkRefused`, naming it | Refused with `LinkRefused`, naming it |
+
+At `within` and `follow` a moved link's target is **not checked again at move time** (rule G6 of decision C14; a link
+is decided when it is used): a relative link that no longer resolves inside the roots is refused by the next read. A
+link at the destination, a link to a folder or a dangling link included, is replaced as a name only with `overwrite`
+(without it the link is `Exists`) and its target is untouched, so a move replaces a link name where a write at `within`
+would follow it. A link on the way (a folder of the path) is decided as for every operation.
+
+**Hard links** follow rules G2 and G3: in the contained levels a hard-linked source, and an existing hard-linked
+destination (also when `overwrite` is `false`), is refused with `HardLinkRefused` unless the scope sets
+`AllowHardLinks`, and then only that name is moved or replaced while the other names keep their content. `follow` makes
+no hard-link decision.
+
+**An existing destination** is `Exists` unless `overwrite` is `true` **and** the destination is a file or a link name,
+which is then replaced in one step. A folder never replaces an existing entry and nothing replaces a folder: a real
+folder at the destination is `Exists` even with `overwrite`, and so is a special file. A destination that is the source
+itself (the same entry, a hard link of it where hard links are allowed, or the same entry under another case on a
+file system that ignores case) is `Exists`; this refuses a case-only rename, which works as two steps through a
+temporary name. A folder moved into itself or into its own subtree is `Unsupported`.
+
+**Roots** are decided by file identity, never by path text: a root, or a folder that holds a root anywhere inside it, is
+refused with `NotRegularFile` (the place of a root that cannot be determined refuses too). The file of a file root, as
+source or destination, is `Denied`, and so is every move in a read-only scope. **A move between two mounted file
+systems is refused with `MountCrossing` and never copies**: copy the content to the destination and then delete the
+original.
+
+When a move fails, the first of the usual faults is reported (the gates of both paths, the walk of the source and then
+of the destination folders, the rules of the names, then the move's own checks: a missing source is `NotFound`). On
+Linux and macOS the rename must be exclusive (`renameat2` with `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL`); a
+file system or kernel without it fails the move and nothing is moved, never a check followed by a rename (see *Platform
+Notes*). When durable, both folders are flushed on Linux and macOS. The throwing form refuses a move reached with
+reduced guarantees with `NetworkRefused`, before anything is created or moved, in a scope that reports race safety; the
+`Try` form performs and marks it. Both names are verified immediately before the rename, so a source, or a destination
+that `overwrite` replaces, that changed after the decision is `Changed` and nothing is moved. No fault is new.
+
 ## Deleting a File or Link
 
 ```csharp
-scope.Delete("artifacts/old-report.md");   // a link is removed itself, never its target
+scope.Delete("artifacts/old-report.md");   // a link is removed itself (within, follow), never its target
 ```
 
-`Delete` removes one file or link; a folder is refused. **Decided for a later release, not in effect now:** at `block`,
-`Delete` of a link will be refused with `LinkRefused` (`block` never touches a link), and in the contained levels
-`Delete` of a hard-linked name will be refused unless the scope sets `AllowHardLinks`; see *Decided Rules for Delete
-and Move* in *Concepts*.
+`Delete` removes one file or link; a folder is refused. It acts on the name and decides it first (decision C14, rules G1
+and G2): at `block` a link is refused with `LinkRefused` (`block` never touches a link; use a scope at `within` or
+`follow`, or remove the link by other means), and in the contained levels a hard-linked name is refused with
+`HardLinkRefused` unless the scope sets `AllowHardLinks`, and then only that name is removed. A missing name is
+`NotFound` and a folder `NotRegularFile`, reported before the name rules. This changed in 0.4.0: 0.1.0 to 0.3.0 removed
+a link at every level. The name is verified to still be the entry decided on when it is removed (on Windows on the
+deleting handle, on Linux and macOS immediately before the removal), and a name that changed in between is refused with
+`Changed` and kept. See *Rules for Delete and Move* in *Concepts*. To rename or move an entry, use `Move`
+(see *Moving or Renaming a File or Folder*).
 
 ## Deleting an Empty Folder
 
@@ -748,10 +842,10 @@ if (!scope.TryDeleteEmptyFolder("artifacts/cache", out var decision) && decision
 operating system decides on the entry itself, in the same step as the removal, so a folder that gains an entry or is
 swapped for a link at the last moment is kept. A folder with entries is refused with `NotEmpty` (a
 `PathAccessException`; delete its entries first or use `DeleteTree`). A symbolic link or junction at the name is refused
-with `LinkRefused` in every link mode and is neither removed nor followed (use `Delete` to remove the link itself). A
-file or a missing name is `NotFound`. Otherwise it is refused like `Delete`: a read-only scope, a path outside the
-roots, a root itself, and a link on the way that the link mode refuses. On Linux and macOS an empty nested root moved
-onto the name in the instant before the removal is not detected (threat model R23).
+with `LinkRefused` in every link mode and is neither removed nor followed (use `Delete`, at `within` or `follow`, to
+remove the link itself). A file or a missing name is `NotFound`. Otherwise it is refused like `Delete`: a read-only
+scope, a path outside the roots, a root itself, and a link on the way that the link mode refuses. On Linux and macOS an
+empty nested root moved onto the name in the instant before the removal is not detected (threat model R23).
 
 ## Deleting a File Only If It Is Unchanged
 
@@ -826,7 +920,10 @@ scope.DeleteTree("artifacts");   // removes links as links, never enters them
 `DeleteTree` never follows a link: a symbolic link or Windows junction inside the tree is removed as a link and its
 target is untouched. It clears the read-only attribute on Windows where needed. A missing entry at the top is
 `NotFound` (`TryDeleteTree` returns it); a missing entry found inside the tree is ignored. A read-only scope refuses it,
-and a contained scope refuses a path outside the roots.
+and a contained scope refuses a path outside the roots. **A root is never deleted** (decision C16): a folder that is a
+root or holds a nested root (or the folder of a file root's file) is refused with `NotRegularFile` before anything is
+removed, and the file of a file root is `Denied`; delete the part of the tree that holds no root instead. This is
+decided by file identity, so every spelling of the folder gives the same refusal.
 
 ## Temporary Work
 

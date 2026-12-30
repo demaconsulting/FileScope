@@ -50,15 +50,29 @@ internal sealed class TreeDeleter
     ///     Deletes a file, a link, or a folder with everything below it.
     /// </summary>
     /// <remarks>
-    ///     The final name is removed without following it: a link is removed as the link and its target is kept, a file
-    ///     is removed, and a folder is emptied depth-first and then removed. A read-only file inside the tree is removed
-    ///     too on Windows.
+    ///     <para>
+    ///         The final name is removed without following it: a link is removed as the link and its target is kept, a file
+    ///         is removed, and a folder is emptied depth-first and then removed. A read-only file inside the tree is removed
+    ///         too on Windows.
+    ///     </para>
+    ///     <para>
+    ///         No operation of a scope destroys a root (decision C16). Before anything is removed the top name is read
+    ///         without following it and decided by identity (<see cref="AccessEvaluator.CheckRootEntry"/>): a folder that
+    ///         is a root, or that holds a root anywhere below it (a nested folder root, or the folder that holds the file of
+    ///         a file root), is refused with <see cref="PathFault.NotRegularFile"/>, and the file of a file root with
+    ///         <see cref="PathFault.Denied"/>; nothing is deleted first. The one call covers every nested root, because a
+    ///         folder holds a root whenever a root's held handle stands in it. A place that cannot be traced is treated as
+    ///         holding a root (fail closed). A root moved into the tree after that decision is the window of threat model
+    ///         R33 (Windows pins every root); no folder inside the walk is decided again.
+    ///     </para>
     /// </remarks>
     /// <param name="path">The entry as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
     /// <returns>
     ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
     ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
+    ///     <see cref="PathFault.NotRegularFile"/> for a root or a folder that holds one,
+    ///     <see cref="PathFault.Denied"/> for the file of a file root,
     ///     <see cref="PathFault.MountCrossing"/> for a folder on another mounted file system (entries before it may
     ///     already be deleted), <see cref="PathFault.Changed"/> when another writer keeps adding entries or the tree is
     ///     deeper than the limit, and <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set
@@ -76,8 +90,42 @@ internal sealed class TreeDeleter
         }
 
         var folder = parent.Folder!;
+
+        // A root, a folder that holds one (a nested folder root anywhere below it), and the file of a file root are never
+        // deleted, decided by identity before anything is removed, so no content is deleted first (decision C16)
+        var top = StatTopEntry(folder, parent.Name, path);
+        if (top is not null)
+        {
+            var rooted = Parents.Walker.Evaluator.CheckRootEntry(top, path, holdsRoot: true);
+            if (!rooted.IsAllowed)
+            {
+                return rooted;
+            }
+        }
+
         var decision = DeleteName(folder, parent.Name, path, depth: 0);
         return decision.IsAllowed ? PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees) : decision;
+    }
+
+    /// <summary>
+    ///     Reads the metadata of the top name of a tree deletion without following it, reporting a denial for the path as
+    ///     the caller wrote it.
+    /// </summary>
+    /// <param name="folder">The open folder that holds the name.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>The metadata, or <see langword="null"/> when the name does not exist.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown, naming the path as written, when reading the metadata is denied.</exception>
+    private ChildMetadata? StatTopEntry(FsHandle folder, string name, string input)
+    {
+        try
+        {
+            return Primitives.StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new UnauthorizedAccessException($"Access to '{input}' is denied by the operating system.", ex);
+        }
     }
 
     /// <summary>

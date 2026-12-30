@@ -112,6 +112,20 @@ the fixed-arity `openat` import passes the mode correctly, because Linux passes 
 `ParseStat` reads `st_size` at offset 48 and `st_mtim` at offset 88 on both architectures. The capabilities include
 `RelativeCreate`, `RelativeReplace`, and `RelativeDelete`.
 
+**Move** (0.4.0, issue 57) - `MoveName` is the shared PosixPrimitives method; this unit supplies the exclusive rename
+`RenameExclusive`: `renameat2(fromfd, from, tofd, to, RENAME_NOREPLACE)` (`RENAME_NOREPLACE` is 1,
+`include/uapi/linux/fs.h`) through `syscall`, system call 316 on x64 and 276 on Arm64 (`syscall_64.tbl` and the
+asm-generic table), because `renameat2` has no C library wrapper before glibc 2.28. As for `statx`, every variadic
+argument is passed as a 64-bit value, the way `syscall()` reads it, and the kernel truncates the descriptors and the
+flags to their 32-bit types. An existing destination, a dangling link included, fails with `EEXIST` and nothing is
+moved. A replacement uses plain `renameat` of the base class, which replaces a file or a link name as a name. There is
+no fallback to a check and a rename: a kernel without `renameat2`, or a file system that does not support
+`RENAME_NOREPLACE` (`EINVAL`), fails the move (`InvalidTarget` for `EINVAL`, `IOException` for `ENOSYS` and a missing
+`syscall` entry point). Probed on Linux ext4 under WSL2 (kernel 6.6): `RENAME_NOREPLACE` moves a file, a folder, and a
+symbolic link source; any existing destination, a dangling symbolic link included, and a folder source onto an existing
+file, fails with `EEXIST`; a folder moved into its own subtree fails with `EINVAL`; and plain `renameat` over a symbolic
+link name replaces the name and leaves the link's target untouched.
+
 #### Error Handling
 
 The probes never throw; a failed probe only removes a capability. The fast path never throws for a resolution error: it
@@ -125,7 +139,8 @@ created.
 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
-- The Linux C library through source-generated `LibraryImport`: `syscall` (for `openat2` and `statx`), `fstat` and
+- The Linux C library through source-generated `LibraryImport`: `syscall` (for `openat2`, `statx`, and `renameat2`),
+  `fstat` and
   `fstatat` and their older versioned forms, `fstatfs`, and the shared POSIX entry points
 - The `/proc` file system for real paths and, without `statx`, mount IDs
 

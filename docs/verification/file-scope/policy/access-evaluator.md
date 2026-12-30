@@ -184,3 +184,38 @@ root is known (decision C13):
 - `AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided` - the file root is `Denied` with the hint to
   add a folder root, a folder root and the follow mode (no root) are allowed, and a read-only evaluator refuses every
   root and no root.
+
+**FileScope-Policy-AccessEvaluator-NameEntry** - the entry at a name that an operation acts on without following it
+(decision C14, rules G1 and G2):
+
+- `AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode` - the block mode refuses a link with
+  `LinkRefused` naming the written path (also a hard-linked link), the within and follow modes allow it; in both
+  contained modes a file with two links is `HardLinkRefused` unless hard links are allowed; a missing name, a
+  single-link file, a folder with any link count, and a special file are allowed; the follow mode allows a hard-linked
+  file; a null input throws `ArgumentNullException`.
+
+**FileScope-Policy-AccessEvaluator-FolderCreation** - the place where the creation of a folder is decided (issue 56):
+
+- `AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName` - every name is allowed in the block and
+  follow modes (no deny patterns exist yet) and a null path throws `ArgumentNullException`.
+
+**FileScope-Policy-AccessEvaluator-MoveEnds** - the place where both ends of a move are decided together (issue 57,
+decision C15), the seam where the deny patterns of issue 58 will re-check the source, the destination, and the contents
+of a folder; the name rules of a move are not here but in *NameEntry*, which a move shares with the other operations:
+
+- `AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds` - with no deny patterns yet, a free
+  destination and a replacing move of a link source onto an existing file are allowed in the block mode and in the
+  follow mode (roots, segments, and entries as the scope would hand them over), and a null argument throws
+  `ArgumentNullException`. The scenario carries no deny logic; it pins that nothing is refused today and keeps the
+  call site that part 3 will fill.
+
+**FileScope-Policy-AccessEvaluator-RootEntry** - the one decision of the owner rule that no operation destroys or
+moves a root (decision C16), by identity (the entries are read from a real tree, with a nested folder root and a file
+root):
+
+- `AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity` - the file of a file root is
+  `Denied` with or without the holder question; a nested root is `NotRegularFile` either way; a folder that holds the
+  nested root, and the folder that holds the file root's file, is `NotRegularFile` only when `holdsRoot` is true (and is
+  allowed otherwise); the hint says a root and a holder are never moved, replaced, or deleted; a folder that holds no
+  root, another file, and a free name (`null`) are allowed; a null path throws `ArgumentNullException`; and the follow
+  mode, which has no roots, allows every entry.

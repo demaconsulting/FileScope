@@ -2586,6 +2586,19 @@ public class PathWalkerTests
         public KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) => KernelResult.Defer;
 
         /// <inheritdoc/>
+        public ChangeStatus MoveName(
+            FsHandle sourceFolder,
+            string sourceName,
+            FsHandle destinationFolder,
+            string destinationName,
+            ChildMetadata expectedSource,
+            ChildMetadata? replacing) =>
+            Inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => Inner.DeleteName(folder, name, expected);
+
+        /// <inheritdoc/>
         public EntryFacts GetInfo(FsHandle handle) => Inner.GetInfo(handle);
 
         /// <inheritdoc/>
@@ -2687,6 +2700,19 @@ public class PathWalkerTests
 
         /// <inheritdoc/>
         public KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) => KernelResult.Defer;
+
+        /// <inheritdoc/>
+        public ChangeStatus MoveName(
+            FsHandle sourceFolder,
+            string sourceName,
+            FsHandle destinationFolder,
+            string destinationName,
+            ChildMetadata expectedSource,
+            ChildMetadata? replacing) =>
+            Inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => Inner.DeleteName(folder, name, expected);
 
         /// <inheritdoc/>
         public EntryFacts GetInfo(FsHandle handle)

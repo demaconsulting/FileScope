@@ -71,6 +71,16 @@ real path is reported in its `/private` spelling; hard-link real paths are repor
   - `MacPrimitives_CreateFile_VariadicMode_CreatedWithRequestedMode` (macOS) - an owner-only file is created with mode
     0600 exactly, and a default file with the mode the runtime gives a new file (0666 reduced by the umask), which
     shows that the mode reached the variadic `openat` on Apple Arm64. Runs on macOS CI only.
+- `FileScope-Primitives-MacPrimitives-MoveName` (macOS; issue 57, decision C15):
+  - `MacPrimitives_MoveName_RenameAtxNpExcl_MovesFreeNamesRefusesExisting` - the exclusive rename for `MoveName`,
+    `renameatx_np` with `RENAME_EXCL`, relative to two open folders: a file, a folder with content, and a link to the
+    outside folder are moved to free names (`Done`; the link still names the outside folder, the outside is
+    unchanged); a file onto an existing file and onto a dangling symbolic link is `Exists` with both entries kept; and a
+    folder moved into its own subtree is `InvalidTarget` (`EINVAL`). It needs APFS or another volume with the
+    exclusive flag, and fails rather than skips where the flag is missing. It could not be run while the feature was
+    developed (no macOS machine was available): it runs first on the macOS CI runner, and until that run is green the
+    macOS move is not verified; the Linux and Windows behavior was measured locally. The replacing move uses plain
+    `renameat` and is verified in *PosixPrimitives*.
 - `FileScope-Primitives-MacPrimitives-StatLayout` (pure test on every platform, linked with `macos@`; real test on
   macOS):
   - `MacPrimitives_ParseStat_Inode64Layout_ReadsDarwinOffsets` - a 144-byte 64-bit-inode `struct stat` whose every

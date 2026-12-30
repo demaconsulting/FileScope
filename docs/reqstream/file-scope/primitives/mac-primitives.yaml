@@ -110,6 +110,20 @@ sections:
                   - "macos@MacPrimitives_ParseStat_Inode64Layout_ReadsDarwinOffsets"
                   - "macos@PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata"
 
+              - id: FileScope-Primitives-MacPrimitives-MoveName
+                title: >-
+                  On macOS the MacPrimitives unit shall make the exclusive rename of a move with renameatx_np and
+                  RENAME_EXCL (macOS 10.12 and later), so that an existing destination, a dangling link included, fails
+                  with EEXIST and nothing is moved, and a volume that does not support the flag fails the move with an
+                  error instead of being renamed by a check and a rename.
+                justification: |
+                  renameatx_np is the macOS rename that takes a flag for an exclusive destination; a move that must not
+                  replace cannot be made safely without it. The behavior could not be run in the development
+                  environment (no macOS host was available), so the code and its test are exercised for the first time by
+                  the CI run on macOS and are not claimed to be verified before that.
+                tests:
+                  - "macos@MacPrimitives_MoveName_RenameAtxNpExcl_MovesFreeNamesRefusesExisting"
+
               - id: FileScope-Primitives-MacPrimitives-FullFsync
                 title: >-
                   On macOS the MacPrimitives unit shall flush an open folder with fcntl F_FULLFSYNC, in its

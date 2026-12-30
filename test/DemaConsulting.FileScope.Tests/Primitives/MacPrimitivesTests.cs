@@ -7,6 +7,50 @@ namespace DemaConsulting.FileScope.Tests.Primitives;
 public class MacPrimitivesTests
 {
     /// <summary>
+    ///     Validates the exclusive rename of a move on macOS (renameatx_np with RENAME_EXCL): a free name is moved (a
+    ///     file, a folder, and a link as the link), an existing name, a dangling link included, is reported as existing with
+    ///     both entries kept, and a folder into its own subtree is an invalid target. This is the platform probe of the
+    ///     move; it needs APFS (or another volume with the exclusive flag).
+    /// </summary>
+    [Fact]
+    public void MacPrimitives_MoveName_RenameAtxNpExcl_MovesFreeNamesRefusesExisting()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/file.txt", "F");
+        tree.Write("a/dir/inner.txt", "I");
+        tree.Write("a/other.txt", "O");
+        tree.Write("b/taken.txt", "T");
+        tree.FolderLink("a/link", tree.Outside);
+        tree.SymbolicLink("b/dangling", tree.R("gone"));
+        var primitives = new MacPrimitives();
+        using var from = primitives.OpenRoot(tree.R("a"));
+        using var to = primitives.OpenRoot(tree.R("b"));
+        var before = tree.OutsideSnapshot();
+
+        // Act
+        var file = primitives.MoveName(from, "file.txt", to, "free.txt", primitives.StatChild(from, "file.txt")!, replacing: null);
+        var folder = primitives.MoveName(from, "dir", to, "free-dir", primitives.StatChild(from, "dir")!, replacing: null);
+        var link = primitives.MoveName(from, "link", to, "free-link", primitives.StatChild(from, "link")!, replacing: null);
+        var taken = primitives.MoveName(from, "other.txt", to, "taken.txt", primitives.StatChild(from, "other.txt")!, replacing: null);
+        var dangling = primitives.MoveName(from, "other.txt", to, "dangling", primitives.StatChild(from, "other.txt")!, replacing: null);
+        using var inside = primitives.OpenRoot(tree.R("b/free-dir"));
+        var into = primitives.MoveName(to, "free-dir", inside, "x", primitives.StatChild(to, "free-dir")!, replacing: null);
+
+        // Assert
+        Assert.Equal([ChangeStatus.Done, ChangeStatus.Done, ChangeStatus.Done], [file, folder, link]);
+        Assert.Equal([ChangeStatus.Exists, ChangeStatus.Exists], [taken, dangling]);
+        Assert.Equal(ChangeStatus.InvalidTarget, into);
+        Assert.Equal("O", File.ReadAllText(tree.R("a/other.txt")));
+        Assert.Equal("T", File.ReadAllText(tree.R("b/taken.txt")));
+        Assert.Equal("I", File.ReadAllText(tree.R("b/free-dir/inner.txt")));
+        Assert.NotNull(new DirectoryInfo(tree.R("b/free-link")).LinkTarget);
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
     ///     Validates that the O_NOFOLLOW_ANY probe succeeds on macOS 11 and later and that the fast path can be disabled.
     /// </summary>
     [Fact]

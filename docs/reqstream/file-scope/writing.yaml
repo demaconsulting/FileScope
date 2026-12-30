@@ -2,7 +2,8 @@
 # Subsystem Requirements for Writing
 #
 # The Writing subsystem owns every operation that changes the file system. This release implements
-# atomic outputs (whole and streamed), exclusive creation, single, empty-folder, conditional, and tree deletion, the
+# atomic outputs (whole and streamed), exclusive creation, folder creation, moving, single, empty-folder, conditional,
+# and tree deletion, the
 # cleanup of stale temporary files, and scratch folders
 # (with link fixtures for tests) relative to a verified folder handle; in-place rewriting is added with the pull request
 # that implements it.
@@ -69,15 +70,55 @@ sections:
 
           - id: FileScope-Writing-DeleteEntry
             title: >-
-              The Writing subsystem shall delete one file or link by name relative to its verified folder, removing a
-              link itself and never its target, and refuse a folder with the NotRegularFile fault.
+              The Writing subsystem shall delete one file or link by name relative to its verified folder, deciding the
+              name first: refuse a folder with the NotRegularFile fault, a link at the block level with the LinkRefused
+              fault, and a hard-linked file in the contained modes unless hard links are allowed with the HardLinkRefused
+              fault, and otherwise remove a link itself and never its target.
             justification: |
-              Decomposes FileScope-System-DeleteEntry. Recursive deletion is the tree deletion's
-              (FileScope-Writing-TreeDeletion).
+              Decomposes FileScope-System-DeleteEntry and FileScope-System-DeleteNameRules (decision C14, G1 and G2).
+              Recursive deletion is the tree deletion's (FileScope-Writing-TreeDeletion).
             children:
               - FileScope-Writing-OutputWriter-Delete
             tests:
-              - WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedTargetKept
+              - WritingSubsystem_DeleteEntry_LinkAndFile_LinkRemovedOnlyWhereAllowedTargetKept
+              - WritingSubsystem_DeleteEntry_HardLinkedName_RefusedUnlessAllowedThenOnlyNameRemoved
+
+          - id: FileScope-Writing-CreateFolder
+            title: >-
+              The Writing subsystem shall create a folder, and the folders missing on the way, relative to the verified
+              handle of the parent, treat a folder that is there and a root as a success that creates nothing, decide a
+              link at the name by the link mode as a write does without ever creating anything through a link, refuse a
+              file at the name with the Exists fault, and when asked refuse with the NetworkRefused fault a creation whose
+              folder was reached with reduced guarantees.
+            justification: |
+              Decomposes FileScope-System-CreateFolder and FileScope-System-CreateFolderLinks (issue 56, decision C15).
+            children:
+              - FileScope-Writing-OutputWriter-CreateFolder
+              - FileScope-Writing-ParentWalker-RootOutcome
+            tests:
+              - WritingSubsystem_CreateFolder_MissingExistingAndLink_CreatedOrDecidedByMode
+              - WritingSubsystem_RefuseReduced_NoChangeInReducedFolder
+
+          - id: FileScope-Writing-Move
+            title: >-
+              The Writing subsystem shall move a file, a folder, or a link, as the name and never what a link points to,
+              relative to the verified handles of the folders of both ends in one rename, deciding every refusal before it
+              creates the missing folders of the destination or renames anything: the gates of both paths, the walk of the
+              source's and then of the destination's folders, the name rules of both names, a missing source, two mounted
+              file systems, a root or a folder holding one, a folder moved into itself, and an existing destination, and
+              when asked refuse with the NetworkRefused fault a move whose folders were reached with reduced guarantees.
+            justification: |
+              Decomposes FileScope-System-Move, FileScope-System-MoveLinks, FileScope-System-MoveHardLinks,
+              FileScope-System-MoveRoots, FileScope-System-MoveMounts, FileScope-System-MoveFaultOrder, and
+              FileScope-System-MoveRace (issue 57, decision C15). Both parents are held for the rename, so no folder on
+              the way is resolved again, and a free destination is renamed exclusively, so a name created in between is
+              never overwritten; where the system cannot rename exclusively the move fails and nothing is moved.
+            children:
+              - FileScope-Writing-OutputWriter-Move
+              - FileScope-Writing-ParentWalker-Gate
+            tests:
+              - WritingSubsystem_Move_FilesFoldersAndLinks_MovedAsNamesDecidedByMode
+              - WritingSubsystem_RefuseReduced_NoChangeInReducedFolder
 
           - id: FileScope-Writing-DeleteEmptyFolder
             title: >-
@@ -226,14 +267,17 @@ sections:
               is opened (a file root, and the file-system class of the root when the caller cannot report a reduction),
               then the first fault of the walk from the root, then the rule of the final name (a link at the name, a
               hard-linked name, a reserved device name under Windows rules), then the operation's own check (Exists for
-              an exclusive creation).
+              an exclusive creation); a move applies the order across both of its paths, deciding the gates of both before
+              it walks either.
             justification: |
-              Decomposes FileScope-System-FaultPrecedence (FileScope issue 55). Every change reaches its folder and
+              Decomposes FileScope-System-FaultPrecedence (FileScope issue 55) and FileScope-System-MoveFaultOrder (issue
+              57). Every change reaches its folder and
               name through the same parent walk, so the order is one rule of the subsystem and not a property of each
               operation; the writer's own checks come last because they are made only at a name that the walk reached.
             children:
               - FileScope-Writing-ParentWalker-Precedence
               - FileScope-Writing-OutputWriter-Precedence
+              - FileScope-Writing-ParentWalker-Gate
             tests:
               - WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins
 
@@ -295,6 +339,23 @@ sections:
             tests:
               - WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe
 
+          - id: FileScope-Writing-RootsNeverChanged
+            title: >-
+              The Writing subsystem shall never delete, replace, or move a root, the file of a file root, or a folder
+              that holds a root, deciding it by file identity before it removes or creates anything: refuse the file of a
+              file root in a deletion, a conditional deletion, and every replacing write with the Denied fault, skip it
+              in the stale-temporary cleanup, and refuse a tree deletion of a root or a folder that holds one with the
+              NotRegularFile fault before it deletes any content.
+            justification: |
+              Decomposes FileScope-System-RootsNeverChanged (decision C16, threat model R33). The decision is the
+              Policy subsystem's one shared function; each operation of this subsystem asks it at the place where it
+              inspects its target and before anything is changed, with the faults a move uses for the same entries.
+            children:
+              - FileScope-Writing-OutputWriter-RootEntries
+              - FileScope-Writing-TreeDeleter-Roots
+            tests:
+              - FileScope_RootRule_EveryMutatingOperation_SameFaultAsMove
+
           - id: FileScope-Writing-ScratchWorkspace
             title: >-
               The Writing subsystem shall provide a unique scratch folder under the system temporary folder that is
@@ -315,10 +376,10 @@ sections:
 
           - id: FileScope-Writing-RefuseReduced
             title: >-
-              When asked, the Writing subsystem shall refuse with the NetworkRefused fault a write, creation, or
+              When asked, the Writing subsystem shall refuse with the NetworkRefused fault a write, creation, move, or
               deletion (of a file, an empty folder, an inspected file, or stale temporary files) whose folder was
-              reached with reduced guarantees, before creating, replacing, or removing any name and before a deletion's
-              predicate runs.
+              reached with reduced guarantees, before creating, replacing, moving, or removing any name and before a
+              deletion's predicate runs.
             justification: |
               Decomposes FileScope-System-UnreportedReductions: the throwing forms of the scope cannot report a reduced
               guarantee, so they ask for the refusal, which must come before any change.

@@ -662,6 +662,86 @@ public class RootSetTests
     }
 
     /// <summary>
+    ///     Validates the identity decisions a move takes: a folder that is a root, or holds one anywhere below it (the
+    ///     folder that holds the root, and every folder above), is told by the folders the root's held handle stands in now,
+    ///     and a sibling, a child of the root, and an unrelated folder are not; a folder is inside itself and its ancestors;
+    ///     the file of a file root is recognized by its identity.
+    /// </summary>
+    [Fact]
+    public void RootSet_HoldsRoot_RootHolderAndOthers_ToldByIdentity()
+    {
+        // Arrange: root/outer/inner is the root; root/outer/sibling, root/outer/inner/child, and outside are not
+        using var tree = new TestTree();
+        tree.Write("outer/inner/child/c.txt");
+        tree.Folder("outer/sibling");
+        tree.Write("outer/file.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        FileIdentity IdentityOf(string path)
+        {
+            using var handle = primitives.OpenRoot(path);
+            return primitives.GetInfo(handle).Identity;
+        }
+
+        using var roots = RootSet.Open(primitives, tree.Root, [tree.R("outer/inner"), tree.R("outer/file.txt")], LinkMode.Within, false);
+        using var child = primitives.OpenRoot(tree.R("outer/inner/child"));
+        using var sibling = primitives.OpenRoot(tree.R("outer/sibling"));
+
+        // Act and assert: the root itself and every folder above it hold a root
+        Assert.True(roots.HoldsRoot(IdentityOf(tree.R("outer/inner"))));
+        Assert.True(roots.HoldsRoot(IdentityOf(tree.R("outer"))));
+        Assert.True(roots.HoldsRoot(IdentityOf(tree.Root)));
+        Assert.True(roots.HoldsRoot(IdentityOf(tree.Base)));
+
+        // Assert: a child of the root, a sibling, and the outside do not
+        Assert.False(roots.HoldsRoot(IdentityOf(tree.R("outer/inner/child"))));
+        Assert.False(roots.HoldsRoot(IdentityOf(tree.R("outer/sibling"))));
+        Assert.False(roots.HoldsRoot(IdentityOf(tree.Outside)));
+
+        // Assert: a folder stands inside itself and its ancestors, and not inside a child or a sibling
+        Assert.True(roots.StandsInside(child, IdentityOf(tree.R("outer/inner/child"))));
+        Assert.True(roots.StandsInside(child, IdentityOf(tree.R("outer/inner"))));
+        Assert.True(roots.StandsInside(child, IdentityOf(tree.Root)));
+        Assert.False(roots.StandsInside(sibling, IdentityOf(tree.R("outer/inner"))));
+        Assert.False(roots.StandsInside(sibling, IdentityOf(tree.R("outer/inner/child"))));
+
+        // Assert: the file of a file root is told by its identity
+        var fileIdentity = primitives.StatChild(roots.Roots[1].Handle, "file.txt")!.Identity;
+        Assert.True(roots.IsFileRootLeaf(fileIdentity));
+        Assert.False(roots.IsFileRootLeaf(IdentityOf(tree.R("outer/sibling"))));
+        Assert.Equal(tree.R("outer"), roots.Roots[1].RealPath);
+    }
+
+    /// <summary>
+    ///     Validates that a folder whose place cannot be told (its handle reports no real path) is unknown, never a no: a
+    ///     root whose place is unknown is treated as held, so no folder is moved on a guess, and a scope without roots (the
+    ///     follow mode) holds none.
+    /// </summary>
+    [Fact]
+    public void RootSet_HoldsRoot_UnknownPlace_FailsClosed()
+    {
+        // Arrange: a root set opened normally, then every real path reported as unknown
+        using var tree = new TestTree();
+        tree.Folder("elsewhere");
+        var injecting = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var roots = RootSet.Open(injecting, tree.Root, [tree.Root], LinkMode.Within, false);
+        using var follow = RootSet.Open(injecting, tree.Root, [], LinkMode.Follow, false);
+        using var elsewhere = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.R("elsewhere"));
+        var identity = FileSystemPrimitives.ForCurrentPlatform().GetInfo(elsewhere).Identity;
+        var known = roots.HoldsRoot(identity);
+        injecting.MapRealPath = _ => null;
+
+        // Act
+        var unknown = roots.HoldsRoot(identity);
+        var unknownInside = roots.StandsInside(elsewhere, identity);
+
+        // Assert
+        Assert.False(known);
+        Assert.True(unknown);
+        Assert.Null(unknownInside);
+        Assert.False(follow.HoldsRoot(identity));
+    }
+
+    /// <summary>
     ///     Validates that a root inside another root is opened through the outer root: with 'root/vendor' a link to the
     ///     outside folder, the root 'root/vendor/styles' is refused when the root set is opened, in both contained modes
     ///     and both root orders. The block mode names the refused link (LinkRefused); the within mode refuses a link whose

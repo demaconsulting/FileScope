@@ -17,8 +17,8 @@ reference in the package's `api/` folder documents the members.
   destination on commit; a failure leaves the old content
 - **FS-FEAT-006**: Exclusive creation: `CreateNew` fails with `Exists` when any entry has the name (a link of any kind
   included, never followed), with no check-then-write gap, and creates missing folders
-- **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, report on, compare, or write a hard-linked file
-  unless `AllowHardLinks` is set (a write then replaces only the name)
+- **FS-FEAT-007**: Hard-link refusal: contained scopes refuse to read, report on, compare, write, delete, or move a
+  hard-linked file unless `AllowHardLinks` is set (a write, a deletion, or a move then acts on the name only)
 - **FS-FEAT-008**: Fail closed: contained scopes refuse a platform without race-safe operations and network or unknown
   file systems unless `AcceptReducedGuarantees` is set
 - **FS-FEAT-009**: Reduced-guarantee reports: with that opt-in, no operation loses a guarantee without a report
@@ -110,6 +110,19 @@ reference in the package's `api/` folder documents the members.
   and `Hide` masks), `WithLimits` (`TooLarge` and
   `TooMany`), `Recording` (an audit of every resolution), `Filter`, `WithSearchFolders`, and `WithCancellation`; no
   decorator weakens the resolver it wraps
+- **FS-FEAT-042**: Folder creation (0.4.0): `Scope.CreateFolder` and `TryCreateFolder` create a folder and its missing
+  parents relative to verified folder handles and report whether they created it; a folder that is there (a root
+  included) is a success that creates nothing, a file at the name is `Exists`, a link at the name or on the way follows
+  the link mode as a write does, and nothing is ever created through a link
+- **FS-FEAT-043**: Name rules of `Delete` (0.4.0): at `block` a link at the name is refused with `LinkRefused` and kept,
+  and in the contained levels a hard-linked name is refused with `HardLinkRefused` unless `AllowHardLinks`; `within`
+  and `follow` remove a link itself, never its target
+- **FS-FEAT-044**: Move and rename (0.4.0): `Scope.Move` and `TryMove` move or rename a file, a folder, or a link as a
+  name, one rename relative to the verified folders of both ends; a link is never followed (a link source is moved as a
+  name, a link destination is replaced as a name only with `overwrite`, and `block` refuses a link at either end), a
+  hard-linked name needs `AllowHardLinks`, a root, a folder that holds a root, and the file of a file root are refused
+  by identity, a folder never replaces and is never replaced, and a move between mounted file systems is
+  `MountCrossing` and never copies
 
 ## Planned, Not Yet Features
 

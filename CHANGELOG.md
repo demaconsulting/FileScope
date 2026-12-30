@@ -6,17 +6,160 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 ## 0.4.0 (unreleased)
 
-A release that changes how a contained scope opens its roots (issue 54), where an absolute link target lands, and what a
-write does at a name that is a link (issue 55). Nothing in the public API changes (`PublicAPI.Shipped.txt` and
-`PublicAPI.Unshipped.txt` are untouched, and
-no `PathFault` value is added); what changes is which scopes are created, and what a write in a contained scope does at
-a symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) is
-unchanged in this release**: a link at a written name is replaced as a name, exactly as before. The owner decided on
-2026-12-29 (comment on issue 55) that Follow keeps "replace the name, never write through" at the final name; a link
-to a folder on the way is followed like any path there (rule G9 below). **This release does not change
-`Delete` and does not add `Move`** (see the rules decided for them below).
+A release that changes how a contained scope opens its roots (issue 54), where an absolute link target lands, what a
+write does at a name that is a link (issue 55), and what `Delete` does with a link or a hard-linked name at the block
+level (rules G1 and G2 of decision C14), and that adds `Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56) and
+`Scope.Move` and `Scope.TryMove` (issue 57). The public API gains those four members (`PublicAPI.Unshipped.txt` of
+every target framework; `PublicAPI.Shipped.txt` is untouched) and no `PathFault` value is added; what changes besides
+is which scopes are created, and what a write or a deletion in a contained scope does at a symbolic link, a junction,
+or a hard-linked name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) keeps its behavior in this
+release**: a link at a written name is replaced as a name, exactly as before, and `Delete` still removes a link or a
+hard-linked name there. The owner decided on 2026-12-29 (comment on issue 55) that Follow keeps "replace the name,
+never write through" at the final name; a link to a folder on the way is followed like any path there (rule G9 below).
+`Move` is new, so it changes no existing behavior; its rules, the owner's G3 and G6, are in effect (see below). Two
+further rules are in this release: **no operation of a scope deletes, replaces, or moves a root** (decision C16, below),
+and `Delete` and `Move` verify the entry they decided on as they act (*Race re-checks*, below).
 
 ### Behavior Changes in 0.4.0
+
+- **A scope never destroys or moves a root (decision C16, owner rule of 2026-12-29; threat model R33).** No operation
+  of a scope deletes, replaces, or moves **a root, the file of a file root, or a folder that holds a root** (a nested
+  folder root anywhere below it, or the folder that holds a file root's file). It is decided by **file identity, never
+  by path text**, so every spelling, alias, link, case or short-name variant, and hard link of a file root's file is
+  found, and **before anything is removed or created**. **`DeleteTree`** of a folder that holds a root is refused with
+  `NotRegularFile` and **deletes no content first** (before, Linux removed the nested root and its content, and
+  Windows emptied the root and then failed on the pinned handle), and `DeleteTree` of the file of a file root is
+  `Denied`. **`Delete`, `DeleteIf`, and every replacing write** (`WriteFile`, `WriteAllText`, `Write`,
+  `OpenWriteAtomic`, `CreateOrReplace`) at the file of a file root are `Denied` (before, a folder root of the same scope
+  that also held the file let them change it: the file root was read-only only by path at the gate), `DeleteIf`
+  before the predicate runs and a write before a temporary file is created; the stale-temporary cleanup skips such a
+  file. These are the faults `Move` already gave for the same entries (`NotRegularFile` for a root or a holder,
+  `Denied` for the file of a file root); `DeleteEmptyFolder` of a holder stays `NotEmpty` (a holder is never empty), and
+  `CreateNew` and `CreateFolder` over a root change nothing. The follow level has no roots and is unchanged; no
+  `PathFault` and no public member is added. **Consumer impact:** a host that grants a file as a file root **and**
+  writes or deletes it through a folder root now gets `Denied`: drop the file root. A root whose place cannot be traced
+  by names makes `DeleteTree` of any folder refuse (fail closed, as `Move` already did). On Linux and macOS a root
+  swapped or moved into the name between the decision and the call, by a racer that already has write access to the
+  root's parent, is not caught (R23, R30, R32, R33); on Windows every folder root is pinned, while the file of a file
+  root is not held there (R33).
+
+- **`Delete` acts on the name under the owner's rules G1 and G2 (decision C14).** `Scope.Delete` and `TryDelete` read
+  the name's metadata from the held folder, without following it, and decide it before removing it. In the contained
+  modes: **at `Block` a symbolic link or junction at the name is refused with `LinkRefused`**, naming the link as
+  written (`PathAccessException.LinkPath`), and is kept (`Block` never touches a link, in any operation); and **a
+  hard-linked file at the name is refused with `HardLinkRefused` at `Block` and at `Within` unless the scope sets
+  `AllowHardLinks`**, and then only that name is removed while the other names keep the file. A missing name is still
+  `NotFound` and a folder `NotRegularFile`, reported first. **This reverses what 0.1.0 to 0.3.0 did** (`Delete` removed
+  a link, and a hard-linked name, at every level). **Consumer impact:** a tool that removes a stale link, or a
+  hard-linked output, through a `Block` scope now gets a refusal; use a scope at `Within` or `Follow` (which still
+  remove a link itself, never its target), set `AllowHardLinks` for a hard-linked name, or remove it by other means.
+  `Follow` and `Scope.Trusted()` are unchanged, and so are the link handling of `DeleteTree` (a path that is itself a
+  link, or a link inside the tree, is still removed as the link at every level and never entered; whether `Block` should
+  refuse that too is a separate decision; the one thing added to it is the refusal of a root, above),
+  `DeleteEmptyFolder`, and `DeleteIf` (which already refuse a link at the name at every level). The hint of a
+  `DeleteEmptyFolder` or `DeleteIf` refusal of a link at `Block` no longer says to use `Delete`, which would refuse it
+  too; it says the block mode never touches a link and that `Delete` removes the link in the within or follow mode. The
+  entry removed is the entry decided on: on Windows the name is opened for deletion and the decided kind and link count
+  are verified on that very handle, and on Linux and macOS the name is read again immediately before the removal (see
+  *Race re-checks* below); the window that remains is threat model R30.
+- **Race re-checks for `Delete` and `Move` (threat model R30 and R32).** A deletion or a move that was decided from a
+  reading of a name no longer acts on whatever the name holds by the time of the call. **`Delete`**: on Windows the
+  decision is verified on the handle that deletes (opened without deletion sharing, so nobody can rename or remove the
+  name meanwhile); on Linux and macOS, which have no deletion by descriptor, the name is read again immediately before
+  `unlinkat`. **`Move`**: the source is verified on every platform (Windows on the handle that is renamed, now also its
+  kind and link count; Linux and macOS by a re-read immediately before the rename), and **an existing destination that
+  `overwrite` replaces is read again immediately before the rename on every platform** (R32 now covers replacing an
+  existing destination; the earlier text covered only a free one). In every case a name that no longer holds the entry
+  that was decided on is refused with `PathFault.Changed` and **nothing is removed, moved, or replaced** (before, a name
+  swapped for a link, another file, or a hard-linked file in that window was removed or moved as what it now was, and
+  Linux and macOS reported `Changed` only after moving it). **Consumer impact:** a `Changed` that used to follow a
+  completed move on Linux and macOS now means nothing was moved; a legitimate writer that changes the very name in
+  that window gets a retryable `Changed` (a file whose hard-link count changes in the window counts as changed). A
+  window of two adjacent system calls remains on Linux and macOS (a deletion, a move source, a replaced destination),
+  and on Windows for a replaced destination; it is a policy bypass of the name rules, not an escape (neither call
+  follows a link) and not a privilege gain (the racer needs write access to the folder).
+- **New: `Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56, decision C15).** `CreateFolder(path)` creates the
+  folder and its missing parents, each relative to the verified handle of its parent, and returns whether it created the
+  folder; `TryCreateFolder(path, out created, out decision)` returns the decision instead of throwing. It is
+  **idempotent**: a real folder that is already there (a root spelled directly included) is a success that creates
+  nothing. A file or any other entry at the name is `Exists`. A link at the name, or on the way, follows the link mode
+  as a write does: `Block` refuses it with `LinkRefused`, naming it; `Within` accepts a link to a folder under a folder
+  root as a folder that exists (nothing is created, the link stays) and refuses a target outside the roots with
+  `OutsideRoots`; `Follow` accepts a link to a folder. **Nothing is created through a link**: a link to a file, or a
+  dangling link, is `Exists` (`NotFound` at `Within` when the folder that would hold the target is missing too), and no
+  folder is created from a link's text. A file root or a read-only scope is `Denied`. With the default durability the
+  parent of each created folder is flushed (Linux and macOS). The throwing form refuses, before any change, a creation
+  reached with reduced guarantees in a scope that reports race safety (`NetworkRefused`); the `Try` form performs and
+  marks it. It uses the fixed order of faults (G7) and adds no fault. `ScratchDirectory.CreateFolder` is unrelated (a
+  fixture helper that returns a path). The deny patterns of a scope (planned, issue 58) will refuse a denied folder at
+  the one place where the creation is decided; none exists yet.
+- **New: `Scope.Move` and `Scope.TryMove` (issue 57, decision C15).** `Move(source, destination, overwrite = false)`
+  moves or renames a file, a folder, or a link, and creates the missing folders of the destination; `TryMove(source,
+  destination, overwrite, out decision)` returns the decision instead of throwing. One method serves files, folders, and
+  links; there is no `MoveFolder` and no new fault. **It is a name operation: it never follows a link, at the source or
+  at the destination, and it never copies.**
+  - **Links.** At `Block` a link at the source or at the destination is refused with `LinkRefused`, naming it as
+    written (`Block` never touches a link), and nothing is moved. At `Within` and `Follow` a link source is moved **as a
+    name**, its target untouched, and **the moved link's target is not checked again at move time** (rule G6 of decision
+    C14): a relative link that no longer resolves inside the roots is refused by the next read. A link at the
+    destination (to a file or to a folder, a junction, or a dangling link) is **replaced as a name, never followed, and
+    only with `overwrite`**; without it the link is `Exists`. A write at `Within` follows a link at the final name and a
+    move replaces the link name; the outside target is untouched and no `OutsideRoots` decision is made for it. **A
+    link to a folder is replaced as a name too, on every platform.** The plan had decided to refuse a folder link at
+    the destination with `Exists` even with `overwrite` (decision D7); **that decision was not adopted**: a probe
+    showed that Windows NTFS replaces a junction name with the same rename a file uses, so the premise (Windows cannot
+    replace a directory-object name) is false, and a uniform refusal would need a look through the link on Linux and
+    macOS, which decision U1 forbids.
+  - **Hard links (rules G2 and G3).** In the contained modes a hard-linked source is refused with `HardLinkRefused`
+    unless the scope sets `AllowHardLinks`, and so is an existing hard-linked destination, also when `overwrite` is
+    false (a hard-linked file is never replaced silently); with `AllowHardLinks` only that name is moved or replaced
+    and the other names keep their content. `Follow` makes no hard-link decision.
+  - **An existing destination** is `Exists` unless `overwrite` is true **and** it is a file or a link name, which is
+    then replaced as a name in one step. **A folder never replaces an existing entry and nothing replaces a folder**: a
+    real folder at the destination is `Exists` even with `overwrite`, and so is a special file. A destination that is
+    the source (the same entry, a hard link of it where hard links are allowed, or the same entry under another case on
+    a file system that ignores case) is `Exists`: **a case-only rename is refused; a two-step rename works.**
+  - **Roots, by identity.** A source or a destination that is a root of the scope, or a source folder that holds a root
+    anywhere inside it, is `NotRegularFile`; the file of a file root, as source or destination, is `Denied` (and a
+    read-only scope or a file root refuses every move with `Denied`). Which folder holds a root is read from the
+    root's held handle at move time and walked by names, never from the path text; a place that cannot be determined
+    refuses (fails closed). A folder moved into itself or into its own subtree is `Unsupported`.
+  - **Mounts.** A move between two mounted file systems, or of a folder that is itself a mount point, is refused with
+    `MountCrossing` and **never copies** (the hint says to copy the content and then delete the original); a move
+    refused by a decision creates no folder.
+  - **One exclusive rename, failing closed.** The move is one rename relative to the held, verified folders of both
+    ends, so a folder swapped for a link after the check redirects nothing. A free destination is an **exclusive
+    rename** (a name created in between is `Exists`, never overwritten) and a folder is always exclusive. On Linux it is
+    `renameat2` with `RENAME_NOREPLACE`, on macOS `renameatx_np` with `RENAME_EXCL` (plain `renameat` for a
+    replacement), on Windows `FileRenameInformationEx`. **There is no check-then-rename**: a file system or kernel
+    without the exclusive flag (`EINVAL`, `ENOSYS`, `ENOTSUP`) fails the move and nothing is moved
+    (`IOException`, or `Unsupported` for `EINVAL`, whose hint says a folder cannot be moved into itself and the file
+    system must support an exclusive rename). The name-based managed fallback (used where no handle-relative
+    primitives exist) has no exclusive rename in .NET: a move that must not replace fails closed with `IOException`
+    unless the destination exists (then `Exists`), and only a replacing move of a file or link name is performed; its
+    guarantees are reduced and reported like any reduced operation. Both folders are flushed with the default
+    durability (Linux and macOS).
+  - **Windows.** A folder with a file open inside it is refused by the system (`UnauthorizedAccessException`), and a
+    source or folder that another process holds open without delete sharing fails with a sharing violation
+    (`IOException`); a read-only destination file is not overridden.
+  - **The macOS rename could not be run where this was developed**: its code and test exist and run first in CI. The
+    Linux (ext4 on WSL2) and Windows (NTFS) behavior was probed on real file systems.
+  - **Fault order** is the fixed order of decision C14 (G7): the gates for both paths, the walk of the source and then
+    the destination folders (the first fault wins), the rules of the names, then the move's own checks (a missing
+    source is `NotFound`, then mounts, roots, a folder into itself, and the existing destination). A deny-pattern seam
+    (`AccessEvaluator.CheckMoveEnds`) exists for the planned deny patterns (issue 58) to refuse a denied source or
+    destination; it allows everything today. The throwing form refuses, before anything is created or moved, a move
+    reached with reduced guarantees in a scope that reports race safety (`NetworkRefused`); the `Try` form performs
+    and marks it.
+  - **Residual risk (threat model R32).** On Linux and macOS the source is named by its entry, because a rename cannot
+    use a descriptor: an entry swapped between the metadata read and the rename is moved as what it now is, inside the
+    verified folder (the class of R23), and the check after the rename then reports `Changed` (the move may already
+    have happened). A destination planted in the window is `Exists`, never followed or replaced. On Windows the
+    decision is made on the renamed handle. The source and an overwritten destination are read again immediately
+    before the rename; see *Race re-checks* above for what remains.
+  - **Consumer impact:** none for existing code, since the members are new. A tool that renames with
+    `System.IO.File.Move` or `Directory.Move` gets the scope's link, hard-link, root, and mount rules by using
+    `Scope.Move`; a case-only rename needs two steps.
 
 - **A root inside another root is opened through that root, under the link mode (issue 54).** A root that lies inside
   another root of the same scope (for example `docs` and `docs/shared`) used to be opened by its own path, so a link
@@ -125,7 +268,7 @@ to a folder on the way is followed like any path there (rule G9 below). **This r
     opt-out**, because the shared command-line contract has no `--allow-hard-links` switch.
   - `Follow` and `Scope.Trusted()` are **unchanged**: the link (or hard link) is replaced as a name.
   - `CreateNew` still refuses any existing entry, a link included (even a dangling one), with `Exists` at every level,
-    and `Delete` still removes the link itself (G1 below changes that at `Block` with the later `Move` step).
+    and `Delete` still removes the link itself at `Within` and `Follow` (G1 below refuses it at `Block`).
     `Scope.Check(path, ScopeAccess.Write)` stays lexical, as for a read: it allows a link name and a hard-linked name
     that the write then refuses, so an allowed check is not a promise.
   - **Consequences.** Replacing a target needs write access to the target's **folder**, not only the file, so a write
@@ -135,10 +278,18 @@ to a folder on the way is followed like any path there (rule G9 below). **This r
     when it is opened. Ownership, access-control lists, extended attributes, alternate data streams, and the creation
     time of the target are not preserved, as for any overwrite. Threat model R28 lists the residual risks.
 - **Rules decided on 2026-12-29 for the cases that were undecided (decision C14).** The owner decided nine rules, G1 to
-  G9. **This release implements G4, G5, G7, G8, and G9 (writes, `CreateNew`, and the order of faults). It does NOT
-  change `Delete` and does NOT add `Move`**: G1, G2, G3, and G6 are decided and recorded here and in the design so
-  that the later step that adds `Move` and changes `Delete` can implement them; nothing in this release depends on them.
+  G9. **This release implements all nine, G1 to G9 (`Delete`, `Move`, writes, `CreateNew`, and the order of faults).**
   - **Implemented in this release**
+    - **G1 - `Delete` of a link at `Block` is refused** with `LinkRefused`: `Block` never touches a link. **This
+      reverses "`Delete` removes the link itself at every level"** of 0.1.0 to 0.3.0; `Within` and `Follow` keep
+      removing the link, never its target (see the first bullet of this section).
+    - **G2 - `Delete` and `Move` of a hard-linked name are refused** with `HardLinkRefused` in the contained modes
+      unless `AllowHardLinks`; with it the operation acts on the name.
+    - **G3 - a `Move` with overwrite onto a hard-linked destination follows G2:** `HardLinkRefused` unless
+      `AllowHardLinks`, and then only that name is replaced (also refused when `overwrite` is false, as the existing
+      name is judged first).
+    - **G6 - a moved link is not checked again at move time;** a link is decided when it is used (see the `Move` bullet
+      of this section).
     - **G4 - no per-root read-only flag.** The target of a write through a link at `Within` must be under a root of the
       **same scope**, and that scope must not be read-only (`OutsideRoots`, `Denied` for the file of a file root or any
       target of a read-only scope). This is what the code already did (C13); it is now stated and tested.
@@ -161,17 +312,9 @@ to a folder on the way is followed like any path there (rule G9 below). **This r
       through a link at the **final name**, but a link to a folder **on the way** is followed like any path, so a write
       to `linked-folder/out.pdf` lands wherever the link leads. Behavior unchanged; the guarantees text (README, design,
       threat model R29, user guide) now says "at the final name" exactly.
-  - **Decided, taking effect with the later step that implements `Move` and changes `Delete` (not in this release)**
-    - **G1 - `Delete` of a link at `Block` will be refused** with `LinkRefused`: `Block` never touches a link. **This
-      reverses "`Delete` removes the link itself at every level"** of 0.1.0 to 0.4.0; `Within` and `Follow` keep
-      removing the link, never its target.
-    - **G2 - `Delete` and `Move` of a hard-linked name will be refused** with `HardLinkRefused` in the contained modes
-      unless `AllowHardLinks`; with it the operation acts on the name.
-    - **G3 - a `Move` with overwrite onto a hard-linked destination follows G2.**
-    - **G6 - a moved link is not checked again at move time;** a link is decided when it is used.
 
-Effect on the consumers of FileScope (the follow level is unchanged in this release, so a consumer that uses only
-`Scope.Trusted()` is unaffected by the write changes):
+Effect on the consumers of FileScope (the follow level keeps its behavior in this release, so a consumer that uses only
+`Scope.Trusted()` is unaffected by the write and `Delete` changes; `Move` is new and affects none):
 
 - **ApiMark 0.3.0**: its pages are written through a `Block` scope without `AllowHardLinks`: a symbolic link or junction
   at a page path is now refused with `LinkRefused` (its `CreateMarkdown` message "is on its way" is wrong when

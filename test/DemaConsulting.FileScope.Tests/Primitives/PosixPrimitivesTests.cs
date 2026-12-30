@@ -347,6 +347,110 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the classification of every error number of the rename of a move, injected through the rename seam so
+    ///     it holds on every platform: an existing destination or one of the wrong kind is existing, a missing name is
+    ///     missing, a different device is cross-device, EINVAL is an invalid target (a folder into itself, or a file system
+    ///     without the exclusive flag), a permission error is a denial, and anything else (ENOSYS, EIO, EBUSY) is an
+    ///     <see cref="IOException"/>, with nothing treated as a success.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_MoveName_ErrorNumbers_ClassifiedAsStatusOrIOException()
+    {
+        // Arrange: the error number, and the status it must map to (null for an exception)
+        var notEmpty = OperatingSystem.IsMacOS() ? 66 : 39;
+        var noSys = OperatingSystem.IsMacOS() ? 78 : 38;
+        var cases = new (int Errno, ChangeStatus? Status)[]
+        {
+            (17, ChangeStatus.Exists), (notEmpty, ChangeStatus.Exists), (21, ChangeStatus.Exists), (20, ChangeStatus.Exists),
+            (2, ChangeStatus.NotFound), (18, ChangeStatus.CrossDevice), (22, ChangeStatus.InvalidTarget),
+            (13, ChangeStatus.AccessDenied), (1, ChangeStatus.AccessDenied), (noSys, null), (5, null), (16, null),
+        };
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using var tree = new TestTree();
+        using var root = platform.OpenRoot(tree.Root);
+
+        // The names report a regular file with the identity that was decided on, as the reads before the rename
+        var decided = new ChildMetadata(EntryKind.File, new FileIdentity(7, 42), null, 1);
+        var reported = new PosixPrimitives.StatResult(Mode: 0x81A4, Device: 7, Inode: 42, Links: 1, ChangeStamp: 100, Size: 5, ModifyStamp: 90);
+
+        foreach (var (errno, status) in cases)
+        {
+            var primitives = new ScriptedRenamePrimitives(errno, _ => reported);
+
+            // Act and assert: an exception for the errors that are not decisions, a status for the rest
+            if (status is null)
+            {
+                var thrown = Record.Exception(() => primitives.MoveName(root, "a", root, "b", decided, replacing: null));
+                Assert.IsType<IOException>(thrown);
+            }
+            else
+            {
+                Assert.Equal(status, primitives.MoveName(root, "a", root, "b", decided, replacing: null));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a move that must not replace fails closed where the system has no exclusive rename (the call is
+    ///     missing), with an <see cref="IOException"/> and nothing moved, and never falls back to a check and a rename;
+    ///     a move that replaces does not need the exclusive call and is made.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_MoveName_NoExclusiveRename_FailsClosedNeverCheckThenRename()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only (the replacing rename is renameat)");
+
+        // Arrange: primitives without the exclusive rename, over real folders
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("old.txt", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = platform.OpenRoot(tree.Root);
+
+        // The names report what the real platform reads (the metadata the test decided on), as the reads before the rename
+        PosixPrimitives.StatResult? Real(string name) => platform.StatChild(root, name) is { } m
+            ? new PosixPrimitives.StatResult(0x81A4, m.Identity.Volume, (ulong)m.Identity.FileId, m.LinkCount, 0, 0, 0)
+            : null;
+        var primitives = new ScriptedRenamePrimitives(errno: null, Real);
+
+        // Act
+        var exclusive = Record.Exception(() => primitives.MoveName(root, "a.txt", root, "free.txt", platform.StatChild(root, "a.txt")!, replacing: null));
+        var replaced = primitives.MoveName(root, "a.txt", root, "old.txt", platform.StatChild(root, "a.txt")!, platform.StatChild(root, "old.txt")!);
+
+        // Assert
+        Assert.IsType<IOException>(exclusive);
+        Assert.False(File.Exists(tree.R("free.txt")));
+        Assert.Equal(ChangeStatus.Done, replaced);
+        Assert.Equal("A", File.ReadAllText(tree.R("old.txt")));
+    }
+
+    /// <summary>
+    ///     Validates on a real folder that an exclusive move never replaces a destination created after the caller looked:
+    ///     where the platform has the exclusive rename (always on the supported file systems of Linux and macOS) the move
+    ///     of a file onto an existing name is reported as existing and both entries keep their content.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_MoveName_ExclusiveOntoExistingName_ExistsBothKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("b.txt", "B");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var status = primitives.MoveName(root, "a.txt", root, "b.txt", primitives.StatChild(root, "a.txt")!, replacing: null);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Exists, status);
+        Assert.Equal("A", File.ReadAllText(tree.R("a.txt")));
+        Assert.Equal("B", File.ReadAllText(tree.R("b.txt")));
+    }
+
+    /// <summary>
     ///     Validates that renameat replaces a destination that another handle holds open: the name then holds the new
     ///     content, the holder keeps reading the replaced file, and the source name is gone (Linux and macOS).
     /// </summary>
@@ -717,6 +821,172 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a deletion decided on a name's metadata removes the name only while it still holds that entry:
+    ///     the unchanged name is removed (a link as the link), and a name that was swapped for a link, for another file, or
+    ///     given a hard link after the decision is reported as changed and nothing is removed; a missing name is not found.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteName_StaleOrMatchingExpected_ChangedNothingRemovedOrRemoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: files whose metadata is read, then changed
+        using var tree = new TestTree();
+        tree.Write("match.txt", "M");
+        tree.Write("linked.txt", "L");
+        tree.Write("other.txt", "O");
+        tree.Write("hard.txt", "H");
+        tree.Write("gone.txt", "G");
+        tree.SymbolicLink("sym", tree.O("secret.txt"));
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        ChildMetadata Read(string name) => primitives.StatChild(root, name)!;
+        var match = Read("match.txt");
+        var linked = Read("linked.txt");
+        var other = Read("other.txt");
+        var hard = Read("hard.txt");
+        var gone = Read("gone.txt");
+        var sym = Read("sym");
+
+        // Act: change each name after its metadata was read (the original of a swapped file is kept under another name)
+        File.Move(tree.R("linked.txt"), tree.R("linked.keep"));
+        File.CreateSymbolicLink(tree.R("linked.txt"), tree.O("secret.txt"));
+        File.Move(tree.R("other.txt"), tree.R("other.keep"));
+        File.WriteAllText(tree.R("other.txt"), "NEW");
+        tree.HardLink("hard.second", tree.R("hard.txt"));
+        File.Delete(tree.R("gone.txt"));
+        var matchStatus = primitives.DeleteName(root, "match.txt", match);
+        var linkedStatus = primitives.DeleteName(root, "linked.txt", linked);
+        var otherStatus = primitives.DeleteName(root, "other.txt", other);
+        var hardStatus = primitives.DeleteName(root, "hard.txt", hard);
+        var goneStatus = primitives.DeleteName(root, "gone.txt", gone);
+        var symStatus = primitives.DeleteName(root, "sym", sym);
+
+        // Assert: only the unchanged file and the unchanged link are removed; the link's target is kept
+        Assert.Equal(ChangeStatus.Done, matchStatus);
+        Assert.Equal(ChangeStatus.Done, symStatus);
+        Assert.Equal([ChangeStatus.Changed, ChangeStatus.Changed, ChangeStatus.Changed], [linkedStatus, otherStatus, hardStatus]);
+        Assert.Equal(ChangeStatus.NotFound, goneStatus);
+        Assert.False(File.Exists(tree.R("match.txt")));
+        Assert.False(File.Exists(tree.R("sym")) || new FileInfo(tree.R("sym")).LinkTarget is not null);
+        Assert.NotNull(new FileInfo(tree.R("linked.txt")).LinkTarget);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("other.txt")));
+        Assert.True(File.Exists(tree.R("hard.txt")));
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+    }
+
+    /// <summary>
+    ///     Validates that a refused removal of a decided name is classified by reading the name again: EISDIR is changed, and
+    ///     EPERM (which macOS returns for a folder) is changed when the name now holds a folder or another file, not found
+    ///     when it is gone, and access denied only when the name still holds the decided entry (the removal and the metadata
+    ///     are scripted through the unlink and fstatat seams).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DeleteName_UnlinkRefused_ChangedUnlessNameStillHoldsEntry()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: the decided entry, and the metadata of a folder and another file at its name
+        const int OperationNotPermitted = 1;
+        const int IsAFolder = 21;
+        using var tree = new TestTree();
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var file = new PosixPrimitives.StatResult(Mode: 0x81A4, Device: 7, Inode: 42, Links: 1, ChangeStamp: 100, Size: 5, ModifyStamp: 90);
+        var folder = file with { Mode = 0x41ED };
+        var other = file with { Inode = 43 };
+        var decided = new ChildMetadata(EntryKind.File, new FileIdentity(7, 42), null, 1);
+        ChangeStatus Delete(int errno, PosixPrimitives.StatResult? after) =>
+            new ScriptedUnlinkPrimitives(errno, file, after).DeleteName(root, "f.txt", decided);
+
+        // Act
+        var folderSwapped = Delete(OperationNotPermitted, folder);
+        var fileSwapped = Delete(OperationNotPermitted, other);
+        var stillHeld = Delete(OperationNotPermitted, file);
+        var gone = Delete(OperationNotPermitted, null);
+        var isFolder = Delete(IsAFolder, null);
+
+        // A decided folder is never removed: EISDIR (Linux) and EPERM (macOS) with the folder still there are IsFolder
+        var decidedFolder = new ChildMetadata(EntryKind.Folder, new FileIdentity(7, 42), null, 2);
+        var folderIsDir = new ScriptedUnlinkPrimitives(IsAFolder, folder, folder).DeleteName(root, "f.txt", decidedFolder);
+        var folderPermission = new ScriptedUnlinkPrimitives(OperationNotPermitted, folder, folder).DeleteName(root, "f.txt", decidedFolder);
+
+        // Assert
+        Assert.Equal(ChangeStatus.IsFolder, folderIsDir);
+        Assert.Equal(ChangeStatus.IsFolder, folderPermission);
+        Assert.Equal(ChangeStatus.Changed, folderSwapped);
+        Assert.Equal(ChangeStatus.Changed, fileSwapped);
+        Assert.Equal(ChangeStatus.AccessDenied, stillHeld);
+        Assert.Equal(ChangeStatus.NotFound, gone);
+        Assert.Equal(ChangeStatus.Changed, isFolder);
+    }
+
+    /// <summary>
+    ///     Validates that a move reads both names again immediately before the rename and moves nothing when the source,
+    ///     or a destination that is to be replaced, is not the entry that was decided on (swapped for a link, for another
+    ///     file, given a hard link, or gone), while an exclusive move to a free name needs no destination read.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_MoveName_SourceOrDestinationChanged_ChangedNothingMoved()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("src.txt", "S");
+        tree.Write("src-other.txt", "S2");
+        tree.Write("src-hard.txt", "S3");
+        tree.Write("src-gone.txt", "S4");
+        tree.Write("dst-other.txt", "D");
+        tree.Write("dst-gone.txt", "D2");
+        tree.Write("dst-hard.txt", "D3");
+        tree.Write("dst-ok.txt", "OLD");
+        tree.Write("mv.txt", "M");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        ChildMetadata Read(string name) => primitives.StatChild(root, name)!;
+        var src = Read("src.txt");
+        var srcOther = Read("src-other.txt");
+        var srcHard = Read("src-hard.txt");
+        var srcGone = Read("src-gone.txt");
+        var dstOther = Read("dst-other.txt");
+        var dstGone = Read("dst-gone.txt");
+        var dstHard = Read("dst-hard.txt");
+        var dstOk = Read("dst-ok.txt");
+        var mv = Read("mv.txt");
+
+        // Act: change the names after the metadata was read (an original is kept under another name)
+        File.Move(tree.R("src.txt"), tree.R("src.keep"));
+        File.CreateSymbolicLink(tree.R("src.txt"), tree.O("secret.txt"));
+        File.Move(tree.R("src-other.txt"), tree.R("src-other.keep"));
+        File.WriteAllText(tree.R("src-other.txt"), "NEW");
+        tree.HardLink("src-hard.second", tree.R("src-hard.txt"));
+        File.Delete(tree.R("src-gone.txt"));
+        File.Move(tree.R("dst-other.txt"), tree.R("dst-other.keep"));
+        File.WriteAllText(tree.R("dst-other.txt"), "NEW");
+        File.Delete(tree.R("dst-gone.txt"));
+        tree.HardLink("dst-hard.second", tree.R("dst-hard.txt"));
+        var sourceLink = primitives.MoveName(root, "src.txt", root, "n1.txt", src, replacing: null);
+        var sourceOther = primitives.MoveName(root, "src-other.txt", root, "n2.txt", srcOther, replacing: null);
+        var sourceHard = primitives.MoveName(root, "src-hard.txt", root, "n3.txt", srcHard, replacing: null);
+        var sourceGone = primitives.MoveName(root, "src-gone.txt", root, "n4.txt", srcGone, replacing: null);
+        var destinationOther = primitives.MoveName(root, "mv.txt", root, "dst-other.txt", mv, replacing: dstOther);
+        var destinationGone = primitives.MoveName(root, "mv.txt", root, "dst-gone.txt", mv, replacing: dstGone);
+        var destinationHard = primitives.MoveName(root, "mv.txt", root, "dst-hard.txt", mv, replacing: dstHard);
+        var matching = primitives.MoveName(root, "mv.txt", root, "dst-ok.txt", mv, replacing: dstOk);
+
+        // Assert: nothing moved by a difference; the unchanged entries are replaced
+        Assert.Equal([ChangeStatus.Changed, ChangeStatus.Changed, ChangeStatus.Changed], [sourceLink, sourceOther, sourceHard]);
+        Assert.Equal(ChangeStatus.NotFound, sourceGone);
+        Assert.Equal([ChangeStatus.Changed, ChangeStatus.Changed, ChangeStatus.Changed], [destinationOther, destinationGone, destinationHard]);
+        Assert.Equal(ChangeStatus.Done, matching);
+        Assert.False(File.Exists(tree.R("n1.txt")) || File.Exists(tree.R("n2.txt")) || File.Exists(tree.R("n3.txt")) || File.Exists(tree.R("n4.txt")));
+        Assert.Equal("NEW", File.ReadAllText(tree.R("dst-other.txt")));
+        Assert.False(File.Exists(tree.R("dst-gone.txt")));
+        Assert.Equal("D3", File.ReadAllText(tree.R("dst-hard.txt")));
+        Assert.Equal("M", File.ReadAllText(tree.R("dst-ok.txt")));
+    }
+
+    /// <summary>
     ///     Validates that the empty-folder deletion removes only an empty folder: a symbolic link to an empty folder is
     ///     reported as a link and kept (its target too), a file as not a folder, a folder with an entry as not empty, and
     ///     a missing name as not found.
@@ -962,6 +1232,100 @@ public class PosixPrimitivesTests
         /// <inheritdoc/>
         protected override StatResult? StatAt(FsHandle folder, string name) =>
             throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;
+
+        /// <inheritdoc/>
+        protected override string? GetRealPathOfDescriptor(int fd) => null;
+    }
+
+    /// <summary>
+    ///     POSIX primitives whose rename step of <c>MoveName</c> fails with a scripted error number, or, without one, is the
+    ///     real <c>renameat</c> for a replacement and the missing exclusive rename (a system without it) otherwise,
+    ///     injected through the rename seam so the classification of <c>MoveName</c> itself is exercised.
+    /// </summary>
+    /// <remarks>
+    ///     Nothing on disk is touched by a scripted error; the folder handles are only passed through. The names report the
+    ///     metadata the test scripts, as the reads before the rename. The open flags and
+    ///     the directory entry layout are not reached by <c>MoveName</c> and are zero; the other operations it does not
+    ///     reach are not supported.
+    /// </remarks>
+    private sealed class ScriptedRenamePrimitives : PosixPrimitives
+    {
+        /// <summary>The error number the rename fails with, or <see langword="null"/> for the real rename.</summary>
+        private readonly int? _errno;
+
+        /// <summary>The metadata the names report, by name (the read of both names before the rename).</summary>
+        private readonly Func<string, StatResult?> _stat;
+
+        /// <summary>
+        ///     Initializes a new instance of the <see cref="ScriptedRenamePrimitives"/> class.
+        /// </summary>
+        /// <param name="errno">The error number the rename fails with, or <see langword="null"/> for the real rename.</param>
+        /// <param name="stat">The metadata a name reports in the reads before the rename.</param>
+        public ScriptedRenamePrimitives(int? errno, Func<string, StatResult?> stat)
+        {
+            _errno = errno;
+            _stat = stat;
+        }
+
+        /// <inheritdoc/>
+        public override PrimitiveCapabilities Capabilities => PrimitiveCapabilities.HandleEnumeration;
+
+        /// <inheritdoc/>
+        public override bool HardLinkPathsAmbiguous => false;
+
+        /// <inheritdoc/>
+        protected override int ONoFollow => 0;
+
+        /// <inheritdoc/>
+        protected override int ODirectory => 0;
+
+        /// <inheritdoc/>
+        protected override int OCloExec => 0;
+
+        /// <inheritdoc/>
+        protected override int ONonBlock => 0;
+
+        /// <inheritdoc/>
+        protected override int OCreat => 0;
+
+        /// <inheritdoc/>
+        protected override int OExcl => 0;
+
+        /// <inheritdoc/>
+        protected override int ELoop => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentTypeOffset => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentNameOffset => 0;
+
+        /// <inheritdoc/>
+        public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) =>
+            KernelResult.Defer;
+
+        /// <inheritdoc/>
+        protected override int RenameName(int fromDirectory, string from, int toDirectory, string to, bool replace)
+        {
+            if (_errno is not { } errno)
+            {
+                return base.RenameName(fromDirectory, from, toDirectory, to, replace);
+            }
+
+            // A failing call returns -1 and sets errno, which the generated stub stores as the last P/Invoke error
+            Marshal.SetLastPInvokeError(errno);
+            return -1;
+        }
+
+        /// <inheritdoc/>
+        protected override StatResult Stat(nint fd) =>
+            throw new NotSupportedException("not reached by MoveName");
+
+        /// <inheritdoc/>
+        protected override StatResult? StatAt(FsHandle folder, string name) => _stat(name);
 
         /// <inheritdoc/>
         protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;

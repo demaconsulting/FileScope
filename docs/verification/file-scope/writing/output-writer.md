@@ -96,8 +96,9 @@ no temporary file remains after success or failure, and every refusal carries th
 - `FileScope-Writing-OutputWriter-DeleteEmptyFolder`:
   - `OutputWriter_DeleteEmptyFolder_EachKindOfEntry_OnlyEmptyFolderRemoved` - in every mode an empty folder is removed;
     a folder with an entry is `NotEmpty`; a link to an empty outside folder is `LinkRefused` with the hint
-    `use Delete to remove the link itself`, and the link and its target are kept; a file and a missing name are
-    `NotFound`.
+    `use Delete to remove the link itself` (at Block the hint says the block mode never touches a link and that
+    `Delete` removes the link in the within or follow mode), and the link and its target are kept; a file and a missing
+    name are `NotFound`.
   - `OutputWriter_DeleteEmptyFolder_NameBasedFallback_AllowedAndReducedWhenContained` - on the injected name-based
     fallback an empty folder is removed (reduced in the contained modes) and a folder with an entry is `NotEmpty`.
   - `OutputWriter_DeleteEmptyFolder_NestedRoot_RefusedNotRegularFile` - with a second, empty root below the first,
@@ -150,9 +151,72 @@ no temporary file remains after success or failure, and every refusal carries th
     created and written through the stream; an existing file and a folder link are refused with `Exists`; nothing
     changes outside. `OutputWriter_CreateNew_LinkAtName_ExistsInEveryMode` and
     `OutputWriter_CreateNew_FolderLinkDanglingFolderLinkAndHardLink_ExistsInEveryMode` - see *WriteTarget*.
+- `FileScope-Writing-OutputWriter-RootEntries` (decision C16; a file root `f/leaf.txt` under the folder root, and a
+  second hard-link name `hl.txt` of the file, with hard links allowed; the primitives record what they are asked):
+  - `OutputWriter_Delete_DeleteIf_Writes_FileRootLeaf_DeniedByIdentityNothingChanged` - in the within and block modes
+    `Delete` of the file, and of its hard-link name, is `Denied`; `DeleteIf` is `Denied` and the predicate never runs;
+    `WriteFile`, `OpenWriteAtomic`, and `OpenReplace` are `Denied`; and the only removal the primitives were asked for
+    is that of another file (`DeleteName:other.txt`): no temporary file was created, no rename was asked, and the file
+    keeps its content.
+  - `OutputWriter_DeleteStaleTemporaries_FileRootLeaf_Skipped` - a file root with a temporary name is skipped by the
+    cleanup, which still removes the other stale temporary file and reports one removal.
 - `FileScope-Writing-OutputWriter-Delete`:
-  - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedTargetKept` - in every mode a file and a folder link are
-    removed, a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`, and the outside is unchanged.
+  - `OutputWriter_Delete_FileLinkFolderMissing_LinkRemovedOnlyWhereTheModeAllowsLinks` - in every mode a file is
+    removed; a folder link is removed (the outside kept) at Within and Follow and refused with `LinkRefused` naming it,
+    with the link kept, at Block; a folder is `NotRegularFile`, an entry in a missing folder is `NotFound`.
+  - `OutputWriter_Delete_HardLinkedName_RefusedUnlessAllowedOrFollow` - a second name of an outside file is
+    `HardLinkRefused` (kept) in both contained modes unless hard links are allowed, and is removed otherwise; the
+    outside file keeps its content in every case.
+  - `OutputWriter_Delete_FaultOrder_WalkThenMissingAndFolderThenNameRules` - a link on the way is `LinkRefused` naming
+    it before anything about the name, a missing name is `NotFound`, a folder `NotRegularFile`, a link at the name
+    `LinkRefused`, a hard-linked name `HardLinkRefused`, and none is removed.
+  - `OutputWriter_Delete_Changed_RefusedChangedNothingRemoved` - the primitives receive the name and the metadata the
+    decision was made on (a file); with each outcome of the removal forced, `Changed` is `Changed` with the file kept,
+    `NotFound` is `NotFound`, `IsFolder` is `NotRegularFile`, and `AccessDenied` is an `UnauthorizedAccessException`
+    naming the path.
+- `FileScope-Writing-OutputWriter-CreateFolder` (issue 56):
+  - `OutputWriter_CreateFolder_MissingExistingFileAndRoot_CreatedOrNothingToDo` - in every mode nested folders are
+    created (`Created`), a second call, an existing folder, `.` and the absolute root create nothing and are allowed, a
+    file at the name is `Exists` (and unchanged), and a file on the way is `NotFound`.
+  - `OutputWriter_CreateFolder_DurableAndRelaxed_FlushesParentOfEachCreatedFolder` - when durable the steps are the
+    creation of `x`, a flush of `a`, the creation of `y`, and a flush of `a/x`, and nothing more for a folder that
+    exists; when relaxed there is no flush.
+  - `OutputWriter_CreateFolder_NameTakenBetweenReadAndCreation_JudgedByWhatIsThere` - when another creator takes the
+    name before the creation, a folder is a success that created nothing and a file is `Exists` and kept.
+  - `OutputWriter_CreateFolder_SwappedForLinkAfterCreation_RefusedNothingEntered` - when the new folder is replaced by a
+    link to the outside right after the creation, the contained modes report `LinkRefused` and the follow mode
+    `Changed`, and the outside is unchanged.
+- `FileScope-Writing-OutputWriter-Move` (issue 57, decision C15; the primitives are `FaultInjectingPrimitives` over the
+  platform ones, which record the rename calls, hook the steps, and can force the outcome of a rename without making
+  it):
+  - `OutputWriter_Move_FreeAndExistingDestination_ExclusiveOrReplacingRename` - in every mode a free destination is
+    asked of the primitives as an exclusive move (`replace` false), a destination that exists without `overwrite` is
+    `Exists` and the primitives are not asked, an existing file with `overwrite` is a replacing move (`replace` true,
+    the content is the moved file's), and `overwrite` onto a free name is still an exclusive move; the calls recorded
+    are exactly those three.
+  - `OutputWriter_Move_DurableAndRelaxed_FlushesBothFoldersOnceWhenOneFolder` - when durable, a move between two folders
+    records the rename and then a flush of the source folder and of the destination folder, a move inside one folder
+    flushes it once, and a move to missing folders records, in order, the creation of each folder with a flush of its
+    parent, the rename, and the two flushes; when relaxed only the creations and the rename are recorded.
+  - `OutputWriter_Move_Refused_CreatesNoFolderAndRenamesNothing` - at Block a link at the source (`LinkRefused`), a
+    missing source (`NotFound`), and a folder moved into its own subtree (`Unsupported`), each with missing destination
+    folders behind it, record no creation and no rename and leave no folder (the outside is untouched); the allowed move
+    to the same kind of path records the creation of each missing folder and then the rename, so the folders are
+    created only after every decision is made.
+  - `OutputWriter_Move_PassesDecidedEntriesToMoveName` - the primitives receive the metadata of the source that was
+    decided on and, only for a move that replaces, of the destination; an exclusive move to a free name gets none.
+  - `OutputWriter_Move_RenameFails_DestinationFoldersRemain` - with a rename failure forced after the walk (`Exists`,
+    `CrossDevice`, `Changed`), the move is refused, nothing is moved, and the destination folders the walk created
+    remain: the qualified claim that only a move refused by a decision creates no folder.
+  - `OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions` - with each outcome of the rename forced (nothing
+    is moved, `f.txt` is kept): `Exists` is `Exists` (a name taken in between is never replaced), `NotFound` and
+    `Changed` are `Changed`, `CrossDevice` is `MountCrossing`, `InvalidTarget` is `Unsupported`, and `AccessDenied` is
+    an `UnauthorizedAccessException` whose message names the source.
+  - `OutputWriter_Move_NullArgumentsAndOutsideDestination_ThrowOrRefuseBeforeAnyRead` - a null source or destination is
+    an `ArgumentNullException`, and a destination outside the roots is `OutsideRoots` before any entry is read (no
+    `StatChild` or `OpenChild`), with the source kept.
+  - The link, hard-link, root, mount, and fault-order rules of the writer are verified at the system and subsystem
+    levels (`FileScope_Move*`, `WritingSubsystem_Move_*`) and by the evaluator and root-set units, which decide them.
 - `FileScope-Writing-OutputWriter-OpenWriteAtomic`:
   - `AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries`,
     `AtomicWriteStream_Dispose_WithoutCommit_DestinationIntactNoTemporaries`,

@@ -238,3 +238,57 @@ sections:
                 tests:
                   - AccessEvaluator_CheckWriteName_HardLinkLinkAppearedAndFollow_Decided
                   - AccessEvaluator_CheckChangeUnder_FileRootFolderRootAndReadOnly_Decided
+
+              - id: FileScope-Policy-AccessEvaluator-NameEntry
+                title: >-
+                  The AccessEvaluator unit shall decide the entry at a name that an operation acts on without following
+                  it, from the name's metadata: refuse a symbolic link or junction at the block level with the LinkRefused
+                  fault naming the path as the link, allow it at the within and follow levels, in the contained modes
+                  refuse with the HardLinkRefused fault a file with more than one hard link unless hard links are allowed,
+                  and allow a missing name, a single-link file, a folder, a special file, and in the follow mode every
+                  name.
+                justification: |
+                  Decomposes FileScope-Policy-NameRules (decision C14, rules G1 and G2). The block level never touches a
+                  link, in any operation, and a hard-linked name can be a name of a file outside every root. A folder and a
+                  missing name are the operation's own refusals, so the decision is one place for every such operation.
+                tests:
+                  - AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode
+
+              - id: FileScope-Policy-AccessEvaluator-FolderCreation
+                title: >-
+                  The AccessEvaluator unit shall decide the creation of a folder at one place, after the name is known to
+                  be free and before the folder is created, allowing every name until the deny patterns of a scope exist,
+                  and refuse a null path.
+                justification: |
+                  Decomposes FileScope-Policy-CreateFolder (issue 56). The deny patterns of a scope (issue 58) will check the
+                  folder created here, so the call site is fixed now; nothing is refused today, and no rule relies on it.
+                tests:
+                  - AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName
+
+              - id: FileScope-Policy-AccessEvaluator-MoveEnds
+                title: >-
+                  The AccessEvaluator unit shall decide a move from both of its ends at one place, after the move is
+                  otherwise decided and before anything is created or renamed, allowing every pair of ends until the deny
+                  patterns of a scope exist, and refuse a null description of the ends.
+                justification: |
+                  Decomposes FileScope-Policy-Move (issue 57). The deny patterns of a scope (issue 58) will re-check the
+                  source, the destination, and the contents of a folder here, so the call site is fixed now; nothing is
+                  refused today, and no rule relies on it. The name rules of a move are not here: they come first, per
+                  name, from the shared name-entry decision (FileScope-Policy-AccessEvaluator-NameEntry).
+                tests:
+                  - AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds
+
+              - id: FileScope-Policy-AccessEvaluator-RootEntry
+                title: >-
+                  The AccessEvaluator unit shall decide, by file identity and never by path text, whether an entry that an
+                  operation deletes, replaces, or moves is a root: refuse the file of a file root with the Denied fault,
+                  and a folder that is a held root, or, for an entry removed or moved as a whole, that holds a root, with
+                  the NotRegularFile fault; allow a free name, every other entry, and every entry in the follow mode; and
+                  refuse a null path.
+                justification: |
+                  Decomposes FileScope-Policy-RootsNeverChanged (decision C16). One function decides the owner rule that a
+                  root is never changed for Move, Delete, DeleteIf, the replacing writes, and the tree deletion, so they
+                  cannot drift apart (the cleanup and DeleteEmptyFolder make the equivalent identity decision directly),
+                  and the faults are the ones a move already used.
+                tests:
+                  - AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity

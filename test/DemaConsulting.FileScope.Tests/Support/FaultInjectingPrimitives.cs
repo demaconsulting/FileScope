@@ -46,8 +46,14 @@ internal enum PrimitiveOperation
     /// <summary>Replacing a name with another entry of the same folder.</summary>
     ReplaceName,
 
+    /// <summary>Moving a name from one folder to another.</summary>
+    MoveName,
+
     /// <summary>Removing a name from a folder.</summary>
     DeleteChild,
+
+    /// <summary>Removing a name that still holds the entry a decision was made on.</summary>
+    DeleteName,
 
     /// <summary>Reading the permission bits of a handle.</summary>
     GetPermissions,
@@ -179,6 +185,35 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     ///     for a file another user owns in a sticky folder.
     /// </summary>
     public Func<string, bool>? DenyDeleteChild { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the outcome that <see cref="MoveName"/> reports without moving anything, so a test can make the
+    ///     operating system answer with any status (a lost race for the destination name, a cross-device move).
+    /// </summary>
+    public ChangeStatus? ForceMoveStatus { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the outcome that <see cref="DeleteName"/> reports without removing anything, so a test can make the
+    ///     operating system answer with any status (a name that no longer holds the entry that was decided on).
+    /// </summary>
+    public ChangeStatus? ForceDeleteNameStatus { get; set; }
+
+    /// <summary>
+    ///     Gets the metadata <see cref="MoveName"/> was given, in order: the entry decided on at the source and, when
+    ///     replacing, the destination entry.
+    /// </summary>
+    public ConcurrentQueue<(ChildMetadata Source, ChildMetadata? Replacing)> MoveArguments { get; } = new();
+
+    /// <summary>
+    ///     Gets the names <see cref="DeleteName"/> was asked to remove, in order, with the metadata decided on.
+    /// </summary>
+    public ConcurrentQueue<(string Name, ChildMetadata Expected)> DeleteNameArguments { get; } = new();
+
+    /// <summary>
+    ///     Gets the moves requested of the wrapped primitives, in order: the source name, the destination name, and whether
+    ///     the move may replace.
+    /// </summary>
+    public ConcurrentQueue<(string Source, string Destination, bool Replace)> MoveCalls { get; } = new();
 
     /// <summary>
     ///     Gets or sets a function that replaces the mount identifier the wrapped primitives report for a handle, given
@@ -410,6 +445,24 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>The hooks receive the destination name; <see cref="ForceMoveStatus"/> replaces the outcome without moving.</remarks>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        ChildMetadata expectedSource,
+        ChildMetadata? replacing)
+    {
+        Before?.Invoke(PrimitiveOperation.MoveName, destinationName);
+        MoveCalls.Enqueue((sourceName, destinationName, replacing is not null));
+        MoveArguments.Enqueue((expectedSource, replacing));
+        var status = ForceMoveStatus ?? _inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing);
+        After?.Invoke(PrimitiveOperation.MoveName, destinationName);
+        return status;
+    }
+
+    /// <inheritdoc/>
     /// <remarks>The hooks receive the real path of the flushed file.</remarks>
     public void FlushFile(FsHandle file)
     {
@@ -435,6 +488,21 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.DeleteChild, name);
         var status = DenyDeleteChild?.Invoke(name) == true ? ChangeStatus.AccessDenied : _inner.DeleteChild(folder, name);
         After?.Invoke(PrimitiveOperation.DeleteChild, name);
+        return status;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     The hooks receive the name as <see cref="PrimitiveOperation.DeleteName"/>; <see cref="DenyDeleteChild"/> denies it
+    ///     too, and <see cref="ForceDeleteNameStatus"/> replaces the outcome without removing anything.
+    /// </remarks>
+    public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected)
+    {
+        Before?.Invoke(PrimitiveOperation.DeleteName, name);
+        DeleteNameArguments.Enqueue((name, expected));
+        var status = ForceDeleteNameStatus
+            ?? (DenyDeleteChild?.Invoke(name) == true ? ChangeStatus.AccessDenied : _inner.DeleteName(folder, name, expected));
+        After?.Invoke(PrimitiveOperation.DeleteName, name);
         return status;
     }
 

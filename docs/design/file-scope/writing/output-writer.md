@@ -3,8 +3,9 @@
 #### Purpose
 
 `OutputWriter` (internal, `src/DemaConsulting.FileScope/Writing/OutputWriter.cs`) writes outputs atomically (whole or
-streamed), replaces an output at open time, creates files exclusively, deletes single entries (a file or link, an
-empty folder, or a file the caller's inspection accepts), and removes the stale temporary files of killed writes,
+streamed), replaces an output at open time, creates files and folders exclusively, deletes single entries (a file or
+link, an empty folder, or a file the caller's inspection accepts), moves a file, a folder, or a link as a name, and
+removes the stale temporary files of killed writes,
 every change relative to the folder handle that `ParentWalker` verified. It also owns the stable temporary-name
 contract that its writes create and its cleanup recognizes.
 Writing a file in place writes through a symbolic link or a hard link at its name, and a killed run leaves a truncated
@@ -22,6 +23,8 @@ the link's target is replaced at Within when it is under a folder root.
 | `TemporaryDigits` | `const int` | 12, the lowercase hexadecimal digits of randomness in a temporary name (internal). |
 | `MaxTemporaryAttempts` | `const int` | 8, how many random temporary names are tried. |
 | `LinkAtNameHint` | `const string` | The hint of a link refused by a deletion that never removes one. |
+| `MountCrossingHint` | `const string` | The fix of a move between mounted file systems. |
+| `InvalidTargetHint` | `const string` | The fix of a folder moved into itself or onto no exclusive rename. |
 | `InspectionStream` | nested `Stream` | The read-only view of the opened file that a `DeleteIf` predicate reads. |
 | `StaleTemporary` | nested record struct | A cleanup candidate: name, decided identity, and reduced flag. |
 
@@ -87,7 +90,9 @@ without the content and the later commit. `Scope` has already checked the change
 
 1. `Parents.ReachWriteTarget(path, createMissing: true, refuseReduced)`; a refusal is returned and nothing is created.
 2. `InspectDestination` as in step 2 of `WriteFile`: a folder or special file is refused with `NotRegularFile`; a
-   hard-linked file is refused with `HardLinkRefused` unless allowed; a regular file's permission bits are kept (Linux
+   hard-linked file is refused with `HardLinkRefused` unless allowed; **the file of a file root, however it was reached,
+   is refused with `Denied` before anything is created** (decision C16, `AccessEvaluator.CheckRootEntry`, by identity);
+   a regular file's permission bits are kept (Linux
    and macOS) less the setuid, setgid, and sticky bits; a missing name needs nothing, and a link at the name was
    already decided by step 1 (at Follow it is replaced as a name).
 3. `CreateTemporary` creates a temporary file of the stable pattern exclusively, owner-only when permissions were kept.
@@ -145,14 +150,144 @@ does not hold the written file. The folder handle stays with the caller.
 **`Discard(folder, temporary, temporaryName)`** (internal) - close the temporary file, then remove its name (best
 effort); the destination is never touched.
 
-**`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`), then
-`DeleteChild` of the final name: `Done` is allowed, `IsFolder` is `NotRegularFile`, and `NotFound` is `NotFound`. A link
-is removed as the link and a hard link removes only that name. **Decided, not in effect in this release** (decision C14,
-see *Decided Rules for Delete and Move* in the Policy design): at `Block` the deletion of a link is refused with
-`LinkRefused` (G1), and in the contained modes the deletion of a hard-linked name is refused with `HardLinkRefused`
-unless the scope allows hard links, and then removes only the name (G2); both are rules of the final name, so they are
-decided after the walk and before the removal. `Move`, which does not exist yet, will follow G1, G2, G3 (an overwrite
-onto a hard-linked destination), and G6 (a moved link is not checked again).
+**`Delete(string path, bool refuseReduced)`** - `Reach` without creating folders (and `refuseReduced`); a refusal is
+returned. Then `StatChild` of the final name, relative to the parent handle and without following a link (a denial of
+the metadata throws `UnauthorizedAccessException` naming the path as written): a missing name is `NotFound` and a folder
+that is not a link is `NotRegularFile` (the operation's own refusals, first in the fault order); then
+`AccessEvaluator.CheckNameEntry(metadata, path)` (decision C14, rules G1 and G2): at `Block` a link at the name is
+refused with `LinkRefused` (`PathDecision.RefuseLink(path, path, ...)`, naming the path itself), and in the contained
+modes a file with more than one hard link is refused with `HardLinkRefused` unless the scope allows hard links; the
+follow mode makes no decision. Then `AccessEvaluator.CheckRootEntry(metadata, path, holdsRoot: false)` (decision C16):
+the file of a file root, reached through a folder root or by a hard-link name of it, is refused with `Denied` by
+identity. Only then `DeleteName(folder, name, metadata)` of the final name with the metadata the decision was made on:
+`Done` is allowed, `IsFolder` is `NotRegularFile`, `Changed` (the name no longer holds the entry decided on) is
+`Changed` with nothing removed, and `NotFound` is `NotFound`. A link is removed as the link at `Within` and `Follow`
+(never its target) and a hard link removes only that name. The entry removed is the entry decided on: on Windows the
+primitive opens the name for deletion without deletion sharing and verifies the decided kind and link count on that very
+handle before marking it for deletion (no window on the entry decided on); on Linux and macOS it reads the name again
+immediately before `unlinkat`, and the window between those two adjacent calls remains: a name swapped in it is removed
+as what it now is, inside the verified folder (threat model R30). `Move` applies the same `CheckNameEntry` to both of
+its names (see below).
+
+**`CreateFolder(string path, bool refuseReduced)`** (requirement `FileScope-Writing-OutputWriter-CreateFolder`,
+issue 56) returns `(bool Created, PathDecision Decision)`:
+
+1. `Parents.ReachWriteTarget(path, createMissing: true, refuseReduced, allowRoot: true)`; a refusal is returned. A root
+   spelled directly comes back as the root outcome (no folder, no I/O) and is returned as a success with `Created`
+   false.
+2. `StatChild` of the final name (denial thrown as for `Delete`). A missing name that is the target of a link at the
+   written name (`ParentResult.ViaLink`, a dangling link) is `Exists`: nothing is created through a link.
+3. A missing name: `AccessEvaluator.CheckFolderCreation` (the place deny patterns will decide; it allows every name
+   today), then `Primitives.CreateFolder` relative to the parent handle: `Done` sets `Created` and, when durable,
+   flushes the parent; `Exists` (another creator won) re-reads the name and judges what is there; `NotFound` (the parent
+   vanished) is `Changed`; `AccessDenied` throws.
+4. An existing name: a folder continues to step 5; a link is decided by the mode (the contained modes resolved or
+   refused it in step 1, so a link read here appeared after and is `Changed`; at `Follow` the link is followed by path
+   with `PathWalker.OpenFollowing`, and a link to a folder is a success while a link to a file or a dangling link is
+   `Exists`); any other entry is `Exists`.
+5. Open the name relative to the parent handle without following, with `PathWalker.OpenChild` (the `ReadFolder` intent,
+   the written segments, `requestedFromListing: false`), which decides as a walk decides the end of a path: locality,
+   mount boundary, settled confirmation, real path under a root, and in the block mode the spelling. A name that is gone
+   or no longer a folder is `Changed` (so is a link swapped in after the creation at `Follow`), and a link swapped in at
+   the contained modes is `LinkRefused`; the handle is only a proof and is closed. With `refuseReduced`, a folder that
+   ran with reduced guarantees is `NetworkRefused`.
+
+`Exists` is the operation's own check and comes after the walk, as for `CreateNew`. Parent folders the reach created
+stay when the name is refused afterwards (a file, a dangling link); no folder is ever created through a link.
+
+**`Move(string source, string destination, bool overwrite, bool refuseReduced)`** (requirement
+`FileScope-Writing-OutputWriter-Move`, issue 57, decision C15) returns a `PathDecision`. A move acts on names and never
+follows a link, at the source or at the destination, and never copies:
+
+1. **Gates of both paths**: `Parents.Gate(source, refuseReduced)`, then `Parents.Gate(destination, refuseReduced)`; the
+   first refusal is returned (the lexical decision, `Denied` for a file root or a read-only scope, `NetworkRefused`
+   for a
+   root with reduced guarantees that the caller cannot report). Both gates come before either walk, so a gate fault of
+   the destination is reported before a fault of the walk of the source (decision C14, rule G7).
+2. **Walk of the source**: `Parents.ReachGated(sourceGate, source, createMissing: false, refuseReduced)` opens the
+   source's folder under the link mode; a refusal is returned.
+3. **Walk of the destination**:
+   `Parents.ReachGated(destinationGate, destination, createMissing: true, refuseReduced, beforeCreate)` opens the
+   destination's folder and creates the missing ones, but only after the move is decided: the `beforeCreate` callback
+   runs `DecideMove` once with the deepest existing folder, before the first folder is created (the destination name is
+   then known to be free), so a move refused by a decision creates no folder; a refusal ends the reach with nothing
+   created. A failure of the rename itself (step 5) can leave the folders created here. When the destination's folder
+   already exists the callback is not called and `DecideMove` runs now with that folder, reading the destination name in
+   it. The first fault of the two walks wins.
+4. **`DecideMove`** takes every decision, in this order, and returns the first refusal:
+   1. the name rules through `AccessEvaluator.CheckNameEntry` (decision C14, rules G1 and G2), on the metadata of the
+      source name and then of the destination name, each read relative to its folder with `StatChild` and never
+      following a link (a denied read throws `UnauthorizedAccessException` naming the path as written): at `Block` a
+      link at either name is `LinkRefused`, naming that path; in the contained modes a hard-linked file (link count
+      above one) is `HardLinkRefused` unless `AllowHardLinks`, for the source and for an existing destination name, also
+      when `overwrite` is false; the follow mode makes no hard-link decision. At `Within` and `Follow` a link at the
+      source is moved as a name and its target is not checked again (rule G6), and a link at the destination is only
+      ever replaced as a name;
+   2. the source is missing: `NotFound`;
+   3. the operation's own checks, `CheckOwn`, in this order:
+      1. two folders on different mounted file systems (`GetMountId` of the source's folder and the destination's
+         folder, where the primitives report a mount): `MountCrossing` with the hint to copy, then delete the original;
+         never copied;
+      2. the roots, by identity and never by path text (`AccessEvaluator.CheckRootEntry`, shared with every other
+         operation, decision C16): the file of a file root
+         (`RootSet.IsFileRootLeaf`), as the source or as the destination, is `Denied`; a source or destination folder
+         that is a held root (`RootSet.IsRoot`), or a source folder that holds a root (`RootSet.HoldsRoot`), is
+         `NotRegularFile`;
+      3. a source folder that is itself another mount point (`IsOtherMount`, which opens it for its facts and compares
+         its mount): `MountCrossing`;
+      4. a source folder moved into itself or its own subtree, when `RootSet.StandsInside` says the destination's
+         folder chain contains the source's identity: `Unsupported` with `InvalidTargetHint`; a chain that cannot be
+         told is left to the system, which refuses it (`EINVAL` on Linux and macOS, access denied on Windows);
+      5. the entry at the destination (`CheckDestinationEntry`): a free name is allowed; a destination that is the
+         source (the same identity: the same entry, a case-only rename on a case-insensitive file system, a hard link
+         of the source when hard links are allowed) is `Exists`; a folder source never replaces an existing entry
+         (`Exists`); a destination that is a folder or a special file is never replaced (`Exists`, also with
+         `overwrite`); a file or link name is replaced only when `overwrite` is true, and is otherwise `Exists`;
+   4. `AccessEvaluator.CheckMoveEnds` with a `MoveEnds` of both ends (the seam for the deny patterns of issue 58, which
+      re-check both the source and the destination and, for a folder, its contents; it allows everything today).
+
+   `DecideMove`'s verdict: the decision, the source's metadata, the destination's metadata, and whether the move
+   replaces an existing destination name. At `Within` and `Follow` a link at the destination, a folder link included, is
+   a link name: it is replaced as a name when `overwrite` is true (the link's target is untouched, never followed, and
+   no `OutsideRoots` decision is made for it; decision U1) and is `Exists` otherwise.
+5. **Creation and the move**: the missing destination folders are created by the walk of step 3 only now, and the name
+   is moved with
+   `Primitives.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, sourceMetadata, destinationMetadata or null)`,
+   one rename relative to both held folders. A free destination is an exclusive rename (a name created in between is
+   `Exists`, never overwritten) and a folder is always exclusive; only a file or link name read at the destination, with
+   `overwrite`, is replaced as a name, and then the decided destination is handed to the primitive, which reads it again
+   immediately before the rename (`Changed` when it is gone or another entry). Both ends are verified in the primitive:
+   the source on every platform, the destination to replace on every platform (see *Primitives* and threat model R32,
+   which covers replacing an existing destination). There is no check-then-rename: where the system cannot move
+   exclusively the primitive fails the move.
+6. **Mapping of the primitive's status**: `Done` goes on; `Exists` is `Exists` (the destination was taken during the
+   move); `CrossDevice` is `MountCrossing` (a real `EXDEV` or `STATUS_NOT_SAME_DEVICE`, never copied); `InvalidTarget`
+   is `Unsupported` with `InvalidTargetHint`; `AccessDenied` throws `UnauthorizedAccessException` naming the source (on
+   Windows a folder with a file open inside it is denied by the system); any other status (`NotFound`, `Changed`) is
+   `Changed` (a source or a destination to replace that no longer is the entry decided on, nothing moved). An
+   operating-system error that is not a status propagates as `IOException`, such as a sharing violation (error 32) on
+   Windows for a source or folder another process holds open without delete sharing, or a file system without an
+   exclusive rename (`ENOSYS`, `ENOTSUP`).
+7. **Flush**: with `Durability.Durable` both folders are flushed after the move (`FlushFolder`), the destination's
+   once only when it is the same folder as the source's (compared by identity with `GetInfo`).
+8. **POSIX confirmation**: where opened names are not pinned and the primitives read identity from a handle
+   (`ConfirmsReplacement`, Linux and macOS), `StatChild` of the destination name must show the identity that was
+   decided on, otherwise the result is `Changed` (the move may already have happened). On Windows the source is checked
+   on the handle that is renamed (a mismatch is `Changed` from the primitive), so there is no window on the source; the
+   window on a replaced destination is narrowed by the re-read and remains (threat model R32).
+9. Return the allowed decision for the source, marked `ReducedGuarantees` when either folder was reached with reduced
+   guarantees.
+
+**Reduced guarantees**: with `refuseReduced` set (the throwing `Move`), a root with reduced guarantees is refused in
+step 1 and a folder reached with reduced guarantees is refused with `NetworkRefused` in step 2 or 3, before anything is
+created or moved (the walk checks every folder before it creates in it), so the throwing form refuses before any
+change; the `Try` form (`refuseReduced` false) performs the move and marks the decision (step 9).
+
+The decisions and the rename are separate calls on POSIX, so a source name swapped between them is moved as whatever it
+now is, inside the folder already verified (threat model R32, the class of R23, no privilege amplification), and the
+confirmation of step 8 then reports `Changed`; a destination folder or source folder swapped for a link redirects
+nothing, because the rename uses the held folders and no name above them, and a destination created or planted in the
+window is `Exists` and never followed or replaced.
 
 **`DeleteEmptyFolder(string path, bool refuseReduced)`** (requirement
 `FileScope-Writing-OutputWriter-DeleteEmptyFolder`, issue 30):
@@ -169,9 +304,10 @@ onto a hard-linked destination), and G6 (a moved link is not checked again).
 3. `DeleteEmptyFolder` of the final name, one primitive call that decides on the entry itself: `Done` is allowed (marked
    reduced when reaching the folder was), `NotEmpty` is `NotEmpty`, `Link` is `LinkRefused` (built with
    `PathDecision.RefuseLink(path, path, ...)`, so the path itself is named as the link) with the hint
-   `use Delete to remove the link itself` (no link mode makes this operation follow or remove a link), `NotFolder` and
-   `NotFound` are `NotFound` (the convention for a folder intent on a non-folder, as `List` reports a file), and
-   `AccessDenied` throws `UnauthorizedAccessException`.
+   `use Delete to remove the link itself` at `Within` and `Follow` (at `Block` the hint says the block mode never
+   touches a link and that `Delete` removes the link in the within or follow mode; no link mode makes this operation
+   follow or remove a link), `NotFolder` and `NotFound` are `NotFound` (the convention for a folder intent on a
+   non-folder, as `List` reports a file), and `AccessDenied` throws `UnauthorizedAccessException`.
 
 **`DeleteIf(string path, Func<Stream, bool> predicate, bool refuseReduced)`** (requirement
 `FileScope-Writing-OutputWriter-DeleteIf`, issue 31) returns `(bool Deleted, PathDecision Decision)`:
@@ -191,7 +327,8 @@ onto a hard-linked destination), and G6 (a moved link is not checked again).
    with reduced guarantees on Linux or macOS.
 3. When `refuseReduced` is set and the parent or the opened entry ran with reduced guarantees, refuse with
    `NetworkRefused` before the predicate runs.
-4. Take the facts of the decision as the inspected facts, and run the predicate on an `InspectionStream` over the
+4. Take the facts of the decision as the inspected facts. **The file of a file root is refused with `Denied` here, by
+   identity, before the predicate runs** (decision C16). Run the predicate on an `InspectionStream` over the
    opened handle, disposed when the predicate returns or throws; an exception propagates and the handle is closed, so
    nothing is deleted. A declined file returns `(false, allowed)` (marked reduced when the operation was).
 5. Read the facts again and require the kind, identity, link count, length, last write time, change stamp, and
@@ -216,7 +353,16 @@ folder reached with reduced guarantees creates, replaces, and removes nothing.
 the walk of `Reach` or `ReachWriteTarget` (a refused folder on the way, a file root, a reduction the caller cannot
 report), then the rule of the final name (a link at the name, then in `InspectDestination` a hard-linked name with
 `HardLinkRefused` and a folder or special file with `NotRegularFile`), then the operation's own check (`Exists` for
-`CreateNew`, `NotEmpty` for `DeleteEmptyFolder`). A link on the way and a hard-linked name beyond it is the link's
+`CreateNew` and `CreateFolder`, `NotEmpty` for `DeleteEmptyFolder`). `Delete` reads the name once after the walk: a
+missing name (`NotFound`) and a folder (`NotRegularFile`) first, then the name rules of `CheckNameEntry` (`LinkRefused`
+at `Block`, `HardLinkRefused`), then the root rule of `CheckRootEntry` (`Denied` for the file of a file root, decision
+C16), then the removal. `DeleteIf` decides the root rule on the opened entry, after the open decision and before the
+predicate runs, and a replacing write decides it in `InspectDestination` after the name rules and before any
+temporary file is created. `Move` decides the gates of both paths, then the walk of the source
+and of the destination, then the name rules of the source and of the existing destination, then its own checks
+(`NotFound`, the mounts, the roots, a folder into itself, `Exists`) and the seam `CheckMoveEnds`, and only then creates
+folders and renames (requirement `FileScope-Writing-OutputWriter-Move`). A link on the way and a hard-linked name beyond
+it is the link's
 fault; a link at the name whose target is hard-linked is the link's fault at `Block` and `HardLinkRefused` at `Within`;
 an existing entry in a refused folder is the folder's fault, not `Exists`.
 
@@ -239,7 +385,9 @@ an existing entry in a refused folder is the folder's fault, not `Exists`.
    unless `AllowHardLinks`, an entry on another mount, or one not on a known local file system without the opt-in are
    skipped, and so is a name whose open the operating system refuses (`IsEntryRefusal`: an
    `UnauthorizedAccessException`, such as a file the process may not read on Linux and macOS, or on Windows an
-   `IOException` for a sharing violation). The opened facts must still be a `File`, and
+   `IOException` for a sharing violation). The opened facts must still be a `File`, **not the file of a file root**
+   (`RootSet.IsFileRootLeaf`, by identity; decision C16: such a file is skipped like any refused entry, the cleanup
+   never faults for one entry), and
    `DateTime.UtcNow - LastWriteTimeUtc >= minimumAge`, so a time
    in the future is never old enough. The name, identity, and reduced flag are recorded and the handle is closed.
 4. With `refuseReduced` set, any reduced candidate refuses the whole cleanup with `NetworkRefused` before anything is
@@ -286,9 +434,10 @@ read-only, behaves as the operating system's rename does:
   write fail with `UnauthorizedAccessException`, and the destination is unchanged.
 
 The fallback rename class serves file systems that do not know the POSIX-semantics rename. The FAT family
-and exFAT are among them, and they are not local, so the contained modes refuse them. No operation needs an exclusive
+and exFAT are among them, and they are not local, so the contained modes refuse them. No write needs an exclusive
 rename: `CreateNew` and the temporary file are created with one exclusive create (`O_CREAT | O_EXCL | O_NOFOLLOW` or
-`FILE_CREATE`) and are never renamed over a name that must not exist.
+`FILE_CREATE`) and are never renamed over a name that must not exist. `Move` is the operation that renames the user's
+own name, with `MoveName` (see *Move per Operating System*).
 
 `OpenReplace` renames the temporary file while it is still open and empty, so the rules above apply to the destination
 that is replaced. After the replacement the stream's own handle differs per operating system:
@@ -317,6 +466,37 @@ that is replaced. After the replacement the stream's own handle differs per oper
 - **Name-based fallback** - the file is opened sharing deletion and deleted by joined path after a path-derived identity
   check; the operation is reported with reduced guarantees in the contained modes.
 
+#### Move per Operating System
+
+The move is the primitives' `MoveName`, one rename relative to both held folders (see the Primitives design); the
+platform behavior that `Move` relies on:
+
+- **Linux** - `renameat2` with `RENAME_NOREPLACE` (syscall 316 on x64, 276 on Arm64) for a free destination and for a
+  folder, plain `renameat` for the replacement of a file or link name. Measured on ext4 under WSL2 (kernel 6.6): the
+  exclusive rename works for a file, a folder, and a symbolic link source; any existing destination, a dangling
+  symbolic link included, and a folder onto a file, is `EEXIST`; a folder into its own subtree is `EINVAL`; the plain
+  rename over a symbolic link replaces the name and leaves the target untouched.
+- **macOS** - `renameatx_np` with `RENAME_EXCL`, plain `renameat` for a replacement. This path could not be run while
+  the move was written; its code and test
+  (`MacPrimitivesTests.MacPrimitives_MoveName_RenameAtxNpExcl_MovesFreeNamesRefusesExisting`) first run in CI, so it is
+  not claimed as verified here.
+- **Windows (NTFS)** - the source is opened relative to the held source folder with `DELETE | FILE_READ_ATTRIBUTES` and
+  `FILE_OPEN_REPARSE_POINT`, its identity is compared with the decided entry (a mismatch is `Changed`, decided on the
+  renamed handle), and `FileRenameInformationEx` (POSIX semantics, plus replace-if-exists when replacing) is set with
+  the destination folder handle as the root directory, with `FileRenameInformation` as the fallback. Measured on NTFS:
+  a folder with a file open inside it is denied by the system (`UnauthorizedAccessException`); a source or folder that
+  another process holds open without delete sharing fails with a sharing violation (`IOException`, error 32); a
+  read-only destination file is not overridden (access denied); and NTFS replaces a junction name with that rename, so
+  a folder link at the destination is replaced as a name like every other link (decision C15 records that folder links
+  are replaced as names and that the rule "a folder-link destination is `Exists`" was not adopted).
+- **Name-based fallback** - .NET has no exclusive rename, so a move that must not replace fails closed with
+  `IOException` unless the destination exists (then `Exists`); only the replacement of a file or link name is performed
+  (`File.Move` with overwrite). These are reduced guarantees.
+
+A file system or kernel without the exclusive flag (`EINVAL`, `ENOSYS`, `ENOTSUP`, a missing symbol) fails the move:
+`EINVAL` is `InvalidTarget` (`Unsupported`, with `InvalidTargetHint`) and the others are `IOException`. A move is never
+done as a check followed by a rename.
+
 #### Error Handling
 
 Decisions are returned. `AccessDenied` from the primitives, and an `UnauthorizedAccessException` from `StatChild` when
@@ -333,22 +513,38 @@ a write through a link the leftover is in the target's folder, which can differ 
 write through a link needs write access to the target's folder, not only the file, and fails with
 `UnauthorizedAccessException` otherwise.
 
+`Move` returns its refusals as decisions (`Exists`, `NotFound`, `MountCrossing`, `NotRegularFile`, `Denied`,
+`Unsupported`, `LinkRefused`, `HardLinkRefused`, `Changed`, `NetworkRefused`). A denial by the operating system
+(a metadata read, or `AccessDenied` from the rename) throws `UnauthorizedAccessException` naming the path as written
+(the source for the rename), and other operating-system errors propagate as `IOException`; nothing is copied, and
+folders created for the destination are only ever created after every decision allowed the move.
+
 #### Dependencies
 
-- **Writing** - `ParentWalker` (`ReachWriteTarget` for the writes, `Reach` for the creation and the single deletions,
-  and `ReachFolder` for the cleanup) and `ParentResult` (with its `Root` and
-  `Requested`); `AtomicWriteStream`, which `OpenWriteAtomic` creates.
-- **Policy** - `PathWalker.OpenChild`, which `DeleteIf` and `DeleteStaleTemporaries` use to open and decide on a name,
+- **Writing** - `ParentWalker` (`ReachWriteTarget` for the writes and `CreateFolder`, `Reach` for the creation and the
+  single deletions, `Gate` and `ReachGated` for `Move`, and `ReachFolder` for the cleanup), `ReachGate`, and
+  `ParentResult` (with its `Root`, `Requested`, `IsRoot`, and `ViaLink`); `AtomicWriteStream`, which `OpenWriteAtomic`
+  creates.
+- **Policy** - `PathWalker.OpenChild`, which `DeleteIf`, `DeleteStaleTemporaries`, and `CreateFolder` use to open and
+  decide on a name, `PathWalker.OpenFollowing` (a link in `CreateFolder` at `Follow`),
   `AccessEvaluator.CheckWriteName`, which `InspectDestination` uses (reached through `PathWalker.Evaluator`),
-  `RootSet.IsRoot`, which `DeleteEmptyFolder` uses to refuse a held root, and `Durability` (ScopeOptions), read through
-  `ParentWalker.Durability`, which decides whether a write flushes its content and its folder.
+  `AccessEvaluator.CheckNameEntry`, which `Delete` and `Move` use, `AccessEvaluator.CheckFolderCreation`, which
+  `CreateFolder` uses, `AccessEvaluator.CheckMoveEnds` (with `MoveEnds`), which `Move` uses,
+  `RootSet.IsRoot`, which `DeleteEmptyFolder` and `Move` use to refuse a held root, `RootSet.IsFileRootLeaf`,
+  `RootSet.HoldsRoot`, and `RootSet.StandsInside`, which `Move` uses to decide by identity, and `Durability`
+  (ScopeOptions), read through `ParentWalker.Durability`, which decides whether a write flushes its content and its
+  folder.
 - **Paths** - `PathDecision`, `PathFault`, and `FsPath.Join` (the path of a cleanup candidate as reported).
-- **Primitives** - `StatChild`, `GetInfo`, `ListNames`, `SetPermissions`, `CreateFile`, `ReplaceName`,
-  `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`, `OpenIntent.Facts`, `OpenedNamesPinned`,
-  `FlushFile`, `FlushFolder`, `Capabilities` (`HandleIdentity`), and `FsHandle` (`Write`, `OpenWriteStream`, `Native`).
+- **Primitives** - `StatChild`, `GetInfo`, `ListNames`, `SetPermissions`, `CreateFile`, `CreateFolder`, `ReplaceName`,
+  `MoveName`, `GetMountId`, `OpenChild`, `DeleteChild`, `DeleteEmptyFolder`, `DeleteOpened`, `OpenIntent.DeleteFile`,
+  `OpenIntent.Facts`, `OpenedNamesPinned`, `FlushFile`, `FlushFolder`, `Capabilities` (`HandleIdentity`,
+  `HandleMount`), `ChangeStatus` (`CrossDevice`, `InvalidTarget`), and `FsHandle` (`Write`, `OpenWriteStream`,
+  `Native`).
 
 #### Callers
 
 The `Scope` facade, for `WriteFile`, `WriteAllText`, `OpenWriteAtomic`, `Write`, `CreateNew`, `CreateOrReplace`,
-`Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, `IsTemporaryName`, and their `Try` forms;
+`CreateFolder`, `Move`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, `IsTemporaryName`, and
+their
+`Try` forms;
 `AtomicWriteStream`, for `Publish` and `Discard`.

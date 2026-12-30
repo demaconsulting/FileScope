@@ -97,3 +97,25 @@ is checked), every refusal carries the expected fault, no folder is created outs
     `outside/to-outside/final` a link to `outside/decoy-dir`, a write to `to-outside/final` resolves to the folder
     `outside` and the name `real-dir` under the second root, never to the decoy that the written segments spell below
     that root.
+- `FileScope-Writing-ParentWalker-RootOutcome` (issue 56):
+  - `ParentWalker_Reach_RootSpelledDirectly_RefusedUnlessAllowedAsRootOutcome` - in the contained modes a root spelled
+    as `.` or by its absolute path is refused with `NotRegularFile` by default and returned as an allowed result with
+    `IsRoot`, no folder, and an empty name when allowed (also through `ReachWriteTarget`); a path below the root is
+    never the root outcome; the follow mode has no roots, so the same spelling is an ordinary entry of its parent.
+  - `ParentWalker_Reach_FileRootSpelledDirectly_DeniedBeforeRootOutcome` - a file root is `Denied` even when the root
+    outcome is allowed.
+  - `ParentWalker_ReachWriteTarget_LinkInWithin_MarkedViaLink` - a link at the written name resolved at Within is
+    marked `ViaLink` with the target's folder and name; an ordinary name is not.
+- `FileScope-Writing-ParentWalker-Gate` (issue 57, decision C15; what a move, an operation with two paths, needs: both
+  gates decided before either walk, and a step that decides before the first folder is created):
+  - `ParentWalker_Gate_RefusalsAndAllowed_DecidedBeforeAnyWalk` - with `root/ro.txt` a file root and `root/rw` a folder
+    root, the gate of a path outside the roots is `OutsideRoots` and of the file root `Denied`, and the gate of
+    `rw/sub/f.txt` is allowed carrying the resolved path, the root, and the segments below it (`sub`, `f.txt`); with the
+    folder root reported on an unknown file system and reduced guarantees accepted, the gate is `NetworkRefused` for a
+    caller that cannot report a reduction and allowed for one that can; and reaching from an allowed gate gives the same
+    name and folder as reaching the path directly.
+  - `ParentWalker_ReachGated_BeforeCreate_CalledOnceWithDeepestFolderRefusalCreatesNothing` (Block) - the step is called
+    once, with the deepest existing folder open (its real path is `root/a`), when `a/x/y` has to be created, after which
+    the folders are created; it is not called when the parent exists; a refusal from it (`Exists` here) ends the reach
+    with no folder and creates nothing; and it is not called when a link on the way ends the walk first
+    (`LinkRefused`), so nothing is created outside either.

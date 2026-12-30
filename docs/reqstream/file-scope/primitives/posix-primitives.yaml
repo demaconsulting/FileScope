@@ -241,3 +241,55 @@ sections:
                   - "macos@PosixPrimitives_FlushFileAndFolder_HeldHandles_Succeed"
                   - "ubuntu@PosixPrimitives_CannotSynchronize_UnsupportedErrors_IgnoredOthersReported"
                   - "macos@PosixPrimitives_CannotSynchronize_UnsupportedErrors_IgnoredOthersReported"
+
+              - id: FileScope-Primitives-PosixPrimitives-MoveName
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall move a name with one rename relative to the two
+                  folder descriptors that never follows a link at either name: plain renameat for a replacement, and the
+                  exclusive rename of the platform otherwise, so that an existing destination, a dangling link included,
+                  is reported as existing and kept; name the source entry (POSIX has no rename of a descriptor), read the
+                  source name, and a destination that is to be replaced, again immediately before the rename and move
+                  nothing (reporting the source as missing when it is gone and the source or the destination as changed
+                  when it no longer holds the decided kind, identity, and link count), and leave the confirmation that the
+                  destination holds the decided entry to the caller; classify EEXIST,
+                  ENOTEMPTY, EISDIR, and ENOTDIR as existing, ENOENT as missing, EXDEV as two mounted file systems, EINVAL
+                  as a folder that cannot be moved there, and EACCES and EPERM as a denial; and fail every other error, and
+                  a missing exclusive rename (ENOSYS, ENOTSUP, or a missing symbol), with an IOException and nothing moved,
+                  never falling back to a check followed by a rename.
+                justification: |
+                  POSIX offers no rename of an open descriptor, so the source is named inside the held folder; the
+                  exclusive flag is what makes a free destination race-free, and a system without it must fail the move
+                  because a check and a rename would let a name created in between be overwritten (threat model R32). The
+                  re-read of both names narrows the window between the decision and the call to two adjacent system calls
+                  and does not close it (R32). The
+                  EINVAL that also reports a missing flag is classified as a folder that cannot be moved there, which the
+                  caller refuses either way, with the hint that the file system must support an exclusive rename. The
+                  classification is tested with scripted error numbers on every runner, and the real behavior on Linux
+                  and macOS.
+                tests:
+                  - PosixPrimitives_MoveName_ErrorNumbers_ClassifiedAsStatusOrIOException
+                  - "ubuntu@PosixPrimitives_MoveName_NoExclusiveRename_FailsClosedNeverCheckThenRename"
+                  - "macos@PosixPrimitives_MoveName_NoExclusiveRename_FailsClosedNeverCheckThenRename"
+                  - "ubuntu@PosixPrimitives_MoveName_ExclusiveOntoExistingName_ExistsBothKept"
+                  - "macos@PosixPrimitives_MoveName_ExclusiveOntoExistingName_ExistsBothKept"
+                  - "ubuntu@PosixPrimitives_MoveName_SourceOrDestinationChanged_ChangedNothingMoved"
+                  - "macos@PosixPrimitives_MoveName_SourceOrDestinationChanged_ChangedNothingMoved"
+
+              - id: FileScope-Primitives-PosixPrimitives-DeleteName
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall remove a name that a caller decided on its metadata
+                  only after reading the name again, without following it, immediately before unlinkat without
+                  AT_REMOVEDIR, reporting a missing name as missing and a name that no longer holds the decided kind,
+                  identity, and (for a file) link count as changed, removing nothing; and shall classify a refused
+                  removal by reading the name again (EISDIR as changed, EPERM as changed, missing, or a denial).
+                justification: |
+                  POSIX has no deletion by descriptor, so the decision cannot be made on the entry that is removed. Reading
+                  the name immediately before the call (the pattern of the conditional deletion) shrinks the window from
+                  the policy walk to two adjacent system calls; the window that remains is threat model R30, a policy
+                  bypass with no escape and no privilege amplification, because unlinkat without AT_REMOVEDIR never
+                  follows a link and never removes a folder.
+                tests:
+                  - "ubuntu@PosixPrimitives_DeleteName_StaleOrMatchingExpected_ChangedNothingRemovedOrRemoved"
+                  - "macos@PosixPrimitives_DeleteName_StaleOrMatchingExpected_ChangedNothingRemovedOrRemoved"
+                  - "ubuntu@PosixPrimitives_DeleteName_UnlinkRefused_ChangedUnlessNameStillHoldsEntry"
+                  - "macos@PosixPrimitives_DeleteName_UnlinkRefused_ChangedUnlessNameStillHoldsEntry"

@@ -26,7 +26,9 @@ unit holds no other state and is thread-safe while the walker's root set is open
 
 #### Key Methods
 
-**`Reach(string path, bool createMissing, bool refuseReduced)`**:
+**`Reach(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)`** is `Gate` (steps 1 to 3)
+followed by `ReachGated` (steps 4 to 7); the two are split so that an operation with two paths (`Move`) decides the
+gates of both paths before it walks either (see below):
 
 1. Make the lexical decision with `PathWalker.CheckPath` (the same forms are refused as for reads, including
    `OutsideRoots` in the contained modes, before any I/O).
@@ -36,7 +38,8 @@ unit holds no other state and is thread-safe while the walker's root set is open
    refused with `Denied`, through `AccessEvaluator.CheckChange(input, resolved)` (a file root is read-only: every change
    is made in the folder that holds the target); then, with `refuseReduced`, a root that runs with reduced guarantees
    (`PathWalker.StartsReduced`) is refused with `PathDecision.RefuseUnreported` (`NetworkRefused`), so no fault met on
-   the walk hides it. No segment means the target is the root itself: `NotRegularFile`.
+   the walk hides it. No segment means the target is the root itself: `NotRegularFile`, or with `allowRoot` an allowed
+   result with `IsRoot` set and no folder (marked reduced when the root runs with reduced guarantees).
 4. **The walk**: open the parent with the folder intent: `PathWalker.Resolve(root, parents, ReadFolder, input,
    inputTrailing: 1)`, the one written segment after the parent being the final name, so a link refused on the way is
    named by the caller's text through it (issue 34; the creating walk of step 6 passes the written segments after each
@@ -64,7 +67,26 @@ unit holds no other state and is thread-safe while the walker's root set is open
    so a refused reach creates nothing inside a reduced folder. The parameter has no default, so no caller can forget
    it.
 
-**`ReachWriteTarget(string path, bool createMissing, bool refuseReduced)`** (requirement
+**`Gate(string path, bool refuseReduced)`** (requirement `FileScope-Writing-ParentWalker-Gate`, issue 57) decides
+steps 1 to 3 of `Reach` and nothing else, with no I/O and no folder opened: the lexical decision of
+`PathWalker.CheckPath`, the segments below the root, a file root refused with `Denied`
+(`AccessEvaluator.CheckChange`), and with `refuseReduced` a root that runs with reduced guarantees refused with
+`PathDecision.RefuseUnreported` (`NetworkRefused`). It returns a `ReachGate`: the refusal, or the resolved path with the
+held root (`null` in the follow mode) and the segments below it. An operation with two paths (`Move`) calls `Gate` for
+both paths first, so a gate fault of the second path is reported before a fault of the walk of the first (decision C14,
+rule G7, *Fault Precedence*).
+
+**`ReachGated(ReachGate gate, string path, bool createMissing, bool refuseReduced, bool allowRoot = false, Func<FsHandle, PathDecision>? beforeCreate = null)`**
+(requirement `FileScope-Writing-ParentWalker-Gate`, issue 57) does steps 4 to 7 of `Reach` for a path whose gate was
+allowed, and returns what `Reach` returns. The optional `beforeCreate` callback is for an operation that must decide
+everything before it changes anything: it is called once, with the deepest folder that exists (verified and open), just
+before the first missing folder would be created and after every fault of the walk and the final-name rule of step 5
+were decided; an allowed decision lets the creation go on, and a refusal ends the reach with that refusal and nothing
+created. It is not called when no folder has to be created, so the caller decides in that case from the result. `Move`
+uses it, so a move refused by a decision creates no folder (a failure of the rename itself can leave the folders the
+reach created).
+
+**`ReachWriteTarget(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)`** (requirement
 `FileScope-Writing-ParentWalker-ReachWriteTarget`, decision C13) reaches the folder and the final name that a write
 replaces, following the scope's link mode when the final name is a link:
 
@@ -91,8 +113,14 @@ replaces, following the scope's link mode when the final name is a link:
    refused with `RefuseUnreported` before any change; a reduction that the caller cannot report, met on the walk,
    comes first, then the name
    rule, as for a written path.
-5. Return a `ParentResult` for the target with the `Root` it was reached under; `Requested` is empty, because the writes
-   do not open the final name with `OpenChild`.
+5. Return a `ParentResult` for the target with the `Root` it was reached under and `ViaLink` set (so a caller such as
+   `CreateFolder` knows the name is a link's target and creates nothing through it); `Requested` is empty, because the
+   writes do not open the final name with `OpenChild`.
+
+The `allowRoot` parameter (default false) of `Reach` and `ReachWriteTarget` is passed through: with it set, a path that
+is a root spelled directly (no segment) is returned after the gates as an allowed result with `IsRoot` set and no folder
+or name, without any I/O, instead of `NotRegularFile` (requirement `FileScope-Writing-ParentWalker-RootOutcome`, issue
+56: `CreateFolder` of a root is a success that creates nothing). `ReachWriteTarget` returns such a result as it is.
 
 **`ReachFolder(string path, bool refuseReduced)`** (requirement `FileScope-Writing-ParentWalker-ReachFolder`, issue 32)
 reaches a folder that is itself the target, for an operation on its entries (the stale-temporary cleanup):
@@ -127,6 +155,8 @@ not return is closed, also on exceptions.
 
 #### Callers
 
-`OutputWriter`, for every write (`WriteFile`, `OpenWriteAtomic`, `OpenReplace`) through `ReachWriteTarget`, for every
-exclusive creation and deletion (including the empty-folder and conditional deletions) through `Reach`, and for the
-stale-temporary cleanup through `ReachFolder`; `TreeDeleter` through `Reach`.
+`OutputWriter`, for every write (`WriteFile`, `OpenWriteAtomic`, `OpenReplace`) and for `CreateFolder` through
+`ReachWriteTarget`, for every
+exclusive creation and deletion (including the empty-folder and conditional deletions) through `Reach`, for `Move`
+through `Gate` and `ReachGated`, and for the stale-temporary cleanup through `ReachFolder`; `TreeDeleter` through
+`Reach`.
