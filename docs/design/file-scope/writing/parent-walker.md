@@ -76,14 +76,15 @@ held root (`null` in the follow mode) and the segments below it. An operation wi
 both paths first, so a gate fault of the second path is reported before a fault of the walk of the first (decision C14,
 rule G7, *Fault Precedence*).
 
-**`ReachGated(ReachGate gate, string path, bool createMissing, bool refuseReduced, bool allowRoot = false,
-Func<FsHandle, PathDecision>? beforeCreate = null)`** (requirement `FileScope-Writing-ParentWalker-Gate`, issue 57)
-does steps 4 to 7 of `Reach` for a path whose gate was allowed, and returns what `Reach` returns. The optional
-`beforeCreate` callback is for an operation that must decide everything before it changes anything: it is called once,
-with the deepest folder that exists (verified and open), just before the first missing folder would be created and after
-every fault of the walk and the final-name rule of step 5 were decided; an allowed decision lets the creation go on, and
-a refusal ends the reach with that refusal and nothing created. It is not called when no folder has to be created, so
-the caller decides in that case from the result. `Move` uses it, so a refused move creates no folder.
+**`ReachGated(ReachGate gate, string path, bool createMissing, bool refuseReduced, bool allowRoot = false, Func<FsHandle, PathDecision>? beforeCreate = null)`**
+(requirement `FileScope-Writing-ParentWalker-Gate`, issue 57) does steps 4 to 7 of `Reach` for a path whose gate was
+allowed, and returns what `Reach` returns. The optional `beforeCreate` callback is for an operation that must decide
+everything before it changes anything: it is called once, with the deepest folder that exists (verified and open), just
+before the first missing folder would be created and after every fault of the walk and the final-name rule of step 5
+were decided; an allowed decision lets the creation go on, and a refusal ends the reach with that refusal and nothing
+created. It is not called when no folder has to be created, so the caller decides in that case from the result. `Move`
+uses it, so a move refused by a decision creates no folder (a failure of the rename itself can leave the folders the
+reach created).
 
 **`ReachWriteTarget(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)`** (requirement
 `FileScope-Writing-ParentWalker-ReachWriteTarget`, decision C13) reaches the folder and the final name that a write

@@ -220,12 +220,14 @@ sections:
                   folders, so nothing is moved by path, and no check is followed by a separate rename. The source of
                   the rename is named on Linux and macOS, so the source entry swapped after it was read is moved as
                   whatever it is now, inside the verified folder, and reported as Changed afterwards (threat model R32,
-                  the class of R23); Windows decides on the handle that it renames. A refused move creates no folder
-                  because the missing folders are created from a callback of the walk, once everything is decided.
+                  the class of R23); Windows decides on the handle that it renames. A move refused by a decision creates
+                  no folder because the missing folders are created from a callback of the walk, once everything is
+                  decided; a failure of the rename itself can leave the folders it created, as a write can.
                 tests:
                   - OutputWriter_Move_FreeAndExistingDestination_ExclusiveOrReplacingRename
                   - OutputWriter_Move_DurableAndRelaxed_FlushesBothFoldersOnceWhenOneFolder
                   - OutputWriter_Move_Refused_CreatesNoFolderAndRenamesNothing
+                  - OutputWriter_Move_RenameFails_DestinationFoldersRemain
                   - OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions
                   - OutputWriter_Move_NullArgumentsAndOutsideDestination_ThrowOrRefuseBeforeAnyRead
 

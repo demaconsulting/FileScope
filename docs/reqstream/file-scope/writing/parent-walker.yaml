@@ -134,8 +134,9 @@ sections:
                 justification: |
                   Decomposes FileScope-Writing-Move (issue 57). A move has two paths, so the fixed order of the faults
                   (FileScope-Writing-ParentWalker-Precedence) needs the gates of the second before the walk of the first;
-                  and a move that is refused for any reason must create no folder, so the creation of the missing folders
-                  of the destination waits for the move's own decisions.
+                  and a move that is refused by a decision must create no folder, so the creation of the missing folders
+                  of the destination waits for the move's own decisions (a failure of the rename itself can leave the
+                  folders already created, as a write can).
                 tests:
                   - ParentWalker_Gate_RefusalsAndAllowed_DecidedBeforeAnyWalk
                   - ParentWalker_ReachGated_BeforeCreate_CalledOnceWithDeepestFolderRefusalCreatesNothing

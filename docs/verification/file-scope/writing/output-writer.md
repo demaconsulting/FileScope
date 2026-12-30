@@ -190,6 +190,9 @@ no temporary file remains after success or failure, and every refusal carries th
     folders behind it, record no creation and no rename and leave no folder (the outside is untouched); the allowed move
     to the same kind of path records the creation of each missing folder and then the rename, so the folders are
     created only after every decision is made.
+  - `OutputWriter_Move_RenameFails_DestinationFoldersRemain` - with a rename failure forced after the walk (`Exists`,
+    `CrossDevice`, `Changed`), the move is refused, nothing is moved, and the destination folders the walk created
+    remain: the qualified claim that only a move refused by a decision creates no folder.
   - `OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions` - with each outcome of the rename forced (nothing
     is moved, `f.txt` is kept): `Exists` is `Exists` (a name taken in between is never replaced), `NotFound` and
     `Changed` are `Changed`, `CrossDevice` is `MountCrossing`, `InvalidTarget` is `Unsupported`, and `AccessDenied` is

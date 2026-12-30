@@ -198,12 +198,14 @@ follows a link, at the source or at the destination, and never copies:
    the destination is reported before a fault of the walk of the source (decision C14, rule G7).
 2. **Walk of the source**: `Parents.ReachGated(sourceGate, source, createMissing: false, refuseReduced)` opens the
    source's folder under the link mode; a refusal is returned.
-3. **Walk of the destination**: `Parents.ReachGated(destinationGate, destination, createMissing: true, refuseReduced,
-   beforeCreate)` opens the destination's folder and creates the missing ones, but only after the move is decided: the
-   `beforeCreate` callback runs `DecideMove` once with the deepest existing folder, before the first folder is created
-   (the destination name is then known to be free), so a refused move creates no folder; a refusal ends the reach with
-   nothing created. When the destination's folder already exists the callback is not called and `DecideMove` runs now
-   with that folder, reading the destination name in it. The first fault of the two walks wins.
+3. **Walk of the destination**:
+   `Parents.ReachGated(destinationGate, destination, createMissing: true, refuseReduced, beforeCreate)` opens the
+   destination's folder and creates the missing ones, but only after the move is decided: the `beforeCreate` callback
+   runs `DecideMove` once with the deepest existing folder, before the first folder is created (the destination name is
+   then known to be free), so a move refused by a decision creates no folder; a refusal ends the reach with nothing
+   created. A failure of the rename itself (step 5) can leave the folders created here. When the destination's folder
+   already exists the callback is not called and `DecideMove` runs now with that folder, reading the destination name in
+   it. The first fault of the two walks wins.
 4. **`DecideMove`** takes every decision, in this order, and returns the first refusal:
    1. the name rules through `AccessEvaluator.CheckNameEntry` (decision C14, rules G1 and G2), on the metadata of the
       source name and then of the destination name, each read relative to its folder with `StatChild` and never

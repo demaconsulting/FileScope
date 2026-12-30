@@ -762,7 +762,9 @@ if (!scope.TryMove("build/output", "artifacts/output", overwrite: false, out var
 
 `Move` moves or renames a file, a folder, or a link: one method for all three. It is a **name operation**: it never
 follows a link, at the source or at the destination, and it never copies. The missing folders of the destination are
-created, but only after every decision is made, so a refused move creates no folder. The move itself is one rename
+created, but only after every decision is made, so a move refused by a decision creates no folder (a failure of the
+rename itself, for example a destination taken in between, can leave the folders already created, as a write and
+`CreateFolder` can). The move itself is one rename
 relative to the verified handles of both folders (never by path), so a folder on the way swapped for a link cannot
 redirect it, and a destination that someone creates in the meantime is `Exists` and is never overwritten.
 

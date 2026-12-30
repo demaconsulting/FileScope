@@ -1408,7 +1408,8 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///         never touches a link: a link at the source or the destination is refused with
     ///         <see cref="PathFault.LinkRefused"/>, naming it, and nothing is moved. The folders on the way are decided by
     ///         the link mode as for every walk; missing folders of the destination are created, but only once the move is
-    ///         decided, so a refused move creates none.
+    ///         decided, so a move refused by a decision creates none (a failure of the rename itself can leave the folders
+    ///         it created, as a write can).
     ///     </para>
     ///     <para>
     ///         An existing destination is replaced only when <paramref name="overwrite"/> is set and it is a file, or a

@@ -2885,7 +2885,7 @@ public class OutputWriterTests
     }
 
     /// <summary>
-    ///     Validates that a refused move creates no folder and renames nothing, however it is refused (a link in the block
+    ///     Validates that a move refused by a decision creates no folder and renames nothing, however it is refused (a link in the block
     ///     mode, an existing destination, a missing source, a folder into itself), and that an allowed move to missing
     ///     folders creates them before the rename and not before the decision.
     /// </summary>
@@ -2925,6 +2925,36 @@ public class OutputWriterTests
         Assert.True(allowed.IsAllowed);
         Assert.Equal(["CreateFolder:new", "CreateFolder:a", "MoveName:x.txt"], steps);
         Assert.Equal("F", File.ReadAllText(tree.R("new/a/x.txt")));
+    }
+
+    /// <summary>
+    ///     Validates the qualified claim about folders: a move refused by a decision creates none (see the test above), but
+    ///     a failure of the rename itself (here forced after the walk created the folders) leaves the destination folders
+    ///     it created, as a write and <c>CreateFolder</c> can, and moves nothing.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_RenameFails_DestinationFoldersRemain()
+    {
+        foreach (var status in new[] { ChangeStatus.Exists, ChangeStatus.CrossDevice, ChangeStatus.Changed })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt", "F");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                ForceMoveStatus = status,
+            };
+            using var scope = tree.Open(LinkMode.Within, primitives);
+
+            // Act
+            var decision = scope.Writer.Move("f.txt", "new/a/x.txt", overwrite: false, refuseReduced: false);
+
+            // Assert
+            Assert.False(decision.IsAllowed, status.ToString());
+            Assert.True(Directory.Exists(tree.R("new/a")), status.ToString());
+            Assert.True(File.Exists(tree.R("f.txt")), status.ToString());
+            Assert.False(File.Exists(tree.R("new/a/x.txt")), status.ToString());
+        }
     }
 
     /// <summary>

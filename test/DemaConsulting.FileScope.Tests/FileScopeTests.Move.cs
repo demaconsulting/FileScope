@@ -501,7 +501,7 @@ public partial class FileScopeTests
     /// <summary>
     ///     Validates the order of the faults of Move (decision C14, G7): the gates of both paths first, then the walk of the
     ///     source and then of the destination, the first fault winning, then the name rules (the source's and then the
-    ///     destination's), then the operation's own checks; and that a refused move creates no folder.
+    ///     destination's), then the operation's own checks; and that a move refused by a decision creates no folder.
     /// </summary>
     [Fact]
     public void FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks()

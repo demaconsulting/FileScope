@@ -135,7 +135,7 @@ public sealed class Scope : IDisposable, IResourceResolver
     public void Move(string source, string destination, bool overwrite = false);   // a name: file, folder, or link; never follows, never copies
     public bool TryMove(string source, string destination, bool overwrite, out PathDecision decision);
     public void Delete(string path);                         // one file or link (a link refused at Block; a hard-linked name needs AllowHardLinks)
-    public void Delete(string path);                         // one file or link (a link refused at Block; a hard-linked name needs AllowHardLinks)    public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
+    public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
     public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deletes the inspected file if accepted
     public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
     public static bool IsTemporaryName(string name);         // exactly .fs-<12 lowercase hex>.tmp (stable from 0.2.0)
@@ -622,7 +622,8 @@ follows a link at the source or at the destination and never copies (decision C1
    unreported reduced root (`NetworkRefused` for `Move`; the `Try` form performs the move and marks the decision).
 2. **Walk**: the folders of the source, then of the destination, are reached with the link-aware walk of every
    operation (the first fault wins). Missing destination folders are created only after every decision below is made,
-   so a refused move creates no folder.
+   so a move refused by a decision creates no folder; a failure of the rename itself can leave the folders it created,
+   as a write and `CreateFolder` can.
 3. **Rules of the names**: the source, then an existing destination, are read without following and judged by the shared
    name rule: a link at `Block` is `LinkRefused` (naming the link as written), and a hard-linked file in the contained
    modes is `HardLinkRefused` unless `AllowHardLinks` (the source, and an existing destination also without

@@ -838,7 +838,8 @@ internal sealed class OutputWriter
     ///     </para>
     ///     <para>
     ///         Only then are missing destination folders created (before the first one is created, by the walk's
-    ///         <c>beforeCreate</c> step), so a refused move creates no folder, and the name is moved with
+    ///         <c>beforeCreate</c> step), so a move refused by a decision creates no folder (a failure of the rename itself,
+    ///         for example a destination taken in between, can leave the folders it created, as a write can), and the name is moved with
     ///         <see cref="IFileSystemPrimitives.MoveName"/>, relative to both held folders: a file or link is replaced as a
     ///         name only when the destination was read as one and the caller asked; every other move, and a move to a free
     ///         name, is exclusive, so a name created in between is <see cref="PathFault.Exists"/> and never replaced. There

@@ -1239,8 +1239,9 @@ sections:
       - id: FileScope-System-MoveMounts
         title: >-
           A move between two mounted file systems, or of a folder that is itself another mount, shall be refused with
-          the MountCrossing fault, never copied and without creating any folder, whether the platform reports the
-          crossing before the rename or the rename itself reports it.
+          the MountCrossing fault, never copied, and without creating any folder when the crossing is decided before the
+          rename; the crossing is refused whether the platform reports it before the rename or the rename itself reports
+          it (a failure of the rename itself can leave the folders it created, as a write can).
         tags: [system, security]
         justification: |
           A rename cannot cross a mount, and a copy followed by a delete would be a different, non-atomic operation that

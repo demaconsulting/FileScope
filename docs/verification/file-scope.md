@@ -523,7 +523,8 @@ safety only, and report their outcome counts.
 - **MoveMounts**: `FileScope_Move_BetweenMounts_MountCrossingNothingCopiedNoFolderCreated` (native primitives; skipped
   on the managed fallback) - with `root/two` reported on another mount (injected, so no privilege and every platform),
   a move from `root/one` into it, directly and into folders that do not exist yet, is
-  `MountCrossing` in both contained modes, the source is kept, nothing is copied, and no folder is created; a link
+  `MountCrossing` in both contained modes (decided before the rename), the source is kept, nothing is copied, and no
+  folder is created; a link
   source is still `LinkRefused` at Block first (the name rules come before the own checks, MoveFaultOrder);
   `FileScope_Move_RealOtherFileSystem_MountCrossingNothingCopied` (Linux; linked with an `ubuntu@` filter only) - with
   a second root on a real tmpfs folder under `/dev/shm`, a move into it is `MountCrossing`, nothing is
@@ -537,10 +538,10 @@ safety only, and report their outcome counts.
   destination: the gates of both paths come first (a missing source with a file root as the destination is `Denied`
   before `NotFound`), then the walk, the source's before the destination's, the first fault winning (a link on the way
   of the source is reported, naming it, before one on the way of the destination, and a link on the way of the
-  destination before a hard-linked source), then the name rules (a link source is `LinkRefused` and a hard-linked
-  source `HardLinkRefused` before the destination `Exists`, and a hard-linked destination name `HardLinkRefused`
-  before a missing source's `NotFound`), then the own checks (a missing source is `NotFound`, a folder moved into its
-  own subtree `Unsupported`); a refused move creates no folder (no `new`, no `folder/new`), and the files and the
+  destination before a hard-linked source), then the name rules (a link source is `LinkRefused` and a hard-linked source
+  `HardLinkRefused` before the destination `Exists`, and a hard-linked destination name `HardLinkRefused` before a
+  missing source's `NotFound`), then the own checks (a missing source is `NotFound`, a folder moved into its own subtree
+  `Unsupported`); a move refused by a decision creates no folder (no `new`, no `folder/new`), and the files and the
   existing destination keep their content.
 - **MoveRace** (threat model R32): the deterministic injection at the rename and the real attacker are the `ScopeRace`
   tests of the *Scope* unit (`ScopeRace_Move_ParentSwappedForLinkBeforeRename_NeverMovesOutside`,

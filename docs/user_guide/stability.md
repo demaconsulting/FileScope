@@ -280,9 +280,12 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   asynchronous form are not provided. A file as a root of a contained scope (issue 51), a behavior addition with no API
   change: a root that used to fail with `NotFound` because it was a file now behaves as a folder root that contains only
   that file, read-only. The release moves the 0.2.1 declarations to the shipped files.
-- **0.4.0 (unreleased)**: behavior changes with no API change: nested roots are opened through their outer root under
-  the link mode (issue 54), and a write follows the scope's link mode at its final name in `within` and `block` (issue
-  55); the follow level is unchanged. See *Behavior changes in 0.4.0* above and `CHANGELOG.md`.
+- **0.4.0 (unreleased)**: additive public API and behavior changes. New public members `Scope.CreateFolder` and
+  `Scope.TryCreateFolder` (issue 56) and `Scope.Move` and `Scope.TryMove` (issue 57), in `PublicAPI.Unshipped.txt` of
+  every target framework (no existing member changes and no `PathFault` value is added). Behavior changes: nested roots
+  are opened through their outer root under the link mode (issue 54), a write follows the scope's link mode at its final
+  name in `within` and `block` (issue 55), and `Delete` decides a link and a hard-linked name (decision C14, rules G1
+  and G2); the follow level is unchanged. See *Behavior changes in 0.4.0* above and `CHANGELOG.md`.
 
 `CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, 0.2.1, and 0.4.0 content; the
 generated build notes of each release list its changes in detail.

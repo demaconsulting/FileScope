@@ -533,8 +533,10 @@ Reusing the write rules keeps the three levels' promises the same for every oper
   case-only rename on a case-insensitive file system, or a hard link of the source when hard links are allowed), is
   `Exists`: a case-only rename is refused, which is a documented limitation, and a two-step rename works.
 - **The folders created and the order.** Missing folders of the destination are created only after every decision is
-  made (the gates of both paths, the walks, the rules of the names, and the own checks), so a refused move creates no
-  folder, which is stronger than a write.
+  made (the gates of both paths, the walks, the rules of the names, and the own checks), so a move refused by a
+  decision creates no folder, which is stronger than a write. A failure of the rename itself (the destination taken in
+  between, an access denial, a source that is gone, a missing exclusive rename, a mount crossing the system reports, an
+  I/O error, `Changed`) can leave the destination folders it created, as a write and `CreateFolder` can.
 - **One handle-relative rename, no check followed by a rename.** The move is one rename relative to the held folders of
   both ends: `renameat2` with `RENAME_NOREPLACE` (a system call, number 316 on x64 and 276 on Arm64) on Linux, with
   plain
@@ -553,7 +555,8 @@ Reusing the write rules keeps the three levels' promises the same for every oper
   is performed, with reduced guarantees (threat model R32).
 - **Mounts: never copied.** Folders on different mounts (by mount identity), or a real `EXDEV` or
   `STATUS_NOT_SAME_DEVICE`, are `MountCrossing` with the hint to copy the content and delete the original; a source
-  folder that is itself another mount point is `MountCrossing` too. No folder is created and nothing is copied.
+  folder that is itself another mount point is `MountCrossing` too. When the crossing is decided before the rename, no
+  folder is created; nothing is ever copied.
 - **Roots are decided by identity, live, never by path text.** A source or destination entry that is a held folder root,
   or a source folder that holds a root, is `NotRegularFile`; the file of a file root as the source or the destination is
   `Denied`; a read-only scope and a file root are `Denied` at the gates. `RootSet.HoldsRoot` answers from the folders

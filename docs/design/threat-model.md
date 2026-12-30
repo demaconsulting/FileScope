@@ -1119,7 +1119,7 @@ there is no command line to inject into.
     do not hold there and the operation is reported as reduced.
   - **A move never copies.** A source and a destination on different mounts, a real `EXDEV` or
     `STATUS_NOT_SAME_DEVICE`, and a source folder that is itself a mount point are `MountCrossing`, with nothing
-    copied and no folder created; the caller copies and deletes.
+    copied, and no folder created when the crossing is decided before the rename; the caller copies and deletes.
   - **Platform probes.** On Linux (ext4 on WSL2, kernel 6.6) `renameat2` with `RENAME_NOREPLACE` moves a file, a folder,
     and a symbolic link, refuses every existing destination (a dangling link and a folder onto a file included) with
     `EEXIST`, and refuses a folder into its own subtree with `EINVAL`, and a plain `renameat` over a symbolic link

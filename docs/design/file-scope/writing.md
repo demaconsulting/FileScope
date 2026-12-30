@@ -47,7 +47,7 @@ It contains these units; all but `InPlaceRewriter` are implemented:
   `ParentWalker.Gate(path, refuseReduced)`, which decides the gates of a reach alone and returns a `ReachGate`,
   `ParentWalker.ReachGated(gate, path, createMissing, refuseReduced, allowRoot, beforeCreate)`, which does the rest of
   `Reach` for an allowed gate and calls the optional `beforeCreate` decision once before the first folder is created
-  (for `Move`, which decides the gates of both paths first and creates nothing for a refused move), and
+  (for `Move`, which decides the gates of both paths first and creates nothing for a move refused by a decision), and
   `ParentWalker.ReachFolder(path, refuseReduced)`, which returns a folder that is itself the target the same way;
   `OutputWriter.WriteFile(path, content, refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`,
   `OutputWriter.OpenReplace(path, refuseReduced)`, `OutputWriter.CreateNew(path, refuseReduced)`,
@@ -166,31 +166,31 @@ target outside the roots, in a file root, or in a read-only scope), and nothing 
 (`ParentResult.ViaLink` tells the writer the name is a link's target), and `Follow` follows the link by path. A file or
 any other entry is `Exists`. See decision C15 and *OutputWriter* below.
 
-`Move(source, destination, overwrite)` (requirement `FileScope-Writing-Move`, issue 57, decision C15) moves or renames
-a file, a folder, or a link as a name: it never follows a link at the source or at the destination and never copies. In
+`Move(source, destination, overwrite)` (requirement `FileScope-Writing-Move`, issue 57, decision C15) moves or renames a
+file, a folder, or a link as a name: it never follows a link at the source or at the destination and never copies. In
 the fixed fault order (decision C14, G7) it decides the gates of both paths with `ParentWalker.Gate` (the lexical
 decision, a read-only scope or a file root as `Denied`, an unreported reduced root as `NetworkRefused`), then walks the
 source's folder and the destination's folder (the first fault wins), creating the destination's missing folders only
-once everything is decided, through the `beforeCreate` step of `ParentWalker.ReachGated`, so a refused move creates no
-folder. It then reads both final names without following them and decides the name rules of the source and of an
-existing destination with `AccessEvaluator.CheckNameEntry` (G1 and G2: at `Block` a link at either name is
-`LinkRefused`; in the contained modes a hard-linked file, as the source or as the destination to replace, is
-`HardLinkRefused` unless `AllowHardLinks`, G3; with it only that name is moved or replaced), and then the operation's
-own checks in a fixed order: a missing source (`NotFound`), the two folders on different mounted file systems
-(`MountCrossing`, never copied), the roots by identity (a root, or a folder that holds one, is `NotRegularFile`; the
-file
-of a file root is `Denied`), a folder moved into itself or its own subtree (`Unsupported`), and the entry at the
-destination (`Exists`). Only then `AccessEvaluator.CheckMoveEnds` (the place deny patterns will decide, issue 58; it
-allows everything today), the creation of the missing folders, and one rename relative to both held folders
-(`MoveName`). A link source at `Within` and `Follow` is moved as a name and its target is not checked again at move time
-(G6); a link at the destination, a folder link included, is replaced as a name, never followed, only with `overwrite`,
-and is `Exists` otherwise. An existing destination is replaced only when `overwrite` is true and it is a file or a link
-name; a folder never replaces an existing entry and nothing replaces a folder. A free destination is an exclusive
-rename, so a name created in between is `Exists` and never overwritten; where the system cannot rename exclusively the
-move fails and nothing is moved. Both folders are flushed when durable (once when they are the same folder), and on
-Linux and macOS the destination is read afterwards and must hold the decided entry (`Changed` otherwise). The throwing
-form refuses a move whose folders were reached with reduced guarantees before anything is created or moved; the `Try`
-form performs and marks it. See *OutputWriter* below.
+once everything is decided, through the `beforeCreate` step of `ParentWalker.ReachGated`, so a move refused by a
+decision creates no folder (a failure of the rename itself can leave the folders it created, as a write can). It then
+reads both final names without following them and decides the name rules of the source and of an existing destination
+with `AccessEvaluator.CheckNameEntry` (G1 and G2: at `Block` a link at either name is `LinkRefused`; in the contained
+modes a hard-linked file, as the source or as the destination to replace, is `HardLinkRefused` unless `AllowHardLinks`,
+G3; with it only that name is moved or replaced), and then the operation's own checks in a fixed order: a missing source
+(`NotFound`), the two folders on different mounted file systems (`MountCrossing`, never copied), the roots by identity
+(a root, or a folder that holds one, is `NotRegularFile`; the file of a file root is `Denied`), a folder moved into
+itself or its own subtree (`Unsupported`), and the entry at the destination (`Exists`). Only then
+`AccessEvaluator.CheckMoveEnds` (the place deny patterns will decide, issue 58; it allows everything today), the
+creation of the missing folders, and one rename relative to both held folders (`MoveName`). A link source at `Within`
+and `Follow` is moved as a name and its target is not checked again at move time (G6); a link at the destination, a
+folder link included, is replaced as a name, never followed, only with `overwrite`, and is `Exists` otherwise. An
+existing destination is replaced only when `overwrite` is true and it is a file or a link name; a folder never replaces
+an existing entry and nothing replaces a folder. A free destination is an exclusive rename, so a name created in between
+is `Exists` and never overwritten; where the system cannot rename exclusively the move fails and nothing is moved. Both
+folders are flushed when durable (once when they are the same folder), and on Linux and macOS the destination is read
+afterwards and must hold the decided entry (`Changed` otherwise). The throwing form refuses a move whose folders were
+reached with reduced guarantees before anything is created or moved; the `Try` form performs and marks it. See
+*OutputWriter* below.
 
 `DeleteEmptyFolder(path)` (requirement `FileScope-Writing-DeleteEmptyFolder`, issue 30) reaches the parent without
 creating folders, refuses a name that is a held root when the name is read (`NotRegularFile`; on Linux and macOS this
