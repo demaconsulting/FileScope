@@ -700,7 +700,10 @@ refuses everything.
   moves between allowed folders, a folder that holds the denied name anywhere below it cannot move, and the denied name
   cannot be renamed away; `FileScope_DenyPatterns_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted` - a tree
   deletion is refused up front when the subtree holds a denied entry at any depth and nothing is deleted (not even
-  the entries that are not denied), while a tree without one is deleted.
+  the entries that are not denied), while a tree without one is deleted;
+  `FileScope_DenyPatterns_UnreadableSubfolder_DeleteTreeAndMoveRefusedNothingChanged` - a tree deletion and a move of
+  a folder whose subtree holds a folder that cannot be listed (skipped when the process can list it anyway) are
+  refused with `Denied` and change nothing.
 - **DenyPatternsListings**: `FileScope_DenyPatterns_ListingAndGlob_DeniedEntriesReportedAsDiagnostics` - a listing
   leaves a denied entry out and names it in `ScopedListing.Diagnostics` as `Refused` with `Denied`, and a glob neither
   matches nor lists below a denied folder and names the folder or the file in its diagnostics, so nothing is silently

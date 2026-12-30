@@ -111,12 +111,16 @@ are scanned before and after a move or a deletion:
   listings hold no path under the outside folder), and the same link is `Denied` when a pattern matches the link's own
   name.
 
-**FileScope-Policy-DenyRules-OtherMount**, **-EntryLimit**, **-DepthLimit**, **-Changed**, and **-HandlesClosed** - what
-cannot be proved free of denied names is refused, and no scan leaves a folder open:
+**FileScope-Policy-DenyRules-OtherMount**, **-UnreadableFolder**, **-EntryLimit**, **-DepthLimit**, **-Changed**, and
+**-HandlesClosed** - what cannot be proved free of denied names is refused, and no scan leaves a folder open:
 
 - `DenyRules_ScanSubtree_OtherMount_Unprovable` - (skipped where the platform reports no mounts) a folder below the top
   that is reported on another mount is refused with `Denied` and the message of the unprovable hint, and no handle is
   left open.
+- `DenyRules_ScanSubtree_UnreadableFolder_FailsClosed` - (skipped where the folder cannot be made unreadable for the
+  process, such as when running as root) a folder below the top that the process cannot list (mode 000 on Linux and
+  macOS, an access control entry that denies listing on Windows) is refused with `Denied` and the unprovable hint,
+  the same scan is allowed once the folder can be listed again, and no handle is left open.
 - `DenyRules_ScanSubtree_NameNotAFolder_Changed` - a name that is a file, and a name that does not exist, are refused
   with `Changed` (the entry is not the folder that was read), and the scan never throws for a race it can describe.
 - `DenyRules_ScanSubtree_EntryLimit_FailsClosed` - a listing of one more entry than `MaxScanEntries` (1,000,000) is

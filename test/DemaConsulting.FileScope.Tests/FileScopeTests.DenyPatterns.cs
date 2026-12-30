@@ -455,6 +455,47 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a tree deletion and a move of a folder whose subtree holds a folder the process cannot list are
+    ///     refused with Denied and change nothing, because a denied entry in it could not be ruled out (skipped where the
+    ///     platform cannot make a folder unreadable for this process, for example when running as root).
+    /// </summary>
+    [Fact]
+    public void FileScope_DenyPatterns_UnreadableSubfolder_DeleteTreeAndMoveRefusedNothingChanged()
+    {
+        foreach (var mode in DenyModes)
+        {
+            // Arrange
+            using var tree = DenyTree();
+            tree.Write("deep/a/f.txt", "F");
+            tree.Write("deep/locked/g.txt", "G");
+            using var scope = tree.OpenScope(mode, denyPatterns: TreeDenyPatterns);
+            var label = mode.ToString();
+            bool deleted;
+            bool moved;
+            PathDecision deleteDecision;
+            PathDecision moveDecision;
+            using (tree.MakeUnreadable("deep/locked"))
+            {
+                Assert.SkipWhen(TestTree.CanList(tree.R("deep/locked")), "the process can list a folder it was denied (privileged, or the file system enforces no access control)");
+
+                // Act
+                deleted = scope.TryDeleteTree("deep", out deleteDecision);
+                moved = scope.TryMove("deep", "moved", false, out moveDecision);
+            }
+
+            // Assert: refused as denied, and nothing was removed or moved
+            Assert.False(deleted, label);
+            Assert.False(moved, label);
+            AssertDenied(deleteDecision, label + " delete");
+            AssertDenied(moveDecision, label + " move");
+            Assert.True(File.Exists(tree.R("deep/a/f.txt")), label);
+            Assert.True(File.Exists(tree.R("deep/locked/g.txt")), label);
+            Assert.False(Directory.Exists(tree.R("moved")), label);
+            Assert.True(scope.TryDeleteTree("other", out var plain), plain.Message);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a listing and a glob report a denied entry as a Refused diagnostic with Denied, never silently
     ///     omit it: the listing leaves the entry out and names it in its diagnostics, and a glob neither matches nor
     ///     lists below a denied folder and names the folder or the file.

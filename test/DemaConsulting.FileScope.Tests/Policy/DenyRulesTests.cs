@@ -350,6 +350,39 @@ public class DenyRulesTests
     }
 
     /// <summary>
+    ///     Validates that a folder in the subtree that the process cannot list cannot be proved free of denied names and
+    ///     fails closed, while the same scan allows the subtree once it can be listed (skipped where the platform cannot
+    ///     make a folder unreadable for this process, for example when running as root).
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_UnreadableFolder_FailsClosed()
+    {
+        // Arrange: top/locked cannot be listed, so a .git folder in it could not be seen
+        using var tree = new TestTree();
+        tree.Write("top/open/f.txt");
+        tree.Write("top/locked/f.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+        PathDecision refused;
+        using (tree.MakeUnreadable("top/locked"))
+        {
+            Assert.SkipWhen(TestTree.CanList(tree.R("top/locked")), "the process can list a folder it was denied (privileged, or the file system enforces no access control)");
+
+            // Act
+            refused = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+        }
+
+        var readable = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, refused.Fault);
+        Assert.Contains(DenyRules.UnprovableHint, refused.Message, StringComparison.Ordinal);
+        Assert.True(readable.IsAllowed);
+        Assert.Empty(primitives.Leaked(folder));
+    }
+
+    /// <summary>
     ///     Validates that a name that is no longer a folder fails as changed and a missing name inside the subtree is
     ///     skipped, so a scan never throws for a race it can describe.
     /// </summary>

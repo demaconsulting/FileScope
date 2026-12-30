@@ -74,20 +74,20 @@ the segments after the root's real segments are prepared into form C. The root's
 that cannot be parsed, or that is shorter than the root, returns `null`, and the caller fails closed (`Denied`).
 
 **`ScanSubtree(primitives, folder, name, source, destination, input)`** (requirements
-`FileScope-Policy-DenyRules-Subtree`, `-SubtreeMove`, `-SubtreeLinks`, `-OtherMount`, `-EntryLimit`, `-DepthLimit`,
-`-Changed`, and `-HandlesClosed`) - the bounded scan. It opens the folder `name` in the held `folder` without following
-a link (`OpenChild` with `ReadFolder`), and walks its subtree with an explicit stack, one frame per level, listing each
-folder with `ListNames`. For every entry at relative path `r` it refuses with `Denied` when the key `source + r` is
-denied or, when a `destination` key is given, `destination + r` is denied: the pre-move and the post-move anchor (a
-root-anchored pattern stops matching when an ancestor moves and starts matching when something moves under it). A folder
-is entered only when a pattern could still match below it at either place (`CouldDenyBelow`), so a subtree that provably
-holds nothing denied is never listed. A link is checked by its own name and never entered (it moves and is removed as a
-link, rule G6); a name that is gone, or is now a link or a file, is not a folder to enter. The scan **fails closed**
-(`Denied` with `UnprovableHint`) when it cannot prove the subtree free: more than `MaxScanEntries` entries, deeper than
-`MaxScanDepth` levels, a folder on another mount (`GetMountId`, when the primitives report it), or a folder it may not
-read. The top name that is no longer a folder is `Changed`. Every handle is closed before the call returns, because
-Windows would refuse the rename of a folder that is held; operating-system errors that are not decisions propagate as
-`IOException`.
+`FileScope-Policy-DenyRules-Subtree`, `-SubtreeMove`, `-SubtreeLinks`, `-OtherMount`, `-UnreadableFolder`,
+`-EntryLimit`, `-DepthLimit`, `-Changed`, and `-HandlesClosed`) - the bounded scan. It opens the folder `name` in the
+held `folder` without following a link (`OpenChild` with `ReadFolder`), and walks its subtree with an explicit stack,
+one frame per level, listing each folder with `ListNames`. For every entry at relative path `r` it refuses with `Denied`
+when the key `source + r` is denied or, when a `destination` key is given, `destination + r` is denied: the pre-move and
+the post-move anchor (a root-anchored pattern stops matching when an ancestor moves and starts matching when something
+moves under it). A folder is entered only when a pattern could still match below it at either place (`CouldDenyBelow`),
+so a subtree that provably holds nothing denied is never listed. A link is checked by its own name and never entered (it
+moves and is removed as a link, rule G6); a name that is gone, or is now a link or a file, is not a folder to enter. The
+scan **fails closed** (`Denied` with `UnprovableHint`) when it cannot prove the subtree free: more than `MaxScanEntries`
+entries, deeper than `MaxScanDepth` levels, a folder on another mount (`GetMountId`, when the primitives report it), or
+a folder it may not read. The top name that is no longer a folder is `Changed`. Every handle is closed before the call
+returns, because Windows would refuse the rename of a folder that is held; operating-system errors that are not
+decisions propagate as `IOException`.
 
 #### Short Names
 

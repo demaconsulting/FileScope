@@ -215,6 +215,17 @@ sections:
                 tests:
                   - DenyRules_ScanSubtree_OtherMount_Unprovable
 
+              - id: FileScope-Policy-DenyRules-UnreadableFolder
+                title: >-
+                  The DenyRules unit shall refuse with the Denied fault a subtree that holds a folder that cannot be read.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A folder that cannot be
+                  listed may hold a denied entry that nothing can show, so the subtree cannot be proved free of denied
+                  names and a tree deletion or a move of its folder must not go ahead.
+                tests:
+                  - DenyRules_ScanSubtree_UnreadableFolder_FailsClosed
+                  - FileScope_DenyPatterns_UnreadableSubfolder_DeleteTreeAndMoveRefusedNothingChanged
+
               - id: FileScope-Policy-DenyRules-EntryLimit
                 title: >-
                   The DenyRules unit shall refuse with the Denied fault a subtree of more than 1,000,000 entries.

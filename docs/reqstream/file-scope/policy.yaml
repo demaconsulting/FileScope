@@ -546,6 +546,7 @@ sections:
               - FileScope-Policy-DenyRules-SubtreeLinks
               - FileScope-Policy-DenyRules-Pruning
               - FileScope-Policy-DenyRules-OtherMount
+              - FileScope-Policy-DenyRules-UnreadableFolder
               - FileScope-Policy-DenyRules-EntryLimit
               - FileScope-Policy-DenyRules-DepthLimit
               - FileScope-Policy-DenyRules-Changed

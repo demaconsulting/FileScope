@@ -706,7 +706,7 @@ sections:
           as it will be after the move, also when the destination's folders do not exist yet, and a move of a folder
           shall be refused when a denied entry lies in it as it stands or would lie in it after the move, because the
           patterns are anchored to the root (the anchor shift); a tree deletion shall be refused with the Denied fault, before anything is deleted,
-          when the folder or anything below it is denied. A refusal shall create nothing, move nothing, and delete
+          when the folder or anything below it is denied or a folder below it cannot be read, so that a denied entry could not be ruled out. A refusal shall create nothing, move nothing, and delete
           nothing.
         tags: [system, security]
         justification: |
@@ -726,6 +726,7 @@ sections:
           - FileScope_DenyPatterns_FolderMove_AnchorShift_RefusedWhenSubtreeHoldsDenied
           - FileScope_DenyPatterns_FolderMove_NameAnchoredPatternSurvivesMove
           - FileScope_DenyPatterns_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted
+          - FileScope_DenyPatterns_UnreadableSubfolder_DeleteTreeAndMoveRefusedNothingChanged
 
       - id: FileScope-System-DenyPatternsListings
         title: >-

@@ -153,6 +153,63 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>
+    ///     Makes a root-relative folder one that the process cannot list: on Linux and macOS its mode becomes 000, and on
+    ///     Windows an access control entry denies the current user listing it. A test that needs the folder to be
+    ///     unreadable skips itself when <see cref="CanList"/> still lists it (running as root, or a file system that
+    ///     enforces neither).
+    /// </summary>
+    /// <param name="relative">The folder, root-relative.</param>
+    /// <returns>A guard that restores access when disposed, before the tree is removed.</returns>
+    public IDisposable MakeUnreadable(string relative)
+    {
+        var folder = R(relative);
+        if (OperatingSystem.IsWindows())
+        {
+            return DenyListing(folder);
+        }
+
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        return new RestoreMode(folder);
+    }
+
+    /// <summary>
+    ///     Adds an access control entry that denies the current user listing a folder.
+    /// </summary>
+    /// <param name="folder">The full path of the folder.</param>
+    /// <returns>A guard that removes the entry when disposed.</returns>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static RestoreAcl DenyListing(string folder)
+    {
+        var info = new DirectoryInfo(folder);
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var rule = new System.Security.AccessControl.FileSystemAccessRule(
+            user,
+            System.Security.AccessControl.FileSystemRights.ListDirectory,
+            System.Security.AccessControl.AccessControlType.Deny);
+        var security = info.GetAccessControl();
+        security.AddAccessRule(rule);
+        info.SetAccessControl(security);
+        return new RestoreAcl(info, rule);
+    }
+
+    /// <summary>
+    ///     Removes the access control entry that <see cref="MakeUnreadable"/> added to a folder.
+    /// </summary>
+    /// <param name="info">The folder.</param>
+    /// <param name="rule">The entry that denies listing.</param>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private sealed class RestoreAcl(DirectoryInfo info, System.Security.AccessControl.FileSystemAccessRule rule) : IDisposable
+    {
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            var security = info.GetAccessControl();
+            security.RemoveAccessRule(rule);
+            info.SetAccessControl(security);
+        }
+    }
+
+    /// <summary>
     ///     Tells whether the process can list a folder, which it can when it ignores permission bits (running as root).
     /// </summary>
     /// <param name="folder">The full path of the folder.</param>
