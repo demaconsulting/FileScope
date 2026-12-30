@@ -128,24 +128,36 @@ sections:
               - id: FileScope-Primitives-ManagedPrimitives-MoveName
                 title: >-
                   The ManagedPrimitives unit shall move a name by joined path only when it replaces a file or a link
-                  name (File.Move with overwrite), reporting an existing destination as existing and a folder as never
-                  replaced, and shall fail with an IOException, moving nothing, a move that must not replace and whose
-                  destination is free, because .NET has no exclusive rename and a check followed by a rename is never made.
+                  name (File.Move with overwrite), reporting an existing destination as existing and a real folder as
+                  never replaced, moving a link, also a dangling one, as the link name but failing with an IOException,
+                  moving nothing, a link to a folder (File.Move reports it as a missing file and Directory.Move cannot
+                  replace), reporting a source or folder removed during the move as not found, and shall fail with an
+                  IOException, moving nothing, a move that must not replace and whose destination is free, because .NET
+                  has no exclusive rename and a check followed by a rename is never made.
                 justification: |
                   The name-based fallback offers the move with the reduced guarantees of every name-based check (threat
                   model R11): it cannot rename exclusively, so it never pretends to, and it does not compare the entries
                   the caller decided on, because the identity it reports is derived from the path. A contained scope uses it only with
                   reduced guarantees accepted, and the throwing form refuses such a move in a scope that reports race
-                  safety.
+                  safety. A link is classified before a folder test, so a link to a folder is never taken for a folder or
+                  reported as a missing source, and deleting the destination first so that the link could be moved would
+                  be a check followed by an act, so it fails closed.
                 tests:
                   - ManagedPrimitives_MoveName_ExclusiveFailsClosedReplaceMovesByName
+                  - ManagedPrimitives_MoveName_FolderLinkSource_FailsClosedNothingMoved
+                  - "ubuntu@ManagedPrimitives_MoveName_SymbolicLinkToFile_MovedAsLinkNameTargetKept"
+                  - "macos@ManagedPrimitives_MoveName_SymbolicLinkToFile_MovedAsLinkNameTargetKept"
+                  - ManagedPrimitives_MoveName_SourceRemovedDuringMove_NotFound
 
               - id: FileScope-Primitives-ManagedPrimitives-DeleteName
                 title: >-
                   The ManagedPrimitives unit shall remove a name that a caller decided on its metadata as it removes any
-                  name, by joined path, without a re-check.
+                  name, by joined path, without a re-check, reporting a name or folder removed during the removal as not
+                  found.
                 justification: |
                   The name-based fallback has the reduced guarantees of every name-based check (threat model R11): the
-                  identity it reports is derived from the path, so a re-check would compare a path with itself.
+                  identity it reports is derived from the path, so a re-check would compare a path with itself. A name
+                  that vanishes after the check is an outcome of the race, reported rather than thrown.
                 tests:
                   - PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved
+                  - ManagedPrimitives_DeleteChild_NameOrFolderRemovedDuringDelete_NotFound

@@ -743,7 +743,7 @@ public partial class FileScopeTests
         tree.Write("f.txt", "F");
         tree.Write("taken.txt", "T");
         tree.FolderLink("link", tree.Outside);
-        var scope = tree.OpenScope(LinkMode.Block);
+        using var scope = tree.OpenScope(LinkMode.Block);
 
         // Act
         var nullSource = Assert.Throws<ArgumentNullException>(() => scope.Move(null!, "x"));

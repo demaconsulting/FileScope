@@ -75,7 +75,7 @@ kernel headers.
     end on the Ubuntu runner and under WSL.
   - CI has no Linux Arm64 runner, so the Arm64 layout is verified by the pure test only.
 - `FileScope-Primitives-LinuxPrimitives-MoveName` (Ubuntu; issue 57, decision C15):
-  - `LinuxPrimitives_MoveName_Renameat2NoReplace_MovesFreeNamesRefusesExisting` - the exclusive move of a move,
+  - `LinuxPrimitives_MoveName_Renameat2NoReplace_MovesFreeNamesRefusesExisting` - the exclusive rename for `MoveName`,
     `renameat2` with `RENAME_NOREPLACE` through `syscall` (316 on x64, 276 on Arm64: no library wrapper is needed),
     relative to two open folders: a file, a folder with content, and a link to the outside folder are moved to free
     names (`Done`; the link still names the outside folder, the outside is unchanged); a file onto an existing file and

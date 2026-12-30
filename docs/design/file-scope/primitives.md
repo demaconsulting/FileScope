@@ -181,7 +181,7 @@ The write side changes one name relative to an open folder handle and never foll
 | `CreateFolder` | `NtCreateFile`, `FILE_CREATE` | `mkdirat` | `Directory.CreateDirectory` |
 | `ReplaceName` | `NtSetInformationFile` rename of the handle | `renameat` in one folder | `File.Move` |
 | `MoveName` | `FileRenameInformationEx`, POSIX semantics | `renameat2` or `renameatx_np`, exclusive | fails closed |
-| `MoveName`, replacing | adds `REPLACE_IF_EXISTS` | `renameat` | `File.Move` with overwrite |
+| `MoveName`, replacing | adds `REPLACE_IF_EXISTS` | `renameat` | `File.Move` with overwrite (a folder link fails) |
 | `FlushFile` | `FlushFileBuffers` | `fsync` (macOS `F_FULLFSYNC`) | `RandomAccess.FlushToDisk` |
 | `FlushFolder` | nothing (no standard-user API) | `fsync` (macOS `F_FULLFSYNC`) | nothing |
 | `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |

@@ -72,7 +72,7 @@ real path is reported in its `/private` spelling; hard-link real paths are repor
     0600 exactly, and a default file with the mode the runtime gives a new file (0666 reduced by the umask), which
     shows that the mode reached the variadic `openat` on Apple Arm64. Runs on macOS CI only.
 - `FileScope-Primitives-MacPrimitives-MoveName` (macOS; issue 57, decision C15):
-  - `MacPrimitives_MoveName_RenameAtxNpExcl_MovesFreeNamesRefusesExisting` - the exclusive move of a move,
+  - `MacPrimitives_MoveName_RenameAtxNpExcl_MovesFreeNamesRefusesExisting` - the exclusive rename for `MoveName`,
     `renameatx_np` with `RENAME_EXCL`, relative to two open folders: a file, a folder with content, and a link to the
     outside folder are moved to free names (`Done`; the link still names the outside folder, the outside is
     unchanged); a file onto an existing file and onto a dangling symbolic link is `Exists` with both entries kept; and a

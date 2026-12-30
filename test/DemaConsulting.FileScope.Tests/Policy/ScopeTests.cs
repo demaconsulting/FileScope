@@ -811,7 +811,7 @@ public class ScopeTests
             // Arrange
             using var tree = new TestTree();
             tree.Write("f.txt");
-            var scope = tree.OpenScope(mode);
+            using var scope = tree.OpenScope(mode);
 
             // Act
             var created = scope.CreateFolder("a/b");
@@ -904,7 +904,7 @@ public class ScopeTests
             tree.Write("f.txt", "F");
             tree.Write("taken.txt", "T");
             tree.Write("dir/x.txt", "X");
-            var scope = tree.OpenScope(mode);
+            using var scope = tree.OpenScope(mode);
 
             // Act
             scope.Move("f.txt", "new/g.txt");

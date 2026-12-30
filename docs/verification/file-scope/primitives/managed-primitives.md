@@ -19,9 +19,11 @@ through `System.IO` blocks until a writer opens it.
 
 #### Acceptance Criteria
 
-All seven tests pass on every platform where they run: no capability is reported, links are reported and ordinary
-entries opened, real paths and identities resolve through links, listings report kinds, the kernel fast path always
-defers, a hard-linked file reports one link, and a named pipe is listed as a file (Ubuntu and macOS).
+All the tests listed under *Test Scenarios* pass on every platform where they run: no capability is reported, links are
+reported and ordinary entries opened, real paths and identities resolve through links, listings report kinds, the kernel
+fast path always defers, a hard-linked file reports one link, and a named pipe is listed as a file (Ubuntu and macOS);
+and the name-based move and removal report their outcomes as documented (a folder link source fails closed, and a name
+removed during a move or removal is not found).
 
 #### Test Scenarios
 
@@ -59,10 +61,23 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
     the replacing move of a file onto an existing name moves it by name (`Done`, the new content, the source gone). So
     only a replacing move of a file or link name is made on the fallback, with reduced guarantees; the entries decided
     on are not compared (the identity of the fallback is derived from the path).
+  - `ManagedPrimitives_MoveName_FolderLinkSource_FailsClosedNothingMoved` - a link to a folder as the source with
+    `replacing` is never `Exists` (it is not a folder) and is not reported missing either: `File.Move` cannot move it
+    and `Directory.Move` cannot replace, so it fails with an `IOException` on every operating system, nothing moved, the
+    outside folder unchanged (a delete and then a move is never made).
+  - `ManagedPrimitives_MoveName_SymbolicLinkToFile_MovedAsLinkNameTargetKept` (Linux and macOS in CI; skipped locally
+    without the privilege) - a symbolic link to a file replaces the file at the destination as a name (`Done`), and its
+    target is kept.
+  - `ManagedPrimitives_MoveName_SourceRemovedDuringMove_NotFound` - with the `BeforeNameMove` seam removing the source
+    file after the checks, or the destination folder, the move is `NotFound` rather than an exception, and the other
+    entries are unchanged.
 - `FileScope-Primitives-ManagedPrimitives-DeleteName` (reduced guarantees):
   - `PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved` - on the managed fallback an unchanged
     file or link is removed by name like `DeleteChild`; the stale-entry assertions of the test are made only for the
     native implementations.
+  - `ManagedPrimitives_DeleteChild_NameOrFolderRemovedDuringDelete_NotFound` - with the `BeforeNameDeletion` seam
+    removing the folder that holds the file (and, on Windows, the folder link itself) after the name is checked,
+    `DeleteChild` and `DeleteName` report `NotFound` rather than an exception.
 - `FileScope-Primitives-ManagedPrimitives-DeleteTreeEntry`:
   - `ManagedPrimitives_DeleteTreeEntry_EachKindOfEntry_RemovedOrRefusedAsDocumented` - a missing name is `NotFound`; a
     file, a read-only file, an empty folder, and a folder link are `Done` (the link removed, the outside folder keeping

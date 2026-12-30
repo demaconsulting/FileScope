@@ -18,7 +18,8 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
 {
     /// <summary>
     ///     Initializes a new instance of the <see cref="ManagedPrimitives"/> class; production code uses
-    ///     <see cref="Instance"/>, and tests create an instance to set <see cref="BeforeNameDeletion"/>.
+    ///     <see cref="Instance"/>, and tests create an instance to set <see cref="BeforeNameDeletion"/> or
+    ///     <see cref="BeforeNameMove"/>.
     /// </summary>
     internal ManagedPrimitives()
     {
@@ -30,10 +31,16 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public static ManagedPrimitives Instance { get; } = new();
 
     /// <summary>
-    ///     Gets an action run with the full path in <see cref="DeleteOpened"/> after the name is checked and before it is
-    ///     deleted by path; a seam for tests of that window, never set in production.
+    ///     Gets an action run with the full path in <see cref="DeleteOpened"/> and <see cref="DeleteChild"/> after the
+    ///     name is checked and before it is deleted by path; a seam for tests of that window, never set in production.
     /// </summary>
     internal Action<string>? BeforeNameDeletion { get; init; }
+
+    /// <summary>
+    ///     Gets an action run with the source's full path in <see cref="MoveName"/> after the checks and before the
+    ///     move; a seam for tests of that window, never set in production.
+    /// </summary>
+    internal Action<string>? BeforeNameMove { get; init; }
 
     /// <inheritdoc/>
     public PrimitiveCapabilities Capabilities => PrimitiveCapabilities.None;
@@ -305,7 +312,11 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     ///     an existing destination is reported as <see cref="ChangeStatus.Exists"/> and a free one fails with an
     ///     <see cref="IOException"/>, nothing moved. A move that replaces (a file or a link name) is
     ///     <see cref="File.Move(string, string, bool)"/> with overwrite by joined paths, which replaces a link at the
-    ///     destination as a name; a folder is never replaced.
+    ///     destination as a name; a folder is never replaced. A folder is never moved, but a link, also a dangling one,
+    ///     is moved as the link name, except a link to a folder: <see cref="File.Move(string, string, bool)"/> reports
+    ///     it as a missing file and <see cref="Directory.Move"/> cannot replace, and deleting the destination first would
+    ///     be a check and then an act, so a folder link fails with an <see cref="IOException"/>, nothing moved. A
+    ///     source or folder removed during the move is <see cref="ChangeStatus.NotFound"/>.
     /// </remarks>
     public ChangeStatus MoveName(
         FsHandle sourceFolder,
@@ -334,19 +345,34 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
                 : throw new IOException("The name-based fallback has no exclusive rename, so a move that must not replace is not made.");
         }
 
-        if (Directory.Exists(from))
+        // Classify a link before testing for a folder: a link to a folder is moved as a name, a real folder never is
+        var link = IsLink(from);
+        if (!link && Directory.Exists(from))
         {
             return ChangeStatus.Exists;
         }
 
+        if (link && Directory.Exists(from))
+        {
+            // File.Move reports a folder link as a missing file (verified on Windows and Linux) and Directory.Move cannot
+            // replace, and deleting the destination first would be a check and then an act, so fail closed
+            throw new IOException("The name-based fallback cannot move a folder link by replacing a name.");
+        }
+
         try
         {
+            BeforeNameMove?.Invoke(from);
             File.Move(from, to, overwrite: true);
             return ChangeStatus.Done;
         }
         catch (UnauthorizedAccessException)
         {
             return ChangeStatus.AccessDenied;
+        }
+        catch (FileNotFoundException)
+        {
+            // The source name is gone
+            return ChangeStatus.NotFound;
         }
         catch (DirectoryNotFoundException)
         {
@@ -389,12 +415,12 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         ArgumentNullException.ThrowIfNull(name);
 
         var path = Path.Join(PathOf(folder), name);
-        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
         if (!NameExists(path))
         {
             return ChangeStatus.NotFound;
         }
 
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
         if (info is DirectoryInfo && info.LinkTarget is null)
         {
             return ChangeStatus.IsFolder;
@@ -402,6 +428,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
 
         try
         {
+            BeforeNameDeletion?.Invoke(path);
             if (info is DirectoryInfo && OperatingSystem.IsWindows())
             {
                 Directory.Delete(path);
@@ -416,6 +443,11 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         catch (UnauthorizedAccessException)
         {
             return ChangeStatus.AccessDenied;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // The name or the folder holding it was removed since the check
+            return ChangeStatus.NotFound;
         }
     }
 
@@ -647,6 +679,17 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     /// <returns>True when a file, folder, or link exists at the path.</returns>
     private static bool NameExists(string path) =>
         File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
+
+    /// <summary>
+    ///     Decides whether the entry at a path is itself a link (a symbolic link or a junction), without following it.
+    /// </summary>
+    /// <param name="path">The path.</param>
+    /// <returns>True when the entry is a link, even a dangling one.</returns>
+    private static bool IsLink(string path)
+    {
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        return info.LinkTarget is not null;
+    }
 
     /// <summary>
     ///     Classifies an entry by path, following links.
