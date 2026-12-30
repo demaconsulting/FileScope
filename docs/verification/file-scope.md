@@ -545,16 +545,26 @@ safety only, and report their outcome counts.
   existing destination keep their content.
 - **MoveRace** (threat model R32): the deterministic injection at the rename and the real attacker are the `ScopeRace`
   tests of the *Scope* unit (`ScopeRace_Move_ParentSwappedForLinkBeforeRename_NeverMovesOutside`,
-  `ScopeRace_Move_NamesSwappedBeforeRename_ChangedOrExistsNeverFollowedNeverReplaced`, and
+  `ScopeRace_Move_NamesSwappedBeforeRename_ChangedOrExistsNeverFollowedNeverReplaced`,
+  `ScopeRace_Move_SourceSwappedAfterDecision_ChangedNothingMoved`,
+  `ScopeRace_Move_OverwriteDestinationSwapped_ChangedDestinationKept`, and
   `ScopeRace_Move_FolderSwapAttack_NeverChangesOutside`), on every native primitives row at Within and Block: the
   source folder or the destination folder swapped for a link to the outside just before the rename never redirects it
   (both folders are held handles; the entry lands in the verified folder, and on Windows the held folder cannot be
-  swapped at all); a source name swapped for a link or another file is `Changed` and never followed; a destination
+  swapped at all); a source name swapped for a link, another file, or a hard-linked file after the decision is `Changed`
+  and nothing is moved; an existing destination that the move replaces, swapped in the same way, is `Changed` and kept
+  (R32 covers replacing an existing destination); a destination
   name taken, or planted as a link, in the window is `Exists` on every platform (the free destination is an exclusive
   rename), never followed or replaced, and the source is kept; a real attacker never changes the outside. On Linux and
-  macOS the source name is renamed, so an entry swapped in at the source name in the window is moved as what it now is,
-  inside the verified folder (the class of R23, no privilege gained) and the post-rename check reports `Changed`; on
-  Windows the decision is on the renamed handle and has no window.
+  macOS both names are read again immediately before the rename; the window of two adjacent system calls that remains
+  moves an entry swapped in it as what it now is, inside the verified folder (the class of R23, no privilege gained)
+  and the post-rename check reports `Changed`; on Windows the source decision is on the renamed handle and has no
+  window, and the destination is read again right before the rename.
+- **DeleteRace** (threat model R30): `ScopeRace_Delete_ParentSwappedBeforeDelete_NeverDeletesOutside` and
+  `ScopeRace_Delete_NameSwappedAfterDecision_ChangedNothingRemoved` - a parent swapped for a link never redirects the
+  deletion; a name swapped for a link, for another file, or given a hard link after the decision is `Changed` and
+  nothing is removed (Windows: verified on the deleting handle; Linux and macOS: read again immediately before
+  `unlinkat`).
 - **DeleteEmptyFolder**: `FileScope_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - in every link mode
   an empty folder is removed, a folder with a file is refused with `NotEmpty` and kept, and a link to an empty outside
   folder is refused with `LinkRefused` and neither removed nor followed (the outside folder and its files are kept).

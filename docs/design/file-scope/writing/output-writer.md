@@ -155,10 +155,15 @@ that is not a link is `NotRegularFile` (the operation's own refusals, first in t
 `AccessEvaluator.CheckNameEntry(metadata, path)` (decision C14, rules G1 and G2): at `Block` a link at the name is
 refused with `LinkRefused` (`PathDecision.RefuseLink(path, path, ...)`, naming the path itself), and in the contained
 modes a file with more than one hard link is refused with `HardLinkRefused` unless the scope allows hard links; the
-follow mode makes no decision. Only then `DeleteChild` of the final name: `Done` is allowed, `IsFolder` is
-`NotRegularFile`, and `NotFound` is `NotFound`. A link is removed as the link at `Within` and `Follow` (never its
-target) and a hard link removes only that name. The decision and the removal are two calls: on Linux and macOS a name
-swapped between them is removed as what it now is, inside the verified folder (threat model R23). `Move` applies the
+follow mode makes no decision. Only then `DeleteName(folder, name, metadata)` of the final name with the metadata the
+decision was made on: `Done` is allowed, `IsFolder` is
+`NotRegularFile`, `Changed` (the name no longer holds the entry decided on) is `Changed` with nothing removed, and
+`NotFound` is `NotFound`. A link is removed as the link at `Within` and `Follow` (never its
+target) and a hard link removes only that name. The entry removed is the entry decided on: on Windows the primitive
+opens the name for deletion without deletion sharing and verifies the decided kind and link count on that very handle
+before marking it for deletion (no window on the entry decided on); on Linux and macOS it reads the name again
+immediately before `unlinkat`, and the window between those two adjacent calls remains: a name swapped in it is removed
+as what it now is, inside the verified folder (threat model R30). `Move` applies the
 same `CheckNameEntry` to both of its names (see below).
 
 **`CreateFolder(string path, bool refuseReduced)`** (requirement `FileScope-Writing-OutputWriter-CreateFolder`,
@@ -237,29 +242,35 @@ follows a link, at the source or at the destination, and never copies:
    4. `AccessEvaluator.CheckMoveEnds` with a `MoveEnds` of both ends (the seam for the deny patterns of issue 58, which
       re-check both the source and the destination and, for a folder, its contents; it allows everything today).
 
-   `DecideMove`'s verdict: the decision, the source's metadata, and whether the move replaces an existing
-   destination name. At `Within` and `Follow` a link at the destination, a folder link included, is a link name: it is
-   replaced as a name when `overwrite` is true (the link's target is untouched, never followed, and no `OutsideRoots`
-   decision is made for it; decision U1) and is `Exists` otherwise.
+   `DecideMove`'s verdict: the decision, the source's metadata, the destination's metadata, and whether the move
+   replaces an existing destination name. At `Within` and `Follow` a link at the destination, a folder link included, is
+   a link name: it is replaced as a name when `overwrite` is true (the link's target is untouched, never followed, and
+   no `OutsideRoots` decision is made for it; decision U1) and is `Exists` otherwise.
 5. **Creation and the move**: the missing destination folders are created by the walk of step 3 only now, and the name
-   is moved with `Primitives.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expected identity,
-   replace)`, one rename relative to both held folders. A free destination is an exclusive rename (a name created in
-   between is `Exists`, never overwritten) and a folder is always exclusive; only a file or link name read at the
-   destination, with `overwrite`, is replaced as a name. There is no check-then-rename: where the system cannot move
-   exclusively the primitive fails the move (see *Primitives*).
+   is moved with
+   `Primitives.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, sourceMetadata, destinationMetadata or null)`,
+   one rename relative to both held folders. A free destination is an exclusive rename (a name created in between is
+   `Exists`, never overwritten) and a folder is always exclusive; only a file or link name read at the destination, with
+   `overwrite`, is replaced as a name, and then the decided destination is handed to the primitive, which reads it again
+   immediately before the rename (`Changed` when it is gone or another entry). Both ends are verified in the primitive:
+   the source on every platform, the destination to replace on every platform (see *Primitives* and threat model R32,
+   which covers replacing an existing destination). There is no check-then-rename: where the system cannot move
+   exclusively the primitive fails the move.
 6. **Mapping of the primitive's status**: `Done` goes on; `Exists` is `Exists` (the destination was taken during the
    move); `CrossDevice` is `MountCrossing` (a real `EXDEV` or `STATUS_NOT_SAME_DEVICE`, never copied); `InvalidTarget`
-   is `Unsupported` with `InvalidTargetHint`; `AccessDenied` throws `UnauthorizedAccessException` naming the source
-   (on Windows a folder with a file open inside it is denied by the system); any other status (`NotFound`, `Changed`)
-   is `Changed`. An operating-system error that is not a status propagates as `IOException`, such as a sharing
-   violation (error 32) on Windows for a source or folder another process holds open without delete sharing, or a file
-   system without an exclusive rename (`ENOSYS`, `ENOTSUP`).
+   is `Unsupported` with `InvalidTargetHint`; `AccessDenied` throws `UnauthorizedAccessException` naming the source (on
+   Windows a folder with a file open inside it is denied by the system); any other status (`NotFound`, `Changed`) is
+   `Changed` (a source or a destination to replace that no longer is the entry decided on, nothing moved). An
+   operating-system error that is not a status propagates as `IOException`, such as a sharing violation (error 32) on
+   Windows for a source or folder another process holds open without delete sharing, or a file system without an
+   exclusive rename (`ENOSYS`, `ENOTSUP`).
 7. **Flush**: with `Durability.Durable` both folders are flushed after the move (`FlushFolder`), the destination's
    once only when it is the same folder as the source's (compared by identity with `GetInfo`).
 8. **POSIX confirmation**: where opened names are not pinned and the primitives read identity from a handle
    (`ConfirmsReplacement`, Linux and macOS), `StatChild` of the destination name must show the identity that was
-   decided on, otherwise the result is `Changed` (the move may already have happened). On Windows the entry is checked
-   on the handle that is renamed (a mismatch is `Changed` from the primitive), so there is no window.
+   decided on, otherwise the result is `Changed` (the move may already have happened). On Windows the source is checked
+   on the handle that is renamed (a mismatch is `Changed` from the primitive), so there is no window on the source; the
+   window on a replaced destination is narrowed by the re-read and remains (threat model R32).
 9. Return the allowed decision for the source, marked `ReducedGuarantees` when either folder was reached with reduced
    guarantees.
 

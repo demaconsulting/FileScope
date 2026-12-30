@@ -2928,6 +2928,79 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a deletion hands the primitives the metadata its decision was made on, and that a name that no
+    ///     longer holds that entry (the primitives report <see cref="ChangeStatus.Changed"/>) is refused with
+    ///     <see cref="PathFault.Changed"/> and removes nothing, while the other outcomes keep their decisions.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Delete_Changed_RefusedChangedNothingRemoved()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "F");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            ForceDeleteNameStatus = ChangeStatus.Changed,
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives);
+
+        // Act
+        var changed = scope.Writer.Delete("f.txt", refuseReduced: false);
+        primitives.ForceDeleteNameStatus = ChangeStatus.NotFound;
+        var notFound = scope.Writer.Delete("f.txt", refuseReduced: false);
+        primitives.ForceDeleteNameStatus = ChangeStatus.IsFolder;
+        var folder = scope.Writer.Delete("f.txt", refuseReduced: false);
+        primitives.ForceDeleteNameStatus = ChangeStatus.AccessDenied;
+        var denied = Assert.Throws<UnauthorizedAccessException>(() => scope.Writer.Delete("f.txt", refuseReduced: false));
+        primitives.ForceDeleteNameStatus = null;
+        var arguments = primitives.DeleteNameArguments.ToList();
+
+        // Assert
+        Assert.Equal(PathFault.Changed, changed.Fault);
+        Assert.Equal(PathFault.NotFound, notFound.Fault);
+        Assert.Equal(PathFault.NotRegularFile, folder.Fault);
+        Assert.Contains("'f.txt'", denied.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(tree.R("f.txt")));
+        Assert.All(arguments, call => Assert.Equal(("f.txt", EntryKind.File), (call.Name, call.Expected.Kind)));
+        Assert.Equal(4, arguments.Count);
+    }
+
+    /// <summary>
+    ///     Validates that a move hands the primitives the metadata of the source it decided on, and the metadata of the
+    ///     destination only when it replaces it (an exclusive move to a free name gets none).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_PassesDecidedEntriesToMoveName()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("b.txt", "B");
+        tree.Write("old.txt", "OLD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives);
+        using var root = FileSystemPrimitives.ForCurrentPlatform().OpenRoot(tree.Root);
+        var aIdentity = FileSystemPrimitives.ForCurrentPlatform().StatChild(root, "a.txt")!.Identity;
+        var bIdentity = FileSystemPrimitives.ForCurrentPlatform().StatChild(root, "b.txt")!.Identity;
+        var oldIdentity = FileSystemPrimitives.ForCurrentPlatform().StatChild(root, "old.txt")!.Identity;
+
+        // Act
+        var free = scope.Writer.Move("a.txt", "free.txt", overwrite: false, refuseReduced: false);
+        var replaced = scope.Writer.Move("b.txt", "old.txt", overwrite: true, refuseReduced: false);
+        var calls = primitives.MoveArguments.ToList();
+
+        // Assert
+        Assert.True(free.IsAllowed);
+        Assert.True(replaced.IsAllowed);
+        Assert.Equal(2, calls.Count);
+        Assert.Equal(aIdentity, calls[0].Source.Identity);
+        Assert.Null(calls[0].Replacing);
+        Assert.Equal(bIdentity, calls[1].Source.Identity);
+        Assert.Equal(oldIdentity, calls[1].Replacing!.Identity);
+        Assert.Equal(EntryKind.File, calls[1].Replacing!.Kind);
+    }
+
+    /// <summary>
     ///     Validates the qualified claim about folders: a move refused by a decision creates none (see the test above), but
     ///     a failure of the rename itself (here forced after the walk created the folders) leaves the destination folders
     ///     it created, as a write and <c>CreateFolder</c> can, and moves nothing.

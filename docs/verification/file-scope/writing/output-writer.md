@@ -161,6 +161,10 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_Delete_FaultOrder_WalkThenMissingAndFolderThenNameRules` - a link on the way is `LinkRefused` naming
     it before anything about the name, a missing name is `NotFound`, a folder `NotRegularFile`, a link at the name
     `LinkRefused`, a hard-linked name `HardLinkRefused`, and none is removed.
+  - `OutputWriter_Delete_Changed_RefusedChangedNothingRemoved` - the primitives receive the name and the metadata the
+    decision was made on (a file); with each outcome of the removal forced, `Changed` is `Changed` with the file kept,
+    `NotFound` is `NotFound`, `IsFolder` is `NotRegularFile`, and `AccessDenied` is an `UnauthorizedAccessException`
+    naming the path.
 - `FileScope-Writing-OutputWriter-CreateFolder` (issue 56):
   - `OutputWriter_CreateFolder_MissingExistingFileAndRoot_CreatedOrNothingToDo` - in every mode nested folders are
     created (`Created`), a second call, an existing folder, `.` and the absolute root create nothing and are allowed, a
@@ -190,6 +194,8 @@ no temporary file remains after success or failure, and every refusal carries th
     folders behind it, record no creation and no rename and leave no folder (the outside is untouched); the allowed move
     to the same kind of path records the creation of each missing folder and then the rename, so the folders are
     created only after every decision is made.
+  - `OutputWriter_Move_PassesDecidedEntriesToMoveName` - the primitives receive the metadata of the source that was
+    decided on and, only for a move that replaces, of the destination; an exclusive move to a free name gets none.
   - `OutputWriter_Move_RenameFails_DestinationFoldersRemain` - with a rename failure forced after the walk (`Exists`,
     `CrossDevice`, `Changed`), the move is refused, nothing is moved, and the destination folders the walk created
     remain: the qualified claim that only a move refused by a decision creates no folder.

@@ -240,45 +240,79 @@ public class ScopeRaceTests
     }
 
     /// <summary>
-    ///     Validates that a final name swapped for a link to the outside just before its deletion is removed as the link,
-    ///     and that a parent folder swapped for a link just before the deletion never makes it delete outside: the name is
-    ///     removed relative to the folder that was verified (deterministic race injection).
+    ///     Validates that a parent folder swapped for a link just before the deletion never makes it delete outside: the
+    ///     name is removed relative to the folder that was verified (deterministic race injection). A name swapped after
+    ///     its decision is the next test.
     /// </summary>
     [Fact]
-    public void ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside()
+    public void ScopeRace_Delete_ParentSwappedBeforeDelete_NeverDeletesOutside()
     {
         foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
         {
             foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
             {
-                foreach (var swapParent in new[] { false, true })
+                // Arrange: root/a/f.txt has the same name as outside/f.txt
+                using var tree = new TestTree();
+                tree.Write("a/f.txt");
+                var before = tree.OutsideSnapshot();
+                var primitives = new FaultInjectingPrimitives(platform);
+                using var scope = tree.OpenScope(mode, primitives, fast);
+                Arm(primitives, (PrimitiveOperation.DeleteName, "f.txt"), () => SwapForLink(tree, "a"));
+
+                // Act
+                var deleted = scope.TryDelete("a/f.txt", out var decision);
+
+                // Assert
+                var label = $"{name}/{mode}: {deleted} {decision.Fault}";
+                _output.WriteLine(label);
+                Assert.True(deleted, label);
+                Assert.Equal(before, tree.OutsideSnapshot());
+                Assert.True(Directory.Exists(tree.Outside), label);
+                Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a final name that no longer holds the entry its decision was made on is never removed: swapped
+    ///     for a link to the outside, for another file, or given a hard link after the decision read it, the deletion is
+    ///     refused as <see cref="PathFault.Changed"/> (on Windows the handle that deletes proves it, on Linux and macOS the
+    ///     name is read again immediately before the removal), the swapped entry is still there, and the outside is
+    ///     untouched (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_Delete_NameSwappedAfterDecision_ChangedNothingRemoved()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // The original is kept under another name, so no entry can reuse its identity (ext4 reuses inodes)
+                var scenarios = new (string Name, Action<TestTree> Swap, Func<TestTree, bool> Kept)[]
                 {
-                    // Arrange: root/a/f.txt has the same name as outside/f.txt
+                    ("link", t => { File.Move(t.R("a/f.txt"), t.R("a/f.keep")); t.FolderLink("a/f.txt", t.Outside); }, t => new DirectoryInfo(t.R("a/f.txt")).LinkTarget is not null),
+                    ("other-file", t => { File.Move(t.R("a/f.txt"), t.R("a/f.keep")); File.WriteAllText(t.R("a/f.txt"), "OTHER"); }, t => File.ReadAllText(t.R("a/f.txt")) == "OTHER"),
+                    ("hard-link", t => t.HardLink("a/second.txt", t.R("a/f.txt")), t => File.Exists(t.R("a/f.txt")) && File.Exists(t.R("a/second.txt"))),
+                };
+                foreach (var (scenario, swap, kept) in scenarios)
+                {
+                    // Arrange: the decision reads the name; the swap runs right after that read, before the removal
                     using var tree = new TestTree();
-                    tree.Write("a/f.txt");
+                    tree.Write("a/f.txt", "F");
                     var before = tree.OutsideSnapshot();
                     var primitives = new FaultInjectingPrimitives(platform);
                     using var scope = tree.OpenScope(mode, primitives, fast);
-                    Arm(primitives, (PrimitiveOperation.DeleteChild, "f.txt"), () =>
-                    {
-                        if (swapParent)
-                        {
-                            SwapForLink(tree, "a");
-                        }
-                        else
-                        {
-                            File.Delete(tree.R("a/f.txt"));
-                            tree.FolderLink("a/f.txt", tree.Outside);
-                        }
-                    });
+                    ArmAfter(primitives, (PrimitiveOperation.StatChild, "f.txt"), () => swap(tree));
 
                     // Act
                     var deleted = scope.TryDelete("a/f.txt", out var decision);
 
                     // Assert
-                    var label = $"{name}/{mode}/swapParent={swapParent}: {deleted} {decision.Fault}";
+                    var label = $"{name}/{mode}/{scenario}: {deleted} {decision.Fault}";
                     _output.WriteLine(label);
-                    Assert.True(deleted, label);
+                    Assert.False(deleted, label);
+                    Assert.Equal(PathFault.Changed, decision.Fault);
+                    Assert.True(kept(tree), label);
                     Assert.Equal(before, tree.OutsideSnapshot());
                     Assert.True(Directory.Exists(tree.Outside), label);
                     Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
@@ -555,11 +589,9 @@ public class ScopeRaceTests
     }
 
     /// <summary>
-    ///     Validates that a source name swapped for a link to the outside just before the rename is never followed (it is
-    ///     reported as changed, whether the system moved the link as a name, which it does on Linux and macOS, or refused
-    ///     to move it, which it does on Windows; the outside folder and its files are untouched), that a
-    ///     source swapped for another file is reported as changed, and that a destination name taken, or planted as a link,
-    ///     just before the exclusive rename is Exists and is never replaced or followed (deterministic race injection).
+    ///     Validates that a destination name taken, or planted as a link, just before the exclusive rename is Exists and is
+    ///     never replaced or followed (deterministic race injection). A source or an overwritten destination swapped after
+    ///     the decision is the next tests.
     /// </summary>
     [Fact]
     public void ScopeRace_Move_NamesSwappedBeforeRename_ChangedOrExistsNeverFollowedNeverReplaced()
@@ -568,12 +600,9 @@ public class ScopeRaceTests
         {
             foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
             {
-                // The source name becomes a link to the outside folder; another file; the destination becomes a file; a link.
-                // The original source is kept under another name, so no entry can reuse its identity
+                // The destination becomes a file; a link
                 var scenarios = new (string Name, Action<TestTree> Swap, PathFault Expected)[]
                 {
-                    ("source-link", t => { File.Move(t.R("src/f.txt"), t.R("src/f.keep")); t.FolderLink("src/f.txt", t.Outside); }, PathFault.Changed),
-                    ("source-other", t => { File.Move(t.R("src/f.txt"), t.R("src/f.keep")); File.WriteAllText(t.R("src/f.txt"), "OTHER"); }, PathFault.Changed),
                     ("destination-file", t => File.WriteAllText(t.R("dst/g.txt"), "TAKEN"), PathFault.Exists),
                     ("destination-link", t => t.FolderLink("dst/g.txt", t.Outside), PathFault.Exists),
                 };
@@ -598,11 +627,106 @@ public class ScopeRaceTests
                     Assert.Equal(expected, decision.Fault);
                     Assert.Equal(before, tree.OutsideSnapshot());
                     Assert.True(Directory.Exists(tree.Outside));
-                    if (expected == PathFault.Exists)
-                    {
-                        Assert.True(File.Exists(tree.R("src/f.txt")), label);
-                    }
+                    Assert.True(File.Exists(tree.R("src/f.txt")), label);
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
 
+    /// <summary>
+    ///     Validates that a source name that no longer holds the entry its decision was made on is never moved: swapped for
+    ///     a link to the outside, for another file, or given a hard link after the decision, the move is refused as
+    ///     <see cref="PathFault.Changed"/> and moves nothing (on Windows the handle that is renamed proves it, on Linux and
+    ///     macOS the name is read again immediately before the rename), the swapped entry is still at the source, nothing
+    ///     is at the destination, and the outside is untouched (deterministic race injection).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_Move_SourceSwappedAfterDecision_ChangedNothingMoved()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                // The original source is kept under another name, so no entry can reuse its identity (ext4 reuses inodes)
+                var scenarios = new (string Name, Action<TestTree> Swap, Func<TestTree, bool> Kept)[]
+                {
+                    ("source-link", t => { File.Move(t.R("src/f.txt"), t.R("src/f.keep")); t.FolderLink("src/f.txt", t.Outside); }, t => new DirectoryInfo(t.R("src/f.txt")).LinkTarget is not null),
+                    ("source-other", t => { File.Move(t.R("src/f.txt"), t.R("src/f.keep")); File.WriteAllText(t.R("src/f.txt"), "OTHER"); }, t => File.ReadAllText(t.R("src/f.txt")) == "OTHER"),
+                    ("source-gains-hard-link", t => t.HardLink("src/second.txt", t.R("src/f.txt")), t => File.Exists(t.R("src/f.txt")) && File.Exists(t.R("src/second.txt"))),
+                };
+                foreach (var (scenario, swap, kept) in scenarios)
+                {
+                    // Arrange
+                    using var tree = new TestTree();
+                    tree.Write("src/f.txt", "F");
+                    tree.Folder("dst");
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, (PrimitiveOperation.MoveName, null), () => swap(tree));
+
+                    // Act
+                    var moved = scope.TryMove("src/f.txt", "dst/g.txt", false, out var decision);
+
+                    // Assert
+                    var label = $"{name}/{mode}/{scenario}: {moved} {decision.Fault}";
+                    _output.WriteLine(label);
+                    Assert.False(moved, label);
+                    Assert.Equal(PathFault.Changed, decision.Fault);
+                    Assert.True(kept(tree), label);
+                    Assert.False(File.Exists(tree.R("dst/g.txt")) || Directory.Exists(tree.R("dst/g.txt")), label);
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.True(Directory.Exists(tree.Outside));
+                    Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that an existing destination that the move was decided to replace is never replaced once it no longer
+    ///     is that entry: swapped for a link to the outside, for another file, or given a hard link after the decision, the
+    ///     move with <c>overwrite</c> is refused as <see cref="PathFault.Changed"/>, the destination keeps what it holds
+    ///     now, the source stays, and the outside is untouched (deterministic race injection; the destination is read
+    ///     again immediately before the rename on every platform).
+    /// </summary>
+    [Fact]
+    public void ScopeRace_Move_OverwriteDestinationSwapped_ChangedDestinationKept()
+    {
+        foreach (var (name, platform, fast) in PrimitiveMatrix.Native)
+        {
+            foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+            {
+                var scenarios = new (string Name, Action<TestTree> Swap, Func<TestTree, bool> Kept)[]
+                {
+                    ("destination-link", t => { File.Move(t.R("dst/g.txt"), t.R("dst/g.keep")); t.FolderLink("dst/g.txt", t.Outside); }, t => new DirectoryInfo(t.R("dst/g.txt")).LinkTarget is not null),
+                    ("destination-other", t => { File.Move(t.R("dst/g.txt"), t.R("dst/g.keep")); File.WriteAllText(t.R("dst/g.txt"), "OTHER"); }, t => File.ReadAllText(t.R("dst/g.txt")) == "OTHER"),
+                    ("destination-gains-hard-link", t => t.HardLink("dst/second.txt", t.R("dst/g.txt")), t => File.ReadAllText(t.R("dst/g.txt")) == "OLD" && File.Exists(t.R("dst/second.txt"))),
+                };
+                foreach (var (scenario, swap, kept) in scenarios)
+                {
+                    // Arrange: the destination exists and the move asks to replace it
+                    using var tree = new TestTree();
+                    tree.Write("src/f.txt", "F");
+                    tree.Write("dst/g.txt", "OLD");
+                    var before = tree.OutsideSnapshot();
+                    var primitives = new FaultInjectingPrimitives(platform);
+                    using var scope = tree.OpenScope(mode, primitives, fast);
+                    Arm(primitives, (PrimitiveOperation.MoveName, null), () => swap(tree));
+
+                    // Act
+                    var moved = scope.TryMove("src/f.txt", "dst/g.txt", true, out var decision);
+
+                    // Assert
+                    var label = $"{name}/{mode}/{scenario}: {moved} {decision.Fault}";
+                    _output.WriteLine(label);
+                    Assert.False(moved, label);
+                    Assert.Equal(PathFault.Changed, decision.Fault);
+                    Assert.True(kept(tree), label);
+                    Assert.Equal("F", File.ReadAllText(tree.R("src/f.txt")));
+                    Assert.Equal(before, tree.OutsideSnapshot());
+                    Assert.True(Directory.Exists(tree.Outside));
                     Assert.Empty(primitives.Leaked(scope.RootSet.Roots[0].Handle));
                 }
             }
@@ -658,6 +782,35 @@ public class ScopeRaceTests
     {
         var fired = false;
         primitives.Before = (operation, argument) =>
+        {
+            if (fired || operation != hook.Operation || (hook.Argument is not null && hook.Argument != argument))
+            {
+                return;
+            }
+
+            fired = true;
+            try
+            {
+                swap();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Pinned: the operation completes on the original entry
+            }
+        };
+    }
+
+    /// <summary>
+    ///     Arms a hook that runs a swap once, right after the first matching operation, tolerating a swap that the
+    ///     operating system refuses because a held handle pins the entry (Windows).
+    /// </summary>
+    /// <param name="primitives">The fault-injecting primitives.</param>
+    /// <param name="hook">The operation and argument (null matches any) to run after.</param>
+    /// <param name="swap">The swap.</param>
+    private static void ArmAfter(FaultInjectingPrimitives primitives, (PrimitiveOperation Operation, string? Argument) hook, Action swap)
+    {
+        var fired = false;
+        primitives.After = (operation, argument) =>
         {
             if (fired || operation != hook.Operation || (hook.Argument is not null && hook.Argument != argument))
             {

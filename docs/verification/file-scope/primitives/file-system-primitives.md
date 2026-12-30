@@ -73,3 +73,9 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
   - `PrimitivesSubsystem_MoveName_MissingSourceAndFolderIntoItself_NothingMoved` - the new outcomes of the contract: a
     missing source is `NotFound` and a folder moved into its own subtree is `InvalidTarget` (`AccessDenied` on Windows,
     where the system refuses), nothing moved; see *Primitives Subsystem Verification Design*.
+- `FileScope-Primitives-FileSystemPrimitives-DeleteName` (the interface member `DeleteName`: the removal of a name only
+  while it still holds the entry decided on from its metadata):
+  - `PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved` - the contract holds for the platform
+    implementation and the managed one: an unchanged file or link is removed (the link's target kept), a folder is
+    `IsFolder`, a missing name is `NotFound`, and for the native implementations a name swapped for another file or
+    given a hard link after the metadata was read is `Changed` and kept.

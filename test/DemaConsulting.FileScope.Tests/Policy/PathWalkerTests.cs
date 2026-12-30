@@ -2591,9 +2591,12 @@ public class PathWalkerTests
             string sourceName,
             FsHandle destinationFolder,
             string destinationName,
-            FileIdentity expected,
-            bool replace) =>
-            Inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expected, replace);
+            ChildMetadata expectedSource,
+            ChildMetadata? replacing) =>
+            Inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => Inner.DeleteName(folder, name, expected);
 
         /// <inheritdoc/>
         public EntryFacts GetInfo(FsHandle handle) => Inner.GetInfo(handle);
@@ -2704,9 +2707,12 @@ public class PathWalkerTests
             string sourceName,
             FsHandle destinationFolder,
             string destinationName,
-            FileIdentity expected,
-            bool replace) =>
-            Inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expected, replace);
+            ChildMetadata expectedSource,
+            ChildMetadata? replacing) =>
+            Inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => Inner.DeleteName(folder, name, expected);
 
         /// <inheritdoc/>
         public EntryFacts GetInfo(FsHandle handle)

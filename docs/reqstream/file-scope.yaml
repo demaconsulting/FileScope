@@ -1274,22 +1274,50 @@ sections:
       - id: FileScope-System-MoveRace
         title: >-
           A move shall hold the verified handles of both parent folders for the rename, so that a folder swapped for a
-          link during the move cannot redirect it, and a name swapped or created during the move shall be reported with
-          the Changed or Exists fault, never followed and never replaced.
+          link during the move cannot redirect it, shall verify both ends immediately before the rename (the source on
+          every platform, and an existing destination that it replaces, on Windows too), reporting the Changed fault and
+          moving nothing when either no longer is the entry decided on, and a name created during the move shall be
+          reported with the Exists fault, never followed and never replaced.
         tags: [system, security]
         justification: |
           A decision followed by a rename by path would let a folder on the way be swapped for a link between the check
           and the use. The rename names the two held folders and the two single names, and a free destination is renamed
           exclusively, so a name created in between is never overwritten (threat model R32). On Linux and macOS the
-          source entry is named, so one swapped between the read and the rename is moved as whatever it now is, inside
-          the verified folder, and reported as Changed; the same window as R23, with no privilege amplification.
+          source entry is named, so it is read again immediately before the rename and one swapped in the remaining
+          window is moved as whatever it now is, inside the verified folder, and reported as Changed afterwards; the
+          same window as R23, with no privilege amplification. Windows decides the source on the handle it renames. An
+          existing destination that the caller asked to replace is replaced by name on every platform (R32 covers
+          replacing an existing destination): it is re-read immediately before the rename, which narrows the window
+          and does not close it.
         children:
           - FileScope-Writing-Move
           - FileScope-Primitives-MoveName
         tests:
           - ScopeRace_Move_ParentSwappedForLinkBeforeRename_NeverMovesOutside
           - ScopeRace_Move_NamesSwappedBeforeRename_ChangedOrExistsNeverFollowedNeverReplaced
+          - ScopeRace_Move_SourceSwappedAfterDecision_ChangedNothingMoved
+          - ScopeRace_Move_OverwriteDestinationSwapped_ChangedDestinationKept
           - ScopeRace_Move_FolderSwapAttack_NeverChangesOutside
+
+      - id: FileScope-System-DeleteRace
+        title: >-
+          A deletion shall remove only the entry its decision was made on: on Windows the decision shall be verified on
+          the handle that deletes, and on Linux and macOS the name shall be read again immediately before the removal,
+          reporting the Changed fault and removing nothing when the name no longer holds that entry, and a parent folder
+          swapped for a link during the deletion shall never redirect it.
+        tags: [system, security]
+        justification: |
+          A deletion decided from a reading of the name (decision C14, rules G1 and G2, and the rule that a root is never
+          removed) and then made by name would let the name be swapped for a link, another file, or a hard-linked file in
+          between, so the rules would not apply to what is removed (threat model R30). Windows has no window on the
+          entry decided on; Linux and macOS, which have no deletion by descriptor, keep a window of two adjacent system
+          calls that is a policy bypass with no escape and no privilege amplification.
+        children:
+          - FileScope-Writing-DeleteEntry
+          - FileScope-Primitives-DeleteName
+        tests:
+          - ScopeRace_Delete_ParentSwappedBeforeDelete_NeverDeletesOutside
+          - ScopeRace_Delete_NameSwappedAfterDecision_ChangedNothingRemoved
 
       - id: FileScope-System-DeleteEmptyFolder
         title: >-

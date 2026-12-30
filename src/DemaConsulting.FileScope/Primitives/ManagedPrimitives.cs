@@ -297,7 +297,10 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
 
     /// <inheritdoc/>
     /// <remarks>
-    ///     Name-based, like every operation of this fallback, and without any race-safe guarantee. .NET has no exclusive
+    ///     Name-based, like every operation of this fallback, and without any race-safe guarantee: the entries decided
+    ///     on (<paramref name="expectedSource"/>, <paramref name="replacing"/>) are not compared, because the identity
+    ///     this fallback reports is derived from the path, so a comparison would compare a path with itself (threat model
+    ///     R11). .NET has no exclusive
     ///     rename, so a move that must not replace cannot be made without a check and then a rename, which is never done:
     ///     an existing destination is reported as <see cref="ChangeStatus.Exists"/> and a free one fails with an
     ///     <see cref="IOException"/>, nothing moved. A move that replaces (a file or a link name) is
@@ -309,8 +312,8 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         string sourceName,
         FsHandle destinationFolder,
         string destinationName,
-        FileIdentity expected,
-        bool replace)
+        ChildMetadata expectedSource,
+        ChildMetadata? replacing)
     {
         ArgumentNullException.ThrowIfNull(sourceFolder);
         ArgumentNullException.ThrowIfNull(sourceName);
@@ -324,7 +327,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
             return ChangeStatus.NotFound;
         }
 
-        if (!replace)
+        if (replacing is null)
         {
             return NameExists(to)
                 ? ChangeStatus.Exists
@@ -362,6 +365,18 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     ///     but not the folder (threat model R25).
     /// </remarks>
     public void FlushFolder(FsHandle folder) => ArgumentNullException.ThrowIfNull(folder);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Name-based and reduced (threat model R11): it is <see cref="DeleteChild"/>. The entry decided on is not
+    ///     compared, because the identity this fallback reports is derived from the path, so a re-check would compare a
+    ///     path with itself.
+    /// </remarks>
+    public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        return DeleteChild(folder, name);
+    }
 
     /// <inheritdoc/>
     /// <remarks>

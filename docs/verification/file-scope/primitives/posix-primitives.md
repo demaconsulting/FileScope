@@ -122,6 +122,21 @@ and a failed directory read is an error instead of a short listing.
     an existing name is made (`Done`, the new content).
   - `PosixPrimitives_MoveName_ExclusiveOntoExistingName_ExistsBothKept` (Ubuntu and macOS) - on a real folder the
     exclusive move of a file onto an existing name is `Exists` and both files keep their content.
+  - `PosixPrimitives_MoveName_SourceOrDestinationChanged_ChangedNothingMoved` (Ubuntu and macOS) - the source name and a
+    destination to replace are read again immediately before the rename: a source swapped for a link, for another file,
+    or given a hard link is `Changed`, a missing source is `NotFound`, a destination to replace that became another
+    file, is gone, or gained a hard link is `Changed`, nothing is moved in any of these cases, and the unchanged
+    destination is replaced (`Done`).
+- `FileScope-Primitives-PosixPrimitives-DeleteName` (threat model R30; the removal of a name decided on its
+  metadata):
+  - `PosixPrimitives_DeleteName_StaleOrMatchingExpected_ChangedNothingRemovedOrRemoved` (Ubuntu and macOS) - the
+    unchanged file and the unchanged symbolic link are removed (the link's target kept); a name swapped for a link, for
+    another file, or given a hard link after its metadata was read is `Changed` and kept; a missing name is `NotFound`.
+  - `PosixPrimitives_DeleteName_UnlinkRefused_ChangedUnlessNameStillHoldsEntry` (Ubuntu and macOS) - with the removal
+    and the metadata scripted, `EISDIR` for a decided file is `Changed`, and `EPERM` is `Changed` when the name now
+    holds a folder or another file, `NotFound` when it is gone, and `AccessDenied` only when it still holds the decided
+    entry; for a decided folder, `EISDIR` and `EPERM` with the folder still there are `IsFolder` (a folder is never
+    removed).
 - `FileScope-Primitives-PosixPrimitives-Delete`:
   - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - a symbolic link to
     an outside file is removed and the file keeps its content; a folder is reported as `IsFolder` and kept.

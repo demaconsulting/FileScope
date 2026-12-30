@@ -112,57 +112,65 @@ mode 0666 (`Default`) or 0600 (`OwnerOnly`) through the overridable `OpenCreate`
 `Exists`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied`. The created mode is then read with
 `fstat`, and any bit beyond the requested mode is cleared with `fchmod` before the handle is returned. `CreateFolder`
 calls `mkdirat(dir, name, 0777)`. `ReplaceName` calls `renameat(dir, source, dir, destination)`, which also replaces a
-destination another process holds open; the holder keeps reading the replaced file. `MoveName(sourceFolder, sourceName,
-destinationFolder, destinationName, expected, replace)` (0.4.0, issue 57) passes the two folder descriptors and the two
-single names to `RenameName`: `renameat` when `replace` is true, which replaces a file or a link at the destination as
-a name (a link's target is untouched, and a folder is never replaced: the kernel refuses it), otherwise the
-`RenameExclusive` of the derived class, which fails for any existing destination, a dangling link included, and so
-never replaces an entry created after the caller looked. Both calls name the source entry relative to the held folder
-descriptor and never follow a link at either name, and neither folder's own name is resolved, so a folder swapped for a
-link after it was reached redirects nothing. POSIX has no rename of an open descriptor, so `expected` is not used here:
-the entry named is moved as whatever it is now, and the caller confirms afterwards that the destination holds the
+destination another process holds open; the holder keeps reading the replaced file.
+`MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing)` (0.4.0, issue 57)
+first reads the source name (and, when `replacing` is not null, the destination name) again with `StatAt`
+(`RecheckName`): a missing source is `NotFound`, and a source, or a destination to replace, that no longer holds the
+decided kind, identity, and (for a file) link count (`ChildMetadata.StillHolds`) is `Changed`, with nothing moved. It
+then passes the two folder descriptors and the two single names to `RenameName`: `renameat` when `replacing` is not
+null, which replaces a file or a link at the destination as a name (a link's target is untouched, and a folder is never
+replaced: the kernel refuses it), otherwise the `RenameExclusive` of the derived class, which fails for any existing
+destination, a dangling link included, and so never replaces an entry created after the caller looked (an exclusive move
+needs no destination read). Both calls name the source entry relative to the held folder descriptor and never follow a
+link at either name, and neither folder's own name is resolved, so a folder swapped for a link after it was reached
+redirects nothing. POSIX has no rename of an open descriptor, so the window between the re-read and the rename remains:
+the entry named is moved as whatever it is by then, and the caller confirms afterwards that the destination holds the
 decided identity (threat model R23 and R32). **Fail closed, no check-then-rename:** there is no fallback when the
-exclusive rename is unavailable. The call is made inside the `Use` of both handles; an `EntryPointNotFoundException`
-(a system without the exclusive rename call) is thrown as `IOException`, and a nonzero result is classified by error
+exclusive rename is unavailable. The call is made inside the `Use` of both handles; an `EntryPointNotFoundException` (a
+system without the exclusive rename call) is thrown as `IOException`, and a nonzero result is classified by error
 number: `EEXIST`, `ENOTEMPTY` (39 on Linux, 66 on macOS), `EISDIR`, or `ENOTDIR` is `Exists` (any entry, or a folder
 that cannot be replaced or a file onto a folder, is in the way), `ENOENT` `NotFound`, `EXDEV` `CrossDevice`, `EINVAL`
 `InvalidTarget` (a folder moved into its own subtree, which the kernel reports as `EINVAL`, and also a file system that
 does not support the exclusive flag, which the caller refuses either way), `EACCES` or `EPERM` `AccessDenied`, and every
-other error number (`ENOSYS`, `ENOTSUP`, and the rest) an `IOException` with the error number, nothing moved.
-Probed on Linux ext4 under WSL2 (kernel 6.6): the exclusive rename moves a file, a folder, and a symbolic link source;
-any existing destination, a dangling symbolic link included, and a folder source onto an existing file, is `EEXIST`; a
+other error number (`ENOSYS`, `ENOTSUP`, and the rest) an `IOException` with the error number, nothing moved. Probed on
+Linux ext4 under WSL2 (kernel 6.6): the exclusive rename moves a file, a folder, and a symbolic link source; any
+existing destination, a dangling symbolic link included, and a folder source onto an existing file, is `EEXIST`; a
 folder into its own subtree is `EINVAL`; and plain `renameat` over a symbolic link name replaces the name and leaves its
-target untouched (see *LinuxPrimitives*). `FlushFile` is the shared
-`FileSystemPrimitives.FlushToDisk`; the virtual `FlushFolder` calls `fsync` on the folder descriptor (0.2.0, issue 33),
-retried while it fails with `EINTR` (4), with the error numbers of a file system that cannot flush a folder at all
-(`CannotSynchronize`: `EINVAL` 22, and `ENOTSUP`/`EOPNOTSUPP` and `ENOSYS`, 95 and 38 on Linux, 45, 102, and 78 on
-macOS; some FUSE, 9p, and network file systems) ignored, so a completed write is not turned into an error, and any
-other error number thrown as `IOException`; the folder descriptors are opened
-`O_RDONLY | O_DIRECTORY`, never `O_PATH`, so they can be flushed. `DeleteChild` calls
+target untouched (see *LinuxPrimitives*). `FlushFile` is the shared `FileSystemPrimitives.FlushToDisk`; the virtual
+`FlushFolder` calls `fsync` on the folder descriptor (0.2.0, issue 33), retried while it fails with `EINTR` (4), with
+the error numbers of a file system that cannot flush a folder at all (`CannotSynchronize`: `EINVAL` 22, and
+`ENOTSUP`/`EOPNOTSUPP` and `ENOSYS`, 95 and 38 on Linux, 45, 102, and 78 on macOS; some FUSE, 9p, and network file
+systems) ignored, so a completed write is not turned into an error, and any other error number thrown as `IOException`;
+the folder descriptors are opened `O_RDONLY | O_DIRECTORY`, never `O_PATH`, so they can be flushed. `DeleteChild` calls
 `unlinkat(dir, name, 0)`; `EISDIR` (Linux) or `EPERM` (macOS) is classified by opening the name without following it,
-`IsFolder` for a folder and `AccessDenied` otherwise. `DeleteTreeEntry` calls `DeleteChild` and, when it reports
-`IsFolder`, removes that folder with `unlinkat(dir, name, AT_REMOVEDIR)` (0x200 on Linux, 0x80 on macOS), which never
-follows a link and fails for a folder that still has entries: `ENOTEMPTY` (39 on Linux, 66 on macOS) or `EEXIST` is
-`IsFolder`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied` (the `AT_REMOVEDIR` step is the private
-`RemoveFolder`, shared with `DeleteEmptyFolder`). `DeleteEmptyFolder` calls `unlinkat(dir, name, AT_REMOVEDIR)` once:
-success is `Done`, `ENOTEMPTY` or `EEXIST` `NotEmpty`, `ENOENT` `NotFound`, `EACCES` or `EPERM` `AccessDenied`, and
-`ENOTDIR` is classified from the name's metadata (`StatAt`, never following it) as `Link` for a symbolic link,
-`NotFolder` for anything else, or `NotFound`; any other error (for example `EBUSY` for a mount point) is thrown.
-`OpenChild` with `OpenIntent.DeleteFile` opens as for `ReadFile` (`O_RDONLY | O_NOFOLLOW`). `DeleteOpened` reads the
-name with `StatAt` and requires a regular file whose `(st_dev, st_ino)`, `st_size`, `st_ctime`, and `st_mtime` (in
-nanoseconds) and `st_nlink` equal the inspected facts (`Changed` otherwise, `NotFound` for a missing name), then calls
-`unlinkat(dir, name, 0)` through `UnlinkName`: `ENOENT` or `ENOTDIR` is `NotFound`, `EACCES` `AccessDenied`, `EISDIR`
-(Linux, a folder swapped in) `Changed`, and `EPERM` (macOS for a folder, or a real denial such as a sticky folder or
-an immutable flag) is classified by reading the name again with `StatAt`, as `DeleteChild` does: `Changed` when it no
-longer holds the inspected file, `NotFound` when it is gone, and `AccessDenied` when it still does. POSIX has no
-deletion by descriptor, and the window between the two calls is threat model R23. `GetInfo` reports `st_mtime` in
-nanoseconds as `EntryFacts.ModifyStamp`.
-`StatChild(folder, name)` reads the
-name with the derived `StatAt` (`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening it: the kind from the `st_mode` type
-bits, the identity `(st_dev, st_ino)` as `GetInfo` reports it, and the permissions `st_mode & 07777`; it needs only
-search permission on the folder, so a file with mode 0200 or 0000 is reported too. `GetPermissions` reads
-`st_mode & 07777`; `SetPermissions` calls `fchmod`. `GetInfo` also reports `st_size` and `st_mtime` through the
-`StatResult` of the derived class.
+`IsFolder` for a folder and `AccessDenied` otherwise. `DeleteName(folder, name, expected)` (0.4.0) is the removal of a
+name that was decided from its metadata: `RecheckName` reads the name with `StatAt` immediately before the call and
+requires the decided kind, identity, and (for a file) link count (`NotFound` when gone, `Changed` for a difference),
+then `UnlinkName` calls `unlinkat(dir, name, 0)`: `ENOENT` or `ENOTDIR` is `NotFound`, `EACCES` `AccessDenied`, `EISDIR`
+`IsFolder` when a folder was decided on (it is never removed) and `Changed` when a folder was swapped in, and `EPERM`
+reads the name again (`Changed` when it no longer holds the decided entry, `NotFound` when gone, `IsFolder` for a
+decided folder and `AccessDenied` for another entry that still is there); the window between the two calls is threat
+model R30. `DeleteTreeEntry` calls `DeleteChild` and, when it reports `IsFolder`, removes that folder with
+`unlinkat(dir, name, AT_REMOVEDIR)` (0x200 on Linux, 0x80 on macOS), which never follows a link and fails for a folder
+that still has entries: `ENOTEMPTY` (39 on Linux, 66 on macOS) or `EEXIST` is `IsFolder`, `ENOENT` or `ENOTDIR`
+`NotFound`, `EACCES` or `EPERM` `AccessDenied` (the `AT_REMOVEDIR` step is the private `RemoveFolder`, shared with
+`DeleteEmptyFolder`). `DeleteEmptyFolder` calls `unlinkat(dir, name, AT_REMOVEDIR)` once: success is `Done`, `ENOTEMPTY`
+or `EEXIST` `NotEmpty`, `ENOENT` `NotFound`, `EACCES` or `EPERM` `AccessDenied`, and `ENOTDIR` is classified from the
+name's metadata (`StatAt`, never following it) as `Link` for a symbolic link, `NotFolder` for anything else, or
+`NotFound`; any other error (for example `EBUSY` for a mount point) is thrown. `OpenChild` with `OpenIntent.DeleteFile`
+opens as for `ReadFile` (`O_RDONLY | O_NOFOLLOW`). `DeleteOpened` reads the name with `StatAt` and requires a regular
+file whose `(st_dev, st_ino)`, `st_size`, `st_ctime`, and `st_mtime` (in nanoseconds) and `st_nlink` equal the inspected
+facts (`Changed` otherwise, `NotFound` for a missing name), then calls `unlinkat(dir, name, 0)` through `UnlinkName`:
+`ENOENT` or `ENOTDIR` is `NotFound`, `EACCES` `AccessDenied`, `EISDIR` (Linux, a folder swapped in) `Changed`, and
+`EPERM` (macOS for a folder, or a real denial such as a sticky folder or an immutable flag) is classified by reading the
+name again with `StatAt`, as `DeleteChild` does: `Changed` when it no longer holds the inspected file, `NotFound` when
+it is gone, and `AccessDenied` when it still does. POSIX has no deletion by descriptor, and the window between the two
+calls is threat model R23. `GetInfo` reports `st_mtime` in nanoseconds as `EntryFacts.ModifyStamp`.
+`StatChild(folder, name)` reads the name with the derived `StatAt` (`fstatat`, `AT_SYMLINK_NOFOLLOW`) without opening
+it: the kind from the `st_mode` type bits, the identity `(st_dev, st_ino)` as `GetInfo` reports it, and the permissions
+`st_mode & 07777`; it needs only search permission on the folder, so a file with mode 0200 or 0000 is reported too.
+`GetPermissions` reads `st_mode & 07777`; `SetPermissions` calls `fchmod`. `GetInfo` also reports `st_size` and
+`st_mtime` through the `StatResult` of the derived class.
 
 #### Error Handling
 

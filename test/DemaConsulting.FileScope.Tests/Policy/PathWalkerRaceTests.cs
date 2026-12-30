@@ -1180,9 +1180,9 @@ public class PathWalkerRaceTests
             string sourceName,
             FsHandle destinationFolder,
             string destinationName,
-            FileIdentity expected,
-            bool replace) =>
-            inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expected, replace);
+            ChildMetadata expectedSource,
+            ChildMetadata? replacing) =>
+            inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing);
 
         /// <inheritdoc/>
         public void FlushFile(FsHandle file) => inner.FlushFile(file);
@@ -1192,6 +1192,9 @@ public class PathWalkerRaceTests
 
         /// <inheritdoc/>
         public ChangeStatus DeleteChild(FsHandle folder, string name) => inner.DeleteChild(folder, name);
+
+        /// <inheritdoc/>
+        public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => inner.DeleteName(folder, name, expected);
 
         /// <inheritdoc/>
         public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => inner.DeleteTreeEntry(folder, name);

@@ -91,10 +91,15 @@ supplementary network test passes or skips.
   - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` (Windows) - the open handle replaces a
     hard link as a name.
 - `FileScope-Primitives-WindowsPrimitives-MoveName` (issue 57, decision C15; junctions need no privilege): the source is
-  opened relative to its held folder with `DELETE | FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, its identity is
-  compared with the decided entry, and that very handle is renamed with `FileRenameInformationEx` (`POSIX_SEMANTICS`,
+  opened relative to its held folder with `DELETE | FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, its kind,
+  identity, and link count are compared with the decided entry, an existing destination to replace is read again
+  immediately before the rename, and that very handle is renamed with `FileRenameInformationEx` (`POSIX_SEMANTICS`,
   plus `REPLACE_IF_EXISTS` when replacing) with the destination folder as the root directory, falling back to
   `FileRenameInformation`:
+  - `WindowsPrimitives_MoveName_SourceOrDestinationChanged_ChangedNothingMoved` - a source that gained a hard link, or
+    became a junction, after it was read is `Changed` and not moved; a destination to replace that became another
+    file, became a junction, or is gone is `Changed` and kept (the move is not made); the unchanged destination is
+    replaced (`Done`).
   - `WindowsPrimitives_MoveName_JunctionAtDestination_NameReplacedNeverFollowedFolderNeverReplaced` - an exclusive move
     onto a junction to the outside folder is `Exists`; a replacing move of a file onto a real folder is `Exists` (a
     folder is never replaced); the replacing move onto the junction replaces the junction name (`Done`: the name holds
@@ -110,6 +115,12 @@ supplementary network test passes or skips.
   - `WindowsPrimitives_MoveName_FolderAndReadOnlyDestination_FolderMovedReadOnlyNotOverridden` - a folder with
     content is renamed into another folder in one operation with its content kept (`Done`), and a replacing move onto
     a read-only file is `AccessDenied` and not overridden: both files keep their content.
+- `FileScope-Primitives-WindowsPrimitives-DeleteName` (threat model R30; junctions and hard links need no privilege):
+  the name is opened for deletion without deletion sharing, the kind, identity, and link count of that handle are
+  compared with the decision, and only then is that handle marked for deletion:
+  - `WindowsPrimitives_DeleteName_EntryReplacedAfterDecision_ChangedNothingDeleted` - an unchanged file is removed
+    (`Done`); a name that became a junction, another file, or a file with another link count after its metadata was
+    read is `Changed` and kept (the junction's target too); a folder is `IsFolder`; a missing name is `NotFound`.
 - `FileScope-Primitives-WindowsPrimitives-Delete`:
   - `WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly` - a junction is deleted as the link and the outside
     folder is unchanged.

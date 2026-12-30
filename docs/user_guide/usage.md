@@ -806,7 +806,8 @@ Linux and macOS the rename must be exclusive (`renameat2` with `RENAME_NOREPLACE
 file system or kernel without it fails the move and nothing is moved, never a check followed by a rename (see *Platform
 Notes*). When durable, both folders are flushed on Linux and macOS. The throwing form refuses a move reached with
 reduced guarantees with `NetworkRefused`, before anything is created or moved, in a scope that reports race safety; the
-`Try` form performs and marks it. No fault is new.
+`Try` form performs and marks it. Both names are verified immediately before the rename, so a source, or a destination
+that `overwrite` replaces, that changed after the decision is `Changed` and nothing is moved. No fault is new.
 
 ## Deleting a File or Link
 
@@ -819,7 +820,9 @@ and G2): at `block` a link is refused with `LinkRefused` (`block` never touches 
 `follow`, or remove the link by other means), and in the contained levels a hard-linked name is refused with
 `HardLinkRefused` unless the scope sets `AllowHardLinks`, and then only that name is removed. A missing name is
 `NotFound` and a folder `NotRegularFile`, reported before the name rules. This changed in 0.4.0: 0.1.0 to 0.3.0 removed
-a link at every level. See *Rules for Delete and Move* in *Concepts*. To rename or move an entry, use `Move`
+a link at every level. The name is verified to still be the entry decided on when it is removed (on Windows on the
+deleting handle, on Linux and macOS immediately before the removal), and a name that changed in between is refused with
+`Changed` and kept. See *Rules for Delete and Move* in *Concepts*. To rename or move an entry, use `Move`
 (see *Moving or Renaming a File or Folder*).
 
 ## Deleting an Empty Folder

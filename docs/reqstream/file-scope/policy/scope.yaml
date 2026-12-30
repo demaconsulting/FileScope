@@ -482,7 +482,8 @@ sections:
                   - ScopeRace_CreateNew_LinkPlantedBeforeCreate_ExistsNeverFollowed
                   - ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside
                   - ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside
-                  - ScopeRace_Delete_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_Delete_ParentSwappedBeforeDelete_NeverDeletesOutside
+                  - ScopeRace_Delete_NameSwappedAfterDecision_ChangedNothingRemoved
                   - ScopeRace_DeleteEmptyFolder_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteIf_NameOrParentSwappedBeforeDelete_NeverDeletesOutside
                   - ScopeRace_DeleteStaleTemporaries_FolderSwappedForLinkToOutside_NeverDeletesOutside

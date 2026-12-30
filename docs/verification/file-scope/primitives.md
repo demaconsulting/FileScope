@@ -114,7 +114,8 @@ operation opens an entry outside the folder it was given.
     file, a folder with content, and a link to the outside folder (a junction on Windows) are each moved as the entry
     they are (`Done`): the link in the destination folder still names the outside folder and is never followed, the
     outside snapshot is unchanged, nothing is left at the old names, and one folder renames a name to another name of
-    the same folder.
+    the same folder. The calls pass the metadata of the entry decided on (and, when replacing, of the destination)
+    instead of an identity and a flag.
   - `PrimitivesSubsystem_MoveName_ExistingDestination_ExclusiveExistsReplaceReplacesName` - an exclusive move
     (`replace` false) onto an existing file, a folder, a hard link to an outside file, a symbolic link, and a dangling
     symbolic link is `Exists` with both entries kept, and a folder onto a folder or onto a file is `Exists`; the
@@ -134,6 +135,12 @@ operation opens an entry outside the folder it was given.
   - `PrimitivesSubsystem_StatChild_FileAndLink_MetadataWithoutFollowing` - on the platform primitives, the metadata of
     a file name reports `File`, the identity of the file's opened handle, and a link count of one, and a folder link is
     reported as `Link` without being followed.
+- `FileScope-Primitives-DeleteName` (threat model R30; each test runs on the platform primitives and the managed
+  fallback):
+  - `PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved` - an unchanged file and a folder link are
+    removed (the link's target and its files kept), a folder is `IsFolder` and kept, a missing name is `NotFound`, and
+    on the native primitives a name that was swapped for another file or given a hard link after its metadata was read
+    is `Changed` and kept.
 - `FileScope-Primitives-DeleteBeneath`:
   - `PrimitivesSubsystem_DeleteChild_FileLinkFolderMissing_LinkRemovedTargetKept` - a file and a folder link are removed
     (the link's target and its files are kept), a folder is reported as `IsFolder` and kept, and a missing name is

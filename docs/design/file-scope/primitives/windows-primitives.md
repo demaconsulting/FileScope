@@ -115,63 +115,72 @@ rights); NTFS and ReFS journal the rename, and the residual is threat model R25.
 (`IsFolder`), and marks that handle for deletion with `FileDispositionInformationEx` (`DELETE | POSIX_SEMANTICS`,
 falling back to `FileDispositionInformation`); `STATUS_CANNOT_DELETE` (read-only) is `AccessDenied`, and a name another
 handle holds open without delete sharing fails the open with `STATUS_SHARING_VIOLATION`, an `IOException` with error 32
-(which `Delete` reports and the stale-temporary cleanup skips). `DeleteTreeEntry` runs the same code with the tree flag:
-a folder that is not a name surrogate is marked for deletion too (the system refuses it with
-`STATUS_DIRECTORY_NOT_EMPTY` while it has entries, which is `IsFolder`), and the disposition adds
-`FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE`, so a read-only file inside a tree is removed. Where the extended class is
-unavailable (or `UseLegacyDisposition` forces the legacy path in tests), `FileDispositionInformation` has no
-ignore-read-only flag, so the tree flag clears the read-only attribute through the handle (`FileBasicInformation`, which
-needs `FILE_WRITE_ATTRIBUTES`, requested only for tree removals) before the legacy call and puts it back when the
-deletion fails. One private `DeleteEntry` with a `DeleteMode` (`Single`, `Tree`, `EmptyFolder`) serves `DeleteChild`,
-`DeleteTreeEntry`, and `DeleteEmptyFolder`: `EmptyFolder` reports a name surrogate as `Link` and an entry that is not a
-folder as `NotFolder` without marking it, marks a folder for deletion without ignoring the read-only attribute, and
-reports `STATUS_DIRECTORY_NOT_EMPTY` as `NotEmpty`. The `EmptyFolder` open also passes `FILE_DIRECTORY_FILE`, which NTFS
-checks before the share access, so a file is never opened with delete access: a name that refuses it with
-`STATUS_NOT_A_DIRECTORY` (a file, also one another process holds without delete sharing, or a symbolic link to a file)
-is classified through an attributes-only `OpenIntent.Facts` open (`ClassifyNonFolder`), a link as `Link`, any other
-entry as `NotFolder`, and a gone name as `NotFound`, rather than failing with a sharing violation. `OpenChild` with
-`OpenIntent.DeleteFile` requests `GENERIC_READ | DELETE | SYNCHRONIZE` with share mode `FILE_SHARE_READ` only
-(`OpenRelative` takes the share mode, `HoldShare` by default), so while the handle is held no other process can write,
-rename, or delete the file, and a file another process holds for writing or without delete sharing fails the open with a
-sharing violation. The open also passes `FILE_NON_DIRECTORY_FILE`, which NTFS checks before the share access, so a
-folder is never opened with delete access: a name that refuses it with `STATUS_FILE_IS_A_DIRECTORY` (a folder, also one
-another handle holds without delete sharing, or a junction) is classified through an attributes-only `OpenIntent.Facts`
-open, which no sharing mode refuses: a link is reported as `Link`, a folder is returned as `Opened` for the caller to
-refuse for its kind (`NotRegularFile`), and a name that no longer holds a folder is reported as `NotFound`, so an
-attributes-only handle on a file never reaches `DeleteOpened`. `DeleteOpened` marks that same handle for deletion
-(`FileDispositionInformationEx` with `DELETE | POSIX_SEMANTICS`, falling back to the legacy class), so there is no
-window between the inspection and the deletion, and the name is removed when the handle closes. `GetPermissions` returns
-`null` and `SetPermissions` does nothing: a new file inherits its folder's access-control list (threat model R5).
-`GetInfo` reports the size and the last write time from `BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens
-the name relative to the folder with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT` only, an access
-that no sharing mode refuses and that needs no read access, and reports the kind from `FILE_ATTRIBUTE_TAG_INFO`
-(`KindOf`), the identity as `GetInfo` reports it, and no permission bits; a gone name is `null` and
-`STATUS_ACCESS_DENIED` throws `UnauthorizedAccessException`.
+(which `Delete` reports and the stale-temporary cleanup skips). `DeleteName(folder, name, expected)` (0.4.0) is
+`DeleteEntry` in the `Single` mode with the decided metadata: after the open and the classification (a folder that is
+not a name surrogate is still `IsFolder` first) the kind, identity, and link count of that very handle are read with
+`GetInfo` and compared with `expected` (`Changed` for a difference, nothing marked), and only then is the same handle
+marked for deletion. The handle is held with the default sharing (reading and writing, never deletion), so once it is
+open nobody can rename or remove the name: the decision is made on the handle that is deleted, with no window on the
+entry decided on (threat model R30). `DeleteTreeEntry` runs the same code with the tree flag: a folder that is not a
+name surrogate is marked for deletion too (the system refuses it with `STATUS_DIRECTORY_NOT_EMPTY` while it has entries,
+which is `IsFolder`), and the disposition adds `FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE`, so a read-only file inside
+a tree is removed. Where the extended class is unavailable (or `UseLegacyDisposition` forces the legacy path in tests),
+`FileDispositionInformation` has no ignore-read-only flag, so the tree flag clears the read-only attribute through the
+handle (`FileBasicInformation`, which needs `FILE_WRITE_ATTRIBUTES`, requested only for tree removals) before the legacy
+call and puts it back when the deletion fails. One private `DeleteEntry` with a `DeleteMode` (`Single`, `Tree`,
+`EmptyFolder`) serves `DeleteChild`, `DeleteTreeEntry`, and `DeleteEmptyFolder`: `EmptyFolder` reports a name surrogate
+as `Link` and an entry that is not a folder as `NotFolder` without marking it, marks a folder for deletion without
+ignoring the read-only attribute, and reports `STATUS_DIRECTORY_NOT_EMPTY` as `NotEmpty`. The `EmptyFolder` open also
+passes `FILE_DIRECTORY_FILE`, which NTFS checks before the share access, so a file is never opened with delete access: a
+name that refuses it with `STATUS_NOT_A_DIRECTORY` (a file, also one another process holds without delete sharing, or a
+symbolic link to a file) is classified through an attributes-only `OpenIntent.Facts` open (`ClassifyNonFolder`), a link
+as `Link`, any other entry as `NotFolder`, and a gone name as `NotFound`, rather than failing with a sharing violation.
+`OpenChild` with `OpenIntent.DeleteFile` requests `GENERIC_READ | DELETE | SYNCHRONIZE` with share mode
+`FILE_SHARE_READ` only (`OpenRelative` takes the share mode, `HoldShare` by default), so while the handle is held no
+other process can write, rename, or delete the file, and a file another process holds for writing or without delete
+sharing fails the open with a sharing violation. The open also passes `FILE_NON_DIRECTORY_FILE`, which NTFS checks
+before the share access, so a folder is never opened with delete access: a name that refuses it with
+`STATUS_FILE_IS_A_DIRECTORY` (a folder, also one another handle holds without delete sharing, or a junction) is
+classified through an attributes-only `OpenIntent.Facts` open, which no sharing mode refuses: a link is reported as
+`Link`, a folder is returned as `Opened` for the caller to refuse for its kind (`NotRegularFile`), and a name that no
+longer holds a folder is reported as `NotFound`, so an attributes-only handle on a file never reaches `DeleteOpened`.
+`DeleteOpened` marks that same handle for deletion (`FileDispositionInformationEx` with `DELETE | POSIX_SEMANTICS`,
+falling back to the legacy class), so there is no window between the inspection and the deletion, and the name is
+removed when the handle closes. `GetPermissions` returns `null` and `SetPermissions` does nothing: a new file inherits
+its folder's access-control list (threat model R5). `GetInfo` reports the size and the last write time from
+`BY_HANDLE_FILE_INFORMATION`. `StatChild(folder, name)` opens the name relative to the folder with
+`FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT` only, an access that no sharing mode refuses and that
+needs no read access, and reports the kind from `FILE_ATTRIBUTE_TAG_INFO` (`KindOf`), the identity as `GetInfo` reports
+it, and no permission bits; a gone name is `null` and `STATUS_ACCESS_DENIED` throws `UnauthorizedAccessException`.
 
 **Move** (0.4.0, issue 57) - `MoveName` opens the source name relative to the held source folder with
 `DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT`, so a
 junction or symbolic link is the entry that is held and renamed (never its target), and a file or a folder is held as
 itself. A gone name is `NotFound`, `STATUS_ACCESS_DENIED` is `AccessDenied`, and any other failure of the open throws.
-The identity of the opened handle is compared with `expected`; a different entry is `Changed`, decided on the very
-handle that is then renamed, so there is no window between the decision and the change. The handle is renamed with
-`NtSetInformationFile` and `FileRenameInformationEx` (`POSIX_SEMANTICS`, plus `REPLACE_IF_EXISTS` only when `replace` is
-true) and the held **destination** folder handle as the `RootDirectory` of the new name, so no name above either folder
-is resolved; where the class or the flags are not supported (`STATUS_INVALID_INFO_CLASS`, `STATUS_INVALID_PARAMETER`,
-or `STATUS_NOT_SUPPORTED`) it falls back to `FileRenameInformation` with the same replace flag. Without `replace` an
-existing destination fails with `STATUS_OBJECT_NAME_COLLISION`, which is `Exists`, so the move is exclusive. The status
-is classified as follows: success `Done`; `STATUS_OBJECT_NAME_COLLISION`, `STATUS_FILE_IS_A_DIRECTORY`,
-`STATUS_NOT_A_DIRECTORY`, and `STATUS_DIRECTORY_NOT_EMPTY` `Exists`; `STATUS_NOT_SAME_DEVICE` (`0xC00000D4`)
-`CrossDevice`; a gone name or path `NotFound`; `STATUS_ACCESS_DENIED` and `STATUS_CANNOT_DELETE` `Exists` when the move
-replaces and the destination name holds a real folder (the private `HoldsFolder` reads the entry's attributes through
-an attributes-only open with `FILE_OPEN_REPARSE_POINT`, so a junction or directory symbolic link, which also has the
-folder attribute but is replaced as a name, never reaches it), otherwise `AccessDenied`; every other status throws an
-`IOException` through `ThrowIfFailed`. Measured on NTFS on the development machine: a junction at the destination is
-replaced as a name with the target untouched, and a real folder at the destination is never replaced (`Exists`); a
-folder with a file open inside it is denied by the system (`AccessDenied`, an `UnauthorizedAccessException` above); a
-source, or a folder, that another process holds open without `FILE_SHARE_DELETE` fails with a sharing violation (an
-`IOException` with error 32) and nothing is moved; a read-only destination file is not overridden (`AccessDenied`);
-and folder renames use POSIX semantics. Moving a folder into its own subtree is decided by identity above this unit
-before the operating system is asked; the system itself would deny it.
+The kind, identity, and (for a file) link count of the opened handle are compared with `expectedSource`; a different
+entry is `Changed`, decided on the very handle that is then renamed, so there is no window between the decision and the
+change. When `replacing` is not null the destination name is read again with `StatChild` immediately before the rename
+(gone, or another kind, identity, or link count, is `Changed`); it cannot be held, because a hold without delete sharing
+would fail the replacing rename itself, so this narrows the window on the destination and does not close it (threat
+model R32). The handle is renamed with `NtSetInformationFile` and `FileRenameInformationEx` (`POSIX_SEMANTICS`, plus
+`REPLACE_IF_EXISTS` only when `replacing` is not null) and the held **destination** folder handle as the `RootDirectory`
+of the new name, so no name above either folder is resolved; where the class or the flags are not supported
+(`STATUS_INVALID_INFO_CLASS`, `STATUS_INVALID_PARAMETER`, or `STATUS_NOT_SUPPORTED`) it falls back to
+`FileRenameInformation` with the same replace flag. Without `replacing` an existing destination fails with
+`STATUS_OBJECT_NAME_COLLISION`, which is `Exists`, so the move is exclusive. The status is classified as follows:
+success `Done`; `STATUS_OBJECT_NAME_COLLISION`, `STATUS_FILE_IS_A_DIRECTORY`, `STATUS_NOT_A_DIRECTORY`, and
+`STATUS_DIRECTORY_NOT_EMPTY` `Exists`; `STATUS_NOT_SAME_DEVICE` (`0xC00000D4`) `CrossDevice`; a gone name or path
+`NotFound`; `STATUS_ACCESS_DENIED` and `STATUS_CANNOT_DELETE` `Exists` when the move replaces and the destination name
+holds a real folder (the private `HoldsFolder` reads the entry's attributes through an attributes-only open with
+`FILE_OPEN_REPARSE_POINT`, so a junction or directory symbolic link, which also has the folder attribute but is replaced
+as a name, never reaches it), otherwise `AccessDenied`; every other status throws an `IOException` through
+`ThrowIfFailed`. Measured on NTFS on the development machine: a junction at the destination is replaced as a name with
+the target untouched, and a real folder at the destination is never replaced (`Exists`); a folder with a file open
+inside it is denied by the system (`AccessDenied`, an `UnauthorizedAccessException` above); a source, or a folder, that
+another process holds open without `FILE_SHARE_DELETE` fails with a sharing violation (an `IOException` with error 32)
+and nothing is moved; a read-only destination file is not overridden (`AccessDenied`); and folder renames use POSIX
+semantics. Moving a folder into its own subtree is decided by identity above this unit before the operating system is
+asked; the system itself would deny it.
 
 #### Error Handling
 

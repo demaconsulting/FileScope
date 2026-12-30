@@ -31,13 +31,13 @@ public class MacPrimitivesTests
         var before = tree.OutsideSnapshot();
 
         // Act
-        var file = primitives.MoveName(from, "file.txt", to, "free.txt", primitives.StatChild(from, "file.txt")!.Identity, replace: false);
-        var folder = primitives.MoveName(from, "dir", to, "free-dir", primitives.StatChild(from, "dir")!.Identity, replace: false);
-        var link = primitives.MoveName(from, "link", to, "free-link", primitives.StatChild(from, "link")!.Identity, replace: false);
-        var taken = primitives.MoveName(from, "other.txt", to, "taken.txt", primitives.StatChild(from, "other.txt")!.Identity, replace: false);
-        var dangling = primitives.MoveName(from, "other.txt", to, "dangling", primitives.StatChild(from, "other.txt")!.Identity, replace: false);
+        var file = primitives.MoveName(from, "file.txt", to, "free.txt", primitives.StatChild(from, "file.txt")!, replacing: null);
+        var folder = primitives.MoveName(from, "dir", to, "free-dir", primitives.StatChild(from, "dir")!, replacing: null);
+        var link = primitives.MoveName(from, "link", to, "free-link", primitives.StatChild(from, "link")!, replacing: null);
+        var taken = primitives.MoveName(from, "other.txt", to, "taken.txt", primitives.StatChild(from, "other.txt")!, replacing: null);
+        var dangling = primitives.MoveName(from, "other.txt", to, "dangling", primitives.StatChild(from, "other.txt")!, replacing: null);
         using var inside = primitives.OpenRoot(tree.R("b/free-dir"));
-        var into = primitives.MoveName(to, "free-dir", inside, "x", primitives.StatChild(to, "free-dir")!.Identity, replace: false);
+        var into = primitives.MoveName(to, "free-dir", inside, "x", primitives.StatChild(to, "free-dir")!, replacing: null);
 
         // Assert
         Assert.Equal([ChangeStatus.Done, ChangeStatus.Done, ChangeStatus.Done], [file, folder, link]);

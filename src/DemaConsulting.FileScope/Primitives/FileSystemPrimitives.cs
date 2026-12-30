@@ -302,40 +302,50 @@ internal interface IFileSystemPrimitives
     ///         The rename is made by the operating system on the two held folders and the two single names, so neither
     ///         folder's own name (or any name above it) is ever resolved again: a folder swapped for a link after it was
     ///         reached redirects nothing. A link at either name is never followed: a link source is moved as the link, and
-    ///         a link at the destination is replaced as a name when <paramref name="replace"/> is set. When
-    ///         <paramref name="replace"/> is not set the call is an exclusive move: the destination is never replaced, also
+    ///         a link at the destination is replaced as a name when <paramref name="replacing"/> is set. When
+    ///         <paramref name="replacing"/> is not set the call is an exclusive move: the destination is never replaced, also
     ///         not by an entry created after the caller looked, and there is no check-then-rename fallback. Linux uses
     ///         <c>renameat2</c> with <c>RENAME_NOREPLACE</c> (through <c>syscall</c>, no library wrapper is needed), macOS
     ///         <c>renameatx_np</c> with <c>RENAME_EXCL</c>, and both use plain <c>renameat</c> for a replacement; a file system
     ///         that does not support the exclusive flag fails the call with an <see cref="IOException"/> and nothing is moved.
     ///         Windows opens the source relative to <paramref name="sourceFolder"/> with delete access and without following
-    ///         it, compares the opened entry's identity with <paramref name="expected"/> (a different entry is
-    ///         <see cref="ChangeStatus.Changed"/>, decided on the very handle that is renamed), and renames that handle with
+    ///         it, compares the kind, identity, and (for a file) link count of the opened entry with
+    ///         <paramref name="expectedSource"/> (a different entry is <see cref="ChangeStatus.Changed"/>, decided on the
+    ///         very handle that is renamed), reads the destination name again when replacing, and renames that handle with
     ///         <c>FileRenameInformationEx</c> (<c>POSIX_SEMANTICS</c>, plus <c>REPLACE_IF_EXISTS</c> when replacing) and
     ///         <paramref name="destinationFolder"/> as the root directory of the new name. Linux and macOS name the source
-    ///         entry (POSIX has no rename by descriptor), so the caller confirms afterwards that the destination is
-    ///         <paramref name="expected"/>; the name-based fallback cannot, and is reduced.
+    ///         entry (POSIX has no rename by descriptor), so they read the source name, and when replacing the destination
+    ///         name, again immediately before the rename and report <see cref="ChangeStatus.Changed"/> for a difference;
+    ///         the window between that read and the rename remains (threat model R32), and the caller confirms afterwards
+    ///         that the destination is the source entry; the name-based fallback cannot, and is reduced.
     ///     </para>
     ///     <para>
     ///         A folder is never allowed to replace anything, and a file never replaces a folder: the caller passes
-    ///         <paramref name="replace"/> only for a destination it read as a file or a link name, and the operating system
+    ///         <paramref name="replacing"/> only for a destination it read as a file or a link name, and the operating system
     ///         refuses the rest (<see cref="ChangeStatus.Exists"/>). A move between mounted file systems is never copied:
-    ///         <see cref="ChangeStatus.CrossDevice"/>.
+    ///         <see cref="ChangeStatus.CrossDevice"/>. The destination being replaced is re-read on every platform
+    ///         immediately before the rename and is not held (holding it open without delete sharing would make the
+    ///         replacing rename itself fail), so a replacement narrows, and does not close, the window on the destination
+    ///         (threat model R32).
     ///     </para>
     /// </remarks>
     /// <param name="sourceFolder">The open folder that holds the source name.</param>
     /// <param name="sourceName">A single name without separators.</param>
     /// <param name="destinationFolder">The open folder that holds, or will hold, the destination name.</param>
     /// <param name="destinationName">A single name without separators.</param>
-    /// <param name="expected">The identity of the entry the caller decided on at the source name.</param>
-    /// <param name="replace">True to replace an existing destination name; false to fail when the name exists.</param>
+    /// <param name="expectedSource">The metadata of the entry the caller decided on at the source name.</param>
+    /// <param name="replacing">
+    ///     The metadata of the existing destination entry the caller decided to replace as a name, or <see langword="null"/>
+    ///     for an exclusive move, which never replaces anything.
+    /// </param>
     /// <returns>
     ///     <see cref="ChangeStatus.Done"/>; <see cref="ChangeStatus.Exists"/> (an entry has the destination name and the move
     ///     is exclusive, or the source is a folder and the destination is not free, or the destination is a folder, which a
     ///     move never replaces); <see cref="ChangeStatus.NotFound"/> (the source name or a folder is gone);
     ///     <see cref="ChangeStatus.CrossDevice"/> (the two folders are on different mounted file systems);
     ///     <see cref="ChangeStatus.InvalidTarget"/> (a folder moved into its own subtree); <see cref="ChangeStatus.Changed"/>
-    ///     (Windows: the source name holds another entry than <paramref name="expected"/>); or
+    ///     (the source name holds another entry than <paramref name="expectedSource"/>, or the destination being replaced
+    ///     is gone or is another entry than <paramref name="replacing"/>); or
     ///     <see cref="ChangeStatus.AccessDenied"/>; nothing is moved unless the status is <see cref="ChangeStatus.Done"/>.
     /// </returns>
     /// <exception cref="IOException">
@@ -348,8 +358,8 @@ internal interface IFileSystemPrimitives
         string sourceName,
         FsHandle destinationFolder,
         string destinationName,
-        FileIdentity expected,
-        bool replace);
+        ChildMetadata expectedSource,
+        ChildMetadata? replacing);
 
     /// <summary>
     ///     Flushes the content and metadata of an open file to storage.
@@ -394,6 +404,41 @@ internal interface IFileSystemPrimitives
     /// </returns>
     /// <exception cref="IOException">Thrown for other operating-system errors, for example a sharing violation.</exception>
     ChangeStatus DeleteChild(FsHandle folder, string name);
+
+    /// <summary>
+    ///     Removes one name from an open folder without following it, only while it still holds the entry the caller
+    ///     decided on: the removal of a deletion that was decided from the name's metadata.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The caller read the name's metadata with <see cref="StatChild"/> and decided on it (the kind, the link count,
+    ///         and, for a root, the identity), so the entry removed must be that one. Windows opens the name relative to the
+    ///         folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c> without sharing deletion, so after the open no
+    ///         one can rename or remove the name, reads the kind, identity, and link count of that very handle, and marks
+    ///         that same handle for deletion only when they are those of <paramref name="expected"/>: the decision is
+    ///         verified on the handle that is deleted. Linux and macOS have no deletion by descriptor: the name's metadata is
+    ///         read with <c>fstatat</c> and <c>AT_SYMLINK_NOFOLLOW</c> immediately before <c>unlinkat</c> and must show the
+    ///         same kind, identity, and (for a file) link count; the window between those two calls remains and is
+    ///         documented (threat model R30). The name-based fallback deletes by path without a re-check (reduced
+    ///         guarantees, R11).
+    ///     </para>
+    ///     <para>
+    ///         A difference is <see cref="ChangeStatus.Changed"/> and nothing is removed. A folder that is not a link is
+    ///         never removed: <see cref="ChangeStatus.IsFolder"/> (Windows), or <see cref="ChangeStatus.Changed"/> where the
+    ///         name held another entry when it was read (POSIX).
+    ///     </para>
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <param name="expected">The metadata of the entry the caller decided on at the name.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/>, <see cref="ChangeStatus.NotFound"/>, <see cref="ChangeStatus.Changed"/> (the name
+    ///     holds another entry than <paramref name="expected"/>), <see cref="ChangeStatus.IsFolder"/> (the name is a folder
+    ///     that is not a link), or <see cref="ChangeStatus.AccessDenied"/>; nothing is removed unless the status is
+    ///     <see cref="ChangeStatus.Done"/>.
+    /// </returns>
+    /// <exception cref="IOException">Thrown for other operating-system errors, for example a sharing violation.</exception>
+    ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected);
 
     /// <summary>
     ///     Removes one name of a tree being deleted: a file, a link (as the link, never its target), or an empty folder.
@@ -944,7 +989,33 @@ internal sealed record EntryFacts(EntryKind Kind, long LinkCount, FileIdentity I
 ///     The number of names the entry has (its hard link count); one for a link, a folder's own count is not meaningful
 ///     here, and the name-based fallback cannot read it and reports one (threat model R11).
 /// </param>
-internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions, long LinkCount);
+internal sealed record ChildMetadata(EntryKind Kind, FileIdentity Identity, UnixFileMode? Permissions, long LinkCount)
+{
+    /// <summary>
+    ///     Decides whether a later reading of a name shows the entry this reading showed: the same kind and identity and,
+    ///     for a file, the same number of names.
+    /// </summary>
+    /// <remarks>
+    ///     The check an operation repeats immediately before it changes a name that it decided on. A folder's own link
+    ///     count changes legitimately (a folder gains one for every sub-folder), so it is not compared; a link and a
+    ///     special file are compared by kind and identity. Any difference is conservative: the caller reports
+    ///     <see cref="ChangeStatus.Changed"/>, which is safe and can be retried.
+    /// </remarks>
+    /// <param name="current">The later reading, or <see langword="null"/> when the name no longer exists.</param>
+    /// <returns>True when <paramref name="current"/> is the same entry in the same state.</returns>
+    public bool StillHolds(ChildMetadata? current) =>
+        current is not null && StillHolds(current.Kind, current.Identity, current.LinkCount);
+
+    /// <summary>
+    ///     Decides whether the kind, identity, and link count of an entry are those of this reading.
+    /// </summary>
+    /// <param name="kind">The kind of the entry now.</param>
+    /// <param name="identity">The identity of the entry now.</param>
+    /// <param name="linkCount">The link count of the entry now.</param>
+    /// <returns>True when the kind and identity are equal and, for a file, the link count is too.</returns>
+    public bool StillHolds(EntryKind kind, FileIdentity identity, long linkCount) =>
+        kind == Kind && identity == Identity && (Kind != EntryKind.File || linkCount == LinkCount);
+}
 
 /// <summary>
 ///     One entry of a folder listing.

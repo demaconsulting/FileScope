@@ -57,7 +57,12 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
     fails closed with an `IOException` and the name is not created (a check and then a rename is never made); onto an
     existing name it is `Exists` (kept); a missing source is `NotFound`; a replacing move of a folder is `Exists`; and
     the replacing move of a file onto an existing name moves it by name (`Done`, the new content, the source gone). So
-    only a replacing move of a file or link name is made on the fallback, with reduced guarantees.
+    only a replacing move of a file or link name is made on the fallback, with reduced guarantees; the entries decided
+    on are not compared (the identity of the fallback is derived from the path).
+- `FileScope-Primitives-ManagedPrimitives-DeleteName` (reduced guarantees):
+  - `PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved` - on the managed fallback an unchanged
+    file or link is removed by name like `DeleteChild`; the stale-entry assertions of the test are made only for the
+    native implementations.
 - `FileScope-Primitives-ManagedPrimitives-DeleteTreeEntry`:
   - `ManagedPrimitives_DeleteTreeEntry_EachKindOfEntry_RemovedOrRefusedAsDocumented` - a missing name is `NotFound`; a
     file, a read-only file, an empty folder, and a folder link are `Done` (the link removed, the outside folder keeping

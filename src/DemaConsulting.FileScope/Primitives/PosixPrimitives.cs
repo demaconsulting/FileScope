@@ -566,29 +566,52 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     ///     <c>renameat</c> (a replacement) or the exclusive rename of <see cref="RenameExclusive"/> (otherwise) with the
     ///     two names relative to the two folder descriptors, which never follows a link at either name and never resolves
     ///     a folder's own name. The source is named, not passed by descriptor (POSIX has no rename of an open
-    ///     descriptor), so <paramref name="expected"/> is not used here and the caller confirms afterwards that the
-    ///     destination is the source entry. There is no check-then-rename fallback: a file system or kernel without the
-    ///     exclusive rename (<c>EINVAL</c>, <c>ENOSYS</c>, <c>ENOTSUP</c>) fails the call and nothing is moved; the
-    ///     <c>EINVAL</c> that also reports a folder moved into its own subtree is reported as
-    ///     <see cref="ChangeStatus.InvalidTarget"/>, which the caller refuses either way.
+    ///     descriptor), so immediately before the rename the source name is read again (<c>fstatat</c> with
+    ///     <c>AT_SYMLINK_NOFOLLOW</c>) and must still hold <paramref name="expectedSource"/> (a name that is gone is
+    ///     <see cref="ChangeStatus.NotFound"/>, another entry <see cref="ChangeStatus.Changed"/>), and, when
+    ///     <paramref name="replacing"/> is set, so must the destination name hold <paramref name="replacing"/> (gone or
+    ///     another entry is <see cref="ChangeStatus.Changed"/>); an exclusive move needs no destination read, because the
+    ///     rename itself refuses an existing name. Nothing is moved on a difference. The window between those reads and the
+    ///     rename remains (threat model R32), so the caller still confirms afterwards that the destination is the source
+    ///     entry. There is no check-then-rename fallback: a file system or kernel without the exclusive rename
+    ///     (<c>EINVAL</c>, <c>ENOSYS</c>, <c>ENOTSUP</c>) fails the call and nothing is moved; the <c>EINVAL</c> that also
+    ///     reports a folder moved into its own subtree is reported as <see cref="ChangeStatus.InvalidTarget"/>, which the
+    ///     caller refuses either way.
     /// </remarks>
     public ChangeStatus MoveName(
         FsHandle sourceFolder,
         string sourceName,
         FsHandle destinationFolder,
         string destinationName,
-        FileIdentity expected,
-        bool replace)
+        ChildMetadata expectedSource,
+        ChildMetadata? replacing)
     {
         ArgumentNullException.ThrowIfNull(sourceFolder);
         ArgumentNullException.ThrowIfNull(sourceName);
         ArgumentNullException.ThrowIfNull(destinationFolder);
         ArgumentNullException.ThrowIfNull(destinationName);
+        ArgumentNullException.ThrowIfNull(expectedSource);
+
+        // Both names must still hold the entries that were decided on, immediately before the rename
+        var source = RecheckName(sourceFolder, sourceName, expectedSource);
+        if (source != ChangeStatus.Done)
+        {
+            return source;
+        }
+
+        if (replacing is not null)
+        {
+            var destination = RecheckName(destinationFolder, destinationName, replacing);
+            if (destination != ChangeStatus.Done)
+            {
+                return destination == ChangeStatus.AccessDenied ? destination : ChangeStatus.Changed;
+            }
+        }
 
         int result;
         try
         {
-            result = sourceFolder.Use(from => destinationFolder.Use(to => RenameName((int)from, sourceName, (int)to, destinationName, replace)));
+            result = sourceFolder.Use(from => destinationFolder.Use(to => RenameName((int)from, sourceName, (int)to, destinationName, replacing is not null)));
         }
         catch (EntryPointNotFoundException ex)
         {
@@ -706,6 +729,85 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             default:
                 throw Error(errno, UnlinkAtCall, name);
         }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     POSIX has no deletion by descriptor, so the name is read again immediately before it is removed
+    ///     (<c>fstatat</c> with <c>AT_SYMLINK_NOFOLLOW</c> relative to the folder descriptor) and must still be the entry
+    ///     decided on (<see cref="ChildMetadata.StillHolds(ChildMetadata?)"/>: the same kind and identity and, for a file,
+    ///     the same link count); a missing name is <see cref="ChangeStatus.NotFound"/> and any difference is
+    ///     <see cref="ChangeStatus.Changed"/>, with nothing removed. Then <c>unlinkat</c> without <c>AT_REMOVEDIR</c>
+    ///     removes the name without following it, and never removes a folder. A window remains between the read and the
+    ///     removal in which a writer of the folder could put another entry at the name: it narrows the decision-to-call
+    ///     window to two adjacent system calls and does not close it (threat model R30). A failure of <c>unlinkat</c> that
+    ///     can mean a folder is classified: <c>EISDIR</c> (Linux) is <see cref="ChangeStatus.IsFolder"/> when the decided
+    ///     entry was a folder (a folder is never removed) and <see cref="ChangeStatus.Changed"/> when a folder was swapped
+    ///     in, and <c>EPERM</c> (macOS for a folder, or a real denial such as a sticky
+    ///     folder) reads the name again: another entry is <see cref="ChangeStatus.Changed"/>, a missing name
+    ///     <see cref="ChangeStatus.NotFound"/>, and the decided entry still there <see cref="ChangeStatus.IsFolder"/> for a
+    ///     folder and <see cref="ChangeStatus.AccessDenied"/> otherwise.
+    /// </remarks>
+    public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(expected);
+
+        var check = RecheckName(folder, name, expected);
+        if (check != ChangeStatus.Done)
+        {
+            return check;
+        }
+
+        var errno = UnlinkName(folder, name);
+        return errno switch
+        {
+            0 => ChangeStatus.Done,
+            ENoEnt or ENotDir => ChangeStatus.NotFound,
+            EIsDir => expected.Kind == EntryKind.Folder ? ChangeStatus.IsFolder : ChangeStatus.Changed,
+            EPerm => RecheckName(folder, name, expected) switch
+            {
+                ChangeStatus.Done => expected.Kind == EntryKind.Folder ? ChangeStatus.IsFolder : ChangeStatus.AccessDenied,
+                ChangeStatus.AccessDenied => ChangeStatus.AccessDenied,
+                ChangeStatus.NotFound => ChangeStatus.NotFound,
+                _ => ChangeStatus.Changed,
+            },
+            EAcces => ChangeStatus.AccessDenied,
+            _ => throw Error(errno, UnlinkAtCall, name),
+        };
+    }
+
+    /// <summary>
+    ///     Reads the metadata of a name without following it and compares it with the entry a caller decided on: the
+    ///     check immediately before <see cref="DeleteName"/> removes, and before <see cref="MoveName"/> renames, a name.
+    /// </summary>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">A single name without separators.</param>
+    /// <param name="expected">The metadata the caller decided on.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/> when the name still holds the entry (the caller goes on);
+    ///     <see cref="ChangeStatus.NotFound"/> when the name is gone; <see cref="ChangeStatus.AccessDenied"/> when reading
+    ///     it is denied; otherwise <see cref="ChangeStatus.Changed"/>.
+    /// </returns>
+    private ChangeStatus RecheckName(FsHandle folder, string name, ChildMetadata expected)
+    {
+        ChildMetadata? current;
+        try
+        {
+            current = StatChild(folder, name);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        if (current is null)
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        return expected.StillHolds(current) ? ChangeStatus.Done : ChangeStatus.Changed;
     }
 
     /// <inheritdoc/>

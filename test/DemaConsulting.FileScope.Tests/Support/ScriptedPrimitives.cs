@@ -130,8 +130,8 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
         string sourceName,
         FsHandle destinationFolder,
         string destinationName,
-        FileIdentity expected,
-        bool replace) =>
+        ChildMetadata expectedSource,
+        ChildMetadata? replacing) =>
         throw new IOException("The scripted primitives move nothing.");
 
     /// <inheritdoc/>
@@ -144,6 +144,9 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
 
     /// <inheritdoc/>
     public ChangeStatus DeleteChild(FsHandle folder, string name) => ChangeStatus.NotFound;
+
+    /// <inheritdoc/>
+    public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected) => ChangeStatus.NotFound;
 
     /// <inheritdoc/>
     public ChangeStatus DeleteTreeEntry(FsHandle folder, string name) => ChangeStatus.NotFound;

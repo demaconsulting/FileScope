@@ -219,7 +219,7 @@ sections:
               ever following a link at either name, replacing an existing destination name only when asked, and
               otherwise failing without replacing it, also when the name was created after the caller looked; report an
               existing destination, a missing source, two mounted file systems, a folder moved into its own subtree, a
-              source name that no longer holds the entry the caller decided on, and a denial as distinct outcomes
+              source name, or a destination to be replaced, that no longer holds the entry the caller decided on, and a denial as distinct outcomes
               without moving anything; and fail the move, never fall back to a check followed by a rename, where the
               file system or the kernel cannot move exclusively.
             justification: |
@@ -243,6 +243,26 @@ sections:
               - PrimitivesSubsystem_MoveName_ExistingDestination_ExclusiveExistsReplaceReplacesName
               - PrimitivesSubsystem_MoveName_MissingSourceAndFolderIntoItself_NothingMoved
               - "ubuntu@PrimitivesSubsystem_MoveName_RealOtherFileSystem_CrossDeviceNothingCopied"
+
+          - id: FileScope-Primitives-DeleteName
+            title: >-
+              The Primitives subsystem shall remove a name that a caller decided from its metadata only while it still
+              holds the entry that was decided on, deciding on the very handle that is deleted on Windows and reading the
+              name again immediately before the removal on Linux and macOS, reporting a name that holds another entry
+              as changed and removing nothing.
+            justification: |
+              Decomposes FileScope-System-DeleteRace (threat model R30). Windows opens the name for deletion without
+              deletion sharing, compares the kind, identity, and link count on that handle, and marks it for deletion, so
+              there is no window on the entry decided on; POSIX has no deletion by descriptor, so the name is read again
+              immediately before unlinkat, which leaves a window of two adjacent system calls. The name-based fallback
+              has no re-check (threat model R11).
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-DeleteName
+              - FileScope-Primitives-PosixPrimitives-DeleteName
+              - FileScope-Primitives-WindowsPrimitives-DeleteName
+              - FileScope-Primitives-ManagedPrimitives-DeleteName
+            tests:
+              - PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved
 
           - id: FileScope-Primitives-NameMetadata
             title: >-

@@ -566,8 +566,14 @@ internal sealed class OutputWriter
     ///         follow mode makes no hard-link decision.
     ///     </para>
     ///     <para>
-    ///         The decision and the removal are two calls: a name swapped between them is removed as whatever it now is,
-    ///         inside the folder already verified (threat model R23).
+    ///         The entry that was decided on is the entry that is removed. On Windows the name is opened for deletion
+    ///         without sharing deletion and the decided facts (kind, link count) are verified on that very handle before
+    ///         it is marked for deletion, so there is no window on the entry decided on. On Linux and macOS, which have no
+    ///         deletion by descriptor, the name is read again immediately before <c>unlinkat</c> and must still be the
+    ///         entry decided on; a name that no longer is, is <see cref="PathFault.Changed"/> and nothing is removed. The
+    ///         window between that read and <c>unlinkat</c> remains: a name swapped in it is removed as whatever it now is,
+    ///         inside the folder already verified, which bypasses the name rules and never leaves the folder
+    ///         (threat model R30).
     ///     </para>
     /// </remarks>
     /// <param name="path">The entry as the caller wrote it. Must not be null.</param>
@@ -576,7 +582,8 @@ internal sealed class OutputWriter
     ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
     ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
     ///     <see cref="PathFault.NotRegularFile"/> for a folder, <see cref="PathFault.LinkRefused"/> for a link in the
-    ///     block mode, <see cref="PathFault.HardLinkRefused"/> for a hard-linked file the scope does not allow, and
+    ///     block mode, <see cref="PathFault.HardLinkRefused"/> for a hard-linked file the scope does not allow,
+    ///     <see cref="PathFault.Changed"/> for a name that no longer holds the entry that was decided on, and
     ///     <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set and reaching the folder ran
     ///     with reduced guarantees, in which case nothing is removed.
     /// </returns>
@@ -611,11 +618,12 @@ internal sealed class OutputWriter
             return name;
         }
 
-        return Primitives.DeleteChild(folder, parent.Name) switch
+        return Primitives.DeleteName(folder, parent.Name, existing) switch
         {
             ChangeStatus.Done => PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees),
             ChangeStatus.IsFolder => PathDecision.Refuse(PathFault.NotRegularFile, path),
             ChangeStatus.AccessDenied => throw Denied(path),
+            ChangeStatus.Changed => PathDecision.Refuse(PathFault.Changed, path),
             _ => PathDecision.Refuse(PathFault.NotFound, path),
         };
     }
@@ -849,8 +857,13 @@ internal sealed class OutputWriter
     ///         (<see cref="PathFault.Changed"/> otherwise); on Windows the entry is checked on the handle that is renamed.
     ///     </para>
     ///     <para>
-    ///         The decisions and the rename are separate calls on POSIX, so a source name swapped between them is moved as
-    ///         whatever it now is, inside the folder already verified (threat model R32); a folder swapped for a link
+    ///         The decisions and the rename are separate calls, so both ends are read again immediately before the rename
+    ///         and a difference is <see cref="PathFault.Changed"/> with nothing moved: on Windows the source on the handle
+    ///         that is renamed, and a destination to replace by a read right before the rename; on Linux and macOS the
+    ///         source name and a destination to replace (an exclusive move needs no destination read, the rename itself
+    ///         refuses an existing name). The window between that read and the rename remains on both ends (threat model
+    ///         R32): a source name swapped in it is moved as whatever it now is, and a destination to replace as a name,
+    ///         inside the folders already verified; a folder swapped for a link
     ///         redirects nothing, because the rename uses the held folders and no name above them.
     ///     </para>
     /// </remarks>
@@ -920,7 +933,9 @@ internal sealed class OutputWriter
             return verdict.Decision;
         }
 
-        var status = Primitives.MoveName(from.Folder!, from.Name, to.Folder!, to.Name, verdict.Source!.Identity, verdict.Replace);
+        var decidedSource = verdict.Source!;
+        var status = Primitives.MoveName(
+            from.Folder!, from.Name, to.Folder!, to.Name, decidedSource, verdict.Replace ? verdict.Destination : null);
         switch (status)
         {
             case ChangeStatus.Done:
@@ -948,7 +963,7 @@ internal sealed class OutputWriter
         }
 
         // Where the source name was resolved by name (POSIX), the destination must hold the entry that was decided on
-        if (ConfirmsReplacement && Primitives.StatChild(to.Folder!, to.Name)?.Identity != verdict.Source.Identity)
+        if (ConfirmsReplacement && Primitives.StatChild(to.Folder!, to.Name)?.Identity != decidedSource.Identity)
         {
             return PathDecision.Refuse(PathFault.Changed, destination);
         }
@@ -961,8 +976,9 @@ internal sealed class OutputWriter
     /// </summary>
     /// <param name="Decision">The decision: allowed, or the first refusal.</param>
     /// <param name="Source">What the source name holds when it was read.</param>
+    /// <param name="Destination">What the destination name holds when it was read, or <see langword="null"/> when it is free.</param>
     /// <param name="Replace">True when the destination exists and the move replaces it as a name.</param>
-    private readonly record struct MoveVerdict(PathDecision Decision, ChildMetadata? Source, bool Replace);
+    private readonly record struct MoveVerdict(PathDecision Decision, ChildMetadata? Source, ChildMetadata? Destination, bool Replace);
 
     /// <summary>
     ///     Takes every decision of a move after the walks: the name rules of both names, then the operation's own checks,
@@ -1034,7 +1050,7 @@ internal sealed class OutputWriter
             overwrite);
         var seam = evaluator.CheckMoveEnds(ends);
         return seam.IsAllowed
-            ? new MoveVerdict(PathDecision.Allow(source), sourceEntry, destinationEntry is not null)
+            ? new MoveVerdict(PathDecision.Allow(source), sourceEntry, destinationEntry, destinationEntry is not null)
             : Refused(seam);
     }
 
@@ -1043,7 +1059,7 @@ internal sealed class OutputWriter
     /// </summary>
     /// <param name="decision">The refusal.</param>
     /// <returns>The verdict.</returns>
-    private static MoveVerdict Refused(PathDecision decision) => new(decision, null, false);
+    private static MoveVerdict Refused(PathDecision decision) => new(decision, null, null, false);
 
     /// <summary>
     ///     The operation's own checks of a move, in their order: the mounts, the roots, a folder moved into itself, and the

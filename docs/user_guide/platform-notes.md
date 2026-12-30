@@ -106,25 +106,27 @@ system refuses it. A file system that cannot flush a folder (`fsync` failing wit
 platform through the primitives, and the folder flush itself on Ubuntu (and on macOS in CI); a real power loss is not
 tested.
 
-**Moving a file or folder.** `Scope.Move` renames the entry with one call relative to the held folders of both ends,
-and a free destination must be an **exclusive rename**, so that a name created in the meantime is never overwritten: on
-Linux `renameat2` with `RENAME_NOREPLACE` (made by `syscall`, number 316 on x64 and 276 on Arm64),
-on macOS `renameatx_np` with `RENAME_EXCL`; a replacement (`overwrite` with a file or a link at the destination) is the
-plain `renameat`, which replaces a link name and leaves its target alone. **There is no check followed by a rename.** A
-file system or kernel without the exclusive rename (`EINVAL`, `ENOSYS`, or `ENOTSUP`, or a missing symbol) fails the
-move and nothing is moved: `EINVAL` is reported as `Unsupported` (the hint says a folder cannot be moved into itself or
-its own subtree and the file system must support an exclusive rename), `ENOSYS` and `ENOTSUP` as an `IOException`. A
-move between mounted file systems (`EXDEV`, or a different mount found before the rename) is `MountCrossing` and never
+**Moving a file or folder.** `Scope.Move` renames the entry with one call relative to the held folders of both ends, and
+a free destination must be an **exclusive rename**, so that a name created in the meantime is never overwritten: on
+Linux `renameat2` with `RENAME_NOREPLACE` (made by `syscall`, number 316 on x64 and 276 on Arm64), on macOS
+`renameatx_np` with `RENAME_EXCL`; a replacement (`overwrite` with a file or a link at the destination) is the plain
+`renameat`, which replaces a link name and leaves its target alone. **There is no check followed by a rename.** A file
+system or kernel without the exclusive rename (`EINVAL`, `ENOSYS`, or `ENOTSUP`, or a missing symbol) fails the move and
+nothing is moved: `EINVAL` is reported as `Unsupported` (the hint says a folder cannot be moved into itself or its own
+subtree and the file system must support an exclusive rename), `ENOSYS` and `ENOTSUP` as an `IOException`. A move
+between mounted file systems (`EXDEV`, or a different mount found before the rename) is `MountCrossing` and never
 copies. A case-only rename on a file system that ignores case (the macOS default) is refused with `Exists`, the
 destination being the source; a two-step rename works. The name-based fallback (used where the handle-relative
 primitives are not available) has no exclusive rename in .NET: a move that must not replace fails with an `IOException`
 unless the destination exists (then `Exists`), only a replacing move of a file or a link name is made, and the move has
-reduced guarantees. The source entry is named by its name, because a rename cannot use a descriptor: an entry swapped
-in the instant between the check and the rename is moved as what it now is, inside the verified folder, and the check
-afterward reports `Changed` (threat model R23 and R32). Covered: on Linux (ext4 on WSL2, probed: the exclusive rename
-works for a file, a folder, and a symbolic link, and an existing destination, a dangling link included, is `EEXIST`) and
-in CI on Ubuntu; the macOS call follows the headers of XNU and **has not been run on a Mac by its author**, its test
-runs first in CI.
+reduced guarantees. The source entry is named by its name, because a rename cannot use a descriptor: both names (the
+source, and a destination that `overwrite` replaces) are read again immediately before the rename and a difference is
+`Changed` with nothing moved (Windows checks the source on the handle that is renamed), and an entry swapped in the
+instant that remains between that read and the rename is moved as what it now is, inside the verified folder, and the
+check afterward reports `Changed` (threat model R23 and R32; R32 covers replacing an existing destination). Covered: on
+Linux (ext4 on WSL2, probed: the exclusive rename works for a file, a folder, and a symbolic link, and an existing
+destination, a dangling link included, is `EEXIST`) and in CI on Ubuntu; the macOS call follows the headers of XNU and
+**has not been run on a Mac by its author**, its test runs first in CI.
 
 **Cleaning up temporary files.** Linux and macOS have no share modes, so `DeleteStaleTemporaries` removes the temporary
 file of a write still in progress when it is older than the given age, and that write's commit then fails with an

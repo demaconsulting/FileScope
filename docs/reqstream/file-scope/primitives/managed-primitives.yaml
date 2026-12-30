@@ -133,8 +133,19 @@ sections:
                   destination is free, because .NET has no exclusive rename and a check followed by a rename is never made.
                 justification: |
                   The name-based fallback offers the move with the reduced guarantees of every name-based check (threat
-                  model R11): it cannot rename exclusively, so it never pretends to. A contained scope uses it only with
+                  model R11): it cannot rename exclusively, so it never pretends to, and it does not compare the entries
+                  the caller decided on, because the identity it reports is derived from the path. A contained scope uses it only with
                   reduced guarantees accepted, and the throwing form refuses such a move in a scope that reports race
                   safety.
                 tests:
                   - ManagedPrimitives_MoveName_ExclusiveFailsClosedReplaceMovesByName
+
+              - id: FileScope-Primitives-ManagedPrimitives-DeleteName
+                title: >-
+                  The ManagedPrimitives unit shall remove a name that a caller decided on its metadata as it removes any
+                  name, by joined path, without a re-check.
+                justification: |
+                  The name-based fallback has the reduced guarantees of every name-based check (threat model R11): the
+                  identity it reports is derived from the path, so a re-check would compare a path with itself.
+                tests:
+                  - PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved

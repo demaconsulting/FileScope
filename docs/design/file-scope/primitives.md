@@ -61,10 +61,11 @@ internal interface IFileSystemPrimitives
     ChangeStatus CreateFolder(FsHandle folder, string name);                        // exclusive, no follow
     void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName); // one step
     ChangeStatus MoveName(FsHandle sourceFolder, string sourceName, FsHandle destinationFolder, string destinationName,
-        FileIdentity expected, bool replace);                                       // file, folder, or link; one step
+        ChildMetadata expectedSource, ChildMetadata? replacing);                    // file, folder, or link; one step
     void FlushFile(FsHandle file);                                                  // content to storage (0.2.0)
     void FlushFolder(FsHandle folder);                                              // fsync; no-op on Windows (0.2.0)
     ChangeStatus DeleteChild(FsHandle folder, string name);                         // a link is removed as a link
+    ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected);  // only while it holds the decided entry
     ChangeStatus DeleteTreeEntry(FsHandle folder, string name);                     // file, link, or empty folder
     ChangeStatus DeleteEmptyFolder(FsHandle folder, string name);                   // empty folder only, never a link
     ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected); // only while held
@@ -184,6 +185,7 @@ The write side changes one name relative to an open folder handle and never foll
 | `FlushFile` | `FlushFileBuffers` | `fsync` (macOS `F_FULLFSYNC`) | `RandomAccess.FlushToDisk` |
 | `FlushFolder` | nothing (no standard-user API) | `fsync` (macOS `F_FULLFSYNC`) | nothing |
 | `DeleteChild` | `NtSetInformationFile` disposition | `unlinkat` | `File.Delete` |
+| `DeleteName` | disposition of the handle after comparing its kind, identity, and link count | `fstatat`, then `unlinkat` | `File.Delete`, no re-check |
 | `DeleteTreeEntry` | disposition, read-only ignored | `unlinkat`, `AT_REMOVEDIR` | `File.Delete`, `Directory.Delete` |
 | `DeleteEmptyFolder` | disposition of the folder's handle | `unlinkat`, `AT_REMOVEDIR` | `Directory.Delete` |
 | Delete intent | `GENERIC_READ`, `DELETE`, share read | `openat`, `O_NOFOLLOW` | share read, delete |
@@ -202,30 +204,46 @@ nothing is followed; a link is always removed as the link. Windows renames and d
 decision and the change use one object; Linux and macOS rename the source by name relative to the folder descriptor, so
 the Writing subsystem confirms afterwards that the destination is the file it wrote.
 
-`MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expected, replace)` (0.4.0, issue 57) moves one
+`MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expectedSource, replacing)` (0.4.0, issue 57)
+moves one
 name, a file, a folder, or a link as the link itself, from one open folder to another, or to another name of the same
 folder, in one operating-system call relative to both held folders, so neither folder's own name, nor any name above
 it, is resolved again and a folder swapped for a link after it was reached redirects nothing. It is part of the
 `RelativeReplace` capability: a platform that can replace a name relative to a folder handle can move one, so there is
 no new capability flag. A link at the source is moved as the link; a link at the destination (a file symbolic link, a
-directory symbolic link, a junction, or a dangling link) is replaced as a name, never followed, and only when `replace`
-is true. With `replace` false the move is **exclusive**: an existing destination, also one created after the caller
+directory symbolic link, a junction, or a dangling link) is replaced as a name, never followed, and only when
+`replacing` is not null (it carries the metadata of the destination the caller decided to replace, so a replacement
+without a decided destination cannot be expressed).
+With `replacing` null the move is **exclusive**: an existing destination, also one created after the caller
 looked, is never replaced (Linux `renameat2` with `RENAME_NOREPLACE`, macOS `renameatx_np` with `RENAME_EXCL`, Windows
 `FileRenameInformationEx` without `REPLACE_IF_EXISTS`), and the move **fails closed**: a file system or kernel without
 the exclusive flag fails the call and nothing is moved, there is never a check followed by a rename. A folder never
-replaces anything and nothing replaces a folder: the caller passes `replace` only for a destination it read as a file
+replaces anything and nothing replaces a folder: the caller passes `replacing` only for a destination it read as a file
 or a link name, and the operating system refuses the rest (`Exists`). The result is `Done`, `Exists` (the destination
 is not free for this move), `NotFound` (the source name or a folder is gone), `CrossDevice` (the two folders are on
 different mounted file systems; a move is never copied), `InvalidTarget` (`EINVAL`: a folder moved into its own
-subtree, or a file system that does not know the exclusive flag; the caller refuses both), `Changed` (Windows: the
-source name holds another entry than `expected`), or
+subtree, or a file system that does not know the exclusive flag; the caller refuses both), `Changed` (the source name
+holds another entry than `expectedSource`, or the destination to replace is gone or holds another entry than
+`replacing`), or
 `AccessDenied`; nothing is moved unless it is `Done`. Windows opens the source relative to the held folder with
-`DELETE` and `FILE_OPEN_REPARSE_POINT`, compares the opened entry with `expected`, and renames that very handle with
-the held destination folder as the root directory of the new name, so the decision and the change use one object.
-Linux and macOS name the source entry (POSIX has no rename by descriptor), so `expected` is not used there and the
-Writing subsystem confirms afterwards that the destination holds the decided entry; an entry swapped in at the source
+`DELETE` and `FILE_OPEN_REPARSE_POINT`, compares the kind, identity, and link count of the opened entry with
+`expectedSource`, and renames that very handle with
+the held destination folder as the root directory of the new name, so the decision and the change use one object; a
+destination to replace is read again immediately before the rename (it cannot be held without sharing deletion, which
+would fail the replacing rename itself, so this narrows the window). Linux and macOS name the source entry (POSIX has
+no rename by descriptor), so they read the source name, and a destination to replace, again immediately before the
+rename and report `Changed` for a difference; the window between that read and the rename remains, and the Writing
+subsystem confirms afterwards that the destination holds the decided entry; an entry swapped in at the source
 name in the window is moved as whatever it is now, inside the verified folder (threat model R23 and R32). The
 name-based fallback has no exclusive rename in .NET and is reduced: see *ManagedPrimitives*.
+
+`DeleteName(folder, name, expected)` (0.4.0) removes one name, never following it, only while it still holds the
+entry the caller decided on from the name's metadata (`ChildMetadata`: the kind, the identity, and for a file the link
+count): Windows opens the name with `DELETE` and no deletion sharing, compares the kind, identity, and link count of
+that handle with `expected` and, only if equal, marks that same handle for deletion, so there is no window on the
+entry decided on; Linux and macOS read the name again with `fstatat` immediately before `unlinkat`, leaving a window of
+two adjacent calls (threat model R30); a difference is `Changed` and nothing is removed. `DeleteChild` stays for the
+removals that decided nothing (a temporary file, a tree entry, the cleanup).
 
 `DeleteEmptyFolder` is the safe non-recursive removal of a folder: it removes the name only when the operating system
 finds a folder that is not a link and has no entries, decided on the entry in the same step as the removal (`unlinkat`

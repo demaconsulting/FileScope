@@ -449,6 +449,62 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates the deletion of a name that was decided on its metadata, on every implementation: an unchanged file or
+    ///     link is removed (the link's target is kept), a folder is refused, a missing name is not found, and on the
+    ///     implementations that can compare (every native one; the name-based fallback is reduced) a name that was swapped
+    ///     for another file or given a hard link after the decision is changed and nothing is removed.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved()
+    {
+        foreach (var (name, primitives) in Implementations())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            tree.Write("other.txt", "O");
+            tree.Write("hard.txt", "H");
+            tree.Write("d/inner.txt");
+            tree.FolderLink("link", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var root = primitives.OpenRoot(tree.Root);
+            var file = MetadataOf(primitives, root, "f.txt");
+            var link = MetadataOf(primitives, root, "link");
+            var folder = MetadataOf(primitives, root, "d");
+            var other = MetadataOf(primitives, root, "other.txt");
+            var hard = MetadataOf(primitives, root, "hard.txt");
+
+            // Act
+            var fileStatus = primitives.DeleteName(root, "f.txt", file);
+            var linkStatus = primitives.DeleteName(root, "link", link);
+            var folderStatus = primitives.DeleteName(root, "d", folder);
+            var missing = primitives.DeleteName(root, "missing.txt", file);
+            File.Move(tree.R("other.txt"), tree.R("other.keep"));
+            File.WriteAllText(tree.R("other.txt"), "NEW");
+            tree.HardLink("hard.second", tree.R("hard.txt"));
+            var otherStatus = primitives.DeleteName(root, "other.txt", other);
+            var hardStatus = primitives.DeleteName(root, "hard.txt", hard);
+
+            // Assert
+            Assert.Equal(ChangeStatus.Done, fileStatus);
+            Assert.Equal(ChangeStatus.Done, linkStatus);
+            Assert.Equal(ChangeStatus.IsFolder, folderStatus);
+            Assert.Equal(ChangeStatus.NotFound, missing);
+            Assert.False(File.Exists(tree.R("f.txt")));
+            Assert.False(Directory.Exists(tree.R("link")));
+            Assert.True(File.Exists(tree.R("d/inner.txt")), name);
+            Assert.Equal(before, tree.OutsideSnapshot());
+            if (primitives is not ManagedPrimitives)
+            {
+                Assert.Equal(ChangeStatus.Changed, otherStatus);
+                Assert.Equal(ChangeStatus.Changed, hardStatus);
+                Assert.Equal("NEW", File.ReadAllText(tree.R("other.txt")));
+                Assert.True(File.Exists(tree.R("hard.txt")), name);
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that the empty-folder removal relative to an open folder removes an empty folder only: a link to a
     ///     folder is reported as a link and kept with its target, a file as not a folder, a folder with entries as not
     ///     empty, and a missing name as not found.
@@ -594,10 +650,10 @@ public class PrimitivesSubsystemTests
         using var to = primitives.OpenRoot(tree.R("b"));
 
         // Act
-        var file = primitives.MoveName(from, "file.txt", to, "moved.txt", IdentityOf(primitives, from, "file.txt"), replace: false);
-        var folder = primitives.MoveName(from, "dir", to, "moved-dir", IdentityOf(primitives, from, "dir"), replace: false);
-        var link = primitives.MoveName(from, "link", to, "moved-link", IdentityOf(primitives, from, "link"), replace: false);
-        var rename = primitives.MoveName(to, "moved.txt", to, "renamed.txt", IdentityOf(primitives, to, "moved.txt"), replace: false);
+        var file = primitives.MoveName(from, "file.txt", to, "moved.txt", MetadataOf(primitives, from, "file.txt"), replacing: null);
+        var folder = primitives.MoveName(from, "dir", to, "moved-dir", MetadataOf(primitives, from, "dir"), replacing: null);
+        var link = primitives.MoveName(from, "link", to, "moved-link", MetadataOf(primitives, from, "link"), replacing: null);
+        var rename = primitives.MoveName(to, "moved.txt", to, "renamed.txt", MetadataOf(primitives, to, "moved.txt"), replacing: null);
 
         // Assert: moved as what they are; the link still names the outside folder and nothing outside changed
         Assert.Equal([ChangeStatus.Done, ChangeStatus.Done, ChangeStatus.Done, ChangeStatus.Done], [file, folder, link, rename]);
@@ -631,8 +687,8 @@ public class PrimitivesSubsystemTests
         var dangling = LinkCreator.TryCreate(LinkKind.SymbolicLinkFile, tree.R("dest-dangling.txt"), tree.R("gone.txt"), false, out _);
         var before = tree.OutsideSnapshot();
         using var root = primitives.OpenRoot(tree.Root);
-        var file = IdentityOf(primitives, root, "file.txt");
-        var folder = IdentityOf(primitives, root, "source-folder");
+        var file = MetadataOf(primitives, root, "file.txt");
+        var folder = MetadataOf(primitives, root, "source-folder");
 
         // Act: an exclusive move onto each existing name
         var exclusive = new List<string> { "dest-file.txt", "dest-folder", "dest-hard.txt" };
@@ -646,9 +702,9 @@ public class PrimitivesSubsystemTests
             exclusive.Add("dest-dangling.txt");
         }
 
-        var refused = exclusive.Select(name => primitives.MoveName(root, "file.txt", root, name, file, replace: false)).ToList();
-        var folderOntoFolder = primitives.MoveName(root, "source-folder", root, "dest-folder", folder, replace: false);
-        var folderOntoFile = primitives.MoveName(root, "source-folder", root, "dest-file.txt", folder, replace: false);
+        var refused = exclusive.Select(name => primitives.MoveName(root, "file.txt", root, name, file, replacing: null)).ToList();
+        var folderOntoFolder = primitives.MoveName(root, "source-folder", root, "dest-folder", folder, replacing: null);
+        var folderOntoFile = primitives.MoveName(root, "source-folder", root, "dest-file.txt", folder, replacing: null);
 
         // Assert: nothing changed
         Assert.All(refused, status => Assert.Equal(ChangeStatus.Exists, status));
@@ -664,7 +720,8 @@ public class PrimitivesSubsystemTests
         foreach (var name in exclusive.Where(n => n is not "dest-folder" and not "dest-dangling.txt"))
         {
             File.WriteAllText(tree.R("file.txt"), "NEW");
-            replaced.Add(primitives.MoveName(root, "file.txt", root, name, IdentityOf(primitives, root, "file.txt"), replace: true));
+            replaced.Add(primitives.MoveName(
+                root, "file.txt", root, name, MetadataOf(primitives, root, "file.txt"), replacing: MetadataOf(primitives, root, name)));
 
             // Assert: the name holds the moved file as a regular file; whatever it linked to is untouched
             Assert.Equal("NEW", File.ReadAllText(tree.R(name)));
@@ -689,11 +746,11 @@ public class PrimitivesSubsystemTests
         tree.Write("d/sub/keep.txt");
         using var root = primitives.OpenRoot(tree.Root);
         using var inner = primitives.OpenRoot(tree.R("d/sub"));
-        var folder = IdentityOf(primitives, root, "d");
+        var folder = MetadataOf(primitives, root, "d");
 
         // Act
-        var missing = primitives.MoveName(root, "nothing", root, "x", folder, replace: false);
-        var into = primitives.MoveName(root, "d", inner, "d", folder, replace: false);
+        var missing = primitives.MoveName(root, "nothing", root, "x", folder, replacing: null);
+        var into = primitives.MoveName(root, "d", inner, "d", folder, replacing: null);
 
         // Assert: nothing moved; Linux and macOS say it is an invalid target (EINVAL), Windows denies the rename
         Assert.Equal(ChangeStatus.NotFound, missing);
@@ -722,7 +779,7 @@ public class PrimitivesSubsystemTests
             using var to = primitives.OpenRoot(other);
 
             // Act
-            var moved = primitives.MoveName(from, "f.txt", to, "f.txt", IdentityOf(primitives, from, "f.txt"), replace: false);
+            var moved = primitives.MoveName(from, "f.txt", to, "f.txt", MetadataOf(primitives, from, "f.txt"), replacing: null);
 
             // Assert
             Assert.Equal(ChangeStatus.CrossDevice, moved);
@@ -752,13 +809,14 @@ public class PrimitivesSubsystemTests
         using var tree = new TestTree();
         tree.Write("a.txt");
         using var root = platform.OpenRoot(tree.Root);
-        var identity = IdentityOf(platform, root, "a.txt");
+        var identity = MetadataOf(platform, root, "a.txt");
 
         // Act
         injecting.ForceMoveStatus = ChangeStatus.CrossDevice;
-        var forced = injecting.MoveName(root, "a.txt", root, "b.txt", identity, replace: false);
+        var forced = injecting.MoveName(root, "a.txt", root, "b.txt", identity, replacing: null);
         injecting.ForceMoveStatus = null;
-        var real = injecting.MoveName(root, "a.txt", root, "b.txt", identity, replace: true);
+        tree.Write("b.txt", "OLD");
+        var real = injecting.MoveName(root, "a.txt", root, "b.txt", identity, replacing: MetadataOf(platform, root, "b.txt"));
         var scripted = new ScriptedPrimitives();
 
         // Assert
@@ -768,18 +826,18 @@ public class PrimitivesSubsystemTests
         Assert.Equal(["a.txt->b.txt:False", "a.txt->b.txt:True"], injecting.MoveCalls.Select(c => $"{c.Source}->{c.Destination}:{c.Replace}"));
         Assert.Contains("before:MoveName:b.txt", hooks);
         Assert.Contains("after:MoveName:b.txt", hooks);
-        Assert.Throws<IOException>(() => scripted.MoveName(root, "a", root, "b", identity, replace: false));
+        Assert.Throws<IOException>(() => scripted.MoveName(root, "a", root, "b", identity, replacing: null));
     }
 
     /// <summary>
-    ///     Reads the identity of a name in an open folder without following it, as the caller of a move does.
+    ///     Reads the metadata of a name in an open folder without following it, as the caller of a move or a deletion does.
     /// </summary>
     /// <param name="primitives">The primitives.</param>
     /// <param name="folder">The open folder.</param>
     /// <param name="name">The name.</param>
-    /// <returns>The identity of the entry the name holds.</returns>
-    private static FileIdentity IdentityOf(IFileSystemPrimitives primitives, FsHandle folder, string name) =>
-        primitives.StatChild(folder, name)!.Identity;
+    /// <returns>The metadata of the entry the name holds.</returns>
+    private static ChildMetadata MetadataOf(IFileSystemPrimitives primitives, FsHandle folder, string name) =>
+        primitives.StatChild(folder, name)!;
 
     /// <summary>
     ///     Finds, and creates, a writable folder on another mounted file system than a folder, for a real cross-device

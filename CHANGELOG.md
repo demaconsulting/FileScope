@@ -35,8 +35,25 @@ never write through" at the final name; a link to a folder on the way is followe
   separate decision), `DeleteEmptyFolder`, and `DeleteIf` (which already refuse a link at the name at every level). The
   hint of a `DeleteEmptyFolder` or `DeleteIf` refusal of a link at `Block` no longer says to use `Delete`, which would
   refuse it too; it says the block mode never touches a link and that `Delete` removes the link in the within or follow
-  mode. The metadata read and the removal are two calls, so a name swapped in between is removed as what it now is,
-  inside the verified folder (threat model R30, the class of R23).
+  mode. The entry removed is the entry decided on: on Windows the name is opened for deletion and the decided kind and
+  link count are verified on that very handle, and on Linux and macOS the name is read again immediately before the
+  removal (see *Race re-checks* below); the window that remains is threat model R30.
+- **Race re-checks for `Delete` and `Move` (threat model R30 and R32).** A deletion or a move that was decided from a
+  reading of a name no longer acts on whatever the name holds by the time of the call. **`Delete`**: on Windows the
+  decision is verified on the handle that deletes (opened without deletion sharing, so nobody can rename or remove the
+  name meanwhile); on Linux and macOS, which have no deletion by descriptor, the name is read again immediately before
+  `unlinkat`. **`Move`**: the source is verified on every platform (Windows on the handle that is renamed, now also its
+  kind and link count; Linux and macOS by a re-read immediately before the rename), and **an existing destination that
+  `overwrite` replaces is read again immediately before the rename on every platform** (R32 now covers replacing an
+  existing destination; the earlier text covered only a free one). In every case a name that no longer holds the entry
+  that was decided on is refused with `PathFault.Changed` and **nothing is removed, moved, or replaced** (before, a name
+  swapped for a link, another file, or a hard-linked file in that window was removed or moved as what it now was, and
+  Linux and macOS reported `Changed` only after moving it). **Consumer impact:** a `Changed` that used to follow a
+  completed move on Linux and macOS now means nothing was moved; a legitimate writer that changes the very name in
+  that window gets a retryable `Changed` (a file whose hard-link count changes in the window counts as changed). A
+  window of two adjacent system calls remains on Linux and macOS (a deletion, a move source, a replaced destination),
+  and on Windows for a replaced destination; it is a policy bypass of the name rules, not an escape (neither call
+  follows a link) and not a privilege gain (the racer needs write access to the folder).
 - **New: `Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56, decision C15).** `CreateFolder(path)` creates the
   folder and its missing parents, each relative to the verified handle of its parent, and returns whether it created the
   folder; `TryCreateFolder(path, out created, out decision)` returns the decision instead of throwing. It is

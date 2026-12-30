@@ -534,14 +534,16 @@ public class ManagedPrimitivesTests
         tree.Folder("d");
         var primitives = ManagedPrimitives.Instance;
         using var root = primitives.OpenRoot(tree.Root);
-        var identity = new FileIdentity(0, 0);
+        var identity = primitives.StatChild(root, "a.txt")!;
+        var directory = primitives.StatChild(root, "d")!;
+        var oldEntry = primitives.StatChild(root, "old.txt")!;
 
         // Act
-        var free = Record.Exception(() => primitives.MoveName(root, "a.txt", root, "free.txt", identity, replace: false));
-        var taken = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replace: false);
-        var missing = primitives.MoveName(root, "nothing", root, "x", identity, replace: false);
-        var folder = primitives.MoveName(root, "d", root, "old.txt", identity, replace: true);
-        var replaced = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replace: true);
+        var free = Record.Exception(() => primitives.MoveName(root, "a.txt", root, "free.txt", identity, replacing: null));
+        var taken = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replacing: null);
+        var missing = primitives.MoveName(root, "nothing", root, "x", identity, replacing: null);
+        var folder = primitives.MoveName(root, "d", root, "old.txt", directory, replacing: oldEntry);
+        var replaced = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replacing: oldEntry);
 
         // Assert
         Assert.IsType<IOException>(free);
