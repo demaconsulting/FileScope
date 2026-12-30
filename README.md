@@ -170,6 +170,10 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   refused before any I/O
 - 🧱 **Resolver Decorators**: `Overlay` (unsaved memory over files, with `Hide`), `WithLimits`, `Recording`, `Filter`,
   `WithSearchFolders`, and `WithCancellation` compose and never weaken the resolver they wrap
+- 🎛️ **Shared Command-Line Options**: `FileAccessCommandLine` parses `--file-access` and `--allow-root` for tools that
+  open files named by documents or configuration files (tools that only open user-named or own-state files do not
+  expose them), with the same values, defaults, help lines, and messages, validates them before any input is read,
+  and creates the content scope of the run; it never accepts reduced guarantees or hard links
 - 🧮 **Deterministic Results**: Matches are deduplicated and in ordinal order, with counts and diagnostics
 - 🧪 **In-Memory Matching**: Match zip entries or report paths with the same engine and no disk access
 - 🚫 **Banned-API List for Adopters**: An opt-in list that keeps `System.IO` file APIs from bypassing FileScope
@@ -179,7 +183,7 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
 - 🛡️ **Continuous Compliance**: CI generates evidence using [Continuous Compliance][link-continuous-compliance]
 
 **Planned, not part of the current API**: deny patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change
-detection (`Scope.ReplaceInPlace`), the shared command-line options (`FileAccessCommandLine`), `ConfigLocator`, and
+detection (`Scope.ReplaceInPlace`), `ConfigLocator`, and
 `VariableExpander` (see the [User Guide][link-guide]). They are additive and arrive in later releases. Until they
 exist, FileScope cannot exclude a subtree inside a root and does not detect a file that changes between a tool's read
 and its write; the threat model states these residual risks (R21 and R22) and what a host or tool must do meanwhile.

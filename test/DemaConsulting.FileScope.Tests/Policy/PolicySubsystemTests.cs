@@ -1242,6 +1242,83 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates the shared file-access options from a command line to a contained scope: the helper parses a realistic
+    ///     argument array, creates the scope over a real tree before any input is read, and the scope reads inside the
+    ///     roots, refuses a path outside them, and refuses a link at block.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileAccessOptions_ArgumentsToContainedScope()
+    {
+        // Arrange: the tool's own arguments are mixed with the two shared options
+        using var tree = new TestTree();
+        tree.Write("docs/a.md", "A");
+        tree.FolderLink("lnk", tree.R("docs"));
+        string[] args = ["render", "--file-access", "block", "--allow-root", tree.Root, "docs/a.md", "--output", "out.pdf"];
+        var access = new FileAccessCommandLine();
+        var own = new List<string>();
+        for (var i = 0; i < args.Length;)
+        {
+            if (FileAccessCommandLine.IsOption(args[i]))
+            {
+                i = access.Consume(args, i);
+                continue;
+            }
+
+            own.Add(args[i++]);
+        }
+
+        // Act
+        using var scope = access.CreateContentScope(tree.Root, ["docs/a.md"]);
+        var inside = scope.ReadAllText("docs/a.md");
+        var outside = scope.Check("../outside/f.txt", ScopeAccess.Read);
+        var link = Assert.Throws<PathAccessException>(() => scope.ReadAllText("lnk/a.md"));
+
+        // Assert
+        Assert.Equal(["render", "docs/a.md", "--output", "out.pdf"], own);
+        Assert.Equal(LinkMode.Block, scope.LinkMode);
+        Assert.Equal([tree.Root], scope.Roots);
+        Assert.Equal("A", inside);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal(PathFault.LinkRefused, link.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that the helper never accepts reduced guarantees or hard links for the scope it creates: a root that is
+    ///     not on a known local file system is refused with the command-line fix, and a hard-linked file is refused.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_FileAccessOptions_NetworkAndHardLink_RefusedWithoutOptIn()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.HardLink("b.txt", tree.R("a.txt"));
+        Directory.CreateDirectory(tree.O("remote"));
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        var remote = tree.O("remote");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapLocality = (real, locality) => string.Equals(real, remote, StringComparison.OrdinalIgnoreCase) ? FileSystemLocality.Unknown : locality,
+        };
+        var network = new FileAccessCommandLine();
+        network.Accept("--allow-root", "outside/remote");
+        var local = new FileAccessCommandLine();
+        local.Accept("--file-access", "within");
+
+        // Act
+        var refused = Assert.Throws<PathAccessException>(
+            () => network.CreateContentScopeUsing(tree.Base, [], options => Scope.Create(options, primitives)));
+        using var scope = local.CreateContentScopeUsing(tree.Root, [], options => Scope.Create(options, primitives));
+        var hardLink = Assert.Throws<PathAccessException>(() => scope.ReadAllText("b.txt"));
+
+        // Assert
+        Assert.Equal(PathFault.NetworkRefused, refused.Fault);
+        Assert.EndsWith("use a root on a local file system, or run with --file-access follow.", refused.Message);
+        Assert.Equal(PathFault.HardLinkRefused, hardLink.Fault);
+    }
+
+    /// <summary>
     ///     Checks a written path as the walker does.
     /// </summary>
     /// <param name="evaluator">The evaluator.</param>

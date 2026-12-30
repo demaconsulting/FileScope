@@ -2,12 +2,12 @@
 
 The examples in this chapter use the available API - `FsPath`, `PathIdentity`, `FileId`, `PortableName`, the error
 types,
-`Scope` with `ScopeOptions`, the glob types `PatternList`, `GlobPattern`, `GlobOptions`, and `GlobResult`, the resolver
-types `IResourceResolver`, `ContentLocation`, `Resource`, and `MemoryResources`, and
-`ScratchDirectory` - unless their heading is marked **(planned)**. Planned examples use the command-line helper
-`FileAccessCommandLine`, `VariableExpander`, or `ReplaceInPlace`, which **do not exist in the current API** (as do
-`ScopeOptions.DenyPatterns` and `ConfigLocator`); their names and signatures may change before they are added, and
-the FileScope Software Design document holds the current API sketch. Do not write code against a planned example.
+`Scope` with `ScopeOptions`, the command-line helper `FileAccessCommandLine`, the glob types `PatternList`,
+`GlobPattern`, `GlobOptions`, and `GlobResult`, the resolver types `IResourceResolver`, `ContentLocation`, `Resource`,
+and `MemoryResources`, and `ScratchDirectory` - unless their heading is marked **(planned)**. Planned examples use
+`VariableExpander` or `ReplaceInPlace`, which **do not exist in the current API** (as do `ScopeOptions.DenyPatterns`
+and `ConfigLocator`); their names and signatures may change before they are added, and the FileScope Software Design
+document holds the current API sketch. Do not write code against a planned example.
 
 ## Resolving Command-Line Paths in a Tool
 
@@ -46,26 +46,58 @@ var input = FsPath.Resolve(configFolder, entry.Path);
 var target = FsPath.ResolveUnder(extractFolder, zipEntry.FullName);
 ```
 
-## Parsing the Shared Options (planned, not available)
+## Parsing the Shared Options
 
-`FileAccessCommandLine` does not exist in the current API. The sketch below shows the planned helper that will parse the
-shared options, validate them before any input is read, and build the scope. Until it exists, build the scope
-yourself with `Scope.Trusted` or `Scope.Create`:
+`FileAccessCommandLine` (0.4.0) is the one parser of `--file-access` and `--allow-root`, with the help lines and the
+messages that every DEMA Consulting tool shares (see the chapter *Command-Line Contract*). It validates the options
+before any input is read and creates the scope that the files named by documents or configuration files are read
+through. The paths named on the command line itself stay trusted:
 
 ```csharp
 var access = new FileAccessCommandLine();
-foreach (var (option, value) in parsedOptions)
+for (var i = 0; i < args.Length;)
 {
-    if (access.IsOption(option))
+    if (FileAccessCommandLine.IsOption(args[i]))
     {
-        access.Accept(option, value);   // throws PathException with a ready-to-print message
+        i = access.Consume(args, i);        // throws PathException with a ready-to-print message
+        continue;
     }
+
+    i = ParseOwnOption(args, i);
 }
 
-using var scope = access.CreateScope(
-    workingDirectory: Environment.CurrentDirectory,
-    configurationFolder: Path.GetDirectoryName(configFile));
+// Before any input is read: host paths are trusted, document-named paths are confined
+using var host = Scope.Trusted();
+using var content = access.CreateContentScope(host.BaseDirectory, [configPath]);
 ```
+
+`Consume` reads the option at `args[i]` with its value and returns the index after the value. A tool with another kind
+of parser calls `Accept(option, value)` for each pair, and `MissingValue(option)` raises the shared message when the
+parser finds a missing value itself. `configPath` is a file named on the command line that the tool reads as a document
+or configuration file: with `within` or `block` and no `--allow-root`, the roots are the working directory and the
+folder of each such file. With `follow` the content scope is `Scope.Trusted` over the working directory. The scope
+never accepts reduced guarantees or hard links, so a root on a network share is refused with a message that tells the
+user to run with `--file-access follow`.
+
+Print the help lines with the padding of your own layout, and give a value that comes from elsewhere, such as an
+environment variable, the name to show in messages:
+
+```csharp
+foreach (var (usage, description) in FileAccessCommandLine.HelpLines)
+{
+    Console.WriteLine($"  {usage,-30} {description}");
+}
+
+access.Accept(
+    FileAccessCommandLine.ModeOption,
+    Environment.GetEnvironmentVariable("CANVASNET_FILE_ACCESS")!,
+    "CANVASNET_FILE_ACCESS");        // messages name the variable, not --file-access
+```
+
+Catch `PathException` and `PathAccessException` and print `Error: {message}` unchanged (a code may precede the message,
+but the message is not reworded). A tool that needs other settings on the scope, `ReadOnly` for example, calls
+`CreateContentOptions` and builds the scope from the options with `with`; it does not set `AcceptReducedGuarantees` or
+`AllowHardLinks`. The helper is not thread-safe: parse on one thread, then share the scope.
 
 ## Selecting Files With Glob Patterns
 

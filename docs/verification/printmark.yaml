@@ -27,6 +27,7 @@ parts:
       - file-scope/policy/access-evaluator.md
       - file-scope/policy/path-walker.md
       - file-scope/policy/scope-options.md
+      - file-scope/policy/file-access-command-line.md
       - file-scope/policy/scope.md
       - file-scope/primitives.md
       - file-scope/primitives/file-system-primitives.md

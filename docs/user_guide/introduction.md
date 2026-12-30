@@ -25,10 +25,11 @@ layer](architecture.svg)
 > inspected files, stale temporary files, and trees),
 > `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob` with `GlobResult`,
 > `GlobMatch`, and `PathDiagnostic`), and the resource resolver (`IResourceResolver`, `Scope.TryOpen`,
-> `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of `ResourceResolverExtensions`) are
+> `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of `ResourceResolverExtensions`), and the
+> command-line helper (`FileAccessCommandLine`, 0.4.0) are
 > available. **Planned and not available in the current API**: deny patterns
-> (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`), the command-line
-> helper (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`. Code samples that use them are marked as
+> (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection (`Scope.ReplaceInPlace`),
+> `ConfigLocator`, and `VariableExpander`. Code samples that use them are marked as
 > planned and must not be relied on. Because the first two do not exist, FileScope 0.2.1 cannot exclude a subtree inside
 > a root and does not detect a file that changes between a tool's read and its write (see *Residual Risks* in the threat
 > model, R21 and R22).

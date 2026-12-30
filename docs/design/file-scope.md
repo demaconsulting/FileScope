@@ -60,12 +60,12 @@ it is a design sketch, not the final declaration. The Paths types (`PathForm`, `
 `PortableName`), the error types (`PathFault`, `PathException`, `PathAccessException`, `PathDecision`), and the scope
 types (`LinkMode`, `ScopeAccess`, `ScopeOptions`, `Scope`, `ScopedFile`, `ScopedListing`, `ScopedEntry`,
 `ScopedEntryInfo`, and `EntryKind`), the glob types (`GlobOptions`, `GlobPattern`, `PatternList`, `GlobResult`,
-`GlobMatch`, `PathDiagnostic`, and `PathDiagnosticKind`), `FileId`, `AtomicWriteStream`, and `ScratchDirectory` are
-implemented as sketched, with the deviations listed after
+`GlobMatch`, `PathDiagnostic`, and `PathDiagnosticKind`), `FileId`, `AtomicWriteStream`, `ScratchDirectory`, and
+`FileAccessCommandLine` (0.4.0) are implemented as sketched, with the deviations listed after
 each sketch; the resolver types of the Resources subsystem (`IResourceResolver`, `ContentLocation`, `Resource`,
 `MemoryResources`, `ResourceResolverExtensions`, `RecordingResources`, `ResourceLimits`, `ResourceInfo`, and
 `ResourceAccess`, added in 0.2.1) are implemented as sketched in *Resources*; members marked *planned* in the sketch,
-`FileAccessCommandLine`, `ConfigLocator`, and `VariableExpander` are planned.
+`ConfigLocator`, and `VariableExpander` are planned.
 
 ### Scope and Policy
 
@@ -173,16 +173,24 @@ public sealed record ScopedEntryInfo(
 
 public enum EntryKind { File, Folder, Link, Other }
 
-// PLANNED, not available in 0.2.0: the whole class
+// Implemented in 0.4.0 (FileScope issue 60); one instance per tool run, not thread-safe
 public sealed class FileAccessCommandLine
 {
     public const string ModeOption = "--file-access";
     public const string RootOption = "--allow-root";
     public static IReadOnlyList<(string Usage, string Description)> HelpLines { get; }
 
-    public bool IsOption(string argument);
-    public void Accept(string option, string value);          // throws PathException with the shared message
-    public Scope CreateScope(string workingDirectory, string? configurationFolder);
+    public static bool IsOption(string argument);
+    public static PathException MissingValue(string option, string? source = null);
+    public int Consume(IReadOnlyList<string> args, int index);  // returns the index after the value
+    public void Accept(string option, string value, string? source = null);  // throws PathException
+
+    public LinkMode Mode { get; }                             // explicit, else Within with a root, else Follow
+    public bool IsContained { get; }
+    public IReadOnlyList<string> Roots { get; }               // as written, in order
+
+    public ScopeOptions CreateContentOptions(string workingDirectory, IReadOnlyList<string> sourceFiles);
+    public Scope CreateContentScope(string workingDirectory, IReadOnlyList<string> sourceFiles);
 }
 ```
 
@@ -194,8 +202,15 @@ safe deletion of an empty folder and the deletion of a file bound to the caller'
 `IsTemporaryName` and `DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed
 writes; `CreateFolder` and `TryCreateFolder` (0.4.0, decision C15) create a folder and its missing parents, `Move` and
 `TryMove` (0.4.0, decision C15) move or rename a file, a folder, or a link as a name, and `Delete`
-decides the entry at the name first (0.4.0, decision C14, G1 and G2); and `DenyPatterns`,
-`ReplaceInPlace`, and `FileAccessCommandLine` arrive with later steps.
+decides the entry at the name first (0.4.0, decision C14, G1 and G2); and `DenyPatterns` and `ReplaceInPlace` arrive
+with later steps. `FileAccessCommandLine` (0.4.0) deviates from the sketch in these points:
+`IsOption` is static; `Consume` and `MissingValue` are added for tools that parse an argument list or find a missing
+value themselves; `Accept` takes the `source` that its messages name (an environment variable, for example);
+`CreateContentScope(workingDirectory, sourceFiles)` replaces `CreateScope(workingDirectory, configurationFolder)`,
+because the default roots are the folders of every file the tool reads as a document or configuration file, not of one
+configuration file; `CreateContentOptions` offers the same run as options; and the legacy values `any`, `roots`, and
+`no-symlinks` are refused with a message that names the replacement instead of being accepted as aliases (see the Policy
+subsystem design, *FileAccessCommandLine*).
 
 ### Paths
 
@@ -486,7 +501,7 @@ public enum PathDiagnosticKind { NoMatch, MissingLiteral, Unreadable, LinkNotEnt
 | `FsPath`, `PathIdentity`, `PortableName` | Inbound | Static method calls | Lexical except `GetOnDiskCase` |
 | `GlobPattern`, `PatternList` | Inbound | Pattern strings | `/` separators; `\` also on Windows |
 | `IResourceResolver` | Inbound | Reference text and referrer location | Never-local text refused first |
-| `FileAccessCommandLine` (planned) | Inbound | Option name and value strings | Validated before any input is read |
+| `FileAccessCommandLine` | Inbound | Option names and values | Validated before any input is read |
 | Faults | Outbound | `PathException`, `PathAccessException`, `PathDecision` | One-line US English |
 | File system | Outbound | Operating-system calls through Primitives | Handles closed deterministically |
 
@@ -758,8 +773,7 @@ guarantee). The test project targets the same four frameworks.
   and `Warning: {message}` for diagnostics on its error stream.
 - A tool maps `PathException` and `PathAccessException` to its existing error exit code (1 for DEMA Consulting tools);
   warnings do not change the exit code. A tool that wants distinct codes may switch on `Fault`.
-- Option mistakes from the planned `FileAccessCommandLine` are raised before any input is read, so a mistyped option
-  never
+- Option mistakes from `FileAccessCommandLine` are raised before any input is read, so a mistyped option never
   produces partial output.
 
 ### Other Constraints

@@ -81,6 +81,7 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.NameOperations.cs"  # integration tests (delete name rules, CreateFolder)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Move.cs"  # integration tests (Move)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.RootProtection.cs"  # integration tests (roots are never changed)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.FileAccessOptions.cs"  # integration tests (file-access options)
 
   # FileScope-Design Review (one per system)
   - id: FileScope-Design
@@ -596,6 +597,19 @@ reviews:
       - "src/DemaConsulting.FileScope/Policy/ScopeOptions.cs"  # unit source
       - "src/DemaConsulting.FileScope/Policy/LinkMode.cs"  # unit source (LinkMode)
       - "test/DemaConsulting.FileScope.Tests/Policy/ScopeOptionsTests.cs"  # unit tests
+
+  # FileScope-Policy-FileAccessCommandLine Review (one per unit)
+  - id: FileScope-Policy-FileAccessCommandLine
+    title: Review that FileScope FileAccessCommandLine Implementation is Correct
+    context:
+      - "docs/design/file-scope/policy.md"
+      - "docs/reqstream/file-scope/policy.yaml"
+    paths:
+      - "docs/reqstream/file-scope/policy/file-access-command-line.yaml"  # unit requirements
+      - "docs/design/file-scope/policy/file-access-command-line.md"  # unit design
+      - "docs/verification/file-scope/policy/file-access-command-line.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Policy/FileAccessCommandLine.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Policy/FileAccessCommandLineTests.cs"  # unit tests
 
   # FileScope-Policy-Scope Review (one per unit)
   - id: FileScope-Policy-Scope

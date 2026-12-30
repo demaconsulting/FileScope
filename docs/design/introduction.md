@@ -31,8 +31,11 @@ their tests one consistent, safe way to work with the file system.
 > additions). The 0.2.1 release adds, additively, the resource resolver of the new Resources subsystem (issue 47):
 > `IResourceResolver`, implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the
 > decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
-> appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release changes
-> behavior and adds `Scope.CreateFolder` and `Scope.Move`: a root inside another root is opened through it under the
+> appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release adds,
+> additively, the public `FileAccessCommandLine` (issue 60): the one parser, help text, message set, and content-scope
+> factory of the shared `--file-access` and `--allow-root` options, whose scopes never accept reduced guarantees or hard
+> links, and `Scope.CreateFolder` and `Scope.Move`; its additions join the shipped baseline when 0.4.0 is released. The
+> 0.4.0 release also changes behavior: a root inside another root is opened through it under the
 > link mode (issue 54; which root is inside which is decided by the identity of the folders a root's path passes, never
 > by spelling; and where an absolute link target lands is decided the same way),
 > a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder` and
@@ -88,7 +91,7 @@ verification files; the others are marked as planned in their subsystem's design
 
 ### Planned Units Have No Requirements Files Yet
 
-Four units are identified in the architecture model (`docs/sysml2/`) but are not implemented in any release. They are
+Three units are identified in the architecture model (`docs/sysml2/`) but are not implemented in any release. They are
 marked *planned* in the model and in their subsystem's design, and they intentionally have **no unit requirements,
 design, or verification files**:
 
@@ -96,11 +99,10 @@ design, or verification files**:
 | --- | --- | --- |
 | `ConfigLocator` | Paths | `paths/config-locator.yaml` |
 | `VariableExpander` | Paths | `paths/variable-expander.yaml` |
-| `FileAccessCommandLine` | Policy | `policy/file-access-command-line.yaml` |
 | `InPlaceRewriter` | Writing | `writing/in-place-rewriter.yaml` |
 
 The files are named relative to `docs/reqstream/file-scope/`. Until then each unit is described in the design of its
-subsystem (`docs/design/file-scope/paths.md`, `policy.md`, or `writing.md`).
+subsystem (`docs/design/file-scope/paths.md` or `writing.md`).
 
 The reason is the requirements standard, not an omission. A requirement must be linked to a passing test, and the CI
 gate `dotnet reqstream --requirements requirements.yaml --enforce` fails any included requirement that has none; a
@@ -108,9 +110,9 @@ requirement written for code that does not exist would have no test, and one wit
 that does not exist. ReqStream has no *planned* status for a requirement. The `requirementFiles` entry of each planned
 unit in the model therefore names the subsystem requirements file that its requirements will extend, and the unit's own
 file is created, together with its design and verification files, in the pull request that implements the unit. The
-system-level requirements that these units will satisfy (the command-line options, configuration discovery, variable
+system-level requirements that these units will satisfy (configuration discovery, variable
 expansion, and in-place rewriting with change detection) are likewise added with that pull request. Until then none of
-the four units, nor deny patterns, is part of the API, the frozen public API baseline, or the mitigations of the threat
+the three units, nor deny patterns, is part of the API, the frozen public API baseline, or the mitigations of the threat
 model.
 
 The following OTS items are also covered. All of them are OTS tools that build, test, and document the libraries but
@@ -226,7 +228,7 @@ src/DemaConsulting.FileScope/
 ├── Paths/            — PathSyntax.cs, PathNormalizer.cs, PathIdentity.cs, PathErrors.cs, FsPath.cs,
 │                       PortableName.cs; ConfigLocator.cs, VariableExpander.cs (planned)
 ├── Policy/           — ScopeOptions.cs and LinkMode.cs, RootSet.cs, AccessEvaluator.cs, PathWalker.cs, Scope.cs
-│                       with ScopedFile.cs and ScopedEntry.cs; FileAccessCommandLine.cs (planned)
+│                       with ScopedFile.cs and ScopedEntry.cs, FileAccessCommandLine.cs
 ├── Primitives/       — FileSystemPrimitives.cs, PosixPrimitives.cs, WindowsPrimitives.cs, LinuxPrimitives.cs,
 │                       MacPrimitives.cs, ManagedPrimitives.cs, FileId.cs
 ├── Glob/             — GlobPattern.cs with GlobOptions.cs, PatternList.cs, PatternSplitter.cs
@@ -316,11 +318,23 @@ The reasons for C1 to C12 are recorded in the path-handling audit (see *Referenc
 
 ### C12 - Shared Link-Policy Option
 
-Every DEMA Consulting tool that reads, lists, or writes files named by its user offers `--file-access` with the values
-`follow`, `within`, and `block`, and a repeatable `--allow-root`. The default is `follow`; `--allow-root` alone implies
-`within`. DictionaryMark's shipped values `any`, `roots`, `no-symlinks`, and `roots,no-symlinks` are accepted as
-aliases (`follow`, `within`, `block`, `block`) for one major version. The name was already shipped by DictionaryMark and
-CanvasNet, so keeping it breaks nobody, and each mode is a single word.
+A tool that opens files named by content (documents or configuration files) offers `--file-access` with the values
+`follow`, `within`, and `block`, and a repeatable `--allow-root`. A tool that opens only files its user names, or its
+own state files, does not (ApiMark, PdfKit, and DocDown are such tools). The default is `follow`; `--allow-root` alone
+implies `within`. The values shipped earlier by DictionaryMark and CanvasNet (`any`, `roots`, `no-symlinks`, and
+`roots,no-symlinks`) are not accepted: they are refused with a message that names the replacement and are never mapped
+(decision of 2026-12-29), because they are not equivalent: the old `no-symlinks` refused links without confining files
+to the roots, while `block` also confines, and CanvasNet's `roots` accepted reduced guarantees silently, which `within`
+never does. The name was already shipped by DictionaryMark and CanvasNet, so keeping it breaks nobody, and each mode is
+a single word.
+
+The default roots of a contained mode without `--allow-root` are the working directory plus the folder of each file
+named on the command line that the tool reads as a document or configuration file. A default root that lies inside
+another is never an error, and a default root reached through a link that the mode refuses is dropped (decision of
+2026-12-29, owner confirmation for issue 60). Paths named on the command line (host paths) are trusted and never judged
+by the option; paths named by documents and configuration files (content paths) are confined by it. A contained scope
+that the option selects never accepts reduced guarantees or hard links, because no command-line switch offers either
+until a real user needs one.
 
 ### C13 - Writes Land at the Resolved Target
 
@@ -727,8 +741,9 @@ The implementation is planned in seven right-sized steps, each one pull request 
    matching, and the ReviewMark-derived conformance suite) and the Traversal subsystem with `Scope.Glob`
    (handle-based, loop-safe walks with a depth limit, decisions on every folder and matched file, and deterministic
    results with diagnostics).
-4. **Access rules and configuration** - deny patterns (`ScopeOptions.DenyPatterns`), the shared command-line options
-   (`FileAccessCommandLine`), `ConfigLocator`, and `VariableExpander`.
+4. **Access rules and configuration** (partly done) - the shared command-line options (`FileAccessCommandLine`, done in
+   0.4.0, issue 60) are delivered; deny patterns (`ScopeOptions.DenyPatterns`), `ConfigLocator`, and `VariableExpander`
+   are still planned.
 5. **Remaining writing** (partly done) - `ScratchDirectory`, `DeleteTree`, and streaming atomic writes were delivered in
    0.1.0-beta.3; replace-at-open (`Scope.CreateOrReplace`), the `Try` existence forms, and the `ScratchDirectory`
    native names and write helpers followed in 0.1.0-beta.4 (issue #13, the first adopter's feedback on beta.3);

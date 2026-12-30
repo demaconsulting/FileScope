@@ -134,7 +134,6 @@ the existing API:
   cannot keep a caller out of part of a root.
 - In-place rewriting with change detection (`Scope.ReplaceInPlace`). Until then, no operation notices that a file
   changed between a tool's read and its write.
-- The shared command-line options (`FileAccessCommandLine`), configuration discovery (`ConfigLocator`), and environment
-  variable expansion (`VariableExpander`).
+- Configuration discovery (`ConfigLocator`) and environment variable expansion (`VariableExpander`).
 
 The threat model (residual risks R21 and R22) states what these gaps mean for a host or a tool.

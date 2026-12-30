@@ -15,8 +15,9 @@ in the fault-injecting test seam described in the introduction, and in the fail-
 primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
 local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` and, for the glob, resource, and file-root scenarios, its partials
-`FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`, and `FileScopeTests.FileRoots.cs` in the
+System tests reside in `FileScopeTests.cs` and, for the glob, resource, file-root, and file-access scenarios, its
+partials `FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`, `FileScopeTests.FileRoots.cs`, and
+`FileScopeTests.FileAccessOptions.cs` in the
 `DemaConsulting.FileScope.Tests` project; test names
 use the prefix `FileScope`.
 
@@ -301,6 +302,16 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 - **TryForms**: `FileScope_TryForms_RefusedOperations_ReturnDecision` - a refused write, creation, folder creation,
   move (from the outside and to the outside), deletion, and read return false with `OutsideRoots` and a message naming
   the path, without throwing.
+- **FileAccessOptions**: `FileScope_FileAccessOptions_CommandLineToContentScope_ConfinesDocumentNamedFiles` - a tool
+  that gives the helper the document it reads gets, at block, a scope that reads a file in the document's folder,
+  refuses a reference that leaves the roots with `OutsideRoots` and a link with `LinkRefused`, while the follow mode
+  reads through the link as before; `FileScope_FileAccessOptions_MistakesRefusedBeforeAnyInputRead` - eight mistakes
+  (an invalid value, three legacy values, a missing mode, a missing root, a root that does not exist, roots with follow)
+  each fail with exactly the message of the contract, raised by the helper before the tool opens an input.
+- **FileAccessNoReducedGuarantees**: `FileScope_FileAccessOptions_HardLinkedContentFile_RefusedWithoutSwitch` - a
+  second name of a file outside the roots is refused with `HardLinkRefused` by the content scope in both contained
+  modes and the message does not show the content. The refusal of a root on a network share needs a file system that CI
+  does not have, so it is verified with injected primitives at the unit and subsystem levels.
 
 ### Glob Patterns
 
@@ -686,7 +697,6 @@ scenarios:
 - **Configuration**: `FileScope_ConfigLocator_RepositoryRootStop_DoesNotSearchAbove`,
   `FileScope_ConfigBase_RelativeEntry_ResolvesAgainstConfigFolder`, `FileScope_Expand_UndefinedVariable_Throws`.
 - **AccessRules** (deny patterns): `FileScope_Contained_DenyPatternCaseVariant_ThrowsDenied`.
-- **CommandLine**: `FileScope_CommandLine_AllowRootWithFollow_ThrowsWithSharedMessage`,
-  `FileScope_CommandLine_LegacyValues_MapToModes`.
+- **CommandLine**: implemented; its scenarios are *FileAccessOptions* and *FileAccessNoReducedGuarantees* above.
 - **ReplaceInPlace**: `FileScope_ReplaceInPlace_ThroughLink_TargetRewrittenLinkKept`,
   `FileScope_ReplaceInPlace_ContentChanged_ThrowsChanged`.

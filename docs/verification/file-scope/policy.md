@@ -208,5 +208,13 @@ Each requirement is followed by the test that verifies it.
   `esc/secret.txt` without a walk (the gate), the walk of `esc/secret.txt` is `OutsideRoots` (Within) or `LinkRefused`
   (Block), and the
   hard-linked name, when the walk is clean, is `HardLinkRefused` only from the evaluator's rule of the final name.
-Further scenarios arrive with later steps: the deny patterns, and the shared command-line options and their default
-roots.
+- **FileScope-Policy-FileAccessOptions** - `PolicySubsystem_FileAccessOptions_ArgumentsToContainedScope`: a realistic
+  argument array with the tool's own arguments and the two shared options is split with `IsOption` and `Consume`, the
+  scope is created from the helper over a real tree, a file in the root is read, a path outside is refused with
+  `OutsideRoots`, and a link inside the root is refused with `LinkRefused` at block.
+- **FileScope-Policy-FileAccessNoReducedGuarantees** -
+  `PolicySubsystem_FileAccessOptions_NetworkAndHardLink_RefusedWithoutOptIn`: with primitives that report one folder as
+  not local, a root there is refused with `NetworkRefused` and the fix "run with --file-access follow", and a
+  hard-linked file in the helper's scope is refused with `HardLinkRefused`.
+
+The deny patterns are not yet implemented; their scenarios arrive with the step that implements them.
