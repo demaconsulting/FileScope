@@ -157,6 +157,23 @@ sections:
                   - Scope_CreateFolder_CreatedExistingFileAndArguments_PerMode
                   - Scope_CreateFolder_ReadOnlyScopeAndFileRoot_DeniedNothingCreated
 
+              - id: FileScope-Policy-Scope-Move
+                title: >-
+                  The Scope unit shall move a file, a folder, or a link through the Writing subsystem in every link mode,
+                  in a throwing form and a decision-returning form that reports whether the entry was moved with the
+                  decision, replacing an existing file or link name at the destination as a name only when the caller asked
+                  to overwrite and refusing every other existing destination with the Exists fault, refusing a missing
+                  source, a read-only scope and a file root with the Denied fault before anything is walked, and a path
+                  outside the roots, refusing a null path with an ArgumentNullException and a disposed scope with an
+                  ObjectDisposedException, and refusing in the throwing form, before any change, a move reached with
+                  reduced guarantees in a scope that reports race safety.
+                justification: |
+                  The facade is the only public entry to the move (issue 57, decision C15); the forms and refusals match
+                  those of the other writes, the overwrite is explicit (false by default), and no new fault is added.
+                tests:
+                  - Scope_Move_FileFolderExistingMissingAndArguments_PerMode
+                  - Scope_Move_ReadOnlyScope_DeniedNothingMovedOrCreated
+
               - id: FileScope-Policy-Scope-WriteLinks
                 title: >-
                   The Scope unit shall apply the link mode to a write at a link name through every write form (the

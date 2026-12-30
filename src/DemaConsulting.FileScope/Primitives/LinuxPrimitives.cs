@@ -25,6 +25,15 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     /// <summary>The statx system call number on Arm64 (include/uapi/asm-generic/unistd.h).</summary>
     private const long StatxSyscallArm64 = 291;
 
+    /// <summary>The renameat2 system call number on x64 (arch/x86/entry/syscalls/syscall_64.tbl).</summary>
+    private const long Renameat2SyscallX64 = 316;
+
+    /// <summary>The renameat2 system call number on Arm64 (include/uapi/asm-generic/unistd.h).</summary>
+    private const long Renameat2SyscallArm64 = 276;
+
+    /// <summary>Do not replace an existing destination (RENAME_NOREPLACE, include/uapi/linux/fs.h).</summary>
+    private const long RenameNoReplace = 1;
+
     /// <summary>Open a descriptor for path operations only, never for reading (O_PATH, include/uapi/asm-generic/fcntl.h).</summary>
     private const int OPath = 0x200000;
 
@@ -205,6 +214,21 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
 
     /// <inheritdoc/>
     protected override int DirentNameOffset => 19;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>renameat2</c> with <c>RENAME_NOREPLACE</c> through <c>syscall</c> (it has no C library wrapper before glibc
+    ///     2.28): an existing destination, a dangling link included, fails with <c>EEXIST</c> and nothing is moved. The
+    ///     arguments are passed as 64-bit values, as <c>syscall()</c> reads them.
+    /// </remarks>
+    protected override int RenameExclusive(int fromDirectory, string from, int toDirectory, string to) =>
+        (int)LinuxNative.Renameat2(
+            _arm64 ? Renameat2SyscallArm64 : Renameat2SyscallX64,
+            fromDirectory,
+            from,
+            toDirectory,
+            to,
+            RenameNoReplace);
 
     /// <inheritdoc/>
     public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent)
@@ -633,6 +657,22 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
         [LibraryImport("libc", EntryPoint = "syscall", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         public static partial long Statx(long number, long directory, string path, long flags, long mask, [Out] byte[] buffer);
+
+        /// <summary>Calls renameat2 through syscall(), which has no C library wrapper before glibc 2.28.</summary>
+        /// <remarks>
+        ///     Every variadic argument is passed as a 64-bit value, as syscall() reads it; the kernel truncates the
+        ///     descriptors and the flags to their 32-bit types.
+        /// </remarks>
+        /// <param name="number">The system call number.</param>
+        /// <param name="fromDirectory">The source folder descriptor.</param>
+        /// <param name="from">The source name.</param>
+        /// <param name="toDirectory">The destination folder descriptor.</param>
+        /// <param name="to">The destination name.</param>
+        /// <param name="flags">The RENAME_* flags.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "syscall", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial long Renameat2(long number, long fromDirectory, string from, long toDirectory, string to, long flags);
 
         /// <summary>Reads the status of a descriptor (fstat, glibc 2.33 and later, musl).</summary>
         /// <param name="fd">The descriptor.</param>

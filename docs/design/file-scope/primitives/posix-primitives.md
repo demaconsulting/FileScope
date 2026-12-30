@@ -11,8 +11,9 @@ elsewhere cannot redirect it.
 
 #### Data Model
 
-The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT` 2, `EACCES` 13, `EXDEV` 18,
-`ENOTDIR` 20, `EINVAL` 22, the `st_mode` type mask and `S_IFDIR`, `S_IFREG`, and `S_IFLNK`, and the `d_type` values
+The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `EPERM` 1, `ENOENT` 2, `EACCES` 13, `EEXIST` 17,
+`EXDEV` 18, `ENOTDIR` 20, `EISDIR` 21, `EINVAL` 22, `ENOTEMPTY` (39 on Linux, 66 on macOS), the `st_mode` type mask and
+`S_IFDIR`, `S_IFREG`, and `S_IFLNK`, and the `d_type` values
 `DT_UNKNOWN`, `DT_DIR`, `DT_REG`, and `DT_LNK`) and reports `Rules` as `PathRules.Posix`. The derived classes supply:
 
 - the flag values `ONoFollow`, `ODirectory`, `OCloExec`, and `ONonBlock`, and the error number `ELoop`
@@ -27,7 +28,11 @@ The unit holds no state. It defines the shared constants (`O_RDONLY` 0, `ENOENT`
   test-only subclasses, and the platform classes do not override them
 - optionally `SetStatusFlags`, which defaults to the fixed-arity `fcntl(fd, F_SETFL, flags)`; MacPrimitives overrides it
   on Arm64, where the variadic argument is passed on the stack
-
+- optionally `RenameExclusive`, the one-call exclusive rename of a move (`renameat2` with `RENAME_NOREPLACE` on Linux,
+  `renameatx_np` with `RENAME_EXCL` on macOS), which defaults to throwing `EntryPointNotFoundException`; and the virtual
+  `RenameName(fromDirectory, from, toDirectory, to, replace)`, which calls `renameat` for a replacement and
+  `RenameExclusive` otherwise; it is the seam that tests of the error classification inject a scripted error number
+  through, and the platform classes do not override it
 The C library entry points are declared once in a nested `Native` class with source-generated `LibraryImport` and
 `DllImportSearchPath.SafeDirectories`: `open`, `openat`, `close`, `dup`, `fcntl`, `readlinkat`, `readlink`,
 `fdopendir`, `readdir`, and the matching directory-stream close.
@@ -107,7 +112,27 @@ mode 0666 (`Default`) or 0600 (`OwnerOnly`) through the overridable `OpenCreate`
 `Exists`, `ENOENT` or `ENOTDIR` `NotFound`, `EACCES` or `EPERM` `AccessDenied`. The created mode is then read with
 `fstat`, and any bit beyond the requested mode is cleared with `fchmod` before the handle is returned. `CreateFolder`
 calls `mkdirat(dir, name, 0777)`. `ReplaceName` calls `renameat(dir, source, dir, destination)`, which also replaces a
-destination another process holds open; the holder keeps reading the replaced file. `FlushFile` is the shared
+destination another process holds open; the holder keeps reading the replaced file. `MoveName(sourceFolder, sourceName,
+destinationFolder, destinationName, expected, replace)` (0.4.0, issue 57) passes the two folder descriptors and the two
+single names to `RenameName`: `renameat` when `replace` is true, which replaces a file or a link at the destination as
+a name (a link's target is untouched, and a folder is never replaced: the kernel refuses it), otherwise the
+`RenameExclusive` of the derived class, which fails for any existing destination, a dangling link included, and so
+never replaces an entry created after the caller looked. Both calls name the source entry relative to the held folder
+descriptor and never follow a link at either name, and neither folder's own name is resolved, so a folder swapped for a
+link after it was reached redirects nothing. POSIX has no rename of an open descriptor, so `expected` is not used here:
+the entry named is moved as whatever it is now, and the caller confirms afterwards that the destination holds the
+decided identity (threat model R23 and R32). **Fail closed, no check-then-rename:** there is no fallback when the
+exclusive rename is unavailable. The call is made inside the `Use` of both handles; an `EntryPointNotFoundException`
+(a system without the exclusive rename call) is thrown as `IOException`, and a nonzero result is classified by error
+number: `EEXIST`, `ENOTEMPTY` (39 on Linux, 66 on macOS), `EISDIR`, or `ENOTDIR` is `Exists` (any entry, or a folder
+that cannot be replaced or a file onto a folder, is in the way), `ENOENT` `NotFound`, `EXDEV` `CrossDevice`, `EINVAL`
+`InvalidTarget` (a folder moved into its own subtree, which the kernel reports as `EINVAL`, and also a file system that
+does not support the exclusive flag, which the caller refuses either way), `EACCES` or `EPERM` `AccessDenied`, and every
+other error number (`ENOSYS`, `ENOTSUP`, and the rest) an `IOException` with the error number, nothing moved.
+Probed on Linux ext4 under WSL2 (kernel 6.6): the exclusive rename moves a file, a folder, and a symbolic link source;
+any existing destination, a dangling symbolic link included, and a folder source onto an existing file, is `EEXIST`; a
+folder into its own subtree is `EINVAL`; and plain `renameat` over a symbolic link name replaces the name and leaves its
+target untouched (see *LinuxPrimitives*). `FlushFile` is the shared
 `FileSystemPrimitives.FlushToDisk`; the virtual `FlushFolder` calls `fsync` on the folder descriptor (0.2.0, issue 33),
 retried while it fails with `EINTR` (4), with the error numbers of a file system that cannot flush a folder at all
 (`CannotSynchronize`: `EINVAL` 22, and `ENOTSUP`/`EOPNOTSUPP` and `ENOSYS`, 95 and 38 on Linux, 45, 102, and 78 on

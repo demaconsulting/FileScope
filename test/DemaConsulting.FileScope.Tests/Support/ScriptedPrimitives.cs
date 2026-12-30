@@ -125,6 +125,16 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
         throw new IOException("The scripted primitives replace nothing.");
 
     /// <inheritdoc/>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        FileIdentity expected,
+        bool replace) =>
+        throw new IOException("The scripted primitives move nothing.");
+
+    /// <inheritdoc/>
     /// <remarks>The pure fake counts the flush; it has no storage.</remarks>
     public void FlushFile(FsHandle file) => FileFlushes++;
 

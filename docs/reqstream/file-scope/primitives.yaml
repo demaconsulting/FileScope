@@ -4,7 +4,8 @@
 # The Primitives subsystem is the operating-system layer: the handle-based operations that make
 # the contained modes safe against concurrent file-system changes. Requirements state what each
 # operation guarantees; the design states which system calls provide it on each platform. The
-# creation, rename, and delete operations are added with the writing subsystem.
+# creation, rename, move (of a name from one open folder to another), and delete operations are added with the writing
+# subsystem.
 
 sections:
   - title: FileScope Requirements
@@ -210,6 +211,38 @@ sections:
               - FileScope-Primitives-ManagedPrimitives-WriteSide
             tests:
               - PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName
+
+          - id: FileScope-Primitives-MoveName
+            title: >-
+              The Primitives subsystem shall move a name, a file, a folder, or a link as the link itself, from one open
+              folder to another or to another name of the same folder, in one step relative to both folders and without
+              ever following a link at either name, replacing an existing destination name only when asked, and
+              otherwise failing without replacing it, also when the name was created after the caller looked; report an
+              existing destination, a missing source, two mounted file systems, a folder moved into its own subtree, a
+              source name that no longer holds the entry the caller decided on, and a denial as distinct outcomes
+              without moving anything; and fail the move, never fall back to a check followed by a rename, where the
+              file system or the kernel cannot move exclusively.
+            justification: |
+              Decomposes FileScope-System-MoveMounts and FileScope-System-MoveRace (issue 57, decision C15). The rename
+              is made by the operating system on the two held folders and the two single names, so no name above either
+              folder is resolved again and a folder swapped for a link redirects nothing. A free destination is moved
+              exclusively (Linux renameat2 with RENAME_NOREPLACE through syscall, macOS renameatx_np with RENAME_EXCL,
+              Windows FileRenameInformationEx without the replace flag), so a name created in between is never
+              overwritten; a check followed by a rename would be the race this removes. The platform probe on Linux
+              (ext4 on WSL 2, kernel 6.6) and on NTFS showed the behavior stated here; macOS could not be run in the
+              development environment and is first exercised by the CI run.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-MoveName
+              - FileScope-Primitives-PosixPrimitives-MoveName
+              - FileScope-Primitives-LinuxPrimitives-MoveName
+              - FileScope-Primitives-MacPrimitives-MoveName
+              - FileScope-Primitives-WindowsPrimitives-MoveName
+              - FileScope-Primitives-ManagedPrimitives-MoveName
+            tests:
+              - PrimitivesSubsystem_MoveName_FileFolderAndFolderLink_MovedAsNameNeverFollowed
+              - PrimitivesSubsystem_MoveName_ExistingDestination_ExclusiveExistsReplaceReplacesName
+              - PrimitivesSubsystem_MoveName_MissingSourceAndFolderIntoItself_NothingMoved
+              - "ubuntu@PrimitivesSubsystem_MoveName_RealOtherFileSystem_CrossDeviceNothingCopied"
 
           - id: FileScope-Primitives-NameMetadata
             title: >-

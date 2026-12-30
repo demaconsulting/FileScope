@@ -532,6 +532,90 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             : Error(errno, "renameat", destinationName);
     }
 
+    /// <summary>
+    ///     Renames a name relative to two folder descriptors without replacing an existing destination, in one kernel
+    ///     call (<c>renameat2</c> with <c>RENAME_NOREPLACE</c> on Linux, <c>renameatx_np</c> with <c>RENAME_EXCL</c> on
+    ///     macOS).
+    /// </summary>
+    /// <param name="fromDirectory">The source folder descriptor.</param>
+    /// <param name="from">The source name.</param>
+    /// <param name="toDirectory">The destination folder descriptor.</param>
+    /// <param name="to">The destination name.</param>
+    /// <returns>Zero, or -1 with the error number left for <see cref="Marshal.GetLastPInvokeError"/>.</returns>
+    /// <exception cref="EntryPointNotFoundException">Thrown when the call does not exist on this system (the default).</exception>
+    protected virtual int RenameExclusive(int fromDirectory, string from, int toDirectory, string to) =>
+        throw new EntryPointNotFoundException("This system has no exclusive rename.");
+
+    /// <summary>
+    ///     Makes the rename of a move: <c>renameat</c>, which replaces, or <see cref="RenameExclusive"/>, which never does;
+    ///     the seam that tests of the error classification inject a scripted error number through.
+    /// </summary>
+    /// <param name="fromDirectory">The source folder descriptor.</param>
+    /// <param name="from">The source name.</param>
+    /// <param name="toDirectory">The destination folder descriptor.</param>
+    /// <param name="to">The destination name.</param>
+    /// <param name="replace">True to replace an existing destination.</param>
+    /// <returns>Zero, or -1 with the error number left for <see cref="Marshal.GetLastPInvokeError"/>.</returns>
+    protected virtual int RenameName(int fromDirectory, string from, int toDirectory, string to, bool replace) =>
+        replace
+            ? Native.RenameAt(fromDirectory, from, toDirectory, to)
+            : RenameExclusive(fromDirectory, from, toDirectory, to);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>renameat</c> (a replacement) or the exclusive rename of <see cref="RenameExclusive"/> (otherwise) with the
+    ///     two names relative to the two folder descriptors, which never follows a link at either name and never resolves
+    ///     a folder's own name. The source is named, not passed by descriptor (POSIX has no rename of an open
+    ///     descriptor), so <paramref name="expected"/> is not used here and the caller confirms afterwards that the
+    ///     destination is the source entry. There is no check-then-rename fallback: a file system or kernel without the
+    ///     exclusive rename (<c>EINVAL</c>, <c>ENOSYS</c>, <c>ENOTSUP</c>) fails the call and nothing is moved; the
+    ///     <c>EINVAL</c> that also reports a folder moved into its own subtree is reported as
+    ///     <see cref="ChangeStatus.InvalidTarget"/>, which the caller refuses either way.
+    /// </remarks>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        FileIdentity expected,
+        bool replace)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFolder);
+        ArgumentNullException.ThrowIfNull(sourceName);
+        ArgumentNullException.ThrowIfNull(destinationFolder);
+        ArgumentNullException.ThrowIfNull(destinationName);
+
+        int result;
+        try
+        {
+            result = sourceFolder.Use(from => destinationFolder.Use(to => RenameName((int)from, sourceName, (int)to, destinationName, replace)));
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new IOException("This system has no exclusive rename, so a move that must not replace is not made.", ex);
+        }
+
+        if (result == 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        var errno = Marshal.GetLastPInvokeError();
+        if (errno == EExist || errno == ENotEmpty || errno == EIsDir || errno == ENotDir)
+        {
+            return ChangeStatus.Exists;
+        }
+
+        return errno switch
+        {
+            ENoEnt => ChangeStatus.NotFound,
+            EXDev => ChangeStatus.CrossDevice,
+            EInval => ChangeStatus.InvalidTarget,
+            EAcces or EPerm => ChangeStatus.AccessDenied,
+            _ => throw Error(errno, "renameat", destinationName),
+        };
+    }
+
     /// <inheritdoc/>
     public void FlushFile(FsHandle file) => FileSystemPrimitives.FlushToDisk(file);
 

@@ -124,3 +124,17 @@ sections:
                   a contained scope, and its missing folder flush is part of threat model R25 (issue 33).
                 tests:
                   - ManagedPrimitives_FlushFileAndFolder_CreatedFile_FlushedFolderUnchanged
+
+              - id: FileScope-Primitives-ManagedPrimitives-MoveName
+                title: >-
+                  The ManagedPrimitives unit shall move a name by joined path only when it replaces a file or a link
+                  name (File.Move with overwrite), reporting an existing destination as existing and a folder as never
+                  replaced, and shall fail with an IOException, moving nothing, a move that must not replace and whose
+                  destination is free, because .NET has no exclusive rename and a check followed by a rename is never made.
+                justification: |
+                  The name-based fallback offers the move with the reduced guarantees of every name-based check (threat
+                  model R11): it cannot rename exclusively, so it never pretends to. A contained scope uses it only with
+                  reduced guarantees accepted, and the throwing form refuses such a move in a scope that reports race
+                  safety.
+                tests:
+                  - ManagedPrimitives_MoveName_ExclusiveFailsClosedReplaceMovesByName

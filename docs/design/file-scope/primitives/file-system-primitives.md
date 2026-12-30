@@ -19,6 +19,10 @@ no operating-system calls of its own; the platform units implement the interface
   raw value -1. `IsDisposed` is true once the handle was disposed or its ownership was transferred to a stream.
 - **`ChildResult(FsHandle? Handle, ChildStatus Status)`** - `Handle` is set only when `Status` is `Opened`;
   `ChildStatus` is `Opened`, `Link`, `NotFound`, `NotDirectory`, or `AccessDenied`.
+- **`ChangeStatus`** - the result of a write-side operation: `Done`, `Exists`, `NotFound`, `IsFolder`, `AccessDenied`,
+  `Link`, `NotFolder`, `NotEmpty`, `Changed`, and, since `MoveName`, `CrossDevice` (the two folders of a move are on
+  different mounted file systems; nothing is copied) and `InvalidTarget` (a folder cannot be moved there, for example
+  into its own subtree). Nothing is changed unless the status is `Done`.
 - **`KernelResult(FsHandle? Handle, KernelStatus Status)`** - `KernelStatus` is `Opened`, `Refused`, or `Defer`; the
   static `KernelResult.Defer` is the common deferral.
 - **`OpenIntent`** - `ReadFile`, `ReadFolder`, `WriteFile` (opened read-only for its facts in this version), and
@@ -38,7 +42,8 @@ no operating-system calls of its own; the platform units implement the interface
   metadata, read without opening it, reports another device than the folder: a mount point, which the policy decides
   on before reporting the listing.
 - **`PrimitiveCapabilities`** - a flags enumeration: `NoFollowOpen`, `HandleRealPath`, `HandleIdentity`,
-  `HandleEnumeration`, `RelativeCreate`, `RelativeReplace`, `RelativeDelete` (the last three planned with the Writing
+  `HandleEnumeration`, `RelativeCreate`, `RelativeReplace` (replace a name, and move one between folders),
+  `RelativeDelete` (the last three planned with the Writing
   subsystem), `KernelResolve` (performance only), `HandleMount` (the mount identifier of a handle, `GetMountId`), and
   the composites `RaceSafeRead` (`NoFollowOpen | HandleRealPath | HandleIdentity | HandleEnumeration | HandleMount`;
   without the real path of a handle containment cannot be verified, and without its mount a bind mount inside a root
@@ -76,7 +81,15 @@ only for a positively identified local file system.
 `CreateResult` (`ChangeStatus.Done`), or reports `Exists` (any entry, including a link, has the name), `NotFound` (the
 folder was removed), or `AccessDenied`. `CreateFolder` does the same for a folder without opening it, so the caller
 reaches it again without following a link. `ReplaceName(folder, source, sourceName, destinationName)` replaces the
-destination name with the source entry of the same folder in one step, as a name. `DeleteChild(folder, name)` removes
+destination name with the source entry of the same folder in one step, as a name. `MoveName(sourceFolder, sourceName,
+destinationFolder, destinationName, expected, replace)` (0.4.0, issue 57) moves one name, a file, a folder, or a link as
+the link itself, between two open folders (or within one) in one step and returns a `ChangeStatus`: `Done`, `Exists`
+(the destination is not free for this move: an entry has the name and `replace` is false, or the destination is a
+folder, which nothing replaces, or the source is a folder and the destination is not free), `NotFound`, `CrossDevice`
+(different mounted file systems, never copied), `InvalidTarget` (a folder moved into its own subtree, or no exclusive
+rename on the file system), `Changed` (Windows: the source name holds another entry than `expected`), or
+`AccessDenied`. With `replace` false the move is exclusive and fails closed; `replace` is passed only for a destination
+that is a file or a link name. It belongs to the `RelativeReplace` capability. `DeleteChild(folder, name)` removes
 one name without following it and reports `IsFolder` for a folder that is not a link. `DeleteTreeEntry(folder, name)`
 is the removal step of the tree deletion: it removes a file, a link (as the link, never its target), or a folder that
 is empty, ignores the read-only attribute on Windows, reports `IsFolder` for a folder that still has entries (nothing
@@ -108,7 +121,9 @@ returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite a
 `InvalidOperationException` when there is no native handle. Platform selection never throws: a platform without a
 native implementation receives the managed one, which reports no capability, so a contained scope fails closed in the
 Policy subsystem (decision D5). Operation errors are defined by the interface contract and mapped by each
-implementation (see their sections).
+implementation (see their sections). `MoveName` reports a refused or impossible move as a `ChangeStatus` and throws
+`IOException` for any other operating-system error, for example a file system without the exclusive rename (nothing is
+moved); a `null` argument throws `ArgumentNullException`.
 
 #### Dependencies
 

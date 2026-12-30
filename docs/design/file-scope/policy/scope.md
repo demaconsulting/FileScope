@@ -56,6 +56,8 @@ public bool TryCreateOrReplace(string path, out Stream? stream, out PathDecision
 public bool TryExists(string path, out bool exists, out PathDecision decision);
 public bool TryFileExists(string path, out bool exists, out PathDecision decision);
 public bool TryFolderExists(string path, out bool exists, out PathDecision decision);
+public void Move(string source, string destination, bool overwrite = false); // a name; never follows a link
+public bool TryMove(string source, string destination, bool overwrite, out PathDecision decision);
 ```
 
 #### Key Methods
@@ -166,7 +168,8 @@ of `FinalPath` values it recognizes two hard links of one file; with the name-ba
 from the path, so hard links are not recognized there.
 
 **Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryRemoveEmptyFolder`,
-`TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, `TryRemoveTree`, and `TryMakeFolder` refuse a read-only scope with
+`TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, `TryRemoveTree`, `TryMakeFolder`, and `TryRelocate` refuse a read-only
+scope with
 `Denied` (after the
 lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced`
 flag. The read-only refusal is a gate (decision C14, rule G7, the Policy design's *Fault Precedence*): it follows the
@@ -174,7 +177,7 @@ path's own text and position under the roots, which need no scope state, and com
 or at the name, or a hard-linked name, never changes it; `Check(path, ScopeAccess.Write)` decides these gates and
 nothing that needs a walk. A write-through target is a root of this scope under a scope that is not read-only (rule
 G4). `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
-`TryCreateFolder`,
+`TryCreateFolder`, `TryMove`,
 `TryDelete`, `TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteStaleTemporaries`, `TryOpenWriteAtomic`, and
 `TryDeleteTree` pass `false`.
 
@@ -189,6 +192,23 @@ exception (`Exists` is a `PathException`; the link, root, and access refusals ar
 `OutputWriter.Delete(path, refuseReduced)`, which decides the name before it removes it (decision C14, rules G1 and G2):
 a link at `Block` is `LinkRefused`, naming it, and a hard-linked name is `HardLinkRefused` unless `AllowHardLinks`, in
 the contained modes; a link at `Within` and `Follow` is removed, never its target.
+
+**Move** (requirement `FileScope-Policy-Scope-Move`, issue 57, decision C15) - `TryMove` runs `TryRelocate`, which
+checks both paths before either is walked: a null `source` or `destination` throws `ArgumentNullException`, then
+`CheckChange(source)` and, when that allows, `CheckChange(destination)` (the lexical decision, the roots, and a
+read-only scope with `Denied`, so a read-only scope refuses a move whichever end the caller names first), and only then
+calls
+`OutputWriter.Move(source, destination, overwrite, refuseReduced)` (see *OutputWriter*), which decides the gates,
+the walks, the name rules, and the operation's own checks in the fixed fault order and returns the decision. `TryMove`
+returns true when the entry was moved and false with the refusal otherwise; the decision is marked
+`ReducedGuarantees` when either folder was reached with reduced guarantees. `Move` calls the same core with
+`refuseReduced` set to `RefusesUnreported` and throws the refusal's exception (`decision.ToException()`): `Exists`,
+`Unsupported`, and `NotRegularFile` are `PathException`; `LinkRefused`, `HardLinkRefused`, `MountCrossing`, `Denied`,
+and `NetworkRefused` are `PathAccessException`; a missing source is `FileNotFoundException`. The throwing form therefore
+refuses a move whose folders were reached with reduced guarantees with `NetworkRefused`, before anything is created or
+moved, in a scope that reports race safety, and points to `TryMove`. `overwrite` is explicit (default false) and applies
+only to an existing file or link name at the destination; no new fault exists, and the scope never follows a link at
+either name (see the Writing design, *OutputWriter*, for the rules and the order).
 
 **Empty-folder deletion** (requirement `FileScope-Policy-Scope-DeleteEmptyFolder`, issue 30) - `TryDeleteEmptyFolder`
 runs `TryRemoveEmptyFolder`: `CheckChange`, then `OutputWriter.DeleteEmptyFolder(path, refuseReduced)` (see
@@ -246,7 +266,7 @@ removes one file or link and refuses a folder, and `DeleteEmptyFolder` removes a
 refusal, so the decision and the exception carry the same fault, message, and hint. The forms whose result cannot carry
 the reduced flag add one refusal (see *Reduced Guarantees*): `ReadAllBytes` and `ReadAllText` open through the private
 `OpenForPlainResult` and read with the static `ReadBytes` and `ReadText` helpers that their `Try` forms share; `Exists`
-runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `CreateOrReplace`, `CreateFolder`, `Delete`,
+runs `TryGetInfo`; and `WriteFile`, `WriteAllText`, `CreateNew`, `CreateOrReplace`, `CreateFolder`, `Move`, `Delete`,
 `DeleteEmptyFolder`,
 `DeleteIf`, `DeleteStaleTemporaries`, `Write`, and `DeleteTree` call the private cores with `refuseReduced` set to
 `RefusesUnreported` (the scope's `HasRaceSafety`). `FileExists`, `FolderExists`, `GetRealPath`, and `IsSameFile` refuse
@@ -269,7 +289,7 @@ An operation that runs with reduced guarantees is always reported:
   walks the operation used (see *PathWalker*, step 7, and *ParentWalker*).
 - A form whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `FileExists`, `FolderExists`,
   `GetRealPath`, `IsSameFile`, `WriteFile`, `WriteAllText`, `Write`, `CreateNew`, `CreateOrReplace`, `CreateFolder`,
-  `Delete`,
+  `Move`, `Delete`,
   `DeleteEmptyFolder`, `DeleteIf`, `DeleteStaleTemporaries`, and `DeleteTree`, which return `byte[]`, `string`, `bool`,
   a bare `Stream`, or nothing) refuses such an operation in a scope that reports race safety with
   `PathDecision.RefuseUnreported`: `NetworkRefused`, a `PathAccessException`, with a hint that names the `Try` form. In
@@ -277,8 +297,9 @@ An operation that runs with reduced guarantees is always reported:
   names, and it is what the operation gets without the opt-in. `OpenWriteAtomic` returns a stream that carries its own
   `ReducedGuarantees` and is not refused. The `TryExists`, `TryFileExists`, and `TryFolderExists` forms report a reduced
   answer in their decision and are not refused.
-- Writes, creations, and deletions are refused by `ParentWalker` as soon as the reduced folder is reached, before any
-  folder, temporary file, or name is created, replaced, or removed. A read is refused after the walk opened the file
+- Writes, creations, moves, and deletions are refused by `ParentWalker` as soon as the reduced folder is reached,
+  before any folder, temporary file, or name is created, replaced, moved, or removed. A read is refused after the walk
+  opened the file
   and before any content is read (`OpenForPlainResult` closes it). `Exists` is refused after `TryGetInfo` returned the
   facts of an existing entry.
 - Without the opt-in nothing changes: such operations stay refused by `CheckLocality`.

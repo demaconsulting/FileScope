@@ -227,6 +227,34 @@ internal sealed class AccessEvaluator
     }
 
     /// <summary>
+    ///     Decides whether a move may be made, from both of its ends, once the move is otherwise decided and before
+    ///     anything is created or renamed.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The single place where the scope's own rules for a move are applied to the source and the destination
+    ///         together. The deny patterns of a scope (planned with the Glob subsystem, issue #58) re-check both ends here,
+    ///         the source and the destination as they will be after the move, and, for a folder, what is inside it; there
+    ///         are no deny patterns yet and nothing is refused, so this decides nothing today and keeps the place where the
+    ///         rule will go. The name rules of a move (a link at a name in the block mode, a hard-linked name) are not
+    ///         here: they come first, per name, from <see cref="CheckNameEntry"/>, the rule the other name operations
+    ///         share (decision C14, G7).
+    ///     </para>
+    /// </remarks>
+    /// <param name="ends">Both ends of the move, with what is known of them.</param>
+    /// <returns>An allowed decision until deny patterns exist.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="ends"/> is null.</exception>
+    [SuppressMessage(
+        "Major Code Smell",
+        "S2325:Methods and properties that don't access instance data should be static",
+        Justification = "The place where the scope's deny patterns (issue #58) will re-check a move at both ends: they are instance data of the scope's evaluator, so the call site is fixed now.")]
+    public PathDecision CheckMoveEnds(MoveEnds ends)
+    {
+        ArgumentNullException.ThrowIfNull(ends);
+        return PathDecision.Allow(ends.Source);
+    }
+
+    /// <summary>
     ///     Decides on a written path before any I/O.
     /// </summary>
     /// <remarks>
@@ -680,3 +708,27 @@ internal sealed class AccessEvaluator
         return Spelling.Spelled;
     }
 }
+
+/// <summary>
+///     Both ends of a move as the scope has them when it takes its last decision, before anything is created or renamed
+///     (see <see cref="AccessEvaluator.CheckMoveEnds"/>).
+/// </summary>
+/// <param name="Source">The source as the caller wrote it.</param>
+/// <param name="Destination">The destination as the caller wrote it.</param>
+/// <param name="SourceRoot">The held root the source's folder was reached under, or <see langword="null"/> in the follow mode.</param>
+/// <param name="SourceSegments">The source's segments below <paramref name="SourceRoot"/> (below the volume root in the follow mode).</param>
+/// <param name="SourceEntry">What the source name holds.</param>
+/// <param name="DestinationRoot">The held root the destination's folder was reached under, or <see langword="null"/> in the follow mode.</param>
+/// <param name="DestinationSegments">The destination's segments below <paramref name="DestinationRoot"/> (below the volume root in the follow mode).</param>
+/// <param name="DestinationEntry">What the destination name holds, or <see langword="null"/> when it is free.</param>
+/// <param name="Overwrite">True when the caller allowed an existing destination to be replaced.</param>
+internal sealed record MoveEnds(
+    string Source,
+    string Destination,
+    HeldRoot? SourceRoot,
+    IReadOnlyList<string> SourceSegments,
+    ChildMetadata SourceEntry,
+    HeldRoot? DestinationRoot,
+    IReadOnlyList<string> DestinationSegments,
+    ChildMetadata? DestinationEntry,
+    bool Overwrite);

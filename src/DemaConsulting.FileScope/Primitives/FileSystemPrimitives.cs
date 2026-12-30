@@ -294,6 +294,64 @@ internal interface IFileSystemPrimitives
     void ReplaceName(FsHandle folder, FsHandle source, string sourceName, string destinationName);
 
     /// <summary>
+    ///     Moves one name, a file, a folder, or a link as the link itself, from one open folder to another (or to
+    ///     another name of the same folder) in one step, relative to both folders.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The rename is made by the operating system on the two held folders and the two single names, so neither
+    ///         folder's own name (or any name above it) is ever resolved again: a folder swapped for a link after it was
+    ///         reached redirects nothing. A link at either name is never followed: a link source is moved as the link, and
+    ///         a link at the destination is replaced as a name when <paramref name="replace"/> is set. When
+    ///         <paramref name="replace"/> is not set the call is an exclusive move: the destination is never replaced, also
+    ///         not by an entry created after the caller looked, and there is no check-then-rename fallback. Linux uses
+    ///         <c>renameat2</c> with <c>RENAME_NOREPLACE</c> (through <c>syscall</c>, no library wrapper is needed), macOS
+    ///         <c>renameatx_np</c> with <c>RENAME_EXCL</c>, and both use plain <c>renameat</c> for a replacement; a file system
+    ///         that does not support the exclusive flag fails the call with an <see cref="IOException"/> and nothing is moved.
+    ///         Windows opens the source relative to <paramref name="sourceFolder"/> with delete access and without following
+    ///         it, compares the opened entry's identity with <paramref name="expected"/> (a different entry is
+    ///         <see cref="ChangeStatus.Changed"/>, decided on the very handle that is renamed), and renames that handle with
+    ///         <c>FileRenameInformationEx</c> (<c>POSIX_SEMANTICS</c>, plus <c>REPLACE_IF_EXISTS</c> when replacing) and
+    ///         <paramref name="destinationFolder"/> as the root directory of the new name. Linux and macOS name the source
+    ///         entry (POSIX has no rename by descriptor), so the caller confirms afterwards that the destination is
+    ///         <paramref name="expected"/>; the name-based fallback cannot, and is reduced.
+    ///     </para>
+    ///     <para>
+    ///         A folder is never allowed to replace anything, and a file never replaces a folder: the caller passes
+    ///         <paramref name="replace"/> only for a destination it read as a file or a link name, and the operating system
+    ///         refuses the rest (<see cref="ChangeStatus.Exists"/>). A move between mounted file systems is never copied:
+    ///         <see cref="ChangeStatus.CrossDevice"/>.
+    ///     </para>
+    /// </remarks>
+    /// <param name="sourceFolder">The open folder that holds the source name.</param>
+    /// <param name="sourceName">A single name without separators.</param>
+    /// <param name="destinationFolder">The open folder that holds, or will hold, the destination name.</param>
+    /// <param name="destinationName">A single name without separators.</param>
+    /// <param name="expected">The identity of the entry the caller decided on at the source name.</param>
+    /// <param name="replace">True to replace an existing destination name; false to fail when the name exists.</param>
+    /// <returns>
+    ///     <see cref="ChangeStatus.Done"/>; <see cref="ChangeStatus.Exists"/> (an entry has the destination name and the move
+    ///     is exclusive, or the source is a folder and the destination is not free, or the destination is a folder, which a
+    ///     move never replaces); <see cref="ChangeStatus.NotFound"/> (the source name or a folder is gone);
+    ///     <see cref="ChangeStatus.CrossDevice"/> (the two folders are on different mounted file systems);
+    ///     <see cref="ChangeStatus.InvalidTarget"/> (a folder moved into its own subtree); <see cref="ChangeStatus.Changed"/>
+    ///     (Windows: the source name holds another entry than <paramref name="expected"/>); or
+    ///     <see cref="ChangeStatus.AccessDenied"/>; nothing is moved unless the status is <see cref="ChangeStatus.Done"/>.
+    /// </returns>
+    /// <exception cref="IOException">
+    ///     Thrown for other operating-system errors, for example a file system without the exclusive rename or, on Windows, a
+    ///     sharing violation (a source, or a folder, that another process holds open without sharing deletion); a folder
+    ///     with a file open inside it is denied by the system (<see cref="ChangeStatus.AccessDenied"/>).
+    /// </exception>
+    ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        FileIdentity expected,
+        bool replace);
+
+    /// <summary>
     ///     Flushes the content and metadata of an open file to storage.
     /// </summary>
     /// <remarks>
@@ -698,6 +756,12 @@ internal enum ChangeStatus
 
     /// <summary>The name no longer holds the expected entry, or the entry changed; nothing was removed.</summary>
     Changed,
+
+    /// <summary>The two folders of a move are on different mounted file systems; nothing was moved (never copied).</summary>
+    CrossDevice,
+
+    /// <summary>A folder cannot be moved to the place asked for, for example into its own subtree; nothing was moved.</summary>
+    InvalidTarget,
 }
 
 /// <summary>

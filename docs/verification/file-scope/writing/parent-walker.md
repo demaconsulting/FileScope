@@ -106,3 +106,16 @@ is checked), every refusal carries the expected fault, no folder is created outs
     outcome is allowed.
   - `ParentWalker_ReachWriteTarget_LinkInWithin_MarkedViaLink` - a link at the written name resolved at Within is
     marked `ViaLink` with the target's folder and name; an ordinary name is not.
+- `FileScope-Writing-ParentWalker-Gate` (issue 57, decision C15; what a move, an operation with two paths, needs: both
+  gates decided before either walk, and a step that decides before the first folder is created):
+  - `ParentWalker_Gate_RefusalsAndAllowed_DecidedBeforeAnyWalk` - with `root/ro.txt` a file root and `root/rw` a folder
+    root, the gate of a path outside the roots is `OutsideRoots` and of the file root `Denied`, and the gate of
+    `rw/sub/f.txt` is allowed carrying the resolved path, the root, and the segments below it (`sub`, `f.txt`); with the
+    folder root reported on an unknown file system and reduced guarantees accepted, the gate is `NetworkRefused` for a
+    caller that cannot report a reduction and allowed for one that can; and reaching from an allowed gate gives the same
+    name and folder as reaching the path directly.
+  - `ParentWalker_ReachGated_BeforeCreate_CalledOnceWithDeepestFolderRefusalCreatesNothing` (Block) - the step is called
+    once, with the deepest existing folder open (its real path is `root/a`), when `a/x/y` has to be created, after which
+    the folders are created; it is not called when the parent exists; a refusal from it (`Exists` here) ends the reach
+    with no folder and creates nothing; and it is not called when a link on the way ends the walk first
+    (`LinkRefused`), so nothing is created outside either.

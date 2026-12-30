@@ -58,6 +58,14 @@ internal sealed class OutputWriter
     /// </summary>
     private const int ErrorSharingViolation = 32;
 
+    /// <summary>The fix of a move between mounted file systems.</summary>
+    private const string MountCrossingHint =
+        "a move never copies between mounted file systems; copy the content to the destination, then delete the original";
+
+    /// <summary>The fix of a folder moved into itself, or onto a file system without the exclusive rename.</summary>
+    private const string InvalidTargetHint =
+        "a folder cannot be moved into itself or its own subtree, and the file system must support an exclusive rename";
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="OutputWriter"/> class.
     /// </summary>
@@ -800,6 +808,394 @@ internal sealed class OutputWriter
         (status == ChildStatus.Link && !Parents.Walker.Roots.IsContained)
             ? PathDecision.Refuse(PathFault.Changed, path)
             : decision;
+
+    /// <summary>
+    ///     Moves a file, a folder, or a link (as the link itself) from one name to another, relative to the verified
+    ///     folders of both, deciding everything before anything is created or changed.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A move acts on names and never follows a link (decision C15). In order, so that the first fault in this
+    ///         order is the one reported (the design's *Fault Precedence*, G7): the gates of both paths
+    ///         (<see cref="ParentWalker.Gate"/>: the lexical decision, a read-only scope or file root
+    ///         <see cref="PathFault.Denied"/>, and the refusal of a reduced root for a caller that cannot report it); the
+    ///         walk of the source's folder and then of the destination's, the first fault winning (a link on the way is
+    ///         decided by the link mode, as for every walk); the name rules of the entry at the source and of an existing
+    ///         entry at the destination, each by <see cref="AccessEvaluator.CheckNameEntry"/> (a link at either name is
+    ///         refused with <see cref="PathFault.LinkRefused"/> in the block mode; a hard-linked file, as the source or
+    ///         as the entry that would be replaced, is refused with <see cref="PathFault.HardLinkRefused"/> in the
+    ///         contained modes unless the scope allows hard links); and then the operation's own checks: a missing source
+    ///         is <see cref="PathFault.NotFound"/>; the two folders on different mounted file systems, or a source that is
+    ///         itself another mount, is <see cref="PathFault.MountCrossing"/> (never copied); a source or destination that
+    ///         is a held root, or a folder that holds one (<see cref="RootSet.HoldsRoot"/>), is
+    ///         <see cref="PathFault.NotRegularFile"/>, and the file of a file root is <see cref="PathFault.Denied"/>, all
+    ///         decided by identity and never by path text; a folder moved into itself or its own subtree is
+    ///         <see cref="PathFault.Unsupported"/>; a destination that is the source (the same entry, a case-only rename
+    ///         and a hard link of the source included), a folder that would replace anything, anything that would replace
+    ///         a folder, and any existing destination when the caller
+    ///         did not ask to overwrite are <see cref="PathFault.Exists"/>. Then <see cref="AccessEvaluator.CheckMoveEnds"/>,
+    ///         the place of the deny patterns of issue #58.
+    ///     </para>
+    ///     <para>
+    ///         Only then are missing destination folders created (before the first one is created, by the walk's
+    ///         <c>beforeCreate</c> step), so a refused move creates no folder, and the name is moved with
+    ///         <see cref="IFileSystemPrimitives.MoveName"/>, relative to both held folders: a file or link is replaced as a
+    ///         name only when the destination was read as one and the caller asked; every other move, and a move to a free
+    ///         name, is exclusive, so a name created in between is <see cref="PathFault.Exists"/> and never replaced. There
+    ///         is no check-then-rename: where the operating system cannot move exclusively the move fails. With
+    ///         <see cref="Durability.Durable"/> both folders are flushed after the move. Where opened names are not pinned
+    ///         (Linux and macOS), the destination is read afterwards and must hold the entry that was decided on
+    ///         (<see cref="PathFault.Changed"/> otherwise); on Windows the entry is checked on the handle that is renamed.
+    ///     </para>
+    ///     <para>
+    ///         The decisions and the rename are separate calls on POSIX, so a source name swapped between them is moved as
+    ///         whatever it now is, inside the folder already verified (threat model R32); a folder swapped for a link
+    ///         redirects nothing, because the rename uses the held folders and no name above them.
+    ///     </para>
+    /// </remarks>
+    /// <param name="source">The entry to move as the caller wrote it. Must not be null.</param>
+    /// <param name="destination">The new name as the caller wrote it. Must not be null.</param>
+    /// <param name="overwrite">True to replace an existing file or link at the destination as a name.</param>
+    /// <param name="refuseReduced">True to refuse a move whose folders were reached with reduced guarantees.</param>
+    /// <returns>
+    ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching a folder ran with
+    ///     reduced guarantees); or the refusal named above, <see cref="PathFault.Changed"/> when an entry changed during the
+    ///     move, and <see cref="PathFault.NetworkRefused"/> when <paramref name="refuseReduced"/> is set and a folder was
+    ///     reached with reduced guarantees, in which case nothing is created or moved.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="source"/> or <paramref name="destination"/> is null.</exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a step.</exception>
+    /// <exception cref="IOException">
+    ///     Thrown for operating-system errors that are not decisions, for example a file system without an exclusive
+    ///     rename or, on Windows, a sharing violation for a folder with handles open anywhere in its tree.
+    /// </exception>
+    public PathDecision Move(string source, string destination, bool overwrite, bool refuseReduced)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+
+        // The gates of both paths come before either walk
+        var sourceGate = Parents.Gate(source, refuseReduced);
+        if (sourceGate.Refusal is { } sourceRefused)
+        {
+            return sourceRefused;
+        }
+
+        var destinationGate = Parents.Gate(destination, refuseReduced);
+        if (destinationGate.Refusal is { } destinationRefused)
+        {
+            return destinationRefused;
+        }
+
+        // The walks: the source's folder, then the destination's, creating its missing folders only once the move is
+        // decided (the callback runs before the first creation)
+        using var from = Parents.ReachGated(sourceGate, source, createMissing: false, refuseReduced);
+        if (!from.Decision.IsAllowed)
+        {
+            return from.Decision;
+        }
+
+        MoveVerdict? decided = null;
+        using var to = Parents.ReachGated(
+            destinationGate,
+            destination,
+            createMissing: true,
+            refuseReduced,
+            beforeCreate: deepest =>
+            {
+                decided = DecideMove(from, source, sourceGate, deepest, destination, destinationGate, destinationExists: false, overwrite);
+                return decided.Value.Decision;
+            });
+        if (!to.Decision.IsAllowed)
+        {
+            return to.Decision;
+        }
+
+        // The destination's folder already existed: the destination name is read now and decided with the rest
+        decided ??= DecideMove(from, source, sourceGate, to.Folder!, destination, destinationGate, destinationExists: true, overwrite);
+        var verdict = decided.Value;
+        if (!verdict.Decision.IsAllowed)
+        {
+            return verdict.Decision;
+        }
+
+        var status = Primitives.MoveName(from.Folder!, from.Name, to.Folder!, to.Name, verdict.Source!.Identity, verdict.Replace);
+        switch (status)
+        {
+            case ChangeStatus.Done:
+                break;
+            case ChangeStatus.Exists:
+                return PathDecision.Refuse(PathFault.Exists, destination, "the destination was taken during the move; choose another name");
+            case ChangeStatus.CrossDevice:
+                return PathDecision.Refuse(PathFault.MountCrossing, destination, MountCrossingHint);
+            case ChangeStatus.InvalidTarget:
+                return PathDecision.Refuse(PathFault.Unsupported, destination, InvalidTargetHint);
+            case ChangeStatus.AccessDenied:
+                throw Denied(source);
+            default:
+                return PathDecision.Refuse(PathFault.Changed, source);
+        }
+
+        // The names changed in both folders: a durable move flushes them, once when it is one folder
+        if (Durable)
+        {
+            Primitives.FlushFolder(from.Folder!);
+            if (!SameFolder(from.Folder!, to.Folder!))
+            {
+                Primitives.FlushFolder(to.Folder!);
+            }
+        }
+
+        // Where the source name was resolved by name (POSIX), the destination must hold the entry that was decided on
+        if (ConfirmsReplacement && Primitives.StatChild(to.Folder!, to.Name)?.Identity != verdict.Source.Identity)
+        {
+            return PathDecision.Refuse(PathFault.Changed, destination);
+        }
+
+        return PathDecision.Allow(source).WithReducedGuarantees(from.Decision.ReducedGuarantees || to.Decision.ReducedGuarantees);
+    }
+
+    /// <summary>
+    ///     What <see cref="DecideMove"/> decided.
+    /// </summary>
+    /// <param name="Decision">The decision: allowed, or the first refusal.</param>
+    /// <param name="Source">What the source name holds when it was read.</param>
+    /// <param name="Replace">True when the destination exists and the move replaces it as a name.</param>
+    private readonly record struct MoveVerdict(PathDecision Decision, ChildMetadata? Source, bool Replace);
+
+    /// <summary>
+    ///     Takes every decision of a move after the walks: the name rules of both names, then the operation's own checks,
+    ///     then the seam of the scope's deny rules.
+    /// </summary>
+    /// <param name="from">The reached source folder and name.</param>
+    /// <param name="source">The source as the caller wrote it.</param>
+    /// <param name="sourceGate">The gate of the source (root and segments).</param>
+    /// <param name="destinationFolder">The destination's folder, or the deepest existing folder on its way.</param>
+    /// <param name="destination">The destination as the caller wrote it.</param>
+    /// <param name="destinationGate">The gate of the destination (root and segments).</param>
+    /// <param name="destinationExists">
+    ///     True when <paramref name="destinationFolder"/> is the destination's own folder, so the destination name is read
+    ///     in it; false when that folder is yet to be created (the name is then free).
+    /// </param>
+    /// <param name="overwrite">True when the caller allowed an existing destination to be replaced.</param>
+    /// <returns>The verdict.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown, naming the path as written, when reading a name's metadata is denied.</exception>
+    private MoveVerdict DecideMove(
+        ParentResult from,
+        string source,
+        ReachGate sourceGate,
+        FsHandle destinationFolder,
+        string destination,
+        ReachGate destinationGate,
+        bool destinationExists,
+        bool overwrite)
+    {
+        var evaluator = Parents.Walker.Evaluator;
+        var sourceEntry = StatChildOrDenied(from.Folder!, from.Name, source);
+        var destinationEntry = destinationExists
+            ? StatChildOrDenied(destinationFolder, destinationGate.Segments[^1], destination)
+            : null;
+
+        // The final-name rules come first, the source's and then the destination's, because they are what the other name
+        // operations decide and a missing name has none; then the operation's own checks
+        var named = evaluator.CheckNameEntry(sourceEntry, source);
+        if (!named.IsAllowed)
+        {
+            return Refused(named);
+        }
+
+        named = evaluator.CheckNameEntry(destinationEntry, destination);
+        if (!named.IsAllowed)
+        {
+            return Refused(named);
+        }
+
+        if (sourceEntry is null)
+        {
+            return Refused(PathDecision.Refuse(PathFault.NotFound, source));
+        }
+
+        var own = CheckOwn(from, sourceEntry, destinationFolder, destinationEntry, overwrite, source, destination);
+        if (!own.IsAllowed)
+        {
+            return Refused(own);
+        }
+
+        var ends = new MoveEnds(
+            source,
+            destination,
+            sourceGate.Root,
+            sourceGate.Segments,
+            sourceEntry,
+            destinationGate.Root,
+            destinationGate.Segments,
+            destinationEntry,
+            overwrite);
+        var seam = evaluator.CheckMoveEnds(ends);
+        return seam.IsAllowed
+            ? new MoveVerdict(PathDecision.Allow(source), sourceEntry, destinationEntry is not null)
+            : Refused(seam);
+    }
+
+    /// <summary>
+    ///     Makes a refused verdict.
+    /// </summary>
+    /// <param name="decision">The refusal.</param>
+    /// <returns>The verdict.</returns>
+    private static MoveVerdict Refused(PathDecision decision) => new(decision, null, false);
+
+    /// <summary>
+    ///     The operation's own checks of a move, in their order: the mounts, the roots, a folder moved into itself, and the
+    ///     entry at the destination.
+    /// </summary>
+    /// <param name="from">The reached source folder and name.</param>
+    /// <param name="sourceEntry">What the source name holds.</param>
+    /// <param name="destinationFolder">The destination's folder, or the deepest existing folder on its way.</param>
+    /// <param name="destinationEntry">What the destination name holds, or <see langword="null"/> when it is free.</param>
+    /// <param name="overwrite">True when the caller allowed an existing destination to be replaced.</param>
+    /// <param name="source">The source as the caller wrote it.</param>
+    /// <param name="destination">The destination as the caller wrote it.</param>
+    /// <returns>The first refusal, or an allowed decision.</returns>
+    private PathDecision CheckOwn(
+        ParentResult from,
+        ChildMetadata sourceEntry,
+        FsHandle destinationFolder,
+        ChildMetadata? destinationEntry,
+        bool overwrite,
+        string source,
+        string destination)
+    {
+        var roots = Parents.Walker.Roots;
+
+        // Two folders on different mounted file systems: never copied
+        ulong? sourceMount = null;
+        if ((Primitives.Capabilities & PrimitiveCapabilities.HandleMount) != 0)
+        {
+            sourceMount = Primitives.GetMountId(from.Folder!);
+            if (sourceMount is not null && Primitives.GetMountId(destinationFolder) is { } other && other != sourceMount)
+            {
+                return PathDecision.Refuse(PathFault.MountCrossing, destination, MountCrossingHint);
+            }
+        }
+
+        // Roots, by identity and never by path text: a root cannot be moved or replaced, nor a folder that holds one, and
+        // the file of a file root is read-only
+        var rooted = CheckRoots(sourceEntry, source, roots, holdsRoot: true) ?? CheckRoots(destinationEntry, destination, roots, holdsRoot: false);
+        if (rooted is { } rootRefusal)
+        {
+            return rootRefusal;
+        }
+
+        // A folder that is itself another mount point cannot be moved (the system refuses it as busy)
+        if (sourceMount is { } folderMount && sourceEntry.Kind == EntryKind.Folder && IsOtherMount(from, folderMount))
+        {
+            return PathDecision.Refuse(PathFault.MountCrossing, source, MountCrossingHint);
+        }
+
+        // A folder moved into itself or its own subtree, by the folders the destination's folder stands in
+        if (sourceEntry.Kind == EntryKind.Folder && roots.StandsInside(destinationFolder, sourceEntry.Identity) is true)
+        {
+            return PathDecision.Refuse(PathFault.Unsupported, destination, InvalidTargetHint);
+        }
+
+        return CheckDestinationEntry(sourceEntry, destinationEntry, overwrite, destination);
+    }
+
+    /// <summary>
+    ///     Decides, by identity, whether an end of a move is a root, holds one, or is the file of a file root.
+    /// </summary>
+    /// <param name="entry">What the name holds, or <see langword="null"/> when the name is free.</param>
+    /// <param name="path">The path as the caller wrote it.</param>
+    /// <param name="roots">The scope's roots.</param>
+    /// <param name="holdsRoot">True to also refuse a folder that holds a root somewhere below it (the source).</param>
+    /// <returns>The refusal, or <see langword="null"/> when the end is none of these.</returns>
+    private static PathDecision? CheckRoots(ChildMetadata? entry, string path, RootSet roots, bool holdsRoot)
+    {
+        if (entry is null)
+        {
+            return null;
+        }
+
+        if (roots.IsFileRootLeaf(entry.Identity))
+        {
+            return PathDecision.Refuse(PathFault.Denied, path, "the file of a file root is read-only and is never moved or replaced; add a folder root to move files");
+        }
+
+        if (entry.Kind == EntryKind.Folder && (roots.IsRoot(entry.Identity) || (holdsRoot && roots.HoldsRoot(entry.Identity))))
+        {
+            return PathDecision.Refuse(PathFault.NotRegularFile, path, "a root, and a folder that holds a root, is never moved or replaced");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     Decides whether a source folder is itself on another mount than its folder, by opening it for its facts.
+    /// </summary>
+    /// <param name="from">The reached source folder and name.</param>
+    /// <param name="folderMount">The mount of the source's folder.</param>
+    /// <returns>True when the entry is on another mount.</returns>
+    private bool IsOtherMount(ParentResult from, ulong folderMount)
+    {
+        var opened = Primitives.OpenChild(from.Folder!, from.Name, OpenIntent.Facts);
+        if (opened.Handle is null)
+        {
+            return false;
+        }
+
+        using (opened.Handle)
+        {
+            return Primitives.GetMountId(opened.Handle) is { } mount && mount != folderMount;
+        }
+    }
+
+    /// <summary>
+    ///     Decides a move by the entry at the destination name.
+    /// </summary>
+    /// <param name="sourceEntry">What the source name holds.</param>
+    /// <param name="destinationEntry">What the destination name holds, or <see langword="null"/> when it is free.</param>
+    /// <param name="overwrite">True when the caller allowed an existing destination to be replaced.</param>
+    /// <param name="destination">The destination as the caller wrote it.</param>
+    /// <returns>
+    ///     <see cref="PathFault.Exists"/> when the destination is the source, a folder would replace anything, anything would
+    ///     replace a folder or another entry that is not a file or a link name, or the caller did not ask to overwrite;
+    ///     allowed otherwise.
+    /// </returns>
+    private static PathDecision CheckDestinationEntry(ChildMetadata sourceEntry, ChildMetadata? destinationEntry, bool overwrite, string destination)
+    {
+        if (destinationEntry is null)
+        {
+            return PathDecision.Allow(destination);
+        }
+
+        if (destinationEntry.Identity == sourceEntry.Identity)
+        {
+            return PathDecision.Refuse(PathFault.Exists, destination, "the destination is the source (the same entry, also under another case or as a hard link of it)");
+        }
+
+        if (sourceEntry.Kind == EntryKind.Folder)
+        {
+            return PathDecision.Refuse(PathFault.Exists, destination, "a folder never replaces an existing entry; choose a free name");
+        }
+
+        if (destinationEntry.Kind is EntryKind.Folder or EntryKind.Other)
+        {
+            return PathDecision.Refuse(PathFault.Exists, destination, "a move never replaces a folder or a special file; choose a free name");
+        }
+
+        return overwrite
+            ? PathDecision.Allow(destination)
+            : PathDecision.Refuse(PathFault.Exists, destination, "pass overwrite to replace the existing file or link, or choose a free name");
+    }
+
+    /// <summary>
+    ///     Decides whether two open folders are the same folder, by identity.
+    /// </summary>
+    /// <param name="first">The first folder.</param>
+    /// <param name="second">The second folder.</param>
+    /// <returns>True when both have the same identity.</returns>
+    private bool SameFolder(FsHandle first, FsHandle second) =>
+        Primitives.GetInfo(first).Identity == Primitives.GetInfo(second).Identity;
 
     /// <summary>
     ///     Deletes one empty folder relative to its verified folder, never a link and never a folder with entries.

@@ -5,15 +5,16 @@
 ### Overview
 
 The Writing subsystem owns every operation that changes the file system: atomic output replacement (whole and
-streamed), exclusive creation, in-place rewriting for fix options, single, empty-folder, conditional, and tree deletion,
-the cleanup of stale temporary files, and scratch folders. In the contained
-modes it performs every change relative to a folder handle that was reached by a checked, no-follow walk from a root.
+streamed), exclusive creation, folder creation, moving and renaming, in-place rewriting for fix options, single,
+empty-folder, conditional, and tree deletion, the cleanup of stale temporary files, and scratch folders. In the
+contained modes it performs every change relative to a folder handle that was reached by a checked, no-follow walk from
+a root.
 
 It contains these units; all but `InPlaceRewriter` are implemented:
 
 - **ParentWalker** (implemented) - reaches and creates the parent folder of a target
-- **OutputWriter** (implemented) - atomic replace, streaming atomic write, replace-at-open, exclusive creation, single
-  deletion, empty-folder deletion, conditional deletion, and the stale-temporary cleanup
+- **OutputWriter** (implemented) - atomic replace, streaming atomic write, replace-at-open, exclusive creation, folder
+  creation, move, single deletion, empty-folder deletion, conditional deletion, and the stale-temporary cleanup
 - **AtomicWriteStream** (implemented) - the public write-only stream of a streaming atomic write
 - **TreeDeleter** (implemented) - link-safe recursive deletion
 - **ScratchDirectory** (implemented) - unique temporary folders that are deleted without following links, with link
@@ -25,15 +26,16 @@ It contains these units; all but `InPlaceRewriter` are implemented:
 ### Interfaces
 
 - **Exposes** the writing operations of `Scope` (`WriteFile`, `WriteAllText`, `Write(path, Action<Stream>)`,
-  `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `CreateFolder`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`,
+  `OpenWriteAtomic`, `CreateOrReplace`, `CreateNew`, `CreateFolder`, `Move`, `Delete`, `DeleteEmptyFolder`, `DeleteIf`,
   `DeleteTree`,
   `DeleteStaleTemporaries`, and their `Try` forms, and the static `IsTemporaryName`), the public types
   `AtomicWriteStream`, `ScratchDirectory` (with `PathOf`, `NativePathOf`, `Write`, `WriteText`, `CreateFolder`,
   `TryCreateLink`, `CanCreateLink`, and `IsLinkRequired`), and `LinkKind`;
   `ReplaceInPlace` is planned. Replace-at-open (`CreateOrReplace`) is offered: it replaces the destination name when the
   file is opened and returns a write-only, seekable stream. In-place truncation of a destination is not offered, and
-  neither is a public `Move` or `Replace` (decision C10, kept by C13): such operations write in place at the
-  destination, or leave a truncated output when the run is killed.
+  neither is a public `Replace` (decision C10, kept by C13): such an operation writes in place at the destination, or
+  leaves a truncated output when the run is killed. `Move` (decision C15, issue 57) is offered because it never writes
+  content: it renames a name, with both folders held.
 - **Exposes internally** `ParentWalker.Reach(path, createMissing, refuseReduced, allowRoot)`, returning a
   `ParentResult` with the
   open parent folder handle, the final name, the decision, and the root and segments it was reached under (and, when
@@ -41,11 +43,16 @@ It contains these units; all but `InPlaceRewriter` are implemented:
   `ParentWalker.ReachWriteTarget(path, createMissing, refuseReduced, allowRoot)`, which does the same for a write and
   resolves a
   link at the final name by the scope's link mode (decision C13; `ParentResult.ViaLink` marks a target reached through a
-  link), and
+  link),
+  `ParentWalker.Gate(path, refuseReduced)`, which decides the gates of a reach alone and returns a `ReachGate`,
+  `ParentWalker.ReachGated(gate, path, createMissing, refuseReduced, allowRoot, beforeCreate)`, which does the rest of
+  `Reach` for an allowed gate and calls the optional `beforeCreate` decision once before the first folder is created
+  (for `Move`, which decides the gates of both paths first and creates nothing for a refused move), and
   `ParentWalker.ReachFolder(path, refuseReduced)`, which returns a folder that is itself the target the same way;
   `OutputWriter.WriteFile(path, content, refuseReduced)`, `OutputWriter.OpenWriteAtomic(path, refuseReduced)`,
   `OutputWriter.OpenReplace(path, refuseReduced)`, `OutputWriter.CreateNew(path, refuseReduced)`,
   `OutputWriter.CreateFolder(path, refuseReduced)`,
+  `OutputWriter.Move(source, destination, overwrite, refuseReduced)`,
   `OutputWriter.Delete(path, refuseReduced)`, `OutputWriter.DeleteEmptyFolder(path, refuseReduced)`, and
   `OutputWriter.DeleteIf(path, predicate, refuseReduced)`, and
   `OutputWriter.DeleteStaleTemporaries(path, minimumAge, refuseReduced)`, which return decisions
@@ -71,7 +78,9 @@ reached, before any folder is created inside it, and the change that `OutputWrit
 order of the decisions is fixed (decision C14, rule G7, the Policy design's *Fault Precedence*): the gates (a file root,
 and with `refuseReduced` a root that runs with reduced guarantees) before any folder is opened, then the first fault of
 the walk, then the rules of the final name (so a refused folder on the way is reported before a reserved name, and
-no folder is created for a refused name). See *ParentWalker* below.
+no folder is created for a refused name). An operation with two paths (`Move`) decides the gates of both first
+(`ParentWalker.Gate`) and creates the destination's missing folders only after everything is decided (`ReachGated` with
+`beforeCreate`). See *ParentWalker* below.
 
 #### OutputWriter
 
@@ -140,8 +149,8 @@ a link at `Block` is refused with `LinkRefused` naming it, and a hard-linked fil
 the contained modes unless `AllowHardLinks`; only then is the name removed. A link is removed as the link (never its
 target) at `Within` and `Follow`, and with `AllowHardLinks` only the name is removed while the other names keep the
 file. The decision and the removal are two calls, so a name swapped between them is removed as what it now is inside the
-verified folder (threat model R23). The same name rules will decide `Move` (rules G3 and G6, decided and not in effect
-until the step that implements `Move`). See *OutputWriter* below.
+verified folder (threat model R23). `Move` applies the same name rules to both of its names (rules G2, G3, and G6,
+below). See *OutputWriter* below.
 
 `CreateFolder(path)` (requirement `FileScope-Writing-CreateFolder`, issue 56) reaches the parent with the missing
 folders created, through `ParentWalker.ReachWriteTarget` with the root outcome allowed (a root spelled directly is
@@ -156,6 +165,32 @@ held handles to the target's folder and name, the target must be a folder under 
 target outside the roots, in a file root, or in a read-only scope), and nothing is created: a dangling link is `Exists`
 (`ParentResult.ViaLink` tells the writer the name is a link's target), and `Follow` follows the link by path. A file or
 any other entry is `Exists`. See decision C15 and *OutputWriter* below.
+
+`Move(source, destination, overwrite)` (requirement `FileScope-Writing-Move`, issue 57, decision C15) moves or renames
+a file, a folder, or a link as a name: it never follows a link at the source or at the destination and never copies. In
+the fixed fault order (decision C14, G7) it decides the gates of both paths with `ParentWalker.Gate` (the lexical
+decision, a read-only scope or a file root as `Denied`, an unreported reduced root as `NetworkRefused`), then walks the
+source's folder and the destination's folder (the first fault wins), creating the destination's missing folders only
+once everything is decided, through the `beforeCreate` step of `ParentWalker.ReachGated`, so a refused move creates no
+folder. It then reads both final names without following them and decides the name rules of the source and of an
+existing destination with `AccessEvaluator.CheckNameEntry` (G1 and G2: at `Block` a link at either name is
+`LinkRefused`; in the contained modes a hard-linked file, as the source or as the destination to replace, is
+`HardLinkRefused` unless `AllowHardLinks`, G3; with it only that name is moved or replaced), and then the operation's
+own checks in a fixed order: a missing source (`NotFound`), the two folders on different mounted file systems
+(`MountCrossing`, never copied), the roots by identity (a root, or a folder that holds one, is `NotRegularFile`; the
+file
+of a file root is `Denied`), a folder moved into itself or its own subtree (`Unsupported`), and the entry at the
+destination (`Exists`). Only then `AccessEvaluator.CheckMoveEnds` (the place deny patterns will decide, issue 58; it
+allows everything today), the creation of the missing folders, and one rename relative to both held folders
+(`MoveName`). A link source at `Within` and `Follow` is moved as a name and its target is not checked again at move time
+(G6); a link at the destination, a folder link included, is replaced as a name, never followed, only with `overwrite`,
+and is `Exists` otherwise. An existing destination is replaced only when `overwrite` is true and it is a file or a link
+name; a folder never replaces an existing entry and nothing replaces a folder. A free destination is an exclusive
+rename, so a name created in between is `Exists` and never overwritten; where the system cannot rename exclusively the
+move fails and nothing is moved. Both folders are flushed when durable (once when they are the same folder), and on
+Linux and macOS the destination is read afterwards and must hold the decided entry (`Changed` otherwise). The throwing
+form refuses a move whose folders were reached with reduced guarantees before anything is created or moved; the `Try`
+form performs and marks it. See *OutputWriter* below.
 
 `DeleteEmptyFolder(path)` (requirement `FileScope-Writing-DeleteEmptyFolder`, issue 30) reaches the parent without
 creating folders, refuses a name that is a held root when the name is read (`NotRegularFile`; on Linux and macOS this
@@ -197,6 +232,7 @@ them through `FaultInjectingPrimitives`:
 | `CreateOrReplace` | `ReplaceName`, `FlushFolder` (content: the caller's stream) | `ReplaceName` |
 | `CreateNew` | `CreateFile`, `FlushFolder` (content: the caller's stream) | `CreateFile` |
 | `CreateFolder` | `CreateFolder`, `FlushFolder` of the parent (a folder that is there: nothing) | `CreateFolder` |
+| `Move` | `MoveName`, `FlushFolder` of both folders (once when it is one folder) | `MoveName` |
 | Deletions, `DeleteStaleTemporaries` | nothing | nothing |
 
 `FlushFolder` follows the rename (or the creation) outside the cleanup of the temporary file, because the change already
@@ -285,6 +321,16 @@ answer per kind for the process; `IsLinkRequired` reads `FILESCOPE_REQUIRE_LINKS
   bound to the caller's inspection of it; recursive deletion is `TreeDeleter`'s, which uses the separate primitive
   `DeleteTreeEntry` because it must also remove empty folders and, on Windows, read-only files, which `DeleteChild`
   refuses.
+- **Move as a name operation with an exclusive rename** (decision C15, issue 57) - `Move` is one public method for
+  files, folders, and links, with an explicit `overwrite` (default false), and it adds no fault. It renames a name
+  relative to both held folders instead of copying or checking and then renaming: the exclusive rename of the system
+  (`renameat2` with `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL`, `FileRenameInformationEx`) means a name that
+  appears in the window is `Exists`, never overwritten, and a file system or kernel without it fails the move (fail
+  closed). A link is never followed at either name: a link source is moved as a name, and a link at the destination,
+  also a folder link, is replaced as a name with `overwrite` (the plan's rule that a folder-link destination is `Exists`
+  was not adopted: NTFS replaces a junction name, and deciding it on POSIX would need a stat through the link). The
+  roots are decided by identity at move time (`RootSet.IsFileRootLeaf`, `IsRoot`, `HoldsRoot`, `StandsInside`), never by
+  path text and never from a trace made when the scope was created.
 - **Replace-at-open instead of an in-place truncating stream** - the approved design's streaming output is the atomic
   `AtomicWriteStream`, and a stream that truncates the destination (the `File.Create` replacement) is not offered,
   because it writes in place, through links and hard links, and leaves a truncated file when the run is killed (decision

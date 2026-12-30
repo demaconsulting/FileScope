@@ -290,3 +290,21 @@ sections:
                   reached it.
                 tests:
                   - RootSet_Open_RootIdentity_IsRoot
+
+              - id: FileScope-Policy-RootSet-HoldsRoot
+                title: >-
+                  The RootSet unit shall decide by identity, at the time it is asked and never from path text, whether
+                  an entry is the file of a file root (IsFileRootLeaf), whether an open folder is, or lies inside, a given
+                  folder (StandsInside), and whether a folder is a root or holds one below it (HoldsRoot), from the folders
+                  the real path read from each root's held handle stands in, walked by names; and shall treat a place that
+                  cannot be told (no real path, a name that is gone, a folder that cannot be opened) as unknown, which
+                  HoldsRoot reports as holding a root and StandsInside as unknown, never as a no.
+                justification: |
+                  Decomposes FileScope-Policy-Move (issue 57, decision C15). A folder that holds a root cannot be moved
+                  without moving the root, and a folder cannot be moved into its own subtree; every spelling of a folder,
+                  a link or alias on the way, and a nested root are the folders they are by identity, and a place the
+                  scope cannot read must fail closed. The chain is read at move time, so a folder inserted above a root
+                  after that read is the window of threat model R32.
+                tests:
+                  - RootSet_HoldsRoot_RootHolderAndOthers_ToldByIdentity
+                  - RootSet_HoldsRoot_UnknownPlace_FailsClosed

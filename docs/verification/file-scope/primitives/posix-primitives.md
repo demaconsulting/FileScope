@@ -20,7 +20,10 @@ and `StatAt` seams, because a folder swapped in between the check and the remova
 Every test that uses the platform implementation skips itself on Windows (`Assert.SkipWhen`). Each requirement links
 every such test twice, with the `ubuntu@` and `macos@` source filters, so the evidence must come from both the Ubuntu
 and the macOS CI test results. The two `ReadEntries` tests call no native function, so they run on every operating
-system and are linked without a source filter. macOS
+system and are linked without a source filter. The classification test of the rename of a move
+(`PosixPrimitives_MoveName_ErrorNumbers_ClassifiedAsStatusOrIOException`) also runs on every operating system, because
+the error number is injected through the rename seam and no native rename is made; it is linked without a source
+filter. macOS
 evidence comes from CI only; developer machines run the Linux side (for example under WSL). Symbolic links are created
 through `TestTree.SymbolicLink`, which calls `Capability.RequireLink`: a missing capability skips the test locally and
 fails it when `FILESCOPE_REQUIRE_LINKS=1`, as in CI. On Linux and macOS symbolic links are always available.
@@ -105,6 +108,20 @@ and a failed directory read is an error instead of a short listing.
   - `PosixPrimitives_ReplaceName_DestinationHeldOpen_ReplacedHolderKeepsOld` (Ubuntu and macOS) - a destination held
     open for reading by another stream is replaced: the name holds the new content, the holder still reads the old
     content, and the source name is gone.
+- `FileScope-Primitives-PosixPrimitives-MoveName` (issue 57, decision C15; the move of one name between two folder
+  descriptors, which has no rename by descriptor, so it names the source entry):
+  - `PosixPrimitives_MoveName_ErrorNumbers_ClassifiedAsStatusOrIOException` (every operating system) - with the rename
+    step of a test-only subclass failing with a scripted error number, `EEXIST`, `ENOTEMPTY`, `EISDIR`, and `ENOTDIR`
+    are `Exists`, `ENOENT` is `NotFound`, `EXDEV` is `CrossDevice`, `EINVAL` is `InvalidTarget` (a folder into itself,
+    or a file system without the exclusive flag), `EACCES` and `EPERM` are `AccessDenied`, and `ENOSYS`, `EIO`, and
+    `EBUSY` are an `IOException`; nothing is ever treated as a success. The macOS values of `ENOTEMPTY` and `ENOSYS`
+    are used on macOS.
+  - `PosixPrimitives_MoveName_NoExclusiveRename_FailsClosedNeverCheckThenRename` (Ubuntu and macOS) - with a subclass
+    that has no exclusive rename (the call is missing), a move that must not replace onto a free name is an
+    `IOException`, the name is not created (no check and then a rename is ever made), and the move that replaces onto
+    an existing name is made (`Done`, the new content).
+  - `PosixPrimitives_MoveName_ExclusiveOntoExistingName_ExistsBothKept` (Ubuntu and macOS) - on a real folder the
+    exclusive move of a file onto an existing name is `Exists` and both files keep their content.
 - `FileScope-Primitives-PosixPrimitives-Delete`:
   - `PosixPrimitives_DeleteChild_SymbolicLinkAndFolder_LinkRemovedFolderKept` (Ubuntu and macOS) - a symbolic link to
     an outside file is removed and the file keeps its content; a folder is reported as `IsFolder` and kept.

@@ -122,6 +122,24 @@ sections:
                   - ParentWalker_Reach_FileRootSpelledDirectly_DeniedBeforeRootOutcome
                   - ParentWalker_ReachWriteTarget_LinkInWithin_MarkedViaLink
 
+              - id: FileScope-Writing-ParentWalker-Gate
+                title: >-
+                  The ParentWalker unit shall decide the gates of a target path (the lexical decision, a read-only scope or
+                  a file root with the Denied fault, and the NetworkRefused refusal of a root with reduced guarantees for a
+                  caller that cannot report it) before any folder is opened and apart from the walk, so that an operation
+                  with two paths decides the gates of both before it walks either, and shall, when asked, call a decision of
+                  the caller once, with the deepest existing folder, after every fault of the walk and of the final name was
+                  decided and just before the first missing folder would be created, ending the reach with nothing created
+                  when the caller refuses.
+                justification: |
+                  Decomposes FileScope-Writing-Move (issue 57). A move has two paths, so the fixed order of the faults
+                  (FileScope-Writing-ParentWalker-Precedence) needs the gates of the second before the walk of the first;
+                  and a move that is refused for any reason must create no folder, so the creation of the missing folders
+                  of the destination waits for the move's own decisions.
+                tests:
+                  - ParentWalker_Gate_RefusalsAndAllowed_DecidedBeforeAnyWalk
+                  - ParentWalker_ReachGated_BeforeCreate_CalledOnceWithDeepestFolderRefusalCreatesNothing
+
               - id: FileScope-Writing-ParentWalker-Precedence
                 title: >-
                   The ParentWalker unit shall decide a reach in a fixed order: the lexical decision, then the gates

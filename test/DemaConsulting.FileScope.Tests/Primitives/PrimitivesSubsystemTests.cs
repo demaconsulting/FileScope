@@ -575,6 +575,256 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that a file, a folder with content, and a link to a folder are each moved relative to two open
+    ///     folders as the entry they are: the link is moved as the link (its target and the target's files are untouched,
+    ///     never followed), and one folder renames a name to another name of the same folder.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_MoveName_FileFolderAndFolderLink_MovedAsNameNeverFollowed()
+    {
+        // Arrange: root/a holds a file, a folder with a file, and a link to the outside folder; root/b is the destination
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var tree = new TestTree();
+        tree.Write("a/file.txt", "F");
+        tree.Write("a/dir/inner.txt", "I");
+        tree.FolderLink("a/link", tree.Outside);
+        tree.Folder("b");
+        var before = tree.OutsideSnapshot();
+        using var from = primitives.OpenRoot(tree.R("a"));
+        using var to = primitives.OpenRoot(tree.R("b"));
+
+        // Act
+        var file = primitives.MoveName(from, "file.txt", to, "moved.txt", IdentityOf(primitives, from, "file.txt"), replace: false);
+        var folder = primitives.MoveName(from, "dir", to, "moved-dir", IdentityOf(primitives, from, "dir"), replace: false);
+        var link = primitives.MoveName(from, "link", to, "moved-link", IdentityOf(primitives, from, "link"), replace: false);
+        var rename = primitives.MoveName(to, "moved.txt", to, "renamed.txt", IdentityOf(primitives, to, "moved.txt"), replace: false);
+
+        // Assert: moved as what they are; the link still names the outside folder and nothing outside changed
+        Assert.Equal([ChangeStatus.Done, ChangeStatus.Done, ChangeStatus.Done, ChangeStatus.Done], [file, folder, link, rename]);
+        Assert.Equal("F", File.ReadAllText(tree.R("b/renamed.txt")));
+        Assert.Equal("I", File.ReadAllText(tree.R("b/moved-dir/inner.txt")));
+        Assert.False(File.Exists(tree.R("a/file.txt")));
+        Assert.False(Directory.Exists(tree.R("a/dir")));
+        Assert.False(Directory.Exists(tree.R("a/link")));
+        Assert.NotNull(new DirectoryInfo(tree.R("b/moved-link")).LinkTarget);
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates the exclusive and the replacing move onto an existing name: without replace nothing is ever replaced
+    ///     (a file, a folder, a hard link, a symbolic link, also a dangling one, is reported as existing and kept); with
+    ///     replace a file, a hard link, and a symbolic link are replaced as names (the outside file a link or hard link named
+    ///     keeps its content), and a folder never replaces an existing entry.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_MoveName_ExistingDestination_ExclusiveExistsReplaceReplacesName()
+    {
+        // Arrange: free sources, and destinations of each kind
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var tree = new TestTree();
+        tree.Write("file.txt", "NEW");
+        tree.Write("dest-file.txt", "OLD");
+        tree.Folder("dest-folder");
+        tree.Folder("source-folder");
+        tree.HardLink("dest-hard.txt", tree.O("secret.txt"));
+        var symbolic = LinkCreator.TryCreate(LinkKind.SymbolicLinkFile, tree.R("dest-sym.txt"), tree.O("f.txt"), false, out _);
+        var dangling = LinkCreator.TryCreate(LinkKind.SymbolicLinkFile, tree.R("dest-dangling.txt"), tree.R("gone.txt"), false, out _);
+        var before = tree.OutsideSnapshot();
+        using var root = primitives.OpenRoot(tree.Root);
+        var file = IdentityOf(primitives, root, "file.txt");
+        var folder = IdentityOf(primitives, root, "source-folder");
+
+        // Act: an exclusive move onto each existing name
+        var exclusive = new List<string> { "dest-file.txt", "dest-folder", "dest-hard.txt" };
+        if (symbolic)
+        {
+            exclusive.Add("dest-sym.txt");
+        }
+
+        if (dangling)
+        {
+            exclusive.Add("dest-dangling.txt");
+        }
+
+        var refused = exclusive.Select(name => primitives.MoveName(root, "file.txt", root, name, file, replace: false)).ToList();
+        var folderOntoFolder = primitives.MoveName(root, "source-folder", root, "dest-folder", folder, replace: false);
+        var folderOntoFile = primitives.MoveName(root, "source-folder", root, "dest-file.txt", folder, replace: false);
+
+        // Assert: nothing changed
+        Assert.All(refused, status => Assert.Equal(ChangeStatus.Exists, status));
+        Assert.Equal(ChangeStatus.Exists, folderOntoFolder);
+        Assert.Equal(ChangeStatus.Exists, folderOntoFile);
+        Assert.Equal("NEW", File.ReadAllText(tree.R("file.txt")));
+        Assert.Equal("OLD", File.ReadAllText(tree.R("dest-file.txt")));
+        Assert.True(Directory.Exists(tree.R("source-folder")));
+        Assert.Equal(before, tree.OutsideSnapshot());
+
+        // Act: the replacing move onto a file, a hard link, a symbolic link
+        var replaced = new List<ChangeStatus>();
+        foreach (var name in exclusive.Where(n => n is not "dest-folder" and not "dest-dangling.txt"))
+        {
+            File.WriteAllText(tree.R("file.txt"), "NEW");
+            replaced.Add(primitives.MoveName(root, "file.txt", root, name, IdentityOf(primitives, root, "file.txt"), replace: true));
+
+            // Assert: the name holds the moved file as a regular file; whatever it linked to is untouched
+            Assert.Equal("NEW", File.ReadAllText(tree.R(name)));
+            Assert.Null(new FileInfo(tree.R(name)).LinkTarget);
+            Assert.False(File.Exists(tree.R("file.txt")));
+        }
+
+        Assert.All(replaced, status => Assert.Equal(ChangeStatus.Done, status));
+        Assert.Equal(before, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that a move whose source is missing reports a missing name, and that moving a folder into its own
+    ///     subtree moves nothing (an invalid target where the system tells it, a refusal by the system otherwise).
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_MoveName_MissingSourceAndFolderIntoItself_NothingMoved()
+    {
+        // Arrange
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var tree = new TestTree();
+        tree.Write("d/sub/keep.txt");
+        using var root = primitives.OpenRoot(tree.Root);
+        using var inner = primitives.OpenRoot(tree.R("d/sub"));
+        var folder = IdentityOf(primitives, root, "d");
+
+        // Act
+        var missing = primitives.MoveName(root, "nothing", root, "x", folder, replace: false);
+        var into = primitives.MoveName(root, "d", inner, "d", folder, replace: false);
+
+        // Assert: nothing moved; Linux and macOS say it is an invalid target (EINVAL), Windows denies the rename
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.Equal(OperatingSystem.IsWindows() ? ChangeStatus.AccessDenied : ChangeStatus.InvalidTarget, into);
+        Assert.True(File.Exists(tree.R("d/sub/keep.txt")));
+        Assert.False(Directory.Exists(tree.R("d/sub/d")));
+    }
+
+    /// <summary>
+    ///     Validates on a real second file system (a tmpfs folder under /dev/shm on Linux, a folder on another mounted
+    ///     volume on macOS and Windows) that moving between file systems is reported as a cross-device move and nothing is
+    ///     copied or removed.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_MoveName_RealOtherFileSystem_CrossDeviceNothingCopied()
+    {
+        // Arrange: a writable folder on another mount than the temporary folder
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var tree = new TestTree();
+        tree.Write("f.txt", "F");
+        using var from = primitives.OpenRoot(tree.Root);
+        var other = OtherVolumeFolder(primitives, from);
+        Assert.SkipWhen(other is null, "No writable folder on another mounted file system on this machine");
+        try
+        {
+            using var to = primitives.OpenRoot(other);
+
+            // Act
+            var moved = primitives.MoveName(from, "f.txt", to, "f.txt", IdentityOf(primitives, from, "f.txt"), replace: false);
+
+            // Assert
+            Assert.Equal(ChangeStatus.CrossDevice, moved);
+            Assert.Equal("F", File.ReadAllText(tree.R("f.txt")));
+            Assert.False(File.Exists(Path.Join(other, "f.txt")));
+        }
+        finally
+        {
+            Directory.Delete(other, recursive: true);
+        }
+    }
+
+    /// <summary>
+    ///     Validates the test doubles of the move primitive: the fault-injecting primitives pass a move through to the real
+    ///     ones with its hooks, record it, and can replace its outcome without moving anything, and the scripted primitives
+    ///     move nothing.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_MoveName_TestDoubles_HooksRecordForcedOutcomeAndScriptedMovesNothing()
+    {
+        // Arrange
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var injecting = new FaultInjectingPrimitives(platform);
+        var hooks = new List<string>();
+        injecting.Before = (operation, argument) => hooks.Add($"before:{operation}:{argument}");
+        injecting.After = (operation, argument) => hooks.Add($"after:{operation}:{argument}");
+        using var tree = new TestTree();
+        tree.Write("a.txt");
+        using var root = platform.OpenRoot(tree.Root);
+        var identity = IdentityOf(platform, root, "a.txt");
+
+        // Act
+        injecting.ForceMoveStatus = ChangeStatus.CrossDevice;
+        var forced = injecting.MoveName(root, "a.txt", root, "b.txt", identity, replace: false);
+        injecting.ForceMoveStatus = null;
+        var real = injecting.MoveName(root, "a.txt", root, "b.txt", identity, replace: true);
+        var scripted = new ScriptedPrimitives();
+
+        // Assert
+        Assert.Equal(ChangeStatus.CrossDevice, forced);
+        Assert.Equal(ChangeStatus.Done, real);
+        Assert.True(File.Exists(tree.R("b.txt")));
+        Assert.Equal(["a.txt->b.txt:False", "a.txt->b.txt:True"], injecting.MoveCalls.Select(c => $"{c.Source}->{c.Destination}:{c.Replace}"));
+        Assert.Contains("before:MoveName:b.txt", hooks);
+        Assert.Contains("after:MoveName:b.txt", hooks);
+        Assert.Throws<IOException>(() => scripted.MoveName(root, "a", root, "b", identity, replace: false));
+    }
+
+    /// <summary>
+    ///     Reads the identity of a name in an open folder without following it, as the caller of a move does.
+    /// </summary>
+    /// <param name="primitives">The primitives.</param>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="name">The name.</param>
+    /// <returns>The identity of the entry the name holds.</returns>
+    private static FileIdentity IdentityOf(IFileSystemPrimitives primitives, FsHandle folder, string name) =>
+        primitives.StatChild(folder, name)!.Identity;
+
+    /// <summary>
+    ///     Finds, and creates, a writable folder on another mounted file system than a folder, for a real cross-device
+    ///     move.
+    /// </summary>
+    /// <param name="primitives">The primitives.</param>
+    /// <param name="folder">The open folder whose mount the result must differ from.</param>
+    /// <returns>The full path of a new empty folder on another mount, or <see langword="null"/> when none is available.</returns>
+    private static string? OtherVolumeFolder(IFileSystemPrimitives primitives, FsHandle folder)
+    {
+        var mount = primitives.GetMountId(folder);
+        var candidates = new List<string>();
+        if (OperatingSystem.IsWindows())
+        {
+            candidates.AddRange(DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName));
+        }
+        else
+        {
+            candidates.AddRange(["/dev/shm", "/private/var/tmp", "/tmp", "/var/tmp"]);
+        }
+
+        foreach (var candidate in candidates.Where(Directory.Exists))
+        {
+            var path = Path.Join(candidate, "fs-xdev-" + Guid.NewGuid().ToString("N")[..8]);
+            try
+            {
+                Directory.CreateDirectory(path);
+                using var opened = primitives.OpenRoot(path);
+                if (primitives.GetMountId(opened) != mount)
+                {
+                    return path;
+                }
+
+                Directory.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Not writable here: try the next candidate
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     ///     Gets the distinct implementations a write contract test runs against: the platform and the managed ones.
     /// </summary>
     /// <returns>The implementations with their names.</returns>

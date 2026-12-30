@@ -308,14 +308,15 @@ sections:
             title: >-
               In the within and block modes the Policy subsystem shall refuse with the HardLinkRefused fault an
               existing file with more than one hard link when it is opened for reading, for its facts (metadata and
-              existence), for a conditional deletion, or as the name a write would replace, unless hard links are
-              allowed, and with the Changed fault a file whose opened name was removed after it was opened.
+              existence), for a conditional deletion, or as the name a write would replace or a move would take or
+              replace, unless hard links are allowed, and with the Changed fault a file whose opened name was removed
+              after it was opened.
             justification: |
               Decomposes FileScope-System-HardLinks. Removing the inside name of a hard link to an outside file
               after the open drops its link count to one, so a removed name is refused as well. The facts of a
               hard-linked file are those of the file it names, so they are refused like its content. A write reads the
               permissions of the file it replaces and breaks its share, so the name it replaces is refused by the same
-              link count (decision C13).
+              link count (decision C13); a move takes or replaces a name by the same rule (decision C14, G2 and G3).
             children:
               - FileScope-Policy-AccessEvaluator-HardLinks
               - FileScope-Policy-AccessEvaluator-WriteName
@@ -340,12 +341,15 @@ sections:
               Decomposes FileScope-System-DeleteNameRules (decision C14, rules G1 and G2). One place decides the rules for
               every operation that acts on a name and never follows a link, so a later one cannot decide them
               differently; the block level never touches a link, and a hard-linked name is refused for the reason a read
-              of it is (decision D2).
+              of it is (decision D2). A move decides both of its names by it (FileScope-System-MoveLinks and
+              FileScope-System-MoveHardLinks).
             children:
               - FileScope-Policy-AccessEvaluator-NameEntry
               - FileScope-Policy-Scope-Write
+              - FileScope-Policy-Scope-Move
             tests:
               - PolicySubsystem_NameRules_LinkAndHardLinkAtDeletedName_DecidedPerMode
+              - PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether
 
           - id: FileScope-Policy-CreateFolder
             title: >-
@@ -363,6 +367,26 @@ sections:
               - FileScope-Policy-AccessEvaluator-FolderCreation
             tests:
               - PolicySubsystem_CreateFolder_LinkModesRootAndReadOnly_Decided
+
+          - id: FileScope-Policy-Move
+            title: >-
+              The Policy subsystem shall move a file, a folder, or a link through the scope as a name operation that
+              never follows a link: refuse a read-only scope and a file root with the Denied fault, decide a link or a
+              hard-linked name at either end by the name rules, decide a root, a folder that holds a root, and the file
+              of a file root by identity, offer a throwing form and a decision-returning form, and decide the move from
+              both of its ends at one place where the deny patterns of a scope will refuse it.
+            justification: |
+              Decomposes FileScope-System-Move, FileScope-System-MoveLinks, FileScope-System-MoveHardLinks, and
+              FileScope-System-MoveRoots (issue 57, decision C15). The facade is the only public entry to the move, and
+              the rules are the walk's, the write's, and the name rules', so a move cannot do what no other operation
+              could. The roots are decided by identity, computed at the time of the move from where each root's held
+              handle stands, and a place that cannot be told fails closed.
+            children:
+              - FileScope-Policy-Scope-Move
+              - FileScope-Policy-AccessEvaluator-MoveEnds
+              - FileScope-Policy-RootSet-HoldsRoot
+            tests:
+              - PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether
 
           - id: FileScope-Policy-NameHazards
             title: >-

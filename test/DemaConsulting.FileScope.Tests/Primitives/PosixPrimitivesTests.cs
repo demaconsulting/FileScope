@@ -347,6 +347,101 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the classification of every error number of the rename of a move, injected through the rename seam so
+    ///     it holds on every platform: an existing destination or one of the wrong kind is existing, a missing name is
+    ///     missing, a different device is cross-device, EINVAL is an invalid target (a folder into itself, or a file system
+    ///     without the exclusive flag), a permission error is a denial, and anything else (ENOSYS, EIO, EBUSY) is an
+    ///     <see cref="IOException"/>, with nothing treated as a success.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_MoveName_ErrorNumbers_ClassifiedAsStatusOrIOException()
+    {
+        // Arrange: the error number, and the status it must map to (null for an exception)
+        var notEmpty = OperatingSystem.IsMacOS() ? 66 : 39;
+        var noSys = OperatingSystem.IsMacOS() ? 78 : 38;
+        var cases = new (int Errno, ChangeStatus? Status)[]
+        {
+            (17, ChangeStatus.Exists), (notEmpty, ChangeStatus.Exists), (21, ChangeStatus.Exists), (20, ChangeStatus.Exists),
+            (2, ChangeStatus.NotFound), (18, ChangeStatus.CrossDevice), (22, ChangeStatus.InvalidTarget),
+            (13, ChangeStatus.AccessDenied), (1, ChangeStatus.AccessDenied), (noSys, null), (5, null), (16, null),
+        };
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using var tree = new TestTree();
+        using var root = platform.OpenRoot(tree.Root);
+
+        foreach (var (errno, status) in cases)
+        {
+            var primitives = new ScriptedRenamePrimitives(errno);
+
+            // Act and assert: an exception for the errors that are not decisions, a status for the rest
+            if (status is null)
+            {
+                var thrown = Record.Exception(() => primitives.MoveName(root, "a", root, "b", default, replace: false));
+                Assert.IsType<IOException>(thrown);
+            }
+            else
+            {
+                Assert.Equal(status, primitives.MoveName(root, "a", root, "b", default, replace: false));
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a move that must not replace fails closed where the system has no exclusive rename (the call is
+    ///     missing), with an <see cref="IOException"/> and nothing moved, and never falls back to a check and a rename;
+    ///     a move that replaces does not need the exclusive call and is made.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_MoveName_NoExclusiveRename_FailsClosedNeverCheckThenRename()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only (the replacing rename is renameat)");
+
+        // Arrange: primitives without the exclusive rename, over real folders
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("old.txt", "OLD");
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        var primitives = new ScriptedRenamePrimitives(errno: null);
+        using var root = platform.OpenRoot(tree.Root);
+
+        // Act
+        var exclusive = Record.Exception(() => primitives.MoveName(root, "a.txt", root, "free.txt", default, replace: false));
+        var replaced = primitives.MoveName(root, "a.txt", root, "old.txt", default, replace: true);
+
+        // Assert
+        Assert.IsType<IOException>(exclusive);
+        Assert.False(File.Exists(tree.R("free.txt")));
+        Assert.Equal(ChangeStatus.Done, replaced);
+        Assert.Equal("A", File.ReadAllText(tree.R("old.txt")));
+    }
+
+    /// <summary>
+    ///     Validates on a real folder that an exclusive move never replaces a destination created after the caller looked:
+    ///     where the platform has the exclusive rename (always on the supported file systems of Linux and macOS) the move
+    ///     of a file onto an existing name is reported as existing and both entries keep their content.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_MoveName_ExclusiveOntoExistingName_ExistsBothKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("b.txt", "B");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var status = primitives.MoveName(root, "a.txt", root, "b.txt", primitives.StatChild(root, "a.txt")!.Identity, replace: false);
+
+        // Assert
+        Assert.Equal(ChangeStatus.Exists, status);
+        Assert.Equal("A", File.ReadAllText(tree.R("a.txt")));
+        Assert.Equal("B", File.ReadAllText(tree.R("b.txt")));
+    }
+
+    /// <summary>
     ///     Validates that renameat replaces a destination that another handle holds open: the name then holds the new
     ///     content, the holder keeps reading the replaced file, and the source name is gone (Linux and macOS).
     /// </summary>
@@ -962,6 +1057,92 @@ public class PosixPrimitivesTests
         /// <inheritdoc/>
         protected override StatResult? StatAt(FsHandle folder, string name) =>
             throw new NotSupportedException("not reached by the listing");
+
+        /// <inheritdoc/>
+        protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;
+
+        /// <inheritdoc/>
+        protected override string? GetRealPathOfDescriptor(int fd) => null;
+    }
+
+    /// <summary>
+    ///     POSIX primitives whose rename step of <c>MoveName</c> fails with a scripted error number, or, without one, is the
+    ///     real <c>renameat</c> for a replacement and the missing exclusive rename (a system without it) otherwise,
+    ///     injected through the rename seam so the classification of <c>MoveName</c> itself is exercised.
+    /// </summary>
+    /// <remarks>
+    ///     Nothing on disk is touched by a scripted error; the folder handles are only passed through. The open flags and
+    ///     the directory entry layout are not reached by <c>MoveName</c> and are zero; the other operations it does not
+    ///     reach are not supported.
+    /// </remarks>
+    private sealed class ScriptedRenamePrimitives : PosixPrimitives
+    {
+        /// <summary>The error number the rename fails with, or <see langword="null"/> for the real rename.</summary>
+        private readonly int? _errno;
+
+        /// <summary>
+        ///     Initializes a new instance of the <see cref="ScriptedRenamePrimitives"/> class.
+        /// </summary>
+        /// <param name="errno">The error number the rename fails with, or <see langword="null"/> for the real rename.</param>
+        public ScriptedRenamePrimitives(int? errno) => _errno = errno;
+
+        /// <inheritdoc/>
+        public override PrimitiveCapabilities Capabilities => PrimitiveCapabilities.HandleEnumeration;
+
+        /// <inheritdoc/>
+        public override bool HardLinkPathsAmbiguous => false;
+
+        /// <inheritdoc/>
+        protected override int ONoFollow => 0;
+
+        /// <inheritdoc/>
+        protected override int ODirectory => 0;
+
+        /// <inheritdoc/>
+        protected override int OCloExec => 0;
+
+        /// <inheritdoc/>
+        protected override int ONonBlock => 0;
+
+        /// <inheritdoc/>
+        protected override int OCreat => 0;
+
+        /// <inheritdoc/>
+        protected override int OExcl => 0;
+
+        /// <inheritdoc/>
+        protected override int ELoop => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentTypeOffset => 0;
+
+        /// <inheritdoc/>
+        protected override int DirentNameOffset => 0;
+
+        /// <inheritdoc/>
+        public override KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) =>
+            KernelResult.Defer;
+
+        /// <inheritdoc/>
+        protected override int RenameName(int fromDirectory, string from, int toDirectory, string to, bool replace)
+        {
+            if (_errno is not { } errno)
+            {
+                return base.RenameName(fromDirectory, from, toDirectory, to, replace);
+            }
+
+            // A failing call returns -1 and sets errno, which the generated stub stores as the last P/Invoke error
+            Marshal.SetLastPInvokeError(errno);
+            return -1;
+        }
+
+        /// <inheritdoc/>
+        protected override StatResult Stat(nint fd) =>
+            throw new NotSupportedException("not reached by MoveName");
+
+        /// <inheritdoc/>
+        protected override StatResult? StatAt(FsHandle folder, string name) =>
+            throw new NotSupportedException("not reached by MoveName");
 
         /// <inheritdoc/>
         protected override FileSystemLocality ClassifyFileSystem(nint fd) => FileSystemLocality.Unknown;

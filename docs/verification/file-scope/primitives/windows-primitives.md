@@ -21,7 +21,7 @@ skips when no loopback administrative share is reachable and is not linked to a 
 
 #### Acceptance Criteria
 
-All ten requirement-linked tests pass on Windows, and the classification test passes on every platform. The
+All requirement-linked tests pass on Windows, and the classification test passes on every platform. The
 supplementary network test passes or skips.
 
 #### Test Scenarios
@@ -90,6 +90,26 @@ supplementary network test passes or skips.
     extended rename class ran.
   - `PrimitivesSubsystem_ReplaceName_HardLinkOrLinkAtDestination_ReplacedAsName` (Windows) - the open handle replaces a
     hard link as a name.
+- `FileScope-Primitives-WindowsPrimitives-MoveName` (issue 57, decision C15; junctions need no privilege): the source is
+  opened relative to its held folder with `DELETE | FILE_READ_ATTRIBUTES` and `FILE_OPEN_REPARSE_POINT`, its identity is
+  compared with the decided entry, and that very handle is renamed with `FileRenameInformationEx` (`POSIX_SEMANTICS`,
+  plus `REPLACE_IF_EXISTS` when replacing) with the destination folder as the root directory, falling back to
+  `FileRenameInformation`:
+  - `WindowsPrimitives_MoveName_JunctionAtDestination_NameReplacedNeverFollowedFolderNeverReplaced` - an exclusive move
+    onto a junction to the outside folder is `Exists`; a replacing move of a file onto a real folder is `Exists` (a
+    folder is never replaced); the replacing move onto the junction replaces the junction name (`Done`: the name holds
+    the file as a regular file, not a link) and never follows it, so the outside folder and its files are unchanged.
+    This is the platform probe that showed that NTFS replaces a junction name with `POSIX_SEMANTICS |
+    REPLACE_IF_EXISTS`, so folder links are replaced as names on every platform (decision C15; the plan's rule that a
+    folder-link destination is `Exists` even with `overwrite` was not adopted).
+  - `WindowsPrimitives_MoveName_OtherEntryOrHeldSource_ChangedOrSharingViolationNothingMoved` - a source name that holds
+    another entry than the one decided on is `Changed`, decided on the opened handle, and nothing is moved; a file held
+    by another opener without delete sharing, and a folder another process holds open itself, fail with an
+    `IOException` whose `HResult` is 32 (a sharing violation) and move nothing; a folder with a file open inside it is
+    `AccessDenied`, the system's refusal, and the folder and its file stay.
+  - `WindowsPrimitives_MoveName_FolderAndReadOnlyDestination_FolderMovedReadOnlyNotOverridden` - a folder with
+    content is renamed into another folder in one operation with its content kept (`Done`), and a replacing move onto
+    a read-only file is `AccessDenied` and not overridden: both files keep their content.
 - `FileScope-Primitives-WindowsPrimitives-Delete`:
   - `WindowsPrimitives_CreateAndDelete_Junction_LinkItselfOnly` - a junction is deleted as the link and the outside
     folder is unchanged.

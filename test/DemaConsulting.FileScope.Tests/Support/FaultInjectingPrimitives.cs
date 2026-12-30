@@ -46,6 +46,9 @@ internal enum PrimitiveOperation
     /// <summary>Replacing a name with another entry of the same folder.</summary>
     ReplaceName,
 
+    /// <summary>Moving a name from one folder to another.</summary>
+    MoveName,
+
     /// <summary>Removing a name from a folder.</summary>
     DeleteChild,
 
@@ -179,6 +182,18 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
     ///     for a file another user owns in a sticky folder.
     /// </summary>
     public Func<string, bool>? DenyDeleteChild { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the outcome that <see cref="MoveName"/> reports without moving anything, so a test can make the
+    ///     operating system answer with any status (a lost race for the destination name, a cross-device move).
+    /// </summary>
+    public ChangeStatus? ForceMoveStatus { get; set; }
+
+    /// <summary>
+    ///     Gets the moves requested of the wrapped primitives, in order: the source name, the destination name, and whether
+    ///     the move may replace.
+    /// </summary>
+    public ConcurrentQueue<(string Source, string Destination, bool Replace)> MoveCalls { get; } = new();
 
     /// <summary>
     ///     Gets or sets a function that replaces the mount identifier the wrapped primitives report for a handle, given
@@ -407,6 +422,23 @@ internal sealed class FaultInjectingPrimitives : IFileSystemPrimitives
         Before?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
         _inner.ReplaceName(folder, source, sourceName, destinationName);
         After?.Invoke(PrimitiveOperation.ReplaceName, destinationName);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The hooks receive the destination name; <see cref="ForceMoveStatus"/> replaces the outcome without moving.</remarks>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        FileIdentity expected,
+        bool replace)
+    {
+        Before?.Invoke(PrimitiveOperation.MoveName, destinationName);
+        MoveCalls.Enqueue((sourceName, destinationName, replace));
+        var status = ForceMoveStatus ?? _inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expected, replace);
+        After?.Invoke(PrimitiveOperation.MoveName, destinationName);
+        return status;
     }
 
     /// <inheritdoc/>

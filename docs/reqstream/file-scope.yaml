@@ -289,15 +289,16 @@ sections:
         title: >-
           Every operation, and every kind of root (a folder or a single file), shall obey the security level the caller
           selected - Scope.Trusted / LinkMode.Follow; Contained with LinkMode.Within; or Contained with LinkMode.Block,
-          the default - where, in both contained levels, hard links are refused (for reads, writes, and deletions) unless
-          AllowHardLinks is set, a write at a link name follows the level, a deletion never touches a link at the block
-          level, and a folder is created only where a write could put one, with no per-feature exception.
+          the default - where, in both contained levels, hard links are refused (for reads, writes, deletions, and
+          moves) unless AllowHardLinks is set, a write at a link name follows the level, a deletion or a move never
+          touches a link at the block level, and a folder is created only where a write could put one, with no
+          per-feature exception.
         tags: [system, security]
         justification: |
           FileScope is a security library: a caller chooses one of three levels and must be able to rely on it. A
           feature that adds its own exception (a root kind that is exempt from the link mode or from the hard-link
           rule) makes the choice unreliable, so every feature maps onto these levels (see the design's *Design
-          Invariants*; FileScope issues 51, 55, and 56).
+          Invariants*; FileScope issues 51, 55, 56, and 57).
         tests:
           - FileScope_LinkModes_LinkToOutside_FollowReadsWithinRefusesBlockRefuses
           - FileScope_ContainedRead_FileWithTwoLinks_ThrowsHardLinkRefused
@@ -308,6 +309,8 @@ sections:
           - FileScope_DeleteLink_FolderLinks_BlockRefusedWithinAndFollowRemovedTargetKept
           - FileScope_DeleteHardLink_ContainedWithoutOption_RefusedBothNamesKept
           - FileScope_CreateFolder_FolderLinkAtName_PerLevel
+          - FileScope_MoveLinkSource_FolderLinks_BlockRefusedWithinAndFollowMovedAsName
+          - FileScope_MoveHardLinks_SourceAndDestination_ContainedRefusedUnlessAllowed
 
       - id: FileScope-System-FileRoots
         title: >-
@@ -371,22 +374,26 @@ sections:
 
       - id: FileScope-System-FileRootReadOnly
         title: >-
-          In the contained link modes the library shall refuse every write, creation, replacement, and deletion through
-          a file root with the Denied fault, whether or not the scope is read-only, including a write through a link
-          whose target is the file of a file root.
+          In the contained link modes the library shall refuse every write, creation, replacement, deletion, and move
+          through a file root with the Denied fault, whether or not the scope is read-only, including a write through a
+          link whose target is the file of a file root, and a move of, or onto, the file of a file root, decided by the
+          file's identity.
         tags: [system, security]
         justification: |
           Every write of the library is an atomic replacement through a temporary sibling or an exclusive creation in
           the folder that holds the target, which would put files other than the granted one into the grant. A caller
           that needs to write adds a folder root (FileScope issue 51). This narrows what a file root can do; it
           relaxes no rule. A link inside a folder root that names the file of a file root must not turn the file root
-          into a write target (FileScope issue 55).
+          into a write target (FileScope issue 55). A move would take the granted file away from its name or put
+          another file in its place, so it is refused the same way, by the file's identity and not by the path the file
+          was reached by (FileScope issue 57).
         children:
           - FileScope-Policy-FileRootReadOnly
         tests:
           - FileScope_Contained_FileRoot_WritesDenied
           - FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged
           - FileScope_CreateFolder_FileRoot_DeniedAndNothingCreated
+          - FileScope_MoveFileRootFile_ReachedThroughFolderRoot_DeniedByIdentity
 
       - id: FileScope-System-RaceSafeReads
         title: >-
@@ -409,8 +416,8 @@ sections:
 
       - id: FileScope-System-RaceSafeWrites
         title: >-
-          In the contained link modes the library shall create, write, and delete files by walking from an allowed root
-          one folder at a time on open handles and changing names only relative to the verified folder, so that a
+          In the contained link modes the library shall create, write, delete, and move files by walking from an allowed
+          root one folder at a time on open handles and changing names only relative to the verified folder, so that a
           folder replaced by a link during the walk is refused, and a link retargeted during a write through it never
           makes the write leave the roots.
         tags: [system, security]
@@ -419,19 +426,23 @@ sections:
           (AgentKit diagram save_as). Handle-relative creation, replacement, and deletion remove the window
           between check and use; deletion is included because a redirected deletion is as harmful as a
           redirected write. A write through a link resolves the link on held handles and renames in the target's
-          verified folder, so a retargeted link changes only which in-root name is replaced (threat model R28).
+          verified folder, so a retargeted link changes only which in-root name is replaced (threat model R28). A move
+          renames between two held folders, so a folder swapped for a link redirects neither end (threat model R32,
+          FileScope-System-MoveRace).
         children:
           - FileScope-Policy-LinkResolution
           - FileScope-Primitives-BeneathWalk
           - FileScope-Primitives-CreateBeneath
           - FileScope-Primitives-RenameBeneath
           - FileScope-Primitives-DeleteBeneath
+          - FileScope-Primitives-MoveName
           - FileScope-Writing-ContainedWrites
         tests:
           - FileScope_ContainedWrite_FolderLinkToOutside_RefusedNothingChanged
           - FileScope_ContainedWrite_ConcurrentDirectorySwap_NeverChangesOutside
           - ScopeRace_WriteThroughLink_RetargetedOrTargetFolderSwapped_NeverWritesOutside
           - ScopeRace_WriteFile_LinkPlantedAtFinalNameBeforeInspection_NeverWritesOutside
+          - ScopeRace_Move_ParentSwappedForLinkBeforeRename_NeverMovesOutside
 
       - id: FileScope-System-HardLinks
         title: >-
@@ -451,7 +462,9 @@ sections:
           inside link as well and are refused like its content (owner decision on the review of pull request 6). A
           write replaces the name and never the file in place, but it reads the metadata of the file it replaces and
           silently breaks its share, so the same refusal applies to a hard-linked name that a write would replace,
-          unless the caller allowed hard links (FileScope-System-LinkWriteHardLink). No public operation rewrites a file
+          unless the caller allowed hard links (FileScope-System-LinkWriteHardLink). A deletion or a move decides the
+          name it acts on by the same link count, for the source and for an existing destination
+          (FileScope-System-DeleteNameRules, FileScope-System-MoveHardLinks). No public operation rewrites a file
           in place; the planned in-place rewrite will be required to refuse such a file when it is added.
         children:
           - FileScope-Policy-HardLinks
@@ -566,7 +579,8 @@ sections:
         tags: [system, security]
         justification: |
           Every operation must report whether its guarantee was reduced. The forms that return plain data or nothing
-          (reading whole files, the existence test, writing, exclusive creation, deletion, empty-folder deletion,
+          (reading whole files, the existence test, writing, exclusive creation, folder creation, moving, deletion,
+          empty-folder deletion,
           conditional deletion, and the stale-temporary cleanup) cannot carry the report, and in a scope that reports
           race safety nothing else would tell the caller, so they refuse, as the operation is refused without the
           opt-in, and the message names the Try form, which performs and reports it. In a scope that reports no race
@@ -579,6 +593,7 @@ sections:
           - FileScope_Contained_RootNotLocalAccepted_PlainFormsProceed
           - "ubuntu@FileScope_Contained_ProcMountedUnderLocalRoot_ReadAllTextRefused"
           - "macos@FileScope_Contained_DevMountedUnderLocalRoot_ExistsRefused"
+          - FileScope_Move_ReducedGuarantees_TryFormMarkedThrowingFormRefusesBeforeAnyChange
 
       - id: FileScope-System-NameHazards
         title: >-
@@ -982,13 +997,15 @@ sections:
 
       - id: FileScope-System-FaultPrecedence
         title: >-
-          When a write or an exclusive creation meets more than one fault, the library shall report them in a fixed
-          order: first the gates, decided before any folder is opened (the path's own text and its position under the
-          roots, then a read-only scope and a file root, both Denied, then the file-system class of the root when the
-          caller cannot report a reduction); then the first fault met on the path walked from the root; then the rule
-          of the final name (a link at the name, the rule of a hard-linked name, and under Windows rules a reserved
-          device name); and last the operation's own check (Exists for an exclusive creation, NotRegularFile for a
-          folder at the name).
+          When a write, an exclusive creation, or a move meets more than one fault, the library shall report them in a
+          fixed order: first the gates, decided before any folder is opened (the path's own text and its position under
+          the roots, then a read-only scope and a file root, both Denied, then the file-system class of the root when
+          the caller cannot report a reduction), for both paths of a move before either is walked; then the first fault
+          met on the path walked from the root (the source's, then the destination's); then the rule of the final name
+          (a link at the name, the rule of a hard-linked name, and under Windows rules a reserved device name), for the
+          source and then for an existing destination of a move; and last the operation's own check (Exists for an
+          exclusive creation, NotRegularFile for a folder at the name, and for a move the missing source, the mounts,
+          the roots, a folder moved into itself, and the destination entry, in that order).
         tags: [system, security]
         justification: |
           A refusal must not depend on which of several checks happens to run first, or an adopter that maps a fault
@@ -996,12 +1013,14 @@ sections:
           follows the walk of the path from the root, so the first fault met is the one the path has and a later rule
           is judged only for a path that is reachable; a gate that needs no file system comes before any walk. The
           rule changes only which refusal is reported, never whether an operation is allowed (FileScope issue 55;
-          the owner's decision of 2026-12-29, recorded in the design's Fault Precedence).
+          the owner's decision of 2026-12-29, recorded in the design's Fault Precedence). A move has two paths and
+          applies the same order across both (FileScope-System-MoveFaultOrder, issue 57).
         children:
           - FileScope-Policy-FaultPrecedence
           - FileScope-Writing-FaultPrecedence
         tests:
           - FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported
+          - FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks
 
       - id: FileScope-System-Durability
         title: >-
@@ -1068,7 +1087,8 @@ sections:
           outside every root, so a deletion decides the entry at the name as a read decides it (decision C14, rules G1
           and G2, owner decision of 2026-12-29). This reverses the rule of 0.1.0 to 0.3.0 that Delete removes a link at
           every level, and only refuses more; the follow level keeps it. DeleteTree is unchanged and a separate
-          question (FileScope-System-DeleteTree).
+          question (FileScope-System-DeleteTree). A move decides its names by the same rules
+          (FileScope-System-MoveLinks, FileScope-System-MoveHardLinks).
         children:
           - FileScope-Policy-NameRules
           - FileScope-Writing-DeleteEntry
@@ -1122,6 +1142,153 @@ sections:
           - FileScope_CreateFolder_DanglingLink_NothingCreatedThroughIt
           - FileScope_CreateFolder_LinkWithMissingTargetFolder_NoFolderCreatedFromLinkText
           - FileScope_CreateFolder_SymbolicLinkToFile_BlockRefusedElsewhereExists
+
+      - id: FileScope-System-Move
+        title: >-
+          The library shall move or rename a file, a folder, or a link as one name operation relative to the verified
+          handles of the folders of both ends, never copying, creating the missing folders of the destination only once
+          the move is decided, refusing an existing destination with the Exists fault unless the caller asked to
+          overwrite and the destination is a file or a link name (which is then replaced as a name in one step), never
+          replacing a folder and never letting a folder replace anything, and offering a throwing and a
+          decision-returning form with no new fault.
+        tags: [system]
+        justification: |
+          Tools publish an output by moving a finished file or folder into place and must not do it by path, which lets
+          a folder on the way be swapped for a link, or by a copy and a delete, which can leave a partial result
+          (issue 57, decision C15). The operation reuses the walk and the rules of the other writes, so each level's
+          promise is the same for it as for every other operation; the overwrite is explicit, and a replacement
+          replaces only a name, so what a move can destroy is never more than a write could.
+        children:
+          - FileScope-Writing-Move
+          - FileScope-Policy-Move
+        tests:
+          - FileScope_Move_FileAndFolder_MovedAtEveryLevelCreatingDestinationFolders
+          - FileScope_Move_ExistingDestination_ExistsUnlessOverwriteAndFolderNeverReplaces
+          - FileScope_Move_ArgumentsAndExceptions_ThrowingAndTryForms
+          - FileScope_Move_SpellingVariants_SameOutcomeAsCanonical
+          - "windows@FileScope_Move_ShortNames_SameFaultForSourceAndDestination"
+
+      - id: FileScope-System-MoveLinks
+        title: >-
+          A link at the source or at the destination of a move shall be decided by the scope's link mode as a name that
+          is never followed: the block mode shall refuse a link at either name with the LinkRefused fault naming it; the
+          within and follow modes shall move a link source as a name, leaving its target untouched and not checking the
+          moved link's target at move time; and a link at the destination, a file link, a folder link, a junction, or a
+          dangling link, shall be replaced as a name only when the caller asked to overwrite, never followed, and
+          otherwise refused with the Exists fault.
+        tags: [system, security]
+        justification: |
+          A move that followed a link would move or replace content the roots never granted (issue 57, decision C15).
+          The owner's rule is that a move is an operation on names: a write follows a link at the within level, a move
+          replaces the link name, and the target outside the roots is untouched, so no outside target is ever decided
+          for the destination. A relative link that no longer resolves inside the roots after the move is refused by the
+          next read (decision C14, G6). A folder link is replaced as a name on every platform: the platform probe showed
+          that NTFS replaces a junction name, and deciding a folder link differently on POSIX would need a stat through
+          the link, which is an oracle for the type of an outside target (the plan's decision D7 was not adopted).
+        children:
+          - FileScope-Writing-Move
+          - FileScope-Policy-Move
+        tests:
+          - FileScope_MoveLinkSource_FolderLinks_BlockRefusedWithinAndFollowMovedAsName
+          - FileScope_MoveLinkSource_SymbolicLinksToFiles_BlockRefusedWithinAndFollowMovedNoRecheck
+          - FileScope_MoveOverLinkDestination_FolderLink_NameReplacedNeverFollowed
+          - FileScope_MoveOverLinkDestination_SymbolicLinksToFiles_NameReplacedNeverFollowed
+
+      - id: FileScope-System-MoveHardLinks
+        title: >-
+          In the contained link modes a move shall refuse with the HardLinkRefused fault a source that is a file with
+          more than one hard link, and an existing destination that is one even when the caller did not ask to
+          overwrite, unless the scope allows hard links (then moving or replacing only that name, the other names keeping
+          their content), and, when hard links are allowed, shall refuse with the Exists fault a destination that is a
+          hard link of the source.
+        tags: [system, security]
+        justification: |
+          A hard-linked name can be a name of a file outside every root, so a move decides the name it takes away or
+          replaces as a read decides it (decision C14, rules G2 and G3, now applied to a move); the destination is
+          decided whether or not it would be replaced, so the answer does not depend on the overwrite flag. A destination
+          that is a hard link of the source is the same file, and renaming one name over another of one file is not a
+          move, so it is Exists by identity. Without the permission it is already refused as a hard-linked name, and the
+          follow level makes no hard-link decision.
+        children:
+          - FileScope-Writing-Move
+          - FileScope-Policy-Move
+        tests:
+          - FileScope_MoveHardLinks_SourceAndDestination_ContainedRefusedUnlessAllowed
+          - FileScope_Move_DestinationIsHardLinkOfSource_ExistsWhenAllowedHardLinkRefusedOtherwise
+
+      - id: FileScope-System-MoveRoots
+        title: >-
+          In the contained link modes a move shall decide a root by file identity, and never by path text: a source or
+          destination that is a root, or a source folder that holds a root, shall be refused with the NotRegularFile
+          fault, the file of a file root, as source or as destination, with the Denied fault, and every move in a
+          read-only scope, or into or out of a file root, with the Denied fault.
+        tags: [system, security]
+        justification: |
+          A folder that holds a root cannot be moved without moving the root away from the path its callers know it by,
+          and the file of a file root is granted by identity (FileScope-System-FileRootByIdentity). Both are decided on
+          the folders each root's held handle stands in now, so every spelling of a root, a link or alias on the way,
+          and a nested root is found, and an unknown place fails closed (issue 57, decision C15).
+        children:
+          - FileScope-Writing-Move
+          - FileScope-Policy-Move
+        tests:
+          - FileScope_MoveRoot_AndFolderHoldingRoot_RefusedByIdentity
+          - FileScope_MoveFileRootFile_ReachedThroughFolderRoot_DeniedByIdentity
+          - FileScope_MoveIntoOrOutOfReadOnly_Denied
+
+      - id: FileScope-System-MoveMounts
+        title: >-
+          A move between two mounted file systems, or of a folder that is itself another mount, shall be refused with
+          the MountCrossing fault, never copied and without creating any folder, whether the platform reports the
+          crossing before the rename or the rename itself reports it.
+        tags: [system, security]
+        justification: |
+          A rename cannot cross a mount, and a copy followed by a delete would be a different, non-atomic operation that
+          the library does not offer under the name of a move (issue 57, decision C15). The refusal is the one every
+          operation uses for a crossing (FileScope-System-MountBoundaries); the message tells the caller to copy the
+          content to the destination and delete the original.
+        children:
+          - FileScope-Writing-Move
+          - FileScope-Primitives-MoveName
+        tests:
+          - FileScope_Move_BetweenMounts_MountCrossingNothingCopiedNoFolderCreated
+          - "ubuntu@FileScope_Move_RealOtherFileSystem_MountCrossingNothingCopied"
+
+      - id: FileScope-System-MoveFaultOrder
+        title: >-
+          When a move meets more than one fault, the library shall report them in a fixed order: the gates of both
+          paths, then the walk of the source's folders and then of the destination's, then the name rules of the source
+          and then of an existing destination, and last the operation's own checks.
+        tags: [system, security]
+        justification: |
+          A move has two paths, and a refusal must not depend on which of them, or which check, the code happens to
+          reach first (FileScope-System-FaultPrecedence, issue 57). The order of the single-path operations is applied
+          across both paths: no folder of either is opened before both gates are decided, and no rule of a name is judged
+          for a path the walk did not reach.
+        children:
+          - FileScope-Writing-Move
+        tests:
+          - FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks
+
+      - id: FileScope-System-MoveRace
+        title: >-
+          A move shall hold the verified handles of both parent folders for the rename, so that a folder swapped for a
+          link during the move cannot redirect it, and a name swapped or created during the move shall be reported with
+          the Changed or Exists fault, never followed and never replaced.
+        tags: [system, security]
+        justification: |
+          A decision followed by a rename by path would let a folder on the way be swapped for a link between the check
+          and the use. The rename names the two held folders and the two single names, and a free destination is renamed
+          exclusively, so a name created in between is never overwritten (threat model R32). On Linux and macOS the
+          source entry is named, so one swapped between the read and the rename is moved as whatever it now is, inside
+          the verified folder, and reported as Changed; the same window as R23, with no privilege amplification.
+        children:
+          - FileScope-Writing-Move
+          - FileScope-Primitives-MoveName
+        tests:
+          - ScopeRace_Move_ParentSwappedForLinkBeforeRename_NeverMovesOutside
+          - ScopeRace_Move_NamesSwappedBeforeRename_ChangedOrExistsNeverFollowedNeverReplaced
+          - ScopeRace_Move_FolderSwapAttack_NeverChangesOutside
 
       - id: FileScope-System-DeleteEmptyFolder
         title: >-
@@ -1247,12 +1414,13 @@ sections:
 
       - id: FileScope-System-TryForms
         title: >-
-          The library shall offer a non-throwing form of every operation that can be refused, returning the
-          decision with its fault code and message.
+          The library shall offer a non-throwing form of every operation that can be refused, a move included,
+          returning the decision with its fault code and message.
         tags: [system]
         justification: |
           Agent hosts turn refusals into tool results rather than exceptions (AgentKit PathPolicy), and the
-          decision carries the reduced-guarantee report that a plain return value cannot.
+          decision carries the reduced-guarantee report that a plain return value cannot. A move has the form
+          TryMove, which reports whether the entry was moved with the decision (issue 57).
         children:
           - FileScope-Policy-TryForms
         tests:

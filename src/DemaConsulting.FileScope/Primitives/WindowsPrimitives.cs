@@ -112,6 +112,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>The entry cannot be deleted, for example because it is read-only (STATUS_CANNOT_DELETE).</summary>
     private const int StatusCannotDelete = unchecked((int)0xC0000121);
 
+    /// <summary>The two folders of a rename are on different volumes (STATUS_NOT_SAME_DEVICE).</summary>
+    private const int StatusNotSameDevice = unchecked((int)0xC00000D4);
+
     /// <summary>Wait on the handle for synchronous I/O (SYNCHRONIZE).</summary>
     private const uint Synchronize = 0x00100000;
 
@@ -705,6 +708,125 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         }
 
         ThrowIfFailed(status, destinationName, "Replacing");
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     Opens the source name relative to the held source folder with <c>DELETE</c> and <c>FILE_OPEN_REPARSE_POINT</c>,
+    ///     so a junction or symbolic link is the entry that is renamed and a file or folder is held; compares the opened
+    ///     entry's identity with <paramref name="expected"/> (a different entry is <see cref="ChangeStatus.Changed"/>,
+    ///     decided on the handle that is then renamed, so there is no window); and renames that handle with
+    ///     <c>FileRenameInformationEx</c> (<c>POSIX_SEMANTICS</c>, with <c>REPLACE_IF_EXISTS</c> when replacing) and the held
+    ///     destination folder as the root directory of the new name, so no name above either folder is resolved. Without
+    ///     <paramref name="replace"/> an existing destination fails with <c>STATUS_OBJECT_NAME_COLLISION</c>. A file system
+    ///     that does not know the extended class falls back to <c>FileRenameInformation</c> with the same replace flag.
+    ///     A folder at the destination is never replaced (the system refuses it and the move reports
+    ///     <see cref="ChangeStatus.Exists"/>); a junction or symbolic link at the destination is a name like any other and is
+    ///     replaced as a name, never followed, so its target is untouched. A source another process holds open without
+    ///     sharing deletion, and a folder another process holds open itself without sharing deletion, fail the open or the
+    ///     rename with a sharing violation (an <see cref="IOException"/> with error 32); a folder with a file open
+    ///     anywhere inside it is denied by the system (<see cref="ChangeStatus.AccessDenied"/>).
+    /// </remarks>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        FileIdentity expected,
+        bool replace)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFolder);
+        ArgumentNullException.ThrowIfNull(sourceName);
+        ArgumentNullException.ThrowIfNull(destinationFolder);
+        ArgumentNullException.ThrowIfNull(destinationName);
+
+        var opened = OpenRelative(
+            sourceFolder,
+            sourceName,
+            DeleteAccess | FileReadAttributes | Synchronize,
+            FileOpenReparsePoint | FileSynchronousIoNonAlert,
+            out var raw);
+        if (IsGone(opened))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (opened == StatusAccessDenied)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(opened, sourceName);
+        using var source = new FsHandle(raw);
+
+        // The decision was made on an entry with this identity: a name that now holds another entry is not moved
+        if (GetInfo(source).Identity != expected)
+        {
+            return ChangeStatus.Changed;
+        }
+
+        var status = SetRenameInformation(
+            destinationFolder,
+            source,
+            destinationName,
+            FileRenameInformationEx,
+            FileRenamePosixSemantics | (replace ? FileRenameReplaceIfExists : 0));
+        if (status is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported)
+        {
+            status = SetRenameInformation(destinationFolder, source, destinationName, FileRenameInformation, replace ? 1u : 0u);
+        }
+
+        if (status >= 0)
+        {
+            return ChangeStatus.Done;
+        }
+
+        if (status is StatusObjectNameCollision or StatusFileIsADirectory or StatusNotADirectory or StatusDirectoryNotEmpty)
+        {
+            return ChangeStatus.Exists;
+        }
+
+        if (status == StatusNotSameDevice)
+        {
+            return ChangeStatus.CrossDevice;
+        }
+
+        if (IsGone(status))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (status is StatusAccessDenied or StatusCannotDelete)
+        {
+            // The system refuses to replace a folder with another entry: the destination is not free for this move; any
+            // other denial (a read-only file, for one) is the caller's
+            return replace && HoldsFolder(destinationFolder, destinationName) ? ChangeStatus.Exists : ChangeStatus.AccessDenied;
+        }
+
+        ThrowIfFailed(status, destinationName, "Moving to");
+        return ChangeStatus.Done;
+    }
+
+    /// <summary>
+    ///     Decides whether a name holds a folder, from the entry's own attributes, without following it.
+    /// </summary>
+    /// <remarks>
+    ///     A junction or directory symbolic link also has the folder attribute, but a rename that replaces it succeeds (it
+    ///     is replaced as a name), so only a real folder reaches this decision.
+    /// </remarks>
+    /// <param name="folder">The held folder.</param>
+    /// <param name="name">A single name.</param>
+    /// <returns>True when the entry has the folder attribute; false for any other entry and for a missing name.</returns>
+    private static bool HoldsFolder(FsHandle folder, string name)
+    {
+        var status = OpenRelative(folder, name, FileReadAttributes | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
+        if (status < 0)
+        {
+            return false;
+        }
+
+        using var handle = new FsHandle(raw);
+        return (QueryTag(handle).Attributes & FileAttributeDirectory) != 0;
     }
 
     /// <inheritdoc/>

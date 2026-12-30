@@ -63,3 +63,13 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
 - `FileScope-Primitives-FileSystemPrimitives-DeleteOpened`:
   - `PrimitivesSubsystem_DeleteOpened_UnchangedAndReplaced_RemovedOnlyWhileNameHoldsIt` - the `DeleteFile` intent and
     the removal of a name only while it holds the opened file hold for the platform and the managed implementations.
+- `FileScope-Primitives-FileSystemPrimitives-MoveName` (issue 57; the interface member `MoveName` and the two outcomes
+  `CrossDevice` and `InvalidTarget` that `ChangeStatus` gained, part of the existing `RelativeReplace` capability):
+  - `PrimitivesSubsystem_MoveName_TestDoubles_HooksRecordForcedOutcomeAndScriptedMovesNothing` - the test doubles of the
+    member behave as the interface says: the fault-injecting primitives run the real move with its before and after
+    hooks, record each call (source, destination, replace), and can force an outcome such as `CrossDevice` without
+    moving anything, and the scripted primitives, which model no file system, throw an `IOException` rather than
+    claim a move.
+  - `PrimitivesSubsystem_MoveName_MissingSourceAndFolderIntoItself_NothingMoved` - the new outcomes of the contract: a
+    missing source is `NotFound` and a folder moved into its own subtree is `InvalidTarget` (`AccessDenied` on Windows,
+    where the system refuses), nothing moved; see *Primitives Subsystem Verification Design*.

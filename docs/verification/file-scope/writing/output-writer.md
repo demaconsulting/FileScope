@@ -173,6 +173,32 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_CreateFolder_SwappedForLinkAfterCreation_RefusedNothingEntered` - when the new folder is replaced by a
     link to the outside right after the creation, the contained modes report `LinkRefused` and the follow mode
     `Changed`, and the outside is unchanged.
+- `FileScope-Writing-OutputWriter-Move` (issue 57, decision C15; the primitives are `FaultInjectingPrimitives` over the
+  platform ones, which record the rename calls, hook the steps, and can force the outcome of a rename without making
+  it):
+  - `OutputWriter_Move_FreeAndExistingDestination_ExclusiveOrReplacingRename` - in every mode a free destination is
+    asked of the primitives as an exclusive move (`replace` false), a destination that exists without `overwrite` is
+    `Exists` and the primitives are not asked, an existing file with `overwrite` is a replacing move (`replace` true,
+    the content is the moved file's), and `overwrite` onto a free name is still an exclusive move; the calls recorded
+    are exactly those three.
+  - `OutputWriter_Move_DurableAndRelaxed_FlushesBothFoldersOnceWhenOneFolder` - when durable, a move between two folders
+    records the rename and then a flush of the source folder and of the destination folder, a move inside one folder
+    flushes it once, and a move to missing folders records, in order, the creation of each folder with a flush of its
+    parent, the rename, and the two flushes; when relaxed only the creations and the rename are recorded.
+  - `OutputWriter_Move_Refused_CreatesNoFolderAndRenamesNothing` - at Block a link at the source (`LinkRefused`), a
+    missing source (`NotFound`), and a folder moved into its own subtree (`Unsupported`), each with missing destination
+    folders behind it, record no creation and no rename and leave no folder (the outside is untouched); the allowed move
+    to the same kind of path records the creation of each missing folder and then the rename, so the folders are
+    created only after every decision is made.
+  - `OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions` - with each outcome of the rename forced (nothing
+    is moved, `f.txt` is kept): `Exists` is `Exists` (a name taken in between is never replaced), `NotFound` and
+    `Changed` are `Changed`, `CrossDevice` is `MountCrossing`, `InvalidTarget` is `Unsupported`, and `AccessDenied` is
+    an `UnauthorizedAccessException` whose message names the source.
+  - `OutputWriter_Move_NullArgumentsAndOutsideDestination_ThrowOrRefuseBeforeAnyRead` - a null source or destination is
+    an `ArgumentNullException`, and a destination outside the roots is `OutsideRoots` before any entry is read (no
+    `StatChild` or `OpenChild`), with the source kept.
+  - The link, hard-link, root, mount, and fault-order rules of the writer are verified at the system and subsystem
+    levels (`FileScope_Move*`, `WritingSubsystem_Move_*`) and by the evaluator and root-set units, which decide them.
 - `FileScope-Writing-OutputWriter-OpenWriteAtomic`:
   - `AtomicWriteStream_Commit_ExistingDestination_ReplacedWholeNoTemporaries`,
     `AtomicWriteStream_Dispose_WithoutCommit_DestinationIntactNoTemporaries`,

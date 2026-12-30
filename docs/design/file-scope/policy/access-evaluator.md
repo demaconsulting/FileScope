@@ -66,18 +66,30 @@ boundary: a hard link added after it only gets its name replaced, in a folder al
 
 **`CheckNameEntry(ChildMetadata? existing, string input)`** (requirement `FileScope-Policy-AccessEvaluator-NameEntry`,
 decision C14, rules G1 and G2) - the decision on the entry at a name that an operation acts on as a name and never
-follows (`Delete` today), from the name's metadata (a `StatChild`, no open): a missing name is allowed (the operation's
-own `NotFound`); a link at the block level is refused with `LinkRefused`, naming `input` as the link
+follows (`Delete` and `Move`), from the name's metadata (a `StatChild`, no open): a missing name is allowed (the
+operation's own `NotFound`); a link at the block level is refused with `LinkRefused`, naming `input` as the link
 (`PathDecision.RefuseLink(input, input, ...)`), because `Block` never touches a link; a link at `Within` and `Follow` is
 allowed, because the name alone is acted on; in the contained modes a regular file whose link count is above one is
 refused with `HardLinkRefused` unless `AllowHardLinks`; a folder, a special file, and the follow mode's hard link are
 allowed here (the operation refuses a folder itself, as `NotRegularFile`). One place decides the rules for every such
-operation, so a later one (`Move`, planned) cannot decide them differently.
+operation, so `Move` (which calls it for its source and for an existing destination, rules G2 and G3) cannot decide
+them differently from `Delete`.
 
 **`CheckFolderCreation(string input)`** (issue 56, decision C15) - the place where the deny patterns of a scope will
 decide the creation of a folder (planned, issue 58). It is called by `OutputWriter.CreateFolder` once the name is known
 to be free and before the folder is created. There are no deny patterns yet, so it allows every name and decides
 nothing; no requirement relies on it.
+
+**`CheckMoveEnds(MoveEnds ends)`** (requirement `FileScope-Policy-AccessEvaluator-MoveEnds`, issue 57, decision C15) -
+the place where the deny patterns of a scope will re-check a move at both ends (planned, issue 58): the source and the
+destination as they will be after the move, and, for a folder, what is inside it. It is the seam of a move, called by
+`OutputWriter.Move` last, after the name rules and the operation's own checks and before any folder is created or
+anything is renamed. `MoveEnds` (internal record) carries what is known of both ends: the source and destination as
+written, the held root each was reached under (`null` in the follow mode) with its segments below that root, what the
+source name holds, what the destination name holds (`null` when it is free), and whether the caller asked to
+overwrite. A null `ends` throws `ArgumentNullException`. There are no deny patterns yet, so the method ships **no deny
+logic**: it allows every pair of ends (the allowed decision names the source) and decides nothing today. The name
+rules of a move (a link at `Block`, a hard-linked name) are not here; they come first, per name, from `CheckNameEntry`.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the
@@ -181,7 +193,8 @@ cannot be parsed is treated as under no root by `RootSet.RootForRealPath`, so it
 
 `PathWalker` calls the walk decisions and `CheckChangeUnder` (in `ResolveParent`); `Scope` calls `CheckChange`.
 `OutputWriter` calls `CheckWriteName` (through `PathWalker.Evaluator`) when it inspects a destination, `CheckNameEntry`
-when it deletes a name, and `CheckFolderCreation` when it creates a folder.
+when it deletes a name or moves one (both of its names), `CheckFolderCreation` when it creates a folder, and
+`CheckMoveEnds` when a move is otherwise decided.
 `ParentWalker` and `OutputWriter` reach entries
 through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call
 `CheckListing` and `CheckLink` for the folders and links they meet.

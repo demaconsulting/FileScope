@@ -26,7 +26,9 @@ unit holds no other state and is thread-safe while the walker's root set is open
 
 #### Key Methods
 
-**`Reach(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)`**:
+**`Reach(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)`** is `Gate` (steps 1 to 3)
+followed by `ReachGated` (steps 4 to 7); the two are split so that an operation with two paths (`Move`) decides the
+gates of both paths before it walks either (see below):
 
 1. Make the lexical decision with `PathWalker.CheckPath` (the same forms are refused as for reads, including
    `OutsideRoots` in the contained modes, before any I/O).
@@ -64,6 +66,24 @@ unit holds no other state and is thread-safe while the walker's root set is open
    folder that the next missing folder is created in. Every creation of step 6 is made in a folder already checked,
    so a refused reach creates nothing inside a reduced folder. The parameter has no default, so no caller can forget
    it.
+
+**`Gate(string path, bool refuseReduced)`** (requirement `FileScope-Writing-ParentWalker-Gate`, issue 57) decides
+steps 1 to 3 of `Reach` and nothing else, with no I/O and no folder opened: the lexical decision of
+`PathWalker.CheckPath`, the segments below the root, a file root refused with `Denied`
+(`AccessEvaluator.CheckChange`), and with `refuseReduced` a root that runs with reduced guarantees refused with
+`PathDecision.RefuseUnreported` (`NetworkRefused`). It returns a `ReachGate`: the refusal, or the resolved path with the
+held root (`null` in the follow mode) and the segments below it. An operation with two paths (`Move`) calls `Gate` for
+both paths first, so a gate fault of the second path is reported before a fault of the walk of the first (decision C14,
+rule G7, *Fault Precedence*).
+
+**`ReachGated(ReachGate gate, string path, bool createMissing, bool refuseReduced, bool allowRoot = false,
+Func<FsHandle, PathDecision>? beforeCreate = null)`** (requirement `FileScope-Writing-ParentWalker-Gate`, issue 57)
+does steps 4 to 7 of `Reach` for a path whose gate was allowed, and returns what `Reach` returns. The optional
+`beforeCreate` callback is for an operation that must decide everything before it changes anything: it is called once,
+with the deepest folder that exists (verified and open), just before the first missing folder would be created and after
+every fault of the walk and the final-name rule of step 5 were decided; an allowed decision lets the creation go on, and
+a refusal ends the reach with that refusal and nothing created. It is not called when no folder has to be created, so
+the caller decides in that case from the result. `Move` uses it, so a refused move creates no folder.
 
 **`ReachWriteTarget(string path, bool createMissing, bool refuseReduced, bool allowRoot = false)`** (requirement
 `FileScope-Writing-ParentWalker-ReachWriteTarget`, decision C13) reaches the folder and the final name that a write
@@ -136,5 +156,6 @@ not return is closed, also on exceptions.
 
 `OutputWriter`, for every write (`WriteFile`, `OpenWriteAtomic`, `OpenReplace`) and for `CreateFolder` through
 `ReachWriteTarget`, for every
-exclusive creation and deletion (including the empty-folder and conditional deletions) through `Reach`, and for the
-stale-temporary cleanup through `ReachFolder`; `TreeDeleter` through `Reach`.
+exclusive creation and deletion (including the empty-folder and conditional deletions) through `Reach`, for `Move`
+through `Gate` and `ReachGated`, and for the stale-temporary cleanup through `ReachFolder`; `TreeDeleter` through
+`Reach`.

@@ -264,3 +264,16 @@ sections:
                   folder created here, so the call site is fixed now; nothing is refused today, and no rule relies on it.
                 tests:
                   - AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName
+
+              - id: FileScope-Policy-AccessEvaluator-MoveEnds
+                title: >-
+                  The AccessEvaluator unit shall decide a move from both of its ends at one place, after the move is
+                  otherwise decided and before anything is created or renamed, allowing every pair of ends until the deny
+                  patterns of a scope exist, and refuse a null description of the ends.
+                justification: |
+                  Decomposes FileScope-Policy-Move (issue 57). The deny patterns of a scope (issue 58) will re-check the
+                  source, the destination, and the contents of a folder here, so the call site is fixed now; nothing is
+                  refused today, and no rule relies on it. The name rules of a move are not here: they come first, per
+                  name, from the shared name-entry decision (FileScope-Policy-AccessEvaluator-NameEntry).
+                tests:
+                  - AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds

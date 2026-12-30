@@ -859,6 +859,31 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates the seam where the deny patterns of issue 58 will re-check a move at both ends: with no deny patterns
+    ///     yet it allows every pair of ends in every link mode (with and without an existing destination, overwriting or
+    ///     not), carries the ends it was given, and refuses a null.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+        var file = new ChildMetadata(EntryKind.File, new FileIdentity(1, 1), null, 1);
+        var link = new ChildMetadata(EntryKind.Link, new FileIdentity(1, 2), null, 1);
+        var free = new MoveEnds("a.txt", "b.txt", null, ["a.txt"], file, null, ["b.txt"], null, false);
+        var replacing = new MoveEnds("a.txt", "b.txt", null, ["a.txt"], link, null, ["b.txt"], file, true);
+
+        // Act / Assert
+        Assert.True(block.Evaluator.CheckMoveEnds(free).IsAllowed);
+        Assert.True(block.Evaluator.CheckMoveEnds(replacing).IsAllowed);
+        Assert.True(follow.Evaluator.CheckMoveEnds(free).IsAllowed);
+        Assert.True(follow.Evaluator.CheckMoveEnds(replacing).IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckMoveEnds(null!));
+    }
+
+    /// <summary>
     ///     Validates the change decision for a target whose root is known (a target reached through a link): a file root
     ///     is refused with Denied and the hint to add a folder root, a folder root and the follow mode (no root) are
     ///     allowed, and a read-only scope refuses every root.

@@ -296,6 +296,62 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    ///     Name-based, like every operation of this fallback, and without any race-safe guarantee. .NET has no exclusive
+    ///     rename, so a move that must not replace cannot be made without a check and then a rename, which is never done:
+    ///     an existing destination is reported as <see cref="ChangeStatus.Exists"/> and a free one fails with an
+    ///     <see cref="IOException"/>, nothing moved. A move that replaces (a file or a link name) is
+    ///     <see cref="File.Move(string, string, bool)"/> with overwrite by joined paths, which replaces a link at the
+    ///     destination as a name; a folder is never replaced.
+    /// </remarks>
+    public ChangeStatus MoveName(
+        FsHandle sourceFolder,
+        string sourceName,
+        FsHandle destinationFolder,
+        string destinationName,
+        FileIdentity expected,
+        bool replace)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFolder);
+        ArgumentNullException.ThrowIfNull(sourceName);
+        ArgumentNullException.ThrowIfNull(destinationFolder);
+        ArgumentNullException.ThrowIfNull(destinationName);
+
+        var from = Path.Join(PathOf(sourceFolder), sourceName);
+        var to = Path.Join(PathOf(destinationFolder), destinationName);
+        if (!NameExists(from))
+        {
+            return ChangeStatus.NotFound;
+        }
+
+        if (!replace)
+        {
+            return NameExists(to)
+                ? ChangeStatus.Exists
+                : throw new IOException("The name-based fallback has no exclusive rename, so a move that must not replace is not made.");
+        }
+
+        if (Directory.Exists(from))
+        {
+            return ChangeStatus.Exists;
+        }
+
+        try
+        {
+            File.Move(from, to, overwrite: true);
+            return ChangeStatus.Done;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ChangeStatus.AccessDenied;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return ChangeStatus.NotFound;
+        }
+    }
+
+    /// <inheritdoc/>
     /// <remarks>The file's open handle through <c>RandomAccess.FlushToDisk</c>, as the native implementations.</remarks>
     public void FlushFile(FsHandle file) => FileSystemPrimitives.FlushToDisk(file);
 

@@ -1894,11 +1894,13 @@ public partial class FileScopeTests
         var created = scope.TryCreateNew(Outside, out _, out var create);
         var deleted = scope.TryDelete(Outside, out var delete);
         var madeFolder = scope.TryCreateFolder("../outside/new", out _, out var createFolder);
+        var moved = scope.TryMove(Outside, "g.txt", false, out var move);
+        var movedIn = scope.TryMove("g.txt", Outside, false, out var moveIn);
         var read = scope.TryReadAllBytes(Outside, out _, out var readDecision);
 
         // Assert
-        Assert.False(wrote || created || deleted || madeFolder || read);
-        Assert.All([write, create, delete, readDecision], decision =>
+        Assert.False(wrote || created || deleted || madeFolder || moved || movedIn || read);
+        Assert.All([write, create, delete, move, moveIn, readDecision], decision =>
         {
             Assert.Equal(PathFault.OutsideRoots, decision.Fault);
             Assert.Contains("'" + Outside + "'", decision.Message, StringComparison.Ordinal);

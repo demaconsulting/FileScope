@@ -51,6 +51,13 @@ defers, a hard-linked file reports one link, and a named pipe is listed as a fil
     written, and renamed over an existing file; creating the destination again is `Exists`; a folder is created, a
     folder under a missing parent is `NotFound`, the file is deleted, permissions are `null` only on Windows, and the
     capabilities stay `None`.
+- `FileScope-Primitives-ManagedPrimitives-MoveName` (issue 57, decision C15; reduced guarantees: name-based, no
+  exclusive rename in .NET):
+  - `ManagedPrimitives_MoveName_ExclusiveFailsClosedReplaceMovesByName` - a move that must not replace onto a free name
+    fails closed with an `IOException` and the name is not created (a check and then a rename is never made); onto an
+    existing name it is `Exists` (kept); a missing source is `NotFound`; a replacing move of a folder is `Exists`; and
+    the replacing move of a file onto an existing name moves it by name (`Done`, the new content, the source gone). So
+    only a replacing move of a file or link name is made on the fallback, with reduced guarantees.
 - `FileScope-Primitives-ManagedPrimitives-DeleteTreeEntry`:
   - `ManagedPrimitives_DeleteTreeEntry_EachKindOfEntry_RemovedOrRefusedAsDocumented` - a missing name is `NotFound`; a
     file, a read-only file, an empty folder, and a folder link are `Done` (the link removed, the outside folder keeping

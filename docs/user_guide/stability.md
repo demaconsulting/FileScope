@@ -176,8 +176,10 @@ that already has a default arm, is not affected, and the source and binary compa
 unchanged.
 
 **Behavior changes and additions in 0.4.0 (unreleased): nested roots, writes at link names, link targets, file roots,
-`Delete`, and `CreateFolder`.** The public API gains two members, `Scope.CreateFolder` and `Scope.TryCreateFolder`
-(issue 56, decision C15), added to `PublicAPI.Unshipped.txt` of every target framework; no `PathFault` value is added.
+`Delete`, `CreateFolder`, and `Move`.** The public API gains four members, `Scope.CreateFolder` and
+`Scope.TryCreateFolder` (issue 56, decision C15) and `Scope.Move` and `Scope.TryMove` (issue 57, decision C15), added to
+`PublicAPI.Unshipped.txt` of every target framework; no `PathFault` value is added (a `Move` refusal uses the existing
+values). `Move` is new, so it changes no existing behavior.
 Five behaviors change, all on the contained (`within` and `block`) levels and none reaching anything outside the
 roots; the follow level is unchanged. (1) A root inside another root of the same scope is opened through that root under
 the link mode (issue 54): a root named through a link inside another root is refused when the scope is created, so
@@ -207,8 +209,8 @@ any path, so a level-1 write can land outside a folder you think of as your own)
 (comment on issue 55) that they keep replacing the name and never write through it at the final name. **Decision C14
 (2026-12-29)** also fixes which refusal is reported when several apply (the gates, then the first fault of the walk,
 then the rule of the final name, then the operation's own check; implemented in this release). Its rules for `Move`
-(G3 and G6) are decided and **not in effect in this release**, which has no `Move`. `CHANGELOG.md` lists the changes
-per consumer.
+(G2, G3, and G6) are in effect in this release: a move never follows a link, a moved link is not checked again, and a
+hard-linked name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
 
 **Planned (not in the API, not frozen):** `ScopeOptions.DenyPatterns`, `Scope.ReplaceInPlace`,
 `FileAccessCommandLine`, `ConfigLocator`, `VariableExpander`, and `ConfigSearchStop`. The `PathFault` values

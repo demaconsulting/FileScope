@@ -67,8 +67,18 @@ refusal carries the expected `PathFault`.
   - `WritingSubsystem_CreateFolder_MissingExistingAndLink_CreatedOrDecidedByMode` - missing folders are created, a
     second call creates nothing, a link to a folder under the root is a folder that exists at Within (the link stays and
     its target gets nothing) and `LinkRefused` at Block.
-  - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - a creation in a folder reached with reduced guarantees
-    is `NetworkRefused` when asked and creates nothing; otherwise it is created and marked reduced.
+  - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - a creation or a move in a folder reached with reduced
+    guarantees is `NetworkRefused` when asked and creates and moves nothing; otherwise it is created or moved and marked
+    reduced (the test is also linked to *Move*).
+- `FileScope-Writing-Move` (issue 57, decision C15; symbolic links are not needed: the links are junctions on Windows):
+  - `WritingSubsystem_Move_FilesFoldersAndLinks_MovedAsNamesDecidedByMode` - through the verified folders of both
+    names, a file is renamed into a folder that does not exist yet (created by the walk once the move is decided), a
+    folder with content is moved with it, an existing destination is `Exists` without `overwrite` and replaced as a
+    name with it, a link to a folder under the root is moved as a link at Within (its target keeps its content) and
+    refused with `LinkRefused` naming the link as written at Block, a file moved over a link to the outside replaces the
+    link name (the outside folder is unchanged and the file is now a regular file), and the outside snapshot is
+    unchanged.
+  - `WritingSubsystem_RefuseReduced_NoChangeInReducedFolder` - see above.
 - `FileScope-Writing-DeleteEmptyFolder`:
   - `WritingSubsystem_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - through the verified folder an
     empty folder is removed, a folder with a file is refused with `NotEmpty`, and a link to an empty outside folder is

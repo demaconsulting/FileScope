@@ -132,8 +132,10 @@ public sealed class Scope : IDisposable, IResourceResolver
     public Stream CreateOrReplace(string path);              // replaced at open; write-only, seekable FileStream
     public bool CreateFolder(string path);                   // creates the folder and its missing parents; false = a folder was there
     public bool TryCreateFolder(string path, out bool created, out PathDecision decision);
+    public void Move(string source, string destination, bool overwrite = false);   // a name: file, folder, or link; never follows, never copies
+    public bool TryMove(string source, string destination, bool overwrite, out PathDecision decision);
     public void Delete(string path);                         // one file or link (a link refused at Block; a hard-linked name needs AllowHardLinks)
-    public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
+    public void Delete(string path);                         // one file or link (a link refused at Block; a hard-linked name needs AllowHardLinks)    public void DeleteEmptyFolder(string path);              // an empty folder only; a link at the name is refused
     public bool DeleteIf(string path, Func<Stream, bool> predicate);   // deletes the inspected file if accepted
     public bool TryDeleteIf(string path, Func<Stream, bool> predicate, out bool deleted, out PathDecision decision);
     public static bool IsTemporaryName(string name);         // exactly .fs-<12 lowercase hex>.tmp (stable from 0.2.0)
@@ -190,7 +192,8 @@ a `ScopedListing` instead of a bare list; `Exists`, `GetInfo`, `ScopedEntryInfo`
 removes one entry while `DeleteTree` arrives with a later step; `DeleteEmptyFolder` and `DeleteIf` (0.2.0) add the
 safe deletion of an empty folder and the deletion of a file bound to the caller's inspection of it;
 `IsTemporaryName` and `DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed
-writes; `CreateFolder` and `TryCreateFolder` (0.4.0, decision C15) create a folder and its missing parents, and `Delete`
+writes; `CreateFolder` and `TryCreateFolder` (0.4.0, decision C15) create a folder and its missing parents, `Move` and
+`TryMove` (0.4.0, decision C15) move or rename a file, a folder, or a link as a name, and `Delete`
 decides the entry at the name first (0.4.0, decision C14, G1 and G2); and `DenyPatterns`,
 `ReplaceInPlace`, and `FileAccessCommandLine` arrive with later steps.
 
@@ -334,9 +337,12 @@ successful answer (`exists` false), and any other refusal returns false with the
 
 Replace-at-open is offered (`CreateOrReplace`): it replaces the destination name when the file is opened, so a hard link
 at the name has only its name replaced and a symbolic link or junction at the name follows the scope's link mode
-(decision C13). There is deliberately no stream that truncates the destination in place and no public `Move` or
+(decision C13). There is deliberately no stream that truncates the destination in place and no public in-place
 `Replace` (decision C10, whose reason holds for in-place writes): they write in place and leave a truncated output when
-the run is killed.
+the run is killed. The reasoning of C10 that there is no public `Move` is superseded by decision C15 (0.4.0):
+`Scope.Move` renames a name relative to verified folder handles and never writes content, so a killed run leaves the
+source or the destination, never a truncated file; a move on a system without an exclusive rename fails and moves
+nothing (see *Move* in *Data Flow*).
 
 ### Primitives
 
@@ -607,6 +613,50 @@ when durable) and opened again as a walk opens it, a folder that is there is a s
 decided by the link mode as a write decides it (`LinkRefused` at `Block`; at `Within` a link to a folder under a folder
 root is a folder that exists and any other target is refused; at `Follow` a link to a folder is a folder that exists),
 and a file, a link to a file, or a dangling link is `Exists`; nothing is ever created through a link (decision C15).
+
+**Move** (`Scope.Move`, `Scope.TryMove`; one method for a file, a folder, and a link) is an operation on names: it never
+follows a link at the source or at the destination and never copies (decision C15). The steps, in the order of
+*Fault Precedence* (decision C14, G7):
+
+1. **Gates, both paths, before any walk**: the lexical decision, a read-only scope or a file root (`Denied`), and an
+   unreported reduced root (`NetworkRefused` for `Move`; the `Try` form performs the move and marks the decision).
+2. **Walk**: the folders of the source, then of the destination, are reached with the link-aware walk of every
+   operation (the first fault wins). Missing destination folders are created only after every decision below is made,
+   so a refused move creates no folder.
+3. **Rules of the names**: the source, then an existing destination, are read without following and judged by the shared
+   name rule: a link at `Block` is `LinkRefused` (naming the link as written), and a hard-linked file in the contained
+   modes is `HardLinkRefused` unless `AllowHardLinks` (the source, and an existing destination also without
+   `overwrite`), after which only that name is moved or replaced (decision C14, G2 and G3). `Within` and `Follow` move a
+   link source as a name and do not check its target again (G6).
+4. **Own checks**: a missing source is `NotFound`; folders on different mounts, or a source folder that is itself
+   another mount point, are `MountCrossing` (nothing is copied, the hint says to copy and then delete); a root, or a
+   folder that holds a root, as source or destination is `NotRegularFile` and the file of a file root is `Denied`, all
+   decided by file identity read from the held handles at move time and never by path text; a folder moved into itself
+   or its own subtree is `Unsupported` (by identity; a chain that cannot be read is left to the operating system, which
+   refuses it too); an existing destination is `Exists` unless `overwrite` is set and it is a file or a link name
+   (a link to a folder included), which is then replaced as a name in one step; a folder never replaces an entry and
+   nothing replaces a folder, a special file at the destination is `Exists`, and so is a destination that is the source
+   (the same entry, so a case-only rename is refused and a two-step rename works).
+5. **Deny seam**: `AccessEvaluator.CheckMoveEnds` is called with both ends after these checks and before anything is
+   created or renamed; it carries no deny logic yet (the deny patterns are planned, issue 58) and allows every pair.
+6. **Rename**: the missing destination folders are created, then one operation relative to the held folders of both
+   ends renames the name: an exclusive rename for a free destination (a name created in between is `Exists`, never
+   overwritten; a folder is always exclusive) and a replacing rename only for `overwrite` over an existing file or link
+   name. A durable scope then flushes both folders (once when they are the same folder), and on Linux and macOS the
+   destination is confirmed to hold the decided entry, or the move is `Changed` (the rename is by name, threat model
+   R32). On Windows the source is opened relative to its folder without following and compared with the decided entry
+   before the rename, which is done on that handle.
+7. **Output**: the name is at the destination; a refusal is a `PathDecision` with the faults above (no new fault), and
+   an operating-system error keeps its .NET exception type (`UnauthorizedAccessException`, naming the source, for a
+   folder with a file open inside it or a read-only destination that the system refuses to replace; `IOException`, for a
+   sharing violation or a file system without an exclusive rename). A rename that the system reports as across devices
+   is `MountCrossing`.
+
+The rename is `renameat2` with `RENAME_NOREPLACE` on Linux, `renameatx_np` with `RENAME_EXCL` on macOS, and
+`FileRenameInformationEx` (POSIX semantics, replace only when replacing) on Windows; there is no check followed by a
+rename. The name-based managed fallback has no exclusive rename in .NET: a move that must not replace fails with an
+`IOException` unless the destination exists (then `Exists`), and only a replacing move of a file or link name is
+performed, with the reduced guarantees of that fallback (threat model R32).
 
 **Empty-folder deletion** (`Scope.DeleteEmptyFolder`) reaches the parent folder without creating folders and removes
 the name in one operating-system call relative to the parent handle that decides on the entry itself: only a folder that

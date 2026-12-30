@@ -77,7 +77,9 @@ DemaConsulting.FileScope.ResourceLimits.MaxCount.init -> void
 DemaConsulting.FileScope.ResourceLimits.ResourceLimits(long MaxBytes = 16777216, int? MaxCount = null) -> void
 DemaConsulting.FileScope.ResourceResolverExtensions
 DemaConsulting.FileScope.Scope.CreateFolder(string! path) -> bool
+DemaConsulting.FileScope.Scope.Move(string! source, string! destination, bool overwrite = false) -> void
 DemaConsulting.FileScope.Scope.TryCreateFolder(string! path, out bool created, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.Scope.TryMove(string! source, string! destination, bool overwrite, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
 override DemaConsulting.FileScope.ContentLocation.Equals(object? obj) -> bool
 override DemaConsulting.FileScope.ContentLocation.GetHashCode() -> int

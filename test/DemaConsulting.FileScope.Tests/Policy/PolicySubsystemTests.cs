@@ -368,6 +368,46 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates a move through the evaluator, the walker, and the writer together at each link mode: the name rules
+    ///     are the evaluator's (a link at the name is refused at Block and moved as a name otherwise; a hard-linked name is
+    ///     refused unless allowed), a read-only scope is Denied by the evaluator before anything is walked, the identity
+    ///     rules for roots hold through the root set, and a move that all of them allow is made.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether()
+    {
+        // Arrange: root/in -> root/real, root/hl.txt is a second name of an outside file
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        tree.FolderLink("in", tree.R("real"));
+        tree.HardLink("hl.txt", tree.O("secret.txt"));
+        tree.Write("a.txt", "A");
+        using var block = tree.Open(LinkMode.Block);
+        using var within = tree.Open(LinkMode.Within);
+        using var allowing = tree.Open(LinkMode.Within, allowHardLinks: true);
+        var readOnly = new AccessEvaluator(within.Roots, readOnly: true);
+
+        // Act
+        var blockLink = block.Writer.Move("in", "in2", overwrite: false, refuseReduced: false);
+        var withinLink = within.Writer.Move("in", "in2", overwrite: false, refuseReduced: false);
+        var hardRefused = within.Writer.Move("hl.txt", "hl2.txt", overwrite: false, refuseReduced: false);
+        var hardAllowed = allowing.Writer.Move("hl.txt", "hl2.txt", overwrite: false, refuseReduced: false);
+        var rootItself = within.Writer.Move(".", "x", overwrite: false, refuseReduced: false);
+        var gate = readOnly.CheckChange("a.txt");
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, blockLink.Fault);
+        Assert.Equal("in", blockLink.LinkPath);
+        Assert.True(withinLink.IsAllowed);
+        Assert.True(Directory.Exists(tree.R("in2")));
+        Assert.Equal(PathFault.HardLinkRefused, hardRefused.Fault);
+        Assert.True(hardAllowed.IsAllowed);
+        Assert.Equal(TestTree.Secret, File.ReadAllText(tree.O("secret.txt")));
+        Assert.Equal(PathFault.NotRegularFile, rootItself.Fault);
+        Assert.Equal(PathFault.Denied, gate.Fault);
+    }
+
+    /// <summary>
     ///     Validates the order of the decisions of a write through the evaluator and the walker together: the read-only
     ///     gate is the evaluator's and needs no walk (Denied for a path that a walk would refuse), the walk's first fault
     ///     (a folder link on the way) is reported before the rule of the final name, and the rule of a hard-linked final

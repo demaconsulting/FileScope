@@ -48,7 +48,16 @@ in (decision D5).
 **Write side** - by joined path: `CreateFile` uses `File.OpenHandle` with `FileMode.CreateNew` and sharing deletion (so
 the name can be replaced while held), reporting an existing name, including a dangling link, as `Exists`; `CreateFolder`
 uses `Directory.CreateDirectory` after checking that the folder exists and the name does not; `ReplaceName` uses
-`File.Move` with overwrite; `FlushFile` is the shared `FileSystemPrimitives.FlushToDisk` on the file's handle and
+`File.Move` with overwrite; `MoveName` (0.4.0, issue 57) joins the two folders' paths with the two names and reports a
+missing source name as `NotFound`. .NET has no exclusive rename, so a move that must not replace cannot be made without
+a check and then a rename, and the unit never does that: with `replace` false an existing destination name (also a
+link, a dangling one included) is reported as `Exists`, and a free destination **fails closed** with an `IOException`
+and nothing is moved. Only a replacing move of a file or a link name is performed, with `File.Move` with overwrite by
+the joined paths, which replaces a link at the destination as a name (a folder source with `replace` is `Exists`,
+a folder is never replaced, and `UnauthorizedAccessException` is `AccessDenied`, `DirectoryNotFoundException`
+`NotFound`); `expected` is not compared and the guarantees are reduced like every operation of this unit (threat model
+R11), so a folder or a free name cannot be moved on these primitives; `FlushFile` is the shared
+`FileSystemPrimitives.FlushToDisk` on the file's handle and
 `FlushFolder` does nothing (.NET cannot open a folder as a file to flush it; threat model R25); `DeleteChild` removes a
 link with `Directory.Delete` (a folder link on Windows) or `File.Delete`, never its target, and reports a folder as
 `IsFolder`; `DeleteTreeEntry` reports a missing name as `NotFound`, removes a link, a file (clearing the read-only

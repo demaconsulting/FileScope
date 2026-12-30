@@ -198,6 +198,37 @@ sections:
                   - OutputWriter_CreateFolder_NameTakenBetweenReadAndCreation_JudgedByWhatIsThere
                   - OutputWriter_CreateFolder_SwappedForLinkAfterCreation_RefusedNothingEntered
 
+              - id: FileScope-Writing-OutputWriter-Move
+                title: >-
+                  The OutputWriter unit shall move one name, a file, a folder, or a link as the link itself, relative to
+                  the verified handles of the folders of both ends, deciding everything before it creates a folder or
+                  renames: read the names without following them and decide them in the fixed order (the gates of both
+                  paths, the walks, the name rules of the source and of an existing destination, then a missing source,
+                  two mounted file systems, a root or a folder holding one by identity, the file of a file root, a folder
+                  moved into itself, and the destination entry), refuse an existing destination with the Exists fault
+                  unless the caller asked to overwrite and it is a file or a link name, a folder at the destination, a
+                  folder replacing anything, and a destination that is the source, take the decision of the deny-pattern
+                  place for both ends, and only then create the missing destination folders and rename, exclusively for a
+                  free destination and for every folder, so that a name created in between is Exists and never replaced, and
+                  failing the move where the system cannot rename exclusively; flush both folders once each when durable;
+                  where opened names are not pinned, confirm that the destination holds the entry that was decided on and
+                  report the Changed fault otherwise; map the result of the rename to a decision or an exception; and
+                  refuse with the NetworkRefused fault, when asked, a move that ran with reduced guarantees, before any
+                  change.
+                justification: |
+                  Decomposes FileScope-Writing-Move (issue 57, decision C15). Every step is relative to the two held
+                  folders, so nothing is moved by path, and no check is followed by a separate rename. The source of
+                  the rename is named on Linux and macOS, so the source entry swapped after it was read is moved as
+                  whatever it is now, inside the verified folder, and reported as Changed afterwards (threat model R32,
+                  the class of R23); Windows decides on the handle that it renames. A refused move creates no folder
+                  because the missing folders are created from a callback of the walk, once everything is decided.
+                tests:
+                  - OutputWriter_Move_FreeAndExistingDestination_ExclusiveOrReplacingRename
+                  - OutputWriter_Move_DurableAndRelaxed_FlushesBothFoldersOnceWhenOneFolder
+                  - OutputWriter_Move_Refused_CreatesNoFolderAndRenamesNothing
+                  - OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions
+                  - OutputWriter_Move_NullArgumentsAndOutsideDestination_ThrowOrRefuseBeforeAnyRead
+
               - id: FileScope-Writing-OutputWriter-DeleteEmptyFolder
                 title: >-
                   The OutputWriter unit shall remove a name in its verified folder only when the entry is a folder that

@@ -889,6 +889,87 @@ public class ScopeTests
     }
 
     /// <summary>
+    ///     Validates moving through the Scope facade in every mode: the throwing form moves a file and a folder and creates
+    ///     missing destination folders, an existing destination is a PathException with Exists, a missing source is a
+    ///     FileNotFoundException, and the Try form reports the same with its decision; a null argument is an
+    ///     ArgumentNullException (naming the argument) and a disposed scope an ObjectDisposedException.
+    /// </summary>
+    [Fact]
+    public void Scope_Move_FileFolderExistingMissingAndArguments_PerMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt", "F");
+            tree.Write("taken.txt", "T");
+            tree.Write("dir/x.txt", "X");
+            var scope = tree.OpenScope(mode);
+
+            // Act
+            scope.Move("f.txt", "new/g.txt");
+            scope.Move("dir", "dir2");
+            var tried = scope.TryMove("new/g.txt", "h.txt", false, out var triedDecision);
+            var exists = Assert.Throws<PathException>(() => scope.Move("h.txt", "taken.txt"));
+            var replaced = scope.TryMove("h.txt", "taken.txt", true, out var replacedDecision);
+            var missing = Assert.Throws<FileNotFoundException>(() => scope.Move("missing.txt", "x.txt"));
+            var tryMissing = scope.TryMove("missing.txt", "x.txt", false, out var missingDecision);
+            var nullSource = Assert.Throws<ArgumentNullException>(() => scope.Move(null!, "x"));
+            var nullDestination = Assert.Throws<ArgumentNullException>(() => scope.TryMove("f.txt", null!, false, out _));
+            scope.Dispose();
+            var disposed = Assert.Throws<ObjectDisposedException>(() => scope.Move("taken.txt", "late.txt"));
+            var disposedTry = Assert.Throws<ObjectDisposedException>(() => scope.TryMove("taken.txt", "late.txt", false, out _));
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(tried, label);
+            Assert.True(triedDecision.IsAllowed);
+            Assert.Equal(PathFault.Exists, exists.Fault);
+            Assert.True(replaced, label);
+            Assert.True(replacedDecision.IsAllowed);
+            Assert.Equal("F", File.ReadAllText(tree.R("taken.txt")));
+            Assert.NotNull(missing);
+            Assert.False(tryMissing);
+            Assert.Equal(PathFault.NotFound, missingDecision.Fault);
+            Assert.Equal("source", nullSource.ParamName);
+            Assert.Equal("destination", nullDestination.ParamName);
+            Assert.NotNull(disposed);
+            Assert.NotNull(disposedTry);
+            Assert.Equal("X", File.ReadAllText(tree.R("dir2/x.txt")));
+            Assert.False(File.Exists(tree.R("late.txt")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that moving is a change: a read-only scope refuses it with Denied (an access refusal) before anything
+    ///     is read or created, in every mode, whichever end is outside or missing.
+    /// </summary>
+    [Fact]
+    public void Scope_Move_ReadOnlyScope_DeniedNothingMovedOrCreated()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("f.txt");
+            using var readOnly = tree.OpenScope(mode, readOnly: true);
+
+            // Act
+            var moved = readOnly.TryMove("f.txt", "new/g.txt", false, out var decision);
+            var thrown = Assert.Throws<PathAccessException>(() => readOnly.Move("f.txt", "g.txt"));
+            var missing = readOnly.TryMove("missing.txt", "g.txt", true, out var missingDecision);
+
+            // Assert
+            Assert.False(moved || missing, mode.ToString());
+            Assert.Equal(PathFault.Denied, decision.Fault);
+            Assert.Equal(PathFault.Denied, thrown.Fault);
+            Assert.Equal(PathFault.Denied, missingDecision.Fault);
+            Assert.True(File.Exists(tree.R("f.txt")));
+            Assert.False(Directory.Exists(tree.R("new")));
+        }
+    }
+
+    /// <summary>
     ///     Validates the empty-folder deletion in every mode: an empty folder is removed; a folder with an entry is refused
     ///     with NotEmpty and kept; a link to an empty folder is refused with LinkRefused and neither removed nor followed;
     ///     a file and a missing name are FileNotFoundException, nothing removed.

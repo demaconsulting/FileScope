@@ -25,6 +25,9 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <summary>The fcntl command that asks the drive to write its cache to permanent storage (F_FULLFSYNC, sys/fcntl.h).</summary>
     private const int FFullFsync = 51;
 
+    /// <summary>Do not replace an existing destination (RENAME_EXCL, sys/stdio.h).</summary>
+    private const uint RenameExcl = 0x00000004;
+
     /// <summary>Inappropriate ioctl for the device (ENOTTY, sys/errno.h), a refused F_FULLFSYNC.</summary>
     private const int ENotTy = 25;
 
@@ -198,6 +201,15 @@ internal sealed partial class MacPrimitives : PosixPrimitives
 
     /// <inheritdoc/>
     protected override int ONoFollow => 0x100;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    ///     <c>renameatx_np</c> with <c>RENAME_EXCL</c> (macOS 10.12 and later): an existing destination, a dangling link
+    ///     included, fails with <c>EEXIST</c> and nothing is moved; a volume that does not support it fails with
+    ///     <c>ENOTSUP</c>, which the move reports as an error and never replaces by a check and a rename.
+    /// </remarks>
+    protected override int RenameExclusive(int fromDirectory, string from, int toDirectory, string to) =>
+        MacNative.RenameAtExclusive(fromDirectory, from, toDirectory, to, RenameExcl);
 
     /// <inheritdoc/>
     protected override int ODirectory => 0x100000;
@@ -523,6 +535,17 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// </summary>
     private static partial class MacNative
     {
+        /// <summary>Renames a name relative to folder descriptors without replacing an existing destination (renameatx_np).</summary>
+        /// <param name="fromDirectory">The source folder descriptor.</param>
+        /// <param name="from">The source name.</param>
+        /// <param name="toDirectory">The destination folder descriptor.</param>
+        /// <param name="to">The destination name.</param>
+        /// <param name="flags">The RENAME_* flags (RENAME_EXCL).</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "renameatx_np", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int RenameAtExclusive(int fromDirectory, string from, int toDirectory, string to, uint flags);
+
         /// <summary>
         ///     Creates a name relative to a folder descriptor with a mode on Apple Arm64 (openat, whose mode is variadic).
         /// </summary>

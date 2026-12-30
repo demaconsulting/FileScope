@@ -519,6 +519,42 @@ public class ManagedPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates the name-based move: a move that must not replace fails closed with an I/O error where the name is
+    ///     free (.NET has no exclusive rename, and a check and a rename is never made), is reported as existing where it is
+    ///     not, a missing source is missing, and a move that replaces a file moves it by name, a link at the destination
+    ///     replaced as a name.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_MoveName_ExclusiveFailsClosedReplaceMovesByName()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        tree.Write("old.txt", "OLD");
+        tree.Folder("d");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        var identity = new FileIdentity(0, 0);
+
+        // Act
+        var free = Record.Exception(() => primitives.MoveName(root, "a.txt", root, "free.txt", identity, replace: false));
+        var taken = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replace: false);
+        var missing = primitives.MoveName(root, "nothing", root, "x", identity, replace: false);
+        var folder = primitives.MoveName(root, "d", root, "old.txt", identity, replace: true);
+        var replaced = primitives.MoveName(root, "a.txt", root, "old.txt", identity, replace: true);
+
+        // Assert
+        Assert.IsType<IOException>(free);
+        Assert.False(File.Exists(tree.R("free.txt")));
+        Assert.Equal(ChangeStatus.Exists, taken);
+        Assert.Equal(ChangeStatus.NotFound, missing);
+        Assert.Equal(ChangeStatus.Exists, folder);
+        Assert.Equal(ChangeStatus.Done, replaced);
+        Assert.Equal("A", File.ReadAllText(tree.R("old.txt")));
+        Assert.False(File.Exists(tree.R("a.txt")));
+    }
+
+    /// <summary>
     ///     Validates that the managed primitives report no mount identifier (System.IO cannot identify a mount) and do not
     ///     claim HandleMount.
     /// </summary>

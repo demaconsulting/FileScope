@@ -514,7 +514,8 @@ and hard links. A stream that must have the new file at its name from the first 
 `CreateOrReplace`, which replaces the destination when it is opened instead of truncating it (see *Writing a Log That
 Survives a Crash*). An output that must keep its previous content until the new one is complete uses `OpenWriteAtomic`
 or `Write`, which also replace a delete-and-`CreateNew` sequence that loses the old content when the second step fails.
-There is no public move or replace operation; `OpenWriteAtomic` and `Write` cover those uses.
+There is no public in-place replace operation; `OpenWriteAtomic` and `Write` cover that use, and `Move` renames a name
+(see *Moving or Renaming a File or Folder*).
 
 ## Writing a Log That Survives a Crash
 
@@ -702,9 +703,9 @@ No operation runs with reduced guarantees without a report:
 - When `HasRaceSafety` is true, the operation reports it: every `Try` form in its decision, and `OpenRead`, `List`,
   `GetInfo`, and `Glob` in their result objects.
 - The forms whose result cannot carry the report (`ReadAllBytes`, `ReadAllText`, `Exists`, `WriteFile`, `WriteAllText`,
-  `CreateNew`, `CreateFolder`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf`) refuse such an operation in a scope that
-  reports race safety with `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A write,
-  creation, or deletion is refused before anything is changed, and `DeleteIf` before its predicate runs.
+  `CreateNew`, `CreateFolder`, `Move`, `Delete`, `DeleteEmptyFolder`, and `DeleteIf`) refuse such an operation in a
+  scope that reports race safety with `NetworkRefused`, a `PathAccessException` whose message names the `Try` form. A
+  write, creation, move, or deletion is refused before anything is changed, and `DeleteIf` before its predicate runs.
 
 A host that accepts reduced guarantees therefore uses the `Try` forms or the result objects wherever a mount inside a
 root may be met. Where the platform reports mounts, reduced guarantees never cover a mount of a local file system inside
@@ -747,6 +748,64 @@ created folder is flushed on Linux and macOS. The throwing form refuses a creati
 `NetworkRefused`, before anything is created, in a scope that reports race safety; the `Try` form performs and marks it.
 No fault is new, and `ScratchDirectory.CreateFolder` is a different method: a fixture helper that returns a path.
 
+## Moving or Renaming a File or Folder
+
+```csharp
+scope.Move("artifacts/draft.md", "artifacts/2026/final.md");                    // Exists if the destination exists
+scope.Move("artifacts/draft.md", "artifacts/2026/final.md", overwrite: true);   // replaces a file or link there
+
+if (!scope.TryMove("build/output", "artifacts/output", overwrite: false, out var decision))
+{
+    log.Info($"Not moved: {decision.Message}");
+}
+```
+
+`Move` moves or renames a file, a folder, or a link: one method for all three. It is a **name operation**: it never
+follows a link, at the source or at the destination, and it never copies. The missing folders of the destination are
+created, but only after every decision is made, so a refused move creates no folder. The move itself is one rename
+relative to the verified handles of both folders (never by path), so a folder on the way swapped for a link cannot
+redirect it, and a destination that someone creates in the meantime is `Exists` and is never overwritten.
+
+**Links** follow the link mode:
+
+| Link mode | A link at the source | A link at the destination |
+| --- | --- | --- |
+| `follow` | Moved as a name, its target untouched | Replaced as a name with `overwrite`, never followed |
+| `within` | Moved as a name, its target untouched | Replaced as a name with `overwrite`, never followed |
+| `block` | Refused with `LinkRefused`, naming it | Refused with `LinkRefused`, naming it |
+
+At `within` and `follow` a moved link's target is **not checked again at move time** (rule G6 of decision C14; a link
+is decided when it is used): a relative link that no longer resolves inside the roots is refused by the next read. A
+link at the destination, a link to a folder or a dangling link included, is replaced as a name only with `overwrite`
+(without it the link is `Exists`) and its target is untouched, so a move replaces a link name where a write at `within`
+would follow it. A link on the way (a folder of the path) is decided as for every operation.
+
+**Hard links** follow rules G2 and G3: in the contained levels a hard-linked source, and an existing hard-linked
+destination (also when `overwrite` is `false`), is refused with `HardLinkRefused` unless the scope sets
+`AllowHardLinks`, and then only that name is moved or replaced while the other names keep their content. `follow` makes
+no hard-link decision.
+
+**An existing destination** is `Exists` unless `overwrite` is `true` **and** the destination is a file or a link name,
+which is then replaced in one step. A folder never replaces an existing entry and nothing replaces a folder: a real
+folder at the destination is `Exists` even with `overwrite`, and so is a special file. A destination that is the source
+itself (the same entry, a hard link of it where hard links are allowed, or the same entry under another case on a
+file system that ignores case) is `Exists`; this refuses a case-only rename, which works as two steps through a
+temporary name. A folder moved into itself or into its own subtree is `Unsupported`.
+
+**Roots** are decided by file identity, never by path text: a root, or a folder that holds a root anywhere inside it, is
+refused with `NotRegularFile` (the place of a root that cannot be determined refuses too). The file of a file root, as
+source or destination, is `Denied`, and so is every move in a read-only scope. **A move between two mounted file
+systems is refused with `MountCrossing` and never copies**: copy the content to the destination and then delete the
+original.
+
+When a move fails, the first of the usual faults is reported (the gates of both paths, the walk of the source and then
+of the destination folders, the rules of the names, then the move's own checks: a missing source is `NotFound`). On
+Linux and macOS the rename must be exclusive (`renameat2` with `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL`); a
+file system or kernel without it fails the move and nothing is moved, never a check followed by a rename (see *Platform
+Notes*). When durable, both folders are flushed on Linux and macOS. The throwing form refuses a move reached with
+reduced guarantees with `NetworkRefused`, before anything is created or moved, in a scope that reports race safety; the
+`Try` form performs and marks it. No fault is new.
+
 ## Deleting a File or Link
 
 ```csharp
@@ -758,7 +817,8 @@ and G2): at `block` a link is refused with `LinkRefused` (`block` never touches 
 `follow`, or remove the link by other means), and in the contained levels a hard-linked name is refused with
 `HardLinkRefused` unless the scope sets `AllowHardLinks`, and then only that name is removed. A missing name is
 `NotFound` and a folder `NotRegularFile`, reported before the name rules. This changed in 0.4.0: 0.1.0 to 0.3.0 removed
-a link at every level. See *Rules for Delete and Move* in *Concepts*.
+a link at every level. See *Rules for Delete and Move* in *Concepts*. To rename or move an entry, use `Move`
+(see *Moving or Renaming a File or Folder*).
 
 ## Deleting an Empty Folder
 

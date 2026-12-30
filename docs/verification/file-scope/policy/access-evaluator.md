@@ -198,3 +198,13 @@ root is known (decision C13):
 
 - `AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName` - every name is allowed in the block and
   follow modes (no deny patterns exist yet) and a null path throws `ArgumentNullException`.
+
+**FileScope-Policy-AccessEvaluator-MoveEnds** - the place where both ends of a move are decided together (issue 57,
+decision C15), the seam where the deny patterns of issue 58 will re-check the source, the destination, and the contents
+of a folder; the name rules of a move are not here but in *NameEntry*, which a move shares with the other operations:
+
+- `AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds` - with no deny patterns yet, a free
+  destination and a replacing move of a link source onto an existing file are allowed in the block mode and in the
+  follow mode (roots, segments, and entries as the scope would hand them over), and a null argument throws
+  `ArgumentNullException`. The scenario carries no deny logic; it pins that nothing is refused today and keeps the
+  call site that part 3 will fill.

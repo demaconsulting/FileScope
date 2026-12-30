@@ -8,7 +8,7 @@ package FileScope_Interfaces {
     }
 
     port def ScopeApi {
-        doc /* Public scope operations: Scope (including the resolver form TryOpen of IResourceResolver, the replace-at-open stream CreateOrReplace, the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists, the folder creation CreateFolder and TryCreateFolder, the safe deletions DeleteEmptyFolder and DeleteIf, and the stale-temporary cleanup DeleteStaleTemporaries with their Try forms, and the static IsTemporaryName), ScopeOptions (with the Durability of atomic writes), LinkMode, Durability, and FileAccessCommandLine. */
+        doc /* Public scope operations: Scope (including the resolver form TryOpen of IResourceResolver, the replace-at-open stream CreateOrReplace, the non-throwing existence checks TryExists, TryFileExists, and TryFolderExists, the folder creation CreateFolder and TryCreateFolder, the move and rename Move and TryMove, the safe deletions DeleteEmptyFolder and DeleteIf, and the stale-temporary cleanup DeleteStaleTemporaries with their Try forms, and the static IsTemporaryName), ScopeOptions (with the Durability of atomic writes), LinkMode, Durability, and FileAccessCommandLine. */
     }
 
     port def GlobApi {
@@ -16,7 +16,7 @@ package FileScope_Interfaces {
     }
 
     port def OutputApi {
-        doc /* Public writing operations reached through Scope (whole, streamed, and replace-at-open writes, exclusive creation, and deletion of a file, an empty folder, or an inspected file), plus ScratchDirectory with its write and folder helpers, native-name resolution, and link fixtures (LinkKind, TryCreateLink, CanCreateLink, IsLinkRequired, RequireLink, LinkUnavailableException). */
+        doc /* Public writing operations reached through Scope (whole, streamed, and replace-at-open writes, exclusive creation, folder creation, move and rename of a file, a folder, or a link as a name, and deletion of a file, an empty folder, or an inspected file), plus ScratchDirectory with its write and folder helpers, native-name resolution, and link fixtures (LinkKind, TryCreateLink, CanCreateLink, IsLinkRequired, RequireLink, LinkUnavailableException). */
     }
 
     port def PrimitivesApi {

@@ -148,6 +148,31 @@ that no sharing mode refuses and that needs no read access, and reports the kind
 (`KindOf`), the identity as `GetInfo` reports it, and no permission bits; a gone name is `null` and
 `STATUS_ACCESS_DENIED` throws `UnauthorizedAccessException`.
 
+**Move** (0.4.0, issue 57) - `MoveName` opens the source name relative to the held source folder with
+`DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE` and `FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT`, so a
+junction or symbolic link is the entry that is held and renamed (never its target), and a file or a folder is held as
+itself. A gone name is `NotFound`, `STATUS_ACCESS_DENIED` is `AccessDenied`, and any other failure of the open throws.
+The identity of the opened handle is compared with `expected`; a different entry is `Changed`, decided on the very
+handle that is then renamed, so there is no window between the decision and the change. The handle is renamed with
+`NtSetInformationFile` and `FileRenameInformationEx` (`POSIX_SEMANTICS`, plus `REPLACE_IF_EXISTS` only when `replace` is
+true) and the held **destination** folder handle as the `RootDirectory` of the new name, so no name above either folder
+is resolved; where the class or the flags are not supported (`STATUS_INVALID_INFO_CLASS`, `STATUS_INVALID_PARAMETER`,
+or `STATUS_NOT_SUPPORTED`) it falls back to `FileRenameInformation` with the same replace flag. Without `replace` an
+existing destination fails with `STATUS_OBJECT_NAME_COLLISION`, which is `Exists`, so the move is exclusive. The status
+is classified as follows: success `Done`; `STATUS_OBJECT_NAME_COLLISION`, `STATUS_FILE_IS_A_DIRECTORY`,
+`STATUS_NOT_A_DIRECTORY`, and `STATUS_DIRECTORY_NOT_EMPTY` `Exists`; `STATUS_NOT_SAME_DEVICE` (`0xC00000D4`)
+`CrossDevice`; a gone name or path `NotFound`; `STATUS_ACCESS_DENIED` and `STATUS_CANNOT_DELETE` `Exists` when the move
+replaces and the destination name holds a real folder (the private `HoldsFolder` reads the entry's attributes through
+an attributes-only open with `FILE_OPEN_REPARSE_POINT`, so a junction or directory symbolic link, which also has the
+folder attribute but is replaced as a name, never reaches it), otherwise `AccessDenied`; every other status throws an
+`IOException` through `ThrowIfFailed`. Measured on NTFS on the development machine: a junction at the destination is
+replaced as a name with the target untouched, and a real folder at the destination is never replaced (`Exists`); a
+folder with a file open inside it is denied by the system (`AccessDenied`, an `UnauthorizedAccessException` above); a
+source, or a folder, that another process holds open without `FILE_SHARE_DELETE` fails with a sharing violation (an
+`IOException` with error 32) and nothing is moved; a read-only destination file is not overridden (`AccessDenied`);
+and folder renames use POSIX semantics. Moving a folder into its own subtree is decided by identity above this unit
+before the operating system is asked; the system itself would deny it.
+
 #### Error Handling
 
 `OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED` to
@@ -169,7 +194,8 @@ the end of the listing.
 
 - FileSystemPrimitives (interface and types)
 - `PathRules.Windows` from the Paths subsystem (see *PathSyntax*) and `LinkMode` from the Policy subsystem
-- `ntdll.dll` (`NtCreateFile`, `NtQueryVolumeInformationFile`, `RtlNtStatusToDosError`) and `kernel32.dll`
+- `ntdll.dll` (`NtCreateFile`, `NtSetInformationFile` for renames and deletions, `NtQueryVolumeInformationFile`,
+  `RtlNtStatusToDosError`) and `kernel32.dll`
   (`CreateFileW`, `GetFileInformationByHandle`, `GetFileInformationByHandleEx` with the `FileAttributeTagInfo`,
   `FileStandardInfo`, `FileIdInfo`, `FileRemoteProtocolInfo`, and full-directory classes,
   `GetVolumeInformationByHandleW`, `GetFinalPathNameByHandleW`, `DeviceIoControl`)

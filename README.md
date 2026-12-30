@@ -28,7 +28,7 @@ You choose one of three security levels, and each level is fixed:
 
 At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the caller takes responsibility. Level 3 is the
 default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
-either contained level, to reads, writes, and deletions alike.
+either contained level, to reads, writes, deletions, and moves alike.
 
 A write is made at a name, and a symbolic link or junction at that name means what the level says:
 
@@ -70,6 +70,26 @@ already there (a root included) as a success that creates nothing, and never cre
 a file or a dangling link is refused with `Exists`, and no folder is created from a link's text. A file root or a
 read-only scope refuses it with `Denied`.
 
+`Move` renames or moves a file, a folder, or a link. It is a name operation: it never follows a link at the source or at
+the destination and never copies. A link at the source is moved as a name, its target untouched; a link at the
+destination (to a file or to a folder, dangling or not) is replaced as a name, never followed, and only when the caller
+asks for `overwrite`:
+
+| Level | `Move` of a link, or onto a link | `Move` of a hard-linked name, or onto one |
+| --- | --- | --- |
+| 1. Anything goes | Moved or replaced as a name, never followed | Moved or replaced |
+| 2. I have links but stay under my roots | Moved or replaced as a name | Refused unless `AllowHardLinks` |
+| 3. Trust nothing (default) | Refused at either end (`Block` never touches one) | Refused unless `AllowHardLinks` |
+
+At levels 2 and 3 a hard-linked source, or a hard-linked destination that would be replaced, moves or is replaced as
+that name only (the other names keep their content); a moved link's target is not checked again at the move, a link
+being decided when it is used. An existing destination is `Exists` unless `overwrite` is set and it is a file or a link
+name; a folder never replaces anything and is never replaced. A root, or a folder that holds a root, is not moved
+(decided by file identity), and the file of a file root is not moved; a read-only scope refuses every move. A move
+between mounted file systems is refused with `MountCrossing` and never copies. A move refused by a decision creates no
+folder. The move is one rename relative to the verified folders of both ends that never replaces a destination that was
+not meant to be replaced; where the system cannot do that it fails and moves nothing.
+
 At level 1 a write never goes through a link **at the final name**, which is replaced as a name, but a link to a
 folder **on the way** is followed like any path there, so a write to `linked-folder/out.pdf` lands wherever the link
 leads. That is inherent to level 1, which has no roots; levels 2 and 3 are what stop it.
@@ -99,7 +119,10 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   check-then-write gap, and creates missing folders
 - 📁 **Folder Creation**: `CreateFolder` creates a folder and its missing parents relative to verified handles, is
   idempotent, never creates anything through a link, and has a `TryCreateFolder` form
-- 🪢 **Hard-Link Refusal**: Contained scopes won't read, report on, write, or delete a hard-linked file unless allowed
+- 🚚 **Move and Rename**: `Move` renames or moves a file, a folder, or a link as a name, never follows a link, never
+  copies, replaces an existing file or link only with `overwrite`, and has a `TryMove` form
+- 🪢 **Hard-Link Refusal**: Contained scopes won't read, report on, write, delete, or move a hard-linked file unless
+  allowed
 - 🎯 **Folder or File Roots**: a file root behaves like a folder root that contains only that file, found by its file
   identity (a different file with the same name, or a case variant, is refused); it is read-only
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less

@@ -95,3 +95,18 @@ sections:
                   - "ubuntu@LinuxPrimitives_ParseStat_X64Layout_ReadsX64Offsets"
                   - "ubuntu@LinuxPrimitives_ParseStat_Arm64Layout_ReadsGenericOffsets"
                   - "ubuntu@PosixPrimitives_GetInfo_RealFile_MatchesManagedMetadata"
+
+              - id: FileScope-Primitives-LinuxPrimitives-MoveName
+                title: >-
+                  On Linux the LinuxPrimitives unit shall make the exclusive rename of a move with renameat2 and
+                  RENAME_NOREPLACE through the syscall entry point (number 316 on x64 and 276 on Arm64, every argument
+                  passed as a 64-bit value), so that an existing destination, a dangling link included, fails with EEXIST
+                  and nothing is moved.
+                justification: |
+                  renameat2 has no C library wrapper before glibc 2.28, so the system call is made directly. The
+                  platform probe (ext4 on WSL 2, kernel 6.6) showed that the flag refuses any existing destination,
+                  including a dangling symbolic link and a folder moved onto a file, that a folder moved into its own
+                  subtree fails with EINVAL, and that plain renameat over a symbolic link replaces the name and leaves its
+                  target untouched.
+                tests:
+                  - "ubuntu@LinuxPrimitives_MoveName_Renameat2NoReplace_MovesFreeNamesRefusesExisting"

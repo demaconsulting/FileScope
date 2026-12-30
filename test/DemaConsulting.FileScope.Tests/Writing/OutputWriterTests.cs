@@ -2792,6 +2792,215 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates the rename a move asks the primitives for: a free destination is an exclusive move (never replaces), an
+    ///     existing file or link name with overwrite is a replacing move, a destination that exists without overwrite is
+    ///     refused before the primitives are asked, and the entry moved is the one decided on (its metadata is read
+    ///     without following a link).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_FreeAndExistingDestination_ExclusiveOrReplacingRename()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a.txt", "A");
+            tree.Write("b.txt", "B");
+            tree.Write("old.txt", "OLD");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            using var scope = tree.Open(mode, primitives);
+
+            // Act
+            var free = scope.Writer.Move("a.txt", "free.txt", overwrite: false, refuseReduced: false);
+            var refused = scope.Writer.Move("b.txt", "old.txt", overwrite: false, refuseReduced: false);
+            var replaced = scope.Writer.Move("b.txt", "old.txt", overwrite: true, refuseReduced: false);
+            var overwriteFree = scope.Writer.Move("free.txt", "second-free.txt", overwrite: true, refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(free.IsAllowed, label);
+            Assert.Equal(PathFault.Exists, refused.Fault);
+            Assert.True(replaced.IsAllowed, label);
+            Assert.True(overwriteFree.IsAllowed, label);
+            Assert.Equal(
+                [("a.txt", "free.txt", false), ("b.txt", "old.txt", true), ("free.txt", "second-free.txt", false)],
+                primitives.MoveCalls.Select(call => (call.Source, call.Destination, call.Replace)));
+            Assert.Equal("B", File.ReadAllText(tree.R("old.txt")));
+            Assert.Equal("A", File.ReadAllText(tree.R("second-free.txt")));
+            Assert.False(File.Exists(tree.R("b.txt")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that, when durable, both folders of a move are flushed after the rename (once when it is one folder),
+    ///     that a move to missing folders creates them (and flushes their parents) before the rename, and that, when
+    ///     relaxed, nothing is flushed.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_DurableAndRelaxed_FlushesBothFoldersOnceWhenOneFolder()
+    {
+        foreach (var durability in Enum.GetValues<Durability>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("a/f.txt");
+            tree.Write("a/g.txt");
+            tree.Folder("b");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            var steps = new List<string>();
+            primitives.Before = (operation, argument) =>
+            {
+                if (operation is PrimitiveOperation.CreateFolder or PrimitiveOperation.MoveName)
+                {
+                    steps.Add($"{operation}:{argument}");
+                }
+                else if (operation == PrimitiveOperation.FlushFolder)
+                {
+                    steps.Add("FlushFolder:" + argument);
+                }
+            };
+            using var scope = tree.Open(LinkMode.Block, primitives, durability: durability);
+
+            // Act
+            scope.Writer.Move("a/f.txt", "b/f.txt", overwrite: false, refuseReduced: false);
+            var between = steps.ToList();
+            steps.Clear();
+            scope.Writer.Move("a/g.txt", "a/h.txt", overwrite: false, refuseReduced: false);
+            var sameFolder = steps.ToList();
+            steps.Clear();
+            scope.Writer.Move("a/h.txt", "c/d/h.txt", overwrite: false, refuseReduced: false);
+            var creating = steps.ToList();
+
+            // Assert
+            var durable = durability == Durability.Durable;
+            Assert.Equal(durable ? ["MoveName:f.txt", "FlushFolder:" + tree.R("a"), "FlushFolder:" + tree.R("b")] : ["MoveName:f.txt"], between);
+            Assert.Equal(durable ? ["MoveName:h.txt", "FlushFolder:" + tree.R("a")] : ["MoveName:h.txt"], sameFolder);
+            Assert.Equal(
+                durable
+                    ? ["CreateFolder:c", "FlushFolder:" + tree.Root, "CreateFolder:d", "FlushFolder:" + tree.R("c"), "MoveName:h.txt", "FlushFolder:" + tree.R("a"), "FlushFolder:" + tree.R("c/d")]
+                    : ["CreateFolder:c", "CreateFolder:d", "MoveName:h.txt"],
+                creating);
+            Assert.True(File.Exists(tree.R("c/d/h.txt")), durability.ToString());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a refused move creates no folder and renames nothing, however it is refused (a link in the block
+    ///     mode, an existing destination, a missing source, a folder into itself), and that an allowed move to missing
+    ///     folders creates them before the rename and not before the decision.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_Refused_CreatesNoFolderAndRenamesNothing()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "F");
+        tree.Write("folder/inner.txt", "I");
+        tree.FolderLink("link", tree.Outside);
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var steps = new List<string>();
+        primitives.Before = (operation, argument) =>
+        {
+            if (operation is PrimitiveOperation.CreateFolder or PrimitiveOperation.MoveName)
+            {
+                steps.Add($"{operation}:{argument}");
+            }
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var link = scope.Writer.Move("link", "new/a/x", overwrite: false, refuseReduced: false);
+        var missing = scope.Writer.Move("missing.txt", "new/a/x", overwrite: false, refuseReduced: false);
+        var itself = scope.Writer.Move("folder", "folder/new/a/x", overwrite: false, refuseReduced: false);
+        var refusedSteps = steps.ToList();
+        var createdByRefusals = Directory.Exists(tree.R("new")) || Directory.Exists(tree.R("folder/new"));
+        var allowed = scope.Writer.Move("f.txt", "new/a/x.txt", overwrite: false, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, link.Fault);
+        Assert.Equal(PathFault.NotFound, missing.Fault);
+        Assert.Equal(PathFault.Unsupported, itself.Fault);
+        Assert.Empty(refusedSteps);
+        Assert.False(createdByRefusals);
+        Assert.True(allowed.IsAllowed);
+        Assert.Equal(["CreateFolder:new", "CreateFolder:a", "MoveName:x.txt"], steps);
+        Assert.Equal("F", File.ReadAllText(tree.R("new/a/x.txt")));
+    }
+
+    /// <summary>
+    ///     Validates how the outcomes of the operating system's rename become decisions: a name taken in between is Exists
+    ///     (never replaced), a vanished source or folder is Changed, another file system is MountCrossing, an invalid
+    ///     target is Unsupported, an entry that is not the one decided on is Changed, and a denial is an
+    ///     UnauthorizedAccessException naming the source (the outcomes are forced; nothing is moved).
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_RenameOutcomes_MappedToDecisionsOrExceptions()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "F");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives);
+        PathDecision Forced(ChangeStatus status)
+        {
+            primitives.ForceMoveStatus = status;
+            return scope.Writer.Move("f.txt", "g.txt", overwrite: false, refuseReduced: false);
+        }
+
+        // Act
+        var exists = Forced(ChangeStatus.Exists);
+        var notFound = Forced(ChangeStatus.NotFound);
+        var crossDevice = Forced(ChangeStatus.CrossDevice);
+        var invalid = Forced(ChangeStatus.InvalidTarget);
+        var changed = Forced(ChangeStatus.Changed);
+        var denied = Assert.Throws<UnauthorizedAccessException>(() => Forced(ChangeStatus.AccessDenied));
+
+        // Assert
+        Assert.Equal(PathFault.Exists, exists.Fault);
+        Assert.Equal(PathFault.Changed, notFound.Fault);
+        Assert.Equal(PathFault.MountCrossing, crossDevice.Fault);
+        Assert.Equal(PathFault.Unsupported, invalid.Fault);
+        Assert.Equal(PathFault.Changed, changed.Fault);
+        Assert.Contains("'f.txt'", denied.Message, StringComparison.Ordinal);
+        Assert.Equal("F", File.ReadAllText(tree.R("f.txt")));
+        Assert.False(File.Exists(tree.R("g.txt")));
+    }
+
+    /// <summary>
+    ///     Validates the arguments of a move: a null source or destination throws, and a move whose gates refuse (an
+    ///     outside destination) is refused before the source is read.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_NullArgumentsAndOutsideDestination_ThrowOrRefuseBeforeAnyRead()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("f.txt", "F");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        var reads = 0;
+        primitives.Before = (operation, _) =>
+        {
+            if (operation is PrimitiveOperation.StatChild or PrimitiveOperation.OpenChild)
+            {
+                reads++;
+            }
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives);
+
+        // Act
+        var nullSource = Assert.Throws<ArgumentNullException>(() => scope.Writer.Move(null!, "x", false, false));
+        var nullDestination = Assert.Throws<ArgumentNullException>(() => scope.Writer.Move("f.txt", null!, false, false));
+        var outside = scope.Writer.Move("f.txt", tree.O("g.txt"), overwrite: false, refuseReduced: false);
+
+        // Assert
+        Assert.NotNull(nullSource);
+        Assert.NotNull(nullDestination);
+        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
+        Assert.Equal(0, reads);
+        Assert.True(File.Exists(tree.R("f.txt")));
+    }
+
+    /// <summary>
     ///     Records the creations, replacements, and folder flushes of a change, in order: "CreateFile", "CreateFolder",
     ///     "ReplaceName", and "FlushFolder:" with the real path of the flushed folder.
     /// </summary>

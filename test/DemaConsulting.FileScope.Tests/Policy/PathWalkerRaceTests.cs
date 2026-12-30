@@ -1175,6 +1175,16 @@ public class PathWalkerRaceTests
             inner.ReplaceName(folder, source, sourceName, destinationName);
 
         /// <inheritdoc/>
+        public ChangeStatus MoveName(
+            FsHandle sourceFolder,
+            string sourceName,
+            FsHandle destinationFolder,
+            string destinationName,
+            FileIdentity expected,
+            bool replace) =>
+            inner.MoveName(sourceFolder, sourceName, destinationFolder, destinationName, expected, replace);
+
+        /// <inheritdoc/>
         public void FlushFile(FsHandle file) => inner.FlushFile(file);
 
         /// <inheritdoc/>

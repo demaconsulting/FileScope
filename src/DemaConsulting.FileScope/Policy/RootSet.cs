@@ -775,6 +775,65 @@ internal sealed class RootSet : IDisposable
     public bool IsRoot(FileIdentity identity) => Roots.Any(root => root.Identity == identity);
 
     /// <summary>
+    ///     Decides whether an entry is the file of a file root, by identity.
+    /// </summary>
+    /// <remarks>
+    ///     What a file root grants is its file, by identity (<see cref="HeldRoot.LeafIdentity"/>), however the entry was
+    ///     reached or spelled.
+    /// </remarks>
+    /// <param name="identity">The identity of an entry.</param>
+    /// <returns>True when a file root was opened on a file with that identity.</returns>
+    public bool IsFileRootLeaf(FileIdentity identity) => Roots.Any(root => root.IsFile && root.LeafIdentity == identity);
+
+    /// <summary>
+    ///     Decides whether an open folder is the folder with a given identity or lies inside it, from the folders the file
+    ///     system says its path stands in.
+    /// </summary>
+    /// <remarks>
+    ///     The path of the folder is read from its handle now and walked name by name from the file-system root (see
+    ///     <see cref="Trace"/>), and the identity of every folder the walk stands in is compared; no text is compared with
+    ///     the text of any other path, so every spelling of a folder, a link or junction on the way, an alias, and a case or
+    ///     short-name variant are the folders they are. A folder whose path cannot be read or walked by names (no real
+    ///     path, a name that is gone, a folder that cannot be opened) is unknown, never a no.
+    /// </remarks>
+    /// <param name="folder">The open folder.</param>
+    /// <param name="ancestor">The identity of the folder that may hold it, or be it.</param>
+    /// <returns>True when the folder is, or lies inside, the folder with that identity; false when it does not; <see langword="null"/> when that cannot be told.</returns>
+    public bool? StandsInside(FsHandle folder, FileIdentity ancestor)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        try
+        {
+            if (Primitives.GetRealPath(folder) is not { } realPath)
+            {
+                return null;
+            }
+
+            var landing = Trace(Primitives, FsPath.Resolve(BaseDirectory, realPath, Rules), (identity, _) => identity == ancestor, namesLeft: 0, PathWalker.MaxLinks);
+            return landing is null ? null : landing.Container is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PathException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     Decides whether a folder is, or holds somewhere below it, a root of the scope, by identity.
+    /// </summary>
+    /// <remarks>
+    ///     A folder that holds a root (the root's folder, or any folder above it, including the folder that holds a file
+    ///     root's file) cannot be moved without moving the root away from the path the scope's callers know it by. Decided
+    ///     from the folders each root's held handle stands in now (<see cref="StandsInside"/>), never from path text, so a
+    ///     root reached by another spelling, a link, or a nested root is found; a root whose place cannot be told is
+    ///     treated as held (fail closed). The follow mode holds no roots.
+    /// </remarks>
+    /// <param name="folder">The identity of the folder.</param>
+    /// <returns>True when the folder is a root, or holds one, or the place of a root is unknown; false otherwise.</returns>
+    public bool HoldsRoot(FileIdentity folder) =>
+        Roots.Any(root => StandsInside(root.Handle, folder) is not false);
+
+    /// <summary>
     ///     Closes the held root handles.
     /// </summary>
     public void Dispose()

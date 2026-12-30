@@ -176,6 +176,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   the file root are refused with `Denied`, the check for a write agrees, a sibling is `OutsideRoots`, and the file and
   its folder are unchanged; `FileScope_WithinWrite_LinkToOutsideFileRootOrMissingFolder_RefusedNothingChanged` - a write
   through a link whose target is the file of a file root is refused with `Denied` (see *LinkAwareWrites*).
+  `FileScope_MoveFileRootFile_ReachedThroughFolderRoot_DeniedByIdentity` and `FileScope_MoveIntoOrOutOfReadOnly_Denied`
+  show the same for a move (see *MoveRoots*): a move into or out of a file root is `Denied` before anything else, and
+  the file of a file root is `Denied` however it is reached.
 - **RaceSafeReads**: `FileScope_ContainedRead_FinalNameSwappedForLinkAtEachHook_RefusedOrOriginal` and
   `FileScope_ContainedRead_ParentSwappedForLinkAtEachHook_RefusedOrOriginal` swap the final name or its parent folder
   for a link to the outside (a junction on Windows) at each hook point - before the kernel fast path, before each name
@@ -210,7 +213,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedMetadata_FileWithTwoLinks_ThrowsHardLinkRefused` - in the within mode `GetInfo` and `Exists` of a
   file hard-linked to an outside file throw `PathAccessException` with `HardLinkRefused`, so the size, times, and link
   count of the outside file are not disclosed. Before the fix (this pull request, review of pull request 6) both
-  returned the outside file's facts, a link count of 2, and true.
+  returned the outside file's facts, a link count of 2, and true. A move refuses a hard-linked source and an existing
+  hard-linked destination name by the same rule, and a destination that is a hard link of the source is `Exists`
+  (see *MoveHardLinks*).
 - **NameHazards**: `FileScope_ContainedRead_AlternateStream_ThrowsAlternateStream` (Windows),
   `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
   scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and
@@ -271,7 +276,13 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   handle on an unknown file system: the scope reports no race safety and the plain forms read, write, delete, and test.
   `FileScope_Contained_ProcMountedUnderLocalRoot_ReadAllTextRefused` (Ubuntu) and
   `FileScope_Contained_DevMountedUnderLocalRoot_ExistsRefused` (macOS) refuse `ReadAllText` and `Exists` on real procfs
-  and devfs mounts inside the local root `/`, while `TryReadAllText` and `TryGetInfo` report them marked reduced.
+  and devfs mounts inside the local root `/`, while `TryReadAllText` and `TryGetInfo` report them marked
+  reduced. A move follows the same rule:
+  `FileScope_Move_ReducedGuarantees_TryFormMarkedThrowingFormRefusesBeforeAnyChange`
+  (needs native primitives; skipped on the managed fallback) reports `root/mnt` of a real tree on an unknown file system
+  in a block scope that accepted reduced guarantees and reports race safety: `Move` of `mnt/f.txt` to a new folder below
+  `mnt` throws `PathAccessException` with `NetworkRefused` before any folder is created or anything is moved, while
+  `TryMove` performs the move and marks the decision reduced.
 - **AccessRules**: `FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied` - a read-only within scope reads a
   file, refuses a write with `Denied` and leaves the file unchanged, and `Check` reports the same decisions for read
   and write access.
@@ -287,8 +298,9 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
 - **EntryMetadata**: `FileScope_GetInfo_FileMissingAndOutside_FactsOrRefusal` - the kind, length, link count, and last
   write time of a file are reported, a file exists, a missing file does not, and an existence query through a link to
   the outside throws `OutsideRoots` rather than reporting absence. A hard-linked file is refused (see *HardLinks*).
-- **TryForms**: `FileScope_TryForms_RefusedOperations_ReturnDecision` - a refused write, creation, deletion, and read
-  return false with `OutsideRoots` and a message naming the path, without throwing.
+- **TryForms**: `FileScope_TryForms_RefusedOperations_ReturnDecision` - a refused write, creation, folder creation,
+  move (from the outside and to the outside), deletion, and read return false with `OutsideRoots` and a message naming
+  the path, without throwing.
 
 ### Glob Patterns
 
@@ -408,7 +420,8 @@ safety only, and report their outcome counts.
   hard-linked name beyond it, the hard-linked name is `HardLinkRefused` when the walk is clean, an exclusive creation
   reports the walk's fault before `Exists` and `Exists` otherwise; on Windows a reserved device name behind a link on
   the way is the link's fault and `ReservedName` alone. Without the change (the reserved-name part) the test fails on
-  Windows.
+  Windows. For a move, `FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks` pins the same order for two paths (see
+  *MoveFaultOrder*).
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry** and **DeleteNameRules** (decision C14, rules G1 and G2; the symbolic-link test is skipped without the
@@ -445,6 +458,102 @@ safety only, and report their outcome counts.
   `FileScope_CreateFolder_LinkWithMissingTargetFolder_NoFolderCreatedFromLinkText` - a dangling link is `Exists`
   (`NotFound` where its target's folder is missing at Within), `LinkRefused` at Block, and nothing is created from the
   link's text; `FileScope_CreateFolder_SymbolicLinkToFile_BlockRefusedElsewhereExists` - a link to a file is `Exists`.
+- **Move** (issue 57, decision C15; `Move` and `TryMove`, one operation for a file, a folder, and a link; no new
+  fault): `FileScope_Move_FileAndFolder_MovedAtEveryLevelCreatingDestinationFolders` - in every link mode a file is
+  renamed, moved into folders that do not exist yet (created), and a folder with nested content is moved whole, through
+  the throwing and the `Try` forms; the entries are gone from their old names and nothing is copied;
+  `FileScope_Move_ExistingDestination_ExistsUnlessOverwriteAndFolderNeverReplaces` - in every link mode an existing
+  destination is `Exists` by default (a `PathException` from the throwing form, both entries kept), a file or a folder
+  moved onto a folder, a folder onto a file or a folder, and a destination that is the source (also spelled `./`) are
+  `Exists` even with `overwrite`, and a file moved onto a file with `overwrite` replaces the destination as a name;
+  `FileScope_Move_ArgumentsAndExceptions_ThrowingAndTryForms` - a null source or destination is an
+  `ArgumentNullException` (also from the `Try` form), a link at Block is a `PathAccessException` with `LinkRefused`, an
+  existing destination a `PathException` with `Exists`, a missing source a `FileNotFoundException`, a destination
+  outside the roots is `OutsideRoots` from the `Try` form without throwing, and a disposed scope throws
+  `ObjectDisposedException` from both forms; `FileScope_Move_SpellingVariants_SameOutcomeAsCanonical` - in every link
+  mode a leading `./`, a `..` that goes back, doubled separators, the full path, and (on Windows) the extended-length
+  form, in the source position, the destination position, and both, give the same fault and the same tree as the
+  canonical spelling, and a case variant is the same entry where the file system ignores case and another (missing
+  source, new destination) name where it tells names apart; `FileScope_Move_ShortNames_SameFaultForSourceAndDestination`
+  (Windows only, skipped elsewhere) - a short (8.3) name is `ShortName` in the source and in the destination position
+  at Within and Block, and nothing changes. A case-only rename is `Exists` (the destination is the source by identity on
+  a case-insensitive file system; a two-step rename works), which is a documented limit. The exclusive rename of the
+  move on macOS (`renameatx_np`) could not be run while the feature was developed and first runs in CI (see
+  *MacPrimitives*); the Linux and Windows moves were run locally.
+- **MoveLinks** (the folder-link tests use a junction on Windows and need no privilege; the symbolic-link tests are
+  skipped without the privilege there): `FileScope_MoveLinkSource_FolderLinks_BlockRefusedWithinAndFollowMovedAsName` -
+  a link to the outside folder and a link to a folder under the root, as the source: Block refuses each with
+  `LinkRefused` naming the link as written and keeps it (no destination folder created), and Within and Follow move the
+  link as a name (never followed: the link target and the outside keep every file), with no check of the moved link's
+  target at move time (decision C14, rule G6);
+  `FileScope_MoveLinkSource_SymbolicLinksToFiles_BlockRefusedWithinAndFollowMovedNoRecheck` - the same for symbolic
+  links to an outside file, an inside file, a missing file, and a relative link, whose target file is never moved or
+  changed; a relative link moved to another folder is allowed and is then refused by the next read (`NotFound`, at
+  Within), because it no longer resolves; `FileScope_MoveOverLinkDestination_FolderLink_NameReplacedNeverFollowed` - a
+  link to the outside folder and a link to an inside folder as the destination: without `overwrite` the link name is
+  `Exists` at Within and Follow (`LinkRefused` at Block), with `overwrite` Block refuses it with `LinkRefused` naming it
+  (the link and the source stay) and Within and Follow replace the link name with the moved file in one step, never
+  following it, so the folder it pointed at (the outside folder included) and its files are untouched; a folder link
+  is replaced as a name like every other link on all platforms (decision C15: folder links are replaced as names, the
+  plan's rule that one is `Exists` even with `overwrite` was not adopted);
+  `FileScope_MoveOverLinkDestination_SymbolicLinksToFiles_NameReplacedNeverFollowed` - the same for symbolic links to
+  an outside file, an inside file, and a missing one: Block refuses each, Within and Follow replace the name only with
+  `overwrite` and never follow it (the outside file keeps its content, nothing is created at the missing target).
+- **MoveHardLinks** (decision C14, rules G2 and G3; needs no privilege):
+  `FileScope_MoveHardLinks_SourceAndDestination_ContainedRefusedUnlessAllowed` - a source that is a second name of an
+  outside file, and a destination name that is a second name of an outside file, are `HardLinkRefused` in both
+  contained modes unless hard links are allowed (the destination also without `overwrite`, the name rule comes first)
+  and, with `AllowHardLinks`, only that name is moved or replaced, while the outside file keeps its content and its
+  other name; the follow mode makes no hard-link decision (the destination without `overwrite` is `Exists`);
+  `FileScope_Move_DestinationIsHardLinkOfSource_ExistsWhenAllowedHardLinkRefusedOtherwise` - a destination that is the
+  source's own other name is `Exists` where hard links are allowed (even with `overwrite`) and `HardLinkRefused` where
+  they are not, and both names keep their content.
+- **MoveRoots** (needs no privilege): `FileScope_MoveRoot_AndFolderHoldingRoot_RefusedByIdentity` - in both contained
+  modes the root itself, a folder above a nested root, the outer root, a nested root reached through a link, and a
+  folder being replaced by a root are `NotRegularFile` (through a link at Block, `LinkRefused`), decided by identity and
+  never by path text, with nothing moved, while a sibling folder moves; a case variant of the holder's spelling is
+  still the holder where the file system ignores case (`NotRegularFile`) and another, outside, name where it tells
+  names apart (`OutsideRoots`); `FileScope_MoveFileRootFile_ReachedThroughFolderRoot_DeniedByIdentity` - the file of a
+  file root, reached through a folder root that holds its folder (so no path text of a file root names it), is `Denied`
+  as the source and as the destination to replace, and another file of the folder moves; and
+  `FileScope_MoveIntoOrOutOfReadOnly_Denied` - a read-only scope refuses a move with `Denied` in every link mode, for
+  a missing source too (a gate, before the walk, so no destination folder is created), and in a scope with a file root
+  and a folder root a move onto the file root, from the file root, and from a missing source onto the file root are
+  `Denied`, and nothing changes.
+- **MoveMounts**: `FileScope_Move_BetweenMounts_MountCrossingNothingCopiedNoFolderCreated` (native primitives; skipped
+  on the managed fallback) - with `root/two` reported on another mount (injected, so no privilege and every platform),
+  a move from `root/one` into it, directly and into folders that do not exist yet, is
+  `MountCrossing` in both contained modes, the source is kept, nothing is copied, and no folder is created; a link
+  source is still `LinkRefused` at Block first (the name rules come before the own checks, MoveFaultOrder);
+  `FileScope_Move_RealOtherFileSystem_MountCrossingNothingCopied` (Linux; linked with an `ubuntu@` filter only) - with
+  a second root on a real tmpfs folder under `/dev/shm`, a move into it is `MountCrossing`, nothing is
+  copied, and a move of a missing file inside it is `NotFound`; it is skipped on Windows and wherever there is no
+  `/dev/shm` or the folder is on the temporary folder's mount (macOS has no `/dev/shm`, so there the real cross-device
+  result is the Primitives subsystem test `PrimitivesSubsystem_MoveName_RealOtherFileSystem_CrossDeviceNothingCopied`).
+  The cross-device status of the system call itself is verified by the Primitives subsystem and by the unit tests of
+  *PosixPrimitives* and *WindowsPrimitives*.
+- **MoveFaultOrder** (decision C14, rule G7; needs no privilege):
+  `FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks` - at Block, with links, a hard-linked name, and an existing
+  destination: the gates of both paths come first (a missing source with a file root as the destination is `Denied`
+  before `NotFound`), then the walk, the source's before the destination's, the first fault winning (a link on the way
+  of the source is reported, naming it, before one on the way of the destination, and a link on the way of the
+  destination before a hard-linked source), then the name rules (a link source is `LinkRefused` and a hard-linked
+  source `HardLinkRefused` before the destination `Exists`, and a hard-linked destination name `HardLinkRefused`
+  before a missing source's `NotFound`), then the own checks (a missing source is `NotFound`, a folder moved into its
+  own subtree `Unsupported`); a refused move creates no folder (no `new`, no `folder/new`), and the files and the
+  existing destination keep their content.
+- **MoveRace** (threat model R32): the deterministic injection at the rename and the real attacker are the `ScopeRace`
+  tests of the *Scope* unit (`ScopeRace_Move_ParentSwappedForLinkBeforeRename_NeverMovesOutside`,
+  `ScopeRace_Move_NamesSwappedBeforeRename_ChangedOrExistsNeverFollowedNeverReplaced`, and
+  `ScopeRace_Move_FolderSwapAttack_NeverChangesOutside`), on every native primitives row at Within and Block: the
+  source folder or the destination folder swapped for a link to the outside just before the rename never redirects it
+  (both folders are held handles; the entry lands in the verified folder, and on Windows the held folder cannot be
+  swapped at all); a source name swapped for a link or another file is `Changed` and never followed; a destination
+  name taken, or planted as a link, in the window is `Exists` on every platform (the free destination is an exclusive
+  rename), never followed or replaced, and the source is kept; a real attacker never changes the outside. On Linux and
+  macOS the source name is renamed, so an entry swapped in at the source name in the window is moved as what it now is,
+  inside the verified folder (the class of R23, no privilege gained) and the post-rename check reports `Changed`; on
+  Windows the decision is on the renamed handle and has no window.
 - **DeleteEmptyFolder**: `FileScope_DeleteEmptyFolder_EmptyNonEmptyAndLink_OnlyEmptyFolderRemoved` - in every link mode
   an empty folder is removed, a folder with a file is refused with `NotEmpty` and kept, and a link to an empty outside
   folder is refused with `LinkRefused` and neither removed nor followed (the outside folder and its files are kept).
