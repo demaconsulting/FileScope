@@ -184,6 +184,108 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that an empty matrix file is reported as a matrix error and not as a null reference.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixLoad_EmptyFile_ReportsMatrixError()
+    {
+        // Act
+        var exception = Assert.Throws<MatrixException>(() => MatrixLoader.Parse(string.Empty));
+
+        // Assert
+        Assert.Equal("the matrix is empty: it holds no document", exception.Message);
+    }
+
+    /// <summary>
+    ///     Validates that a section written without a value is reported as a matrix error and not as a null reference.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixLoad_NullSection_ReportsMatrixError()
+    {
+        // Arrange: the requires section is a key without a value
+        var text = MatrixText(MatrixRowText("a", 0, "{allow: allowed}", "{allow: allowed}", "{allow: allowed}"))
+            .Replace("requires: {}", "requires:", StringComparison.Ordinal);
+
+        // Act
+        var exception = Assert.Throws<MatrixException>(() => MatrixLoader.Parse(text));
+
+        // Assert
+        Assert.Equal("the matrix does not follow the schema: requires has no value (write {} for none)", exception.Message);
+    }
+
+    /// <summary>
+    ///     Validates that two tiers with the same identifier are reported as a matrix error and not as an argument
+    ///     exception of the dictionary of tiers.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixLoad_DuplicateTierId_ReportsMatrixError()
+    {
+        // Arrange: both tiers are number 0
+        var text = MatrixText(MatrixRowText("a", 0, "{allow: allowed}", "{allow: allowed}", "{allow: allowed}"))
+            .Replace("{id: 1, name: links}", "{id: 0, name: links}", StringComparison.Ordinal);
+
+        // Act
+        var exception = Assert.Throws<MatrixException>(() => MatrixLoader.Parse(text));
+
+        // Assert
+        Assert.Equal("the matrix does not follow the schema: tiers: the id '0' is defined more than once", exception.Message);
+    }
+
+    /// <summary>
+    ///     Validates that two groups with the same identifier are reported as a matrix error, so that the generator,
+    ///     which draws one band per group, never meets them.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixLoad_DuplicateGroupId_ReportsMatrixError()
+    {
+        // Arrange: the walk group is written twice
+        var text = MatrixText(MatrixRowText("a", 0, "{allow: allowed}", "{allow: allowed}", "{allow: allowed}"))
+            .Replace("  - {id: walk, title: Walk}", "  - {id: walk, title: Walk}\n  - {id: walk, title: Walk again}", StringComparison.Ordinal);
+
+        // Act
+        var exception = Assert.Throws<MatrixException>(() => MatrixLoader.Parse(text));
+
+        // Assert
+        Assert.Equal("the matrix does not follow the schema: groups: the id 'walk' is defined more than once", exception.Message);
+    }
+
+    /// <summary>
+    ///     Validates that two rows with the same identifier are reported as a matrix error.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixLoad_DuplicateRowId_ReportsMatrixError()
+    {
+        // Arrange: two rows are called a
+        var text = MatrixText(
+            MatrixRowText("a", 0, "{allow: allowed}", "{allow: allowed}", "{allow: allowed}"),
+            MatrixRowText("a", 1, "{allow: allowed}", "{allow: allowed}", "{refuse: LinkRefused}"));
+
+        // Act
+        var exception = Assert.Throws<MatrixException>(() => MatrixLoader.Parse(text));
+
+        // Assert
+        Assert.Equal("the matrix does not follow the schema: rows: the id 'a' is defined more than once", exception.Message);
+    }
+
+    /// <summary>
+    ///     Validates that a key written twice in a mapping (here, an effect) is reported as a matrix error and not
+    ///     silently resolved to the last one.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixLoad_DuplicateMappingKey_ReportsMatrixError()
+    {
+        // Arrange: the allowed effect is written twice
+        var text = MatrixText(MatrixRowText("a", 0, "{allow: allowed}", "{allow: allowed}", "{allow: allowed}"))
+            .Replace("  allowed: {kind: plain, label: allowed}", "  allowed: {kind: plain, label: allowed}\n  allowed: {kind: plain, label: again}", StringComparison.Ordinal);
+
+        // Act
+        var exception = Assert.Throws<MatrixException>(() => MatrixLoader.Parse(text));
+
+        // Assert
+        Assert.Equal("the matrix does not follow the schema: line 10: the key 'allowed' is written more than once", exception.Message);
+    }
+
+    /// <summary>
     ///     Writes a small matrix: the vocabularies the checks need, the rows given, and (optionally) one platform
     ///     condition that a row states an outcome for.
     /// </summary>

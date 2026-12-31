@@ -2190,3 +2190,67 @@ sections:
           differently, so the difference is never hidden in the picture.
         tests:
           - FileScope_SecurityMatrixHeatmap_PlatformDifference_MarkedWithDaggerInBothFigures
+
+      - id: FileScope-System-SecurityMatrixLoadEmptyFile
+        title: >-
+          The loader of the security matrix shall report an empty matrix file as a matrix error.
+        tags: [system, security]
+        justification: |
+          An empty file, or one that holds only a YAML null, deserializes to nothing; the tool must end with its exit
+          code for an unreadable matrix and a message, not with a null reference.
+        tests:
+          - FileScope_SecurityMatrixLoad_EmptyFile_ReportsMatrixError
+
+      - id: FileScope-System-SecurityMatrixLoadNullSection
+        title: >-
+          The loader of the security matrix shall report a section, an entry, or a cell that is written without a value
+          as a matrix error.
+        tags: [system, security]
+        justification: |
+          A key written without a value is a YAML null, and a null section would otherwise surface as a null reference
+          in the check or in the generator instead of a message that names the section.
+        tests:
+          - FileScope_SecurityMatrixLoad_NullSection_ReportsMatrixError
+
+      - id: FileScope-System-SecurityMatrixLoadDuplicateTier
+        title: >-
+          The loader of the security matrix shall report two tiers that have the same identifier as a matrix error.
+        tags: [system, security]
+        justification: |
+          Tiers are looked up by their number; a duplicate would otherwise surface as an argument exception of the
+          dictionary before the check runs, with no hint of where the data is wrong.
+        tests:
+          - FileScope_SecurityMatrixLoad_DuplicateTierId_ReportsMatrixError
+
+      - id: FileScope-System-SecurityMatrixLoadDuplicateGroup
+        title: >-
+          The loader of the security matrix shall report two operation bands that have the same identifier as a matrix
+          error.
+        tags: [system, security]
+        justification: |
+          The generator draws one band for each group and rows name their group by identifier; a duplicate is
+          ambiguous and must be reported before anything is drawn.
+        tests:
+          - FileScope_SecurityMatrixLoad_DuplicateGroupId_ReportsMatrixError
+
+      - id: FileScope-System-SecurityMatrixLoadDuplicateRow
+        title: >-
+          The loader of the security matrix shall report two rows that have the same identifier as a matrix error.
+        tags: [system, security]
+        justification: |
+          Rows are named by identifier in messages, in spellings, and in the generated pictures; two rows with one
+          identifier cannot be told apart.
+        tests:
+          - FileScope_SecurityMatrixLoad_DuplicateRowId_ReportsMatrixError
+
+      - id: FileScope-System-SecurityMatrixLoadDuplicateKey
+        title: >-
+          The loader of the security matrix shall report a key that a mapping of the file writes twice as a matrix
+          error.
+        tags: [system, security]
+        justification: |
+          The effects, the machine and platform conditions, the exceptions, and the cells of a row are mappings, and a
+          YAML reader keeps the last of two equal keys without a word; a repeated key is a mistake of the data that
+          must not decide the specification silently.
+        tests:
+          - FileScope_SecurityMatrixLoad_DuplicateMappingKey_ReportsMatrixError

@@ -540,10 +540,13 @@ the only differences are the declared name rules. The matrix is verification inf
 no unit of its own. The requirements `FileScope-System-SecurityMatrixDecision` (with its family: no roots at Follow, a
 refusal changes nothing, the write forms agree, the skip rules), `FileScope-System-SecurityMatrixSpellings`,
 `FileScope-System-LevelsMonotonicStricterLevel`, `FileScope-System-LevelsMonotonicTiers`, and the
-`FileScope-System-SecurityMatrixCheck...` and `FileScope-System-SecurityMatrixHeatmap...` requirements describe what it
-guarantees.
+`FileScope-System-SecurityMatrixCheck...`, `FileScope-System-SecurityMatrixHeatmap...`, and
+`FileScope-System-SecurityMatrixLoad...` requirements describe what it guarantees.
 
-Three parts work on the one file, with one loader and one schema (`MatrixModel.cs`, `MatrixLoader.cs`):
+Three parts work on the one file, with one loader and one schema (`MatrixModel.cs`, `MatrixLoader.cs`). The loader
+validates the shape before it resolves anything: an empty file, a section, entry, or cell written without a value, and a
+duplicate identifier (level, tier, group, row or spelling) are each reported as a `MatrixException`, which the tool maps
+to exit code 2 for `check` and for `generate`, so that no null reference or argument exception reaches the user:
 
 - **The tool** `tools/DemaConsulting.FileScope.SecurityMatrix` (one target framework, .NET 10, the `YamlDotNet` package)
   has two commands. `check` is the lint check `security-matrix` of `lint.ps1` and applies the rules below. `generate`

@@ -175,8 +175,13 @@ internal static class SecurityMatrixRun
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
+            // What a cell can throw instead of deciding: the file system (IOException, UnauthorizedAccessException,
+            // PathException is an ArgumentException, PathAccessException an UnauthorizedAccessException), a scope or
+            // fixture the library or the executor rejects (ArgumentException, InvalidOperationException), or an entry
+            // the platform cannot hold (NotSupportedException). The cell fails with the detail; any other exception is a
+            // defect of the tests or of the library and is allowed to surface.
             mismatches.Add($"the executor failed: {ex.GetType().Name}: {ex.Message}");
         }
 

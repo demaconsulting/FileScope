@@ -865,6 +865,19 @@ by the lint step and executed by the facts above.
 - **SecurityMatrixHeatmapPlatformMark**:
   `FileScope_SecurityMatrixHeatmap_PlatformDifference_MarkedWithDaggerInBothFigures` - exactly one cell, the one that
   differs on a platform, carries the dagger in each of the two figures; with no split a picture is one figure.
+- **SecurityMatrixLoadEmptyFile**: `FileScope_SecurityMatrixLoad_EmptyFile_ReportsMatrixError` - an empty text is a
+  `MatrixException`, which the tool reports with exit code 2 for both `check` and `generate`, and not a null reference.
+- **SecurityMatrixLoadNullSection**: `FileScope_SecurityMatrixLoad_NullSection_ReportsMatrixError` - a section written
+  as a key without a value is a `MatrixException` that names the section; the loader applies the same rule to every
+  list, mapping, row, and cell.
+- **SecurityMatrixLoadDuplicateTier**: `FileScope_SecurityMatrixLoad_DuplicateTierId_ReportsMatrixError` - two tiers
+  with the number 0 are a `MatrixException` that names the number, not an argument exception.
+- **SecurityMatrixLoadDuplicateGroup**: `FileScope_SecurityMatrixLoad_DuplicateGroupId_ReportsMatrixError` - two
+  operation bands with the identifier `walk` are a `MatrixException` that names it, before the generator draws.
+- **SecurityMatrixLoadDuplicateRow**: `FileScope_SecurityMatrixLoad_DuplicateRowId_ReportsMatrixError` - two rows with
+  the identifier `a` are a `MatrixException` that names it.
+- **SecurityMatrixLoadDuplicateKey**: `FileScope_SecurityMatrixLoad_DuplicateMappingKey_ReportsMatrixError` - an effect
+  key written twice is a `MatrixException` that names the key and its line, not a silent last-wins.
 
 The *FileScope Security Model* document is built from the same data: the documentation build generates its heatmaps and
 compiles it with PrintMark in strict mode, and FileAssert (`PrintMark_SecurityModelPdf`, the PrintMark OTS evidence)
