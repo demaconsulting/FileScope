@@ -23,6 +23,17 @@ DemaConsulting.FileScope.EntryKind.File = 0 -> DemaConsulting.FileScope.EntryKin
 DemaConsulting.FileScope.EntryKind.Folder = 1 -> DemaConsulting.FileScope.EntryKind
 DemaConsulting.FileScope.EntryKind.Link = 2 -> DemaConsulting.FileScope.EntryKind
 DemaConsulting.FileScope.EntryKind.Other = 3 -> DemaConsulting.FileScope.EntryKind
+DemaConsulting.FileScope.FileAccessCommandLine
+DemaConsulting.FileScope.FileAccessCommandLine.Accept(string! option, string! value, string? source = null) -> void
+DemaConsulting.FileScope.FileAccessCommandLine.Consume(System.Collections.Generic.IReadOnlyList<string!>! args, int index) -> int
+DemaConsulting.FileScope.FileAccessCommandLine.CreateContentOptions(string! workingDirectory, System.Collections.Generic.IReadOnlyList<string!>! sourceFiles) -> DemaConsulting.FileScope.ScopeOptions!
+DemaConsulting.FileScope.FileAccessCommandLine.CreateContentScope(string! workingDirectory, System.Collections.Generic.IReadOnlyList<string!>! sourceFiles) -> DemaConsulting.FileScope.Scope!
+DemaConsulting.FileScope.FileAccessCommandLine.FileAccessCommandLine() -> void
+DemaConsulting.FileScope.FileAccessCommandLine.IsContained.get -> bool
+DemaConsulting.FileScope.FileAccessCommandLine.Mode.get -> DemaConsulting.FileScope.LinkMode
+const DemaConsulting.FileScope.FileAccessCommandLine.ModeOption = "--file-access" -> string!
+const DemaConsulting.FileScope.FileAccessCommandLine.RootOption = "--allow-root" -> string!
+DemaConsulting.FileScope.FileAccessCommandLine.Roots.get -> System.Collections.Generic.IReadOnlyList<string!>!
 DemaConsulting.FileScope.FileId
 DemaConsulting.FileScope.FileId.Deconstruct(out ulong Volume, out System.UInt128 Index) -> void
 DemaConsulting.FileScope.FileId.Equals(DemaConsulting.FileScope.FileId other) -> bool
@@ -250,6 +261,7 @@ DemaConsulting.FileScope.ResourceResolverExtensions
 DemaConsulting.FileScope.Scope
 DemaConsulting.FileScope.Scope.BaseDirectory.get -> string!
 DemaConsulting.FileScope.Scope.Check(string! path, DemaConsulting.FileScope.ScopeAccess access) -> DemaConsulting.FileScope.PathDecision
+DemaConsulting.FileScope.Scope.CreateFolder(string! path) -> bool
 DemaConsulting.FileScope.Scope.CreateNew(string! path) -> System.IO.Stream!
 DemaConsulting.FileScope.Scope.CreateOrReplace(string! path) -> System.IO.Stream!
 DemaConsulting.FileScope.Scope.Delete(string! path) -> void
@@ -271,12 +283,14 @@ DemaConsulting.FileScope.Scope.IsReadOnly.get -> bool
 DemaConsulting.FileScope.Scope.IsSameFile(string! first, string! second) -> bool
 DemaConsulting.FileScope.Scope.LinkMode.get -> DemaConsulting.FileScope.LinkMode
 DemaConsulting.FileScope.Scope.List(string! folder) -> DemaConsulting.FileScope.ScopedListing!
+DemaConsulting.FileScope.Scope.Move(string! source, string! destination, bool overwrite = false) -> void
 DemaConsulting.FileScope.Scope.OpenRead(string! path) -> DemaConsulting.FileScope.ScopedFile!
 DemaConsulting.FileScope.Scope.OpenWriteAtomic(string! path) -> DemaConsulting.FileScope.AtomicWriteStream!
 DemaConsulting.FileScope.Scope.ReadAllBytes(string! path) -> byte[]!
 DemaConsulting.FileScope.Scope.ReadAllText(string! path) -> string!
 DemaConsulting.FileScope.Scope.Resolve(string! path) -> string!
 DemaConsulting.FileScope.Scope.Roots.get -> System.Collections.Generic.IReadOnlyList<string!>!
+DemaConsulting.FileScope.Scope.TryCreateFolder(string! path, out bool created, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryCreateNew(string! path, out System.IO.Stream? stream, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryCreateOrReplace(string! path, out System.IO.Stream? stream, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryDelete(string! path, out DemaConsulting.FileScope.PathDecision decision) -> bool
@@ -291,6 +305,7 @@ DemaConsulting.FileScope.Scope.TryGetInfo(string! path, out DemaConsulting.FileS
 DemaConsulting.FileScope.Scope.TryGetRealPath(string! path, out string? realPath, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryIsSameFile(string! first, string! second, out bool same, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryList(string! folder, out DemaConsulting.FileScope.ScopedListing? listing, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.Scope.TryMove(string! source, string! destination, bool overwrite, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryOpenRead(string! path, out DemaConsulting.FileScope.ScopedFile? file, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryOpenWriteAtomic(string! path, out DemaConsulting.FileScope.AtomicWriteStream? stream, out DemaConsulting.FileScope.PathDecision decision) -> bool
@@ -439,6 +454,9 @@ static DemaConsulting.FileScope.ContentLocation.Root.get -> DemaConsulting.FileS
 static DemaConsulting.FileScope.ContentLocation.TryParse(string! path, out DemaConsulting.FileScope.ContentLocation location, out DemaConsulting.FileScope.PathDecision decision) -> bool
 static DemaConsulting.FileScope.ContentLocation.operator !=(DemaConsulting.FileScope.ContentLocation left, DemaConsulting.FileScope.ContentLocation right) -> bool
 static DemaConsulting.FileScope.ContentLocation.operator ==(DemaConsulting.FileScope.ContentLocation left, DemaConsulting.FileScope.ContentLocation right) -> bool
+static DemaConsulting.FileScope.FileAccessCommandLine.HelpLines.get -> System.Collections.Generic.IReadOnlyList<(string! Usage, string! Description)>!
+static DemaConsulting.FileScope.FileAccessCommandLine.IsOption(string! argument) -> bool
+static DemaConsulting.FileScope.FileAccessCommandLine.MissingValue(string! option, string? source = null) -> DemaConsulting.FileScope.PathException!
 static DemaConsulting.FileScope.FileId.IsSameFile(string! first, string! second) -> bool
 static DemaConsulting.FileScope.FileId.TryGet(string! path, out DemaConsulting.FileScope.FileId id) -> bool
 static DemaConsulting.FileScope.FileId.operator !=(DemaConsulting.FileScope.FileId left, DemaConsulting.FileScope.FileId right) -> bool
