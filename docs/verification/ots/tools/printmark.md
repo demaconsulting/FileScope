@@ -84,6 +84,16 @@ find or read.
 
 **Requirement coverage**: `FileScope-OTS-PrintMark`.
 
+#### PrintMark_SecurityModelPdf
+
+**Scenario**: FileAssert asserts the security model PDF file exists, carries the expected metadata, contains at least
+eight pages, includes expected document content (the document title and the three levels), and contains no placeholder
+for a picture that PrintMark could not find or read, which covers the generated Vega-Lite heatmaps.
+
+**Expected**: FileAssert exits 0 for the security model PDF document.
+
+**Requirement coverage**: `FileScope-OTS-PrintMark`.
+
 #### PrintMark_RequirementsPdf
 
 **Scenario**: FileAssert asserts the requirements PDF file exists, carries the expected metadata, contains at least
@@ -108,4 +118,4 @@ pass 1 and its result is available to the final ReqStream enforcement.
 
 - **`FileScope-OTS-PrintMark`**: PrintMark_BuildNotesPdf, PrintMark_CodeQualityPdf, PrintMark_ReviewPlanPdf,
   PrintMark_ReviewReportPdf, PrintMark_DesignPdf, PrintMark_VerificationPdf, PrintMark_UserGuidePdf,
-  PrintMark_RequirementsPdf, PrintMark_TraceMatrixPdf
+  PrintMark_SecurityModelPdf, PrintMark_RequirementsPdf, PrintMark_TraceMatrixPdf

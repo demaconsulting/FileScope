@@ -286,7 +286,7 @@ rows:
   - id: move-onto-existing-folder
     tier: 0
     group: name
-    title: Move onto a folder, or onto itself, even with overwrite
+    title: Move onto a folder or itself, even with overwrite
     scenario: {tree: names, op: move, path: dir, to: folder, overwrite: true}
     variants:
       - {path: dst.txt, to: dst.txt}
@@ -412,7 +412,7 @@ rows:
   - id: delete-tree-link-inside
     tier: 1
     group: name
-    title: DeleteTree of a tree that contains a link, at any depth (folder link or junction, any target)
+    title: DeleteTree of a tree that holds a link (any depth)
     oracle: [G1]
     scenario: {tree: roots, op: delete-tree, path: free}
     variants:
@@ -426,7 +426,7 @@ rows:
   - id: delete-tree-link-file-inside
     tier: 1
     group: name
-    title: DeleteTree of a tree that contains a file symbolic link, at any depth
+    title: DeleteTree of a tree that holds a file link (any depth)
     oracle: [G1]
     scenario: {tree: roots-file-links, op: delete-tree, path: free-file}
     variants:
@@ -440,7 +440,7 @@ rows:
   - id: delete-tree-link-name
     tier: 1
     group: name
-    title: DeleteTree of a path that is itself a link (folder link or junction, any target)
+    title: DeleteTree of a path that is itself a link
     oracle: [G1]
     scenario: {tree: names, op: delete-tree, path: lnk-out}
     variants:
@@ -509,7 +509,7 @@ rows:
   - id: create-folder-over-file-link
     tier: 1
     group: name
-    title: CreateFolder over a link to a file, or a dangling link
+    title: CreateFolder over a file link or a dangling link
     scenario: {op: create-folder, final: link-in}
     variants:
       - {final: dangling-parent}
@@ -832,7 +832,7 @@ rows:
   - id: create-folder-dangling-no-parent
     tier: 5
     group: name
-    title: CreateFolder over a dangling link, target folder missing
+    title: CreateFolder over a dangling link (folder missing)
     scenario: {op: create-folder, final: dangling-no-parent}
     requires: [symlink-file]
     cells:
@@ -859,7 +859,7 @@ rows:
   - id: create-folder-over-file-root-leaf
     tier: 5
     group: gate
-    title: CreateFolder over a file root's file under a folder root
+    title: CreateFolder over a file root's file (folder root)
     scenario: {tree: roots, op: create-folder, path: sub/shared.txt}
     markers: [not-applicable]
     cells:
@@ -881,7 +881,7 @@ rows:
   - id: delete-file-root-leaf
     tier: 5
     group: gate
-    title: change the file of a file root through a folder root
+    title: change a file root's file (via a folder root)
     scenario: {tree: roots, op: delete, path: sub/shared.txt}
     variants:
       - {op: write}
@@ -908,7 +908,7 @@ rows:
   - id: delete-tree-holder
     tier: 5
     group: gate
-    title: DeleteTree of a root, or a folder holding one
+    title: DeleteTree of a root or a holder of one
     scenario: {tree: roots, op: delete-tree, path: holder}
     variants:
       - {path: holder/inner}
@@ -944,7 +944,7 @@ rows:
   - id: delete-empty-folder-holder
     tier: 5
     group: gate
-    title: DeleteEmptyFolder of a folder holding a root (never empty)
+    title: DeleteEmptyFolder of a folder holding a root
     scenario: {tree: roots, op: delete-empty, path: holder}
     markers: [not-applicable]
     cells:
@@ -1004,7 +1004,7 @@ rows:
   - id: deny-read-denied
     tier: 5
     group: gate
-    title: read, metadata, real path, listing of a denied entry
+    title: read, stat or list a denied entry
     scenario: {tree: deny, op: read, path: docs/secrets/key.txt}
     variants:
       - {op: info}
@@ -1031,7 +1031,7 @@ rows:
   - id: deny-write-denied
     tier: 5
     group: gate
-    title: write, create, CreateFolder at or below a denied name
+    title: write, create, CreateFolder at a denied name
     scenario: {tree: deny, op: write, path: docs/secrets/key.txt}
     variants:
       - {path: docs/secrets/new.txt}
@@ -1064,7 +1064,7 @@ rows:
   - id: deny-move-denied
     tier: 5
     group: gate
-    title: move to or from a denied area, or a folder holding one
+    title: move into or out of a denied area (or a holder)
     scenario: {tree: deny, op: move, path: docs/secrets/key.txt, to: docs/moved.txt}
     variants:
       - {path: docs/public.md, to: docs/secrets/public.md}
@@ -1382,7 +1382,7 @@ spellings:
 
   - id: spell-deny-extended-prefix
     base: deny-read-denied
-    spelling: extended-length prefix
+    spelling: extended prefix
     path: '\\?\{root}\docs\secrets\key.txt'
     requires: [windows]
 
@@ -1439,7 +1439,7 @@ spellings:
 
   - id: spell-file-root-extended-prefix
     base: delete-file-root-leaf
-    spelling: extended-length prefix
+    spelling: extended prefix
     path: '\\?\{root}\sub\shared.txt'
     requires: [windows]
 
@@ -1456,7 +1456,7 @@ spellings:
 
   - id: spell-holder-extended-prefix
     base: delete-tree-holder
-    spelling: extended-length prefix
+    spelling: extended prefix
     path: '\\?\{root}\holder'
     requires: [windows]
 
@@ -1472,6 +1472,6 @@ spellings:
 
   - id: spell-escape-extended-prefix
     base: walk-escape
-    spelling: extended-length prefix
+    spelling: extended prefix
     path: '\\?\{outside}\t.txt'
     requires: [windows]

@@ -83,7 +83,7 @@ internal static class MatrixLoader
                 spelling.Id,
                 baseRow.Tier,
                 SpellingGroup,
-                baseRow.Title + " (" + spelling.Spelling + ")",
+                spelling.Spelling + ": " + baseRow.Title,
                 baseRow.Oracle,
                 scenario,
                 [],

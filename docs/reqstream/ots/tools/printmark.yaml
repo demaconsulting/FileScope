@@ -27,5 +27,6 @@ sections:
               - PrintMark_DesignPdf
               - PrintMark_VerificationPdf
               - PrintMark_UserGuidePdf
+              - PrintMark_SecurityModelPdf
               - PrintMark_RequirementsPdf
               - PrintMark_TraceMatrixPdf

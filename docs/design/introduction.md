@@ -255,7 +255,9 @@ tools/DemaConsulting.FileScope.SecurityMatrix/
                         heatmaps (see the *Security Matrix* section of the system design)
 
 docs/security_model/
-└── security-matrix.yaml   — the security matrix: scenarios by levels, executed cell by cell by the system tests
+├── security-matrix.yaml   — the security matrix: scenarios by levels, executed cell by cell by the system tests
+└── title.txt, printmark.yaml, and the Markdown chapters of the FileScope Security Model document, which draws its
+    heatmaps from the matrix (the figures are generated into the git-ignored generated/ folder during the build)
 ```
 
 The folder list above is the intended layout; the test project `test/DemaConsulting.FileScope.Tests/` mirrors it.
@@ -980,6 +982,8 @@ Throughout this document:
 ## References
 
 - FileScope User Guide - the compiled User Guide document for this repository.
+- FileScope Security Model - the compiled Security Model document for this repository (the three levels, the staircase
+  heatmap, and how the model is kept true).
 - Shared Path-Safety Library: Requirements - the path-handling audit of the DEMA Consulting repositories (contract
   decisions C1 to C12, bugs, and prior art), 2026-12-04.
 - [Linux `openat2(2)` manual page](https://man7.org/linux/man-pages/man2/openat2.2.html)

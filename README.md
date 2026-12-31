@@ -308,6 +308,7 @@ The [User Guide][link-guide] covers everything else:
 - [Platform notes: Windows, Linux, and macOS][link-guide-platform]
 - [Advertised features with stable identifiers][link-guide-features]
 - [Release status and the path to a stable version][link-guide-stability]
+- [The security model: the three levels, the staircase heatmap, and how it is kept true][link-security-model]
 
 ## Documentation
 
@@ -315,6 +316,7 @@ Generated documentation includes:
 
 - **Build Notes**: Release information and changes
 - **User Guide**: Comprehensive usage documentation
+- **Security Model**: The three levels, the staircase heatmap, and how the model is kept true
 - **Code Quality Report**: CodeQL and SonarCloud analysis results
 - **Requirements**: Functional and non-functional requirements
 - **Requirements Justifications**: Detailed requirement rationale
@@ -365,3 +367,4 @@ By contributing to this project, you agree that your contributions will be licen
 [link-guide-platform]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/platform-notes.md
 [link-guide-features]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/features.md
 [link-guide-stability]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/stability.md
+[link-security-model]: https://github.com/demaconsulting/FileScope/blob/main/docs/security_model/introduction.md

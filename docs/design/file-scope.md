@@ -579,6 +579,15 @@ lacks a condition, with the reason counted in the test output; a missing link ca
 `FILESCOPE_REQUIRE_LINKS=1`, as in CI. A fact skips as a whole only when no cell of its group could run, after every
 executable cell passed.
 
+**The document.** The *FileScope Security Model* (`docs/security_model/`, a PrintMark collection like the User Guide)
+explains the model to callers, tool authors, and reviewers: the concepts, the three levels, how to read the staircase
+heatmap and why monotonicity matters, the principles, the pitfalls, the operating-system gotchas, how the model is kept
+true, the prior art, and the command-line contract. It contains no scenario of its own: its two pictures are the
+generated heatmaps, so the document cannot disagree with the data. The documentation build runs
+`generate --split 30` of the tool into `docs/security_model/generated/` (four parts of each picture, split at a tier
+boundary or an operation band so that each fits a page), compiles the project with `--strict`, and FileAssert validates
+the PDF (`PrintMark_SecurityModelPdf`). The matrix, the tool, and the document are one review set.
+
 ## Risk Control Measures
 
 FileScope has no safety-critical functionality (IEC 62304 §5.3.3). It is, however, a security boundary for agent hosts,

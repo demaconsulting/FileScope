@@ -63,16 +63,16 @@ internal static class HeatmapGenerator
         var outputs = new List<(string, string)>();
         outputs.AddRange(Figures(
             "heatmap-global",
-            "Ordering 1: global fishiness (tiers), operation group within a tier",
+            "The staircase: tiers from ordinary to unusual, operation group within a tier",
             global,
             r => r.IsSpelling ? "spelling" : "tier " + r.Tier,
             r => r.IsSpelling ? "Spellings: the same entry named differently" : $"{r.Tier} {matrix.Tiers[r.Tier]}",
-            r => $"{Capitalize(r.Group)}: {r.Title}",
+            r => r.IsSpelling ? r.Title : $"{Capitalize(r.Group)}: {r.Title}",
             matrix,
             splitRows));
         outputs.AddRange(Figures(
             "heatmap-bands",
-            "Ordering 2: operation bands, fishiness (tier T0 to T6) within a band",
+            "Lookup by operation: operation groups, tier T0 to T6 within a group",
             bands,
             r => r.Group,
             r => matrix.Groups.First(g => g.Id == r.Group).Title,
@@ -196,18 +196,18 @@ internal static class HeatmapGenerator
                     ["header"] = new JsonObject
                     {
                         ["title"] = null,
-                        ["labelAngle"] = 0,
+                        ["labelAngle"] = 270,
                         ["labelOrient"] = "left",
-                        ["labelAlign"] = "left",
-                        ["labelFontSize"] = 13,
+                        ["labelAlign"] = "center",
+                        ["labelFontSize"] = 12,
                         ["labelFontWeight"] = "bold",
-                        ["labelLimit"] = 170,
+                        ["labelLimit"] = 330,
                     },
                 },
             },
             ["spec"] = new JsonObject
             {
-                ["width"] = 470,
+                ["width"] = 450,
                 ["height"] = new JsonObject { ["step"] = 22 },
                 ["encoding"] = new JsonObject
                 {
@@ -216,7 +216,7 @@ internal static class HeatmapGenerator
                         ["field"] = "row",
                         ["type"] = "ordinal",
                         ["sort"] = new JsonObject { ["field"] = "order" },
-                        ["axis"] = new JsonObject { ["title"] = null, ["labelLimit"] = 330, ["labelFontSize"] = 11 },
+                        ["axis"] = new JsonObject { ["title"] = null, ["labelLimit"] = 380, ["labelFontSize"] = 11 },
                     },
                     ["x"] = new JsonObject
                     {

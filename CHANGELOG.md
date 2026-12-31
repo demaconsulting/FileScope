@@ -57,6 +57,16 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
     Only a tool that opens files named by content offers the options; ApiMark, PdfKit, and DocDown do not.
   - **Extras.** `CreateContentOptions` for a tool that needs other scope settings, and `MissingValue` for a parser
     that finds a missing value itself.
+- **The FileScope Security Model document, and the security matrix behind it (documentation and tests; no API change).**
+  A new PDF, *FileScope Security Model*, explains the three levels (`Follow`, `Within`, `Block`), the concepts of scopes
+  and roots, the principles (path text is never a security decision, fail closed, no silent reduced guarantees, roots
+  are never destroyed or moved), common pitfalls, the operating-system gotchas, the race windows that remain, and how
+  FileScope compares with Go `os.Root`, Rust `cap-std`, and Linux `openat2`. Its centerpiece is the *staircase heatmap*:
+  one row per situation and one column per level, ordered so that the shape shows that a stricter level never allows
+  what a looser level refuses. The picture is generated from `docs/security_model/security-matrix.yaml`, whose every
+  cell the system tests run against the real library, and a lint step (`lint.ps1`, check `security-matrix`) and a test
+  on the observed decisions check the staircase. The document is built and validated by the documentation build like the
+  User Guide, and is linked from the README.
 
 ### Behavior Changes in 0.4.0
 

@@ -866,6 +866,11 @@ by the lint step and executed by the facts above.
   `FileScope_SecurityMatrixHeatmap_PlatformDifference_MarkedWithDaggerInBothFigures` - exactly one cell, the one that
   differs on a platform, carries the dagger in each of the two figures; with no split a picture is one figure.
 
+The *FileScope Security Model* document is built from the same data: the documentation build generates its heatmaps and
+compiles it with PrintMark in strict mode, and FileAssert (`PrintMark_SecurityModelPdf`, the PrintMark OTS evidence)
+asserts that the PDF exists, carries its metadata, has at least eight pages, names the three levels, and holds no
+placeholder for a picture that could not be drawn.
+
 ### Reading Referenced Content
 
 The scenarios below use only the public API (`Scope`, `ContentLocation`, `MemoryResources`, `IResourceResolver` and its
