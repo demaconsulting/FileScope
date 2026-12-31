@@ -58,7 +58,8 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    `TryKernelResolve`: `Opened` is
    decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path reports
    only that some component is a link, so `RefusedByKernel` walks the path again component by component (refusals are
-   rare) and returns that walk's `LinkRefused` when it names a link; otherwise (the link was removed or replaced in
+   rare) and returns that walk's refusal (`LinkRefused` when it names a link, or `Denied` for a link whose own name is
+   denied, step 4) when it names a link; otherwise (the link was removed or replaced in
    between, or it lies above the written text, or the walk fails with an `UnauthorizedAccessException` or `IOException`
    because the tree changed) it closes any handle the walk opened and returns `LinkRefused` without a link path, the
    message of 0.1.0, so naming the link never turns the refusal into an exception. The fast path can never
@@ -94,13 +95,21 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
 4. On a link, name it (issue 34): until a target has been spliced the queue holds exactly the segments of `relative`
    after the link, so `PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing)` is the caller's text through
    it (null for a link above the written text, for a link before the last `writtenTail` segments, and for every link
-   after a splice, whose name the caller never wrote).
-   Ask `CheckLink(input, linkPath)` (block refuses with `LinkRefused` naming it), read the target with `ReadLink`, and
-   splice it into the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8
-   times, then refused with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the
-   link path of the first link met, which is always a written component.
+   after a splice, whose name the caller never wrote). Ask `CheckLink(input, linkPath)` (block refuses with
+   `LinkRefused` naming it). **This is the single place where a link is refused at `Block`, and the deny patterns are
+   decided here first** (decision C14, rule G7, the design's *Introduction*, *Fault Precedence*, step 2): when
+   `CheckLink` refuses, `AccessEvaluator.CheckDeniedName(folder, [name], input)` decides the held folder's real path
+   plus the link's own name, and a denied name is returned as `Denied` and never `LinkRefused`, whatever the operation
+   (a read, a listing, a link on the way, any change). A link whose own name is allowed and whose target is denied is
+   still `LinkRefused` at `Block`; at `Within` the link is not refused here, it is followed, and the real path of what
+   it opens is decided by `CheckOpened` (`Denied` for a denied target), so a read never matches the link's own name at
+   `Within`; a change matches the written final name first, in the reach. The check runs only when a link is about to be
+   refused and only when the scope has deny patterns. Then read the target with `ReadLink`, and splice it into the
+   remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then refused
+   with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the link path of the
+   first link met, which is always a written component.
 5. Splicing: a relative target continues from the link's folder; an absolute target is walked by names from its
-   file-system root with `RootSet.Land` (the walk that classifies nested roots, sharing its code, reading the links on
+   file-system root with `RootSet.Land` (the walk that places nested roots, sharing its code, reading the links on
    its way against the remaining part of the 40-link budget) and lands under the root that holds the first folder the
    walk stands in with the identity of an open root (`RootSet.RootAt`, by file identity, never by comparing text); the
    stack is released and the walk restarts from that root's held handle with the names still to be walked, so a target
@@ -175,7 +184,8 @@ the refusal comes with no handle.
    the walk is still directly below the root, a reopened root handle, and the name is the final name. The kernel fast
    path is never used.
 3. A link goes through the common link block (step 4 and 5 of `Resolve`: `CheckLink`, which refuses at Block with
-   `LinkRefused` naming the link, `ReadLink`, the 40-link budget with the loop refusal, and the splice into the
+   `LinkRefused` naming the link, or with `Denied` when the link's own name is denied, which is checked first;
+   `ReadLink`, the 40-link budget with the loop refusal, and the splice into the
    remaining names). The loop continues on the new final name, so a chain of links is resolved by the same loop, `..`
    pops the held stack, and an absolute target restarts from the root it lands under by identity. A walk that ends with
    no name left (a link to `.`, `..`, or a root) is refused with `NotRegularFile`. A target whose folder is missing is
@@ -186,8 +196,8 @@ the refusal comes with no handle.
    root), marked reduced when the root or a step was. The target must be under a root of the same scope, because the
    walk lands an absolute target on that scope's roots only, by identity (a root of another scope grants nothing), and
    the scope must not be read-only; there is no per-root write flag (decision C14, rule G4). The walk of the target
-   follows the fault order of the design (*Fault Precedence*): its first fault wins, and the target's name rules, the
-   hard-link rule among them (rule G8), are the writer's and come after.
+   follows the canonical fault order of the design (*Fault Precedence*): its first fault wins, and the target's name
+   rules, the hard-link rule among them (rule G8), are the writer's and come after.
 
 Every hop is a link read on a folder handle the walk holds, every folder is opened relative to the folder before it
 without following a link, and the result is one held folder and one name, so a caller that changes the name with one

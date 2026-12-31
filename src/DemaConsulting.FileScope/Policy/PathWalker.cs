@@ -243,7 +243,9 @@ internal sealed class PathWalker
     ///     with the link named, is returned. When the walk does not end in a named link refusal (the link was removed or
     ///     replaced in between, or it lies above the written path), any handle it opened is closed and the fast path's
     ///     refusal is returned without a link path, as before; so is it when the walk fails with an operating-system
-    ///     denial or error because the files changed in between, so the caller always gets the link refusal.
+    ///     denial or error because the files changed in between, so the caller always gets the link refusal. A link whose
+    ///     own name the deny patterns refuse is <see cref="PathFault.Denied"/> instead (decision C14, G7), which the walk
+    ///     decides before it refuses the link.
     /// </remarks>
     /// <param name="root">The held root.</param>
     /// <param name="relative">The collapsed segments below the root.</param>
@@ -265,6 +267,12 @@ internal sealed class PathWalker
         }
 
         if (walk.Handle is null && walk.Decision.Fault == PathFault.LinkRefused && walk.Decision.LinkPath is not null)
+        {
+            return WalkResult.Refused(walk.Decision);
+        }
+
+        // A link whose own name the deny patterns refuse is Denied before it is a link (decision C14, G7)
+        if (walk.Handle is null && walk.Decision.Fault == PathFault.Denied)
         {
             return WalkResult.Refused(walk.Decision);
         }

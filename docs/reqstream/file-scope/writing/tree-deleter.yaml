@@ -64,6 +64,23 @@ sections:
                 tests:
                   - TreeDeleter_DeleteTree_PathIsFolderLink_BlockRefusedLikeDeleteWithinAndFollowRemoved
 
+              - id: FileScope-Writing-TreeDeleter-NameRules
+                title: >-
+                  In the contained modes the TreeDeleter unit shall decide the top name it is asked to delete, from its
+                  metadata read without following it and before the decision of the roots, by the shared name rule of the
+                  AccessEvaluator unit, refusing with the HardLinkRefused fault a file with more than one hard link unless
+                  hard links are allowed (then removing only that name), and shall remove a hard-linked file that lies
+                  inside the tree by its name, without the allowance and without looking at the files one by one.
+                justification: |
+                  Decomposes FileScope-Writing-TreeDeletionNameRules (decision C14, rule G2; threat model R33 and R35). The
+                  top name is any entry that the shared rule decides (a link at the block level, a hard-linked file), so a
+                  tree deletion is no way around the refusal of a name; files inside the tree are removed by name, which
+                  touches no other name of the file, and a scan of every file for its link count cannot be complete.
+                tests:
+                  - FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed
+                  - FileScope_DeleteTree_HardLinkOfFileRootLeaf_NameRulesBeforeRootRule
+                  - FileScope_DeleteTree_HardLinkedFileInsideTree_RemovedAsNameOtherNameKeepsData
+
               - id: FileScope-Writing-TreeDeleter-LinkScanFailClosed
                 title: >-
                   In the block mode the TreeDeleter unit shall, before it removes anything, refuse a tree that holds a
@@ -98,7 +115,8 @@ sections:
 
               - id: FileScope-Writing-TreeDeleter-Roots
                 title: >-
-                  The TreeDeleter unit shall, before it removes anything, read the top name without following it and
+                  The TreeDeleter unit shall, before it removes anything and after the rules of the top name, read the top
+                  name without following it and
                   refuse, by file identity through the shared root decision, a folder that is a root or holds a root
                   anywhere below it (a nested folder root, or the folder that holds the file of a file root) with the
                   NotRegularFile fault and the file of a file root with the Denied fault, deleting no content first.

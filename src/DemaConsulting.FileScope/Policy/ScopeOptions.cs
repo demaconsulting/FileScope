@@ -153,9 +153,12 @@ public sealed record ScopeOptions
     public bool ReadOnly { get; init; }
 
     /// <summary>
-    ///     Gets a value indicating whether files with more than one hard link may be read or queried (metadata
-    ///     and existence) in the contained modes (decision D2 refuses them by default, because a hard link inside a root
-    ///     can name a file outside every root; the planned in-place rewrite will follow the same rule).
+    ///     Gets a value indicating whether files with more than one hard link may be read, queried (metadata and
+    ///     existence), written, deleted, or moved in the contained modes (decision D2 refuses them by default, because a
+    ///     hard link inside a root can name a file outside every root; the rule covers every name an operation names
+    ///     directly: a read, a write and its target, <c>Delete</c>, <c>DeleteIf</c>, <c>Move</c> (the source and an
+    ///     existing destination), and the top name of <c>DeleteTree</c>). A file inside a tree that <c>DeleteTree</c>
+    ///     removes is removed as a name whatever its link count. The follow mode ignores this option.
     /// </summary>
     public bool AllowHardLinks { get; init; }
 
@@ -167,7 +170,8 @@ public sealed record ScopeOptions
     ///     operations (<see cref="PathFault.Unsupported"/>) or with a root that is not on a known local file system
     ///     (<see cref="PathFault.NetworkRefused"/>), and an operation that meets a folder or entry on such a file system is
     ///     refused. With the opt-in those are used, and every operation that relied on them reports
-    ///     <see cref="PathDecision.ReducedGuarantees"/> (threat model residual risks R11 and R15).
+    ///     <see cref="PathDecision.ReducedGuarantees"/> (threat model residual risks R11 and R15). The follow mode
+    ///     ignores this option: there are no roots, so there is nothing to refuse.
     /// </remarks>
     public bool AcceptReducedGuarantees { get; init; }
 

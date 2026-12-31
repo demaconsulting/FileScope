@@ -335,7 +335,24 @@ internal sealed class RootSet : IDisposable
         {
             var landing = placed![index];
             var container = opened.First(root => root.Identity == landing.Container);
-            held[index] = OpenNestedRoot(walker, container, requested[index], roots[index], new Nesting(landing.Container!.Value, landing.Remaining, landing.Written));
+            held[index] = OpenNestedRoot(
+                walker,
+                container,
+                requested[index],
+                roots[index],
+                new Nesting(landing.Container!.Value, landing.Remaining, landing.Written, landing.ViaLastLink));
+            if (held[index] is null)
+            {
+                // A file named by a link that lands under another root: what the link names is under that root and was
+                // just walked from it, but the root's own name, the link, is in a folder that is inside no root. It is an
+                // outermost file root, opened as the host wrote it, and the open must reach that folder
+                held[index] = OpenRoot(primitives, baseDirectory, requested[index], roots[index], rules);
+                if (held[index]!.FolderIdentity != landing.Holder || !held[index]!.IsFile)
+                {
+                    throw PathDecision.Refuse(PathFault.Changed, roots[index], RootChangedHint).ToException();
+                }
+            }
+
             opened.Add(held[index]!);
         }
     }
@@ -542,7 +559,7 @@ internal sealed class RootSet : IDisposable
                     var below = queue.ToList();
                     if ((below.Count == 0 || below[0] != "..") && isOfInterest(entry, below))
                     {
-                        return new Landing(entry, below, written, entry, links);
+                        return new Landing(entry, below, written, entry, links, Holder: writtenHolder, ViaLastLink: mode != TraceMode.Target && written == 0);
                     }
                 }
 
@@ -686,6 +703,14 @@ internal sealed class RootSet : IDisposable
     ///     <see langword="null"/> when it met none.
     /// </param>
     /// <param name="Missing">True when a name of a root is missing, or a name that is not a folder has names below it.</param>
+    /// <param name="Holder">
+    ///     The identity of the folder that holds the last name the root was written with, when the walk got that far.
+    /// </param>
+    /// <param name="ViaLastLink">
+    ///     True when the walk stood in its container while walking the target of a link that is the last name the root was
+    ///     written with: the container then holds what the link names, and the root's own name, a link, is in the folder
+    ///     <paramref name="Holder"/>, which is not inside any root.
+    /// </param>
     private sealed record Landing(
         FileIdentity? Container,
         IReadOnlyList<string> Remaining,
@@ -694,7 +719,9 @@ internal sealed class RootSet : IDisposable
         int Links,
         bool IsFile = false,
         int? BlockedAt = null,
-        bool Missing = false);
+        bool Missing = false,
+        FileIdentity? Holder = null,
+        bool ViaLastLink = false);
 
     /// <summary>
     ///     How <see cref="Trace"/> reads a path.
@@ -718,7 +745,11 @@ internal sealed class RootSet : IDisposable
     /// <param name="Container">The identity of the folder root that contains the root.</param>
     /// <param name="Remaining">The names still to be walked below the container, which may hold '..' from a link.</param>
     /// <param name="Written">How many of the last of those names are the names the root was written with.</param>
-    private sealed record Nesting(FileIdentity Container, IReadOnlyList<string> Remaining, int Written);
+    /// <param name="ViaLastLink">
+    ///     True when the names are the target of a link that is the last name the root was written with (see
+    ///     <see cref="Landing.ViaLastLink"/>).
+    /// </param>
+    private sealed record Nesting(FileIdentity Container, IReadOnlyList<string> Remaining, int Written, bool ViaLastLink);
 
     /// <summary>
     ///     Finds the root that holds a folder the file system says a walk stands in, by identity.
@@ -1029,10 +1060,13 @@ internal sealed class RootSet : IDisposable
     /// <param name="requested">The root as given, resolved against the base.</param>
     /// <param name="root">The root as given.</param>
     /// <param name="nesting">Where the root lies: the names below its container.</param>
-    /// <returns>The held root.</returns>
+    /// <returns>
+    ///     The held root, or <see langword="null"/> when the root is a file named by a link that lands under the container
+    ///     (see <see cref="Nesting.ViaLastLink"/>), which is not nested.
+    /// </returns>
     /// <exception cref="PathException">Thrown when the root is refused as an input fault, and with <see cref="PathFault.NotFound"/> for a missing root or one that is neither a regular file nor a folder.</exception>
     /// <exception cref="PathAccessException">Thrown when the walk refuses the root, or the folder changed while it was walked.</exception>
-    private static HeldRoot OpenNestedRoot(PathWalker walker, HeldRoot container, ResolvedPath requested, string root, Nesting nesting)
+    private static HeldRoot? OpenNestedRoot(PathWalker walker, HeldRoot container, ResolvedPath requested, string root, Nesting nesting)
     {
         var primitives = walker.Roots.Primitives;
         var rules = primitives.Rules;
@@ -1062,6 +1096,14 @@ internal sealed class RootSet : IDisposable
         try
         {
             var probe = WalkNestedRoot(walker, container, below, OpenIntent.Facts, root, trailing: 0, written);
+            if (nesting.ViaLastLink && probe.Facts!.Kind == EntryKind.File)
+            {
+                // The root's own name is a link in a folder outside every root, and what it names is a file under the
+                // container: not nested, a file root named by a link (the caller opens it as written)
+                probe.Handle!.Dispose();
+                return null;
+            }
+
             if (probe.Facts!.Kind == EntryKind.File && requested.Segments.Count > 0)
             {
                 // For a file root the names end with its own, which was just walked and is now left to the folder that

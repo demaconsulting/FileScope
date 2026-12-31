@@ -268,13 +268,17 @@ sections:
 
           - id: FileScope-Writing-FaultPrecedence
             title: >-
-              The Writing subsystem shall report the faults of one change in a fixed order: the gates before any folder
-              is opened (a file root, and the file-system class of the root when the caller cannot report a reduction),
-              then the first fault of the walk from the root (a folder that a deny pattern matches included), then the
-              rule of the final name (a link at the name, a hard-linked name, a reserved device name under Windows
-              rules, and a name that a deny pattern matches, which is decided before anything is changed or read), then
-              the operation's own check (Exists for an exclusive creation); a move applies the order across both of its
-              paths, deciding the gates of both before it walks either.
+              The Writing subsystem shall report the faults of one change in the fixed order of rule G7: the gates before
+              any folder is opened (a file root, and the file-system class of the root when the caller cannot report a
+              reduction), then the first fault of the walk from the root (a folder that a deny pattern matches included,
+              and a link whose own name a deny pattern matches, which is Denied before the level refuses the link), then
+              the rules of the final name (a reserved device name under Windows rules, a name that a deny pattern matches,
+              which is decided before anything is changed or read, and a link at the name), then the rules of the name's
+              entry (a missing name or a kind that does not fit, a link the operation acts on as a name, a hard-linked
+              name, and then the roots by identity), then the operation's own check (Exists for an exclusive creation,
+              NotEmpty, and for a tree deletion the scan for a denied entry and then the scan for a link); a move applies
+              the order across both of its paths, deciding the gates of both before it walks either, and reads both of its
+              names before it decides on either, so that the name rules of its two ends come before a missing source.
             justification: |
               Decomposes FileScope-System-FaultPrecedence (FileScope issue 55) and FileScope-System-MoveFaultOrder (issue
               57). Every change reaches its folder and
@@ -282,7 +286,8 @@ sections:
               operation; the writer's own checks come last because they are made only at a name that the walk reached.
               A deny pattern is decided on the real path of the folder, so it is not a gate: a denied folder is the
               walk's fault, and a denied final name is decided right after the Windows name rules and before the entry is
-              looked at, so a denied name is Denied whether or not it exists (FileScope issue 58, decision C17).
+              looked at, so a denied name is Denied whether or not it exists (FileScope issue 58, decision C17). A tree
+              deletion decides its top name as a deletion does, so the name rules and the roots come before its scans.
             children:
               - FileScope-Writing-ParentWalker-Precedence
               - FileScope-Writing-OutputWriter-Precedence
@@ -408,6 +413,24 @@ sections:
               - FileScope-Writing-TreeDeleter-LinkAtName
             tests:
               - WritingSubsystem_TreeDeletionAtBlock_LinkInTreeOrAtName_RefusedBeforeAnyEffect
+
+          - id: FileScope-Writing-TreeDeletionNameRules
+            title: >-
+              In the contained modes the Writing subsystem shall decide the top name of a tree deletion as a deletion
+              decides it, before the decision of the roots: refuse with the HardLinkRefused fault a file with more than
+              one hard link unless hard links are allowed, then removing only that name; and remove a hard-linked file
+              inside the tree as a name, without the allowance and without looking at the files one by one.
+            justification: |
+              Decomposes FileScope-System-DeleteTreeHardLinkAtName and FileScope-System-DeleteTreeHardLinkInside (decision
+              C14, rule G2; threat model R33 and R35). The top name is decided by the one shared name rule, so a tree
+              deletion of a file cannot answer differently from a deletion of it; what is inside the tree is removed by
+              name, which touches no other name of any file.
+            children:
+              - FileScope-Writing-TreeDeleter-NameRules
+            tests:
+              - FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed
+              - FileScope_DeleteTree_HardLinkOfFileRootLeaf_NameRulesBeforeRootRule
+              - FileScope_DeleteTree_HardLinkedFileInsideTree_RemovedAsNameOtherNameKeepsData
 
           - id: FileScope-Writing-TreeDeletionLinkScanFailClosed
             title: >-

@@ -75,6 +75,16 @@ gates of both paths before it walks either (see below):
    so a refused reach creates nothing inside a reduced folder. The parameter has no default, so no caller can forget
    it.
 
+**Fault order.** The order of `Reach` is the canonical G7 of the design's *Introduction* (decision C14, *Fault
+Precedence*; the one-line form: gates, the walk, the final name's text and deny, the name's entry, the operation's own
+checks; the reported fault is the first in that order, and the order decides only which reason is given). `Gate` is its
+step 1; the walk of step 4 is its step 2, where a link whose own name the deny patterns refuse is already `Denied` (the
+walker checks the held folder and the link's name before it refuses a link at `Block`), so a denied link name is never
+`LinkRefused`; steps 5 and 6 of `Reach` are its steps 3.1 and 3.2 (the Windows name rules, then the deny patterns on
+the final name, before the name's metadata is read); a link at the final name (3.3) is decided by `ReachWriteTarget`
+below, after them; the name's entry and the roots (step 4 of the canonical list) are decided by the caller after the
+reach (`AccessEvaluator.CheckNameEntry`, then `CheckRootEntry`).
+
 **`Gate(string path, bool refuseReduced)`** (requirement `FileScope-Writing-ParentWalker-Gate`, issue 57) decides
 steps 1 to 3 of `Reach` and nothing else, with no I/O and no folder opened: the lexical decision of
 `PathWalker.CheckPath`, the segments below the root, a file root refused with `Denied`

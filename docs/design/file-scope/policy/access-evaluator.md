@@ -71,15 +71,20 @@ boundary: a hard link added after it only gets its name replaced, in a folder al
 
 **`CheckNameEntry(ChildMetadata? existing, string input)`** (requirement `FileScope-Policy-AccessEvaluator-NameEntry`,
 decision C14, rules G1 and G2) - the decision on the entry at a name that an operation acts on as a name and never
-follows (`Delete` and `Move`), from the name's metadata (a `StatChild`, no open): a missing name is allowed (the
-operation's own `NotFound`); a link at the block level is refused with `LinkRefused`, naming `input` as the link
+follows (`Delete`, `DeleteIf`, `Move`, and the top name of `DeleteTree`), from the name's metadata (a `StatChild`, no
+open): a missing name is allowed (the operation's own `NotFound`); a link at the block level is refused with
+`LinkRefused`, naming `input` as the link
 (`PathDecision.RefuseLink(input, input, ...)`), because `Block` never touches a link; a link at `Within` and `Follow` is
 allowed, because the name alone is acted on; in the contained modes a regular file whose link count is above one is
 refused with `HardLinkRefused` unless `AllowHardLinks`; a folder, a special file, and the follow mode's hard link are
-allowed here (the operation refuses a folder itself, as `NotRegularFile`). One place decides the rules for every such
+allowed here (the operation refuses a folder itself, as `NotRegularFile`). It is step 4 of the canonical fault order
+(*Fault Precedence*): the deny patterns on the final name were decided before it (so a denied name that is also a link
+is `Denied`, never `LinkRefused`), and `CheckRootEntry` is decided after it. One place decides the rules for every such
 operation, so `Move` (which calls it for its source and for an existing destination, rules G2 and G3) cannot decide
-them differently from `Delete`. `TreeDeleter` also calls it, for a top name that is a link (decision C18): a tree
-deletion at `Block` refuses a path that is itself a link as `Delete` does, with the same fault and message.
+them differently from `Delete`. `TreeDeleter` also calls it, for **any** existing top name (decision C18 for a link, G2
+for a hard-linked file), before the root rule: a tree deletion at `Block` refuses a path that is itself a link as
+`Delete` does, with the same fault and message, and a hard-linked file at the top name is `HardLinkRefused` unless
+`AllowHardLinks`, as for `Delete`; the files inside the tree are removed as names and are not decided here.
 
 **`RefusesLinkInTree`** and **`CheckLinkInTree(string input, string relative)`** (requirement
 `FileScope-Policy-AccessEvaluator-LinkInTree`, decision C18) - the rule of a tree deletion for a link that lies inside
@@ -105,25 +110,28 @@ and false for an entry that is only replaced or named. A null `input` throws `Ar
 identity decision directly (`IsFileRootLeaf`, `IsHeldRoot`).
 
 **`CheckDeniedName(FsHandle folder, IReadOnlyList<string> names, string input)`** (requirement
-`FileScope-Policy-AccessEvaluator-DenyName`, decision C17) - the rule of the final name for the deny patterns (G7 step
-3). A final name is the one component of a change that the walk does not open, so it has no real path of its own: the
-method reads the real path of the held, verified folder from its handle (`Primitives.GetRealPath`, an extra call made
-only when the scope has deny patterns, never the caller's text), finds the deepest root that contains it
-(`RootSet.RootForRealPath`), and matches the folder's segments below that root plus `names` with the prefix rule of
-`DenyRules`. `names` is one final name, or the folders still to be created followed by the final name (decided once,
-before the first folder is created). The decision does not depend on the name existing, so a denied name is refused
-whether or not anything is there. A folder whose real path is unknown or under no root is `Changed`; a real path that
-cannot be read into segments is `Denied` with the unprovable hint (fail closed), and so is a name with no normalized
-form (an unpaired surrogate or U+FFFE, issue 44), with `DenyRules.UnnormalizableHint`: no pattern can be proved not to
-match it. After the match, **a name with the short (8.3) alias shape** (`DenyRules.HasAliasShape`, which is independent
-of the operating system) is refused with `ShortName` when `Roots.Rules.IsWindows` or the folder's locality is not
-`Local`: the name is text (the caller's, or the target of a link), so on Windows it could be an alias that the handle
-walk never resolved to a long real path, and on a file system that is not local an alias is echoed as looked up. The FAT
-family (vfat and msdos on Linux, msdos on macOS) is such a file system: the primitives classify it from the type they
-detect and never as `Local` (issue 38), so it is treated like Windows by this check without any test of the path text. A
-scope without deny patterns, or without roots (the follow mode), allows every name. Callers: `ParentWalker`
-(`ReachGated`, `CreateMissing`, `ReachWriteTarget`), `CheckFolderCreation`, and `CheckMoveEnds` (through the same
-private routine, `KeyOfNames`).
+`FileScope-Policy-AccessEvaluator-DenyName`, decision C17) - the rule of the final name for the deny patterns (canonical
+G7, step 3.2; the order is in the design's *Introduction*, C14, *Fault Precedence*). A final name is the one component
+of a change that the walk does not open, so it has no real path of its own: the method reads the real path of the held,
+verified folder from its handle (`Primitives.GetRealPath`, an extra call made only when the scope has deny patterns,
+never the caller's text), finds the deepest root that contains it (`RootSet.RootForRealPath`), and matches the folder's
+segments below that root plus `names` with the prefix rule of `DenyRules`. `names` is one final name, or the folders
+still to be created followed by the final name (decided once, before the first folder is created). The decision does not
+depend on the name existing, so a denied name is refused whether or not anything is there. A folder whose real path is
+unknown or under no root is `Changed`; a real path that cannot be read into segments is `Denied` with the unprovable
+hint (fail closed), and so is a name with no normalized form (an unpaired surrogate or U+FFFE, issue 44), with
+`DenyRules.UnnormalizableHint`: no pattern can be proved not to match it. After the match, **a name with the short (8.3)
+alias shape** (`DenyRules.HasAliasShape`, which is independent of the operating system) is refused with `ShortName` when
+`Roots.Rules.IsWindows` or the folder's locality is not `Local`: the name is text (the caller's, or the target of a
+link), so on Windows it could be an alias that the handle walk never resolved to a long real path, and on a file system
+that is not local an alias is echoed as looked up. The FAT family (vfat and msdos on Linux, msdos on macOS) is such a
+file system: the primitives classify it from the type they detect and never as `Local` (issue 38), so it is treated like
+Windows by this check without any test of the path text. A scope without deny patterns, or without roots (the follow
+mode), allows every name. Callers: `ParentWalker` (`ReachGated`, `CreateMissing`, `ReachWriteTarget`), `PathWalker` (the
+one place where a link is refused at `Block`: the held folder and the link's own name are decided first, so a link whose
+own name is denied is `Denied`, for a read, a listing, and every change; a link whose own name is allowed and whose
+target is denied is `LinkRefused` at `Block` and `Denied` at `Within`), `CheckFolderCreation`, and `CheckMoveEnds`
+(through the same private routine, `KeyOfNames`).
 
 **`CheckFolderCreation(FsHandle folder, string name, string input)`** (issue 56, decision C15; requirement
 `FileScope-Policy-AccessEvaluator-FolderCreation`) - the single place where the creation of a folder is decided once its
@@ -207,7 +215,10 @@ Otherwise the listing is allowed.
 **`CheckLink(string input, string? linkPath)`** - decides on a link met by `PathWalker`: refused with `LinkRefused` in
 block mode through `PathDecision.RefuseLink(input, linkPath)`, so the decision and its message name the written link
 component the walker found (or no link when it is null), allowed
-(to be walked) in within mode. The follow mode never reaches it, because it opens by path.
+(to be walked) in within mode. The follow mode never reaches it, because it opens by path. `PathWalker` calls it at the
+one place where a link is met, and only when `CheckLink` refuses does it first ask `CheckDeniedName` for the held folder
+and the link's own name (decision C14, G7): a link whose own name the deny patterns refuse is `Denied`, not
+`LinkRefused`.
 
 **`CheckUnchanged(EntryFacts first, EntryFacts second, string input)`** - decides whether two observations of
 the facts of one handle, read before and after its real path, describe the same entry. In the contained modes a
@@ -222,7 +233,8 @@ link count of one: a contained mode, `AllowHardLinks` not set, a regular file wi
 because only it would be changed by a second link hidden by a removal in progress.
 
 **`CheckOpened(EntryFacts facts, string? realPath, HeldRoot? walkRoot, IReadOnlyList<string>? requested, OpenIntent
-intent, string input, bool requestedFromListing = false)`** - decides on the facts of an open handle, in this order:
+intent, string input, bool requestedFromListing = false)`** - decides on the facts of an open handle, in this order (the
+"on every opened entry" order of step 2 of the canonical fault order, *Fault Precedence*):
 
 1. Kind against intent, in every mode: `ReadFile`, `WriteFile`, and `DeleteFile` need a regular file (`NotRegularFile`
    otherwise, since reading a device or pipe can block a tool forever, and a conditional deletion removes only a regular

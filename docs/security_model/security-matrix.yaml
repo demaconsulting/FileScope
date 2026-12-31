@@ -322,7 +322,7 @@ rows:
   - id: delete-tree-hard-link-inside
     tier: 0
     group: gate
-    title: DeleteTree of a tree that holds a hard-linked file (removed as a name)
+    title: DeleteTree of a tree that holds a hard-linked file
     oracle: [G2]
     scenario: {tree: roots-hard, op: delete-tree, path: hl-tree}
     requires: [hard-link]
@@ -470,7 +470,7 @@ rows:
   - id: deny-link-name-read
     tier: 1
     group: read
-    title: read through a link whose own name is denied (its target is allowed)
+    title: read via a link whose own name is denied
     oracle: [G7a]
     scenario: {tree: deny-links, op: read, path: other/.git/o.txt}
     markers: [config-error]
@@ -482,7 +482,7 @@ rows:
   - id: deny-link-name-list
     tier: 1
     group: read
-    title: list a link whose own name is denied (its target is allowed)
+    title: list a link whose own name is denied
     oracle: [G7a]
     scenario: {tree: deny-links, op: list, path: other/.git}
     markers: [config-error]
@@ -720,7 +720,7 @@ rows:
   - id: delete-tree-hard-linked
     tier: 3
     group: name
-    title: DeleteTree of a hard-linked name (the top name follows Delete)
+    title: DeleteTree of a hard-linked name
     oracle: [G2]
     scenario: {op: delete-tree, final: hard}
     requires: [hard-link]
@@ -1147,7 +1147,7 @@ rows:
   - id: deny-read-through-link
     tier: 5
     group: gate
-    title: read through a link whose target is denied (the link's own name is allowed)
+    title: read through a link whose target is denied
     scenario: {tree: deny, op: read, path: docs/innocent/key.txt}
     markers: [config-error]
     cells:
@@ -1163,7 +1163,7 @@ rows:
   - id: deny-link-name-write
     tier: 5
     group: gate
-    title: write or create at a link whose own name is denied
+    title: write or create at a link with a denied name
     oracle: [G7a]
     scenario: {tree: deny-links, op: write, path: other/.git}
     variants:
@@ -1177,7 +1177,7 @@ rows:
   - id: deny-link-name-delete
     tier: 5
     group: gate
-    title: delete, or DeleteTree, a link whose own name is denied
+    title: delete or DeleteTree a link with a denied name
     oracle: [G7a]
     scenario: {tree: deny-links, op: delete, path: other/.git}
     variants:
@@ -1193,7 +1193,7 @@ rows:
   - id: deny-link-name-move
     tier: 5
     group: gate
-    title: move a link whose own name is denied, or onto one
+    title: move a link with a denied name, or onto one
     oracle: [G7a]
     scenario: {tree: deny-links, op: move, path: other/.git, to: other/moved}
     variants:

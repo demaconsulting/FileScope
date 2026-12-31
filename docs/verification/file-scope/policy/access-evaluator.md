@@ -192,7 +192,9 @@ root is known (decision C13):
   root and no root.
 
 **FileScope-Policy-AccessEvaluator-NameEntry** - the entry at a name that an operation acts on without following it
-(decision C14, rules G1 and G2):
+(decision C14, rules G1, G2 and G7; the rules of the name's entry come after a missing name and a kind that does not fit
+and before the roots by identity; the top name of a tree deletion is decided by it, a hard-linked file inside a tree
+that is deleted is removed as a name and not decided):
 
 - `AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode` - the block mode refuses a link with
   `LinkRefused` naming the written path (also a hard-linked link), the within and follow modes allow it; in both
@@ -257,7 +259,10 @@ decision C17; deny is not a gate: it is decided at the end of the walk, on the r
 - `AccessEvaluator_CheckOpened_NoPatterns_IdenticalToToday` - the control: a scope without deny patterns decides the
   same real paths exactly as before (allowed), and the evaluator reports no deny rules.
 
-**FileScope-Policy-AccessEvaluator-DenyOrder** - where the deny step sits among the other faults (decision C17):
+**FileScope-Policy-AccessEvaluator-DenyOrder** - where the deny step sits among the other faults (decision C17; decision
+C14, rule G7: an opened entry is decided in the order kind, locality, a removed name, the real path under a root, deny
+on the real path, the hard-link rule of a read, the spelling at Block; the deny decision of a link's own name is asked
+by the walk before it refuses the link, see *PathWalker-DenyLinks*):
 
 - `AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst` - the deny step follows the check that the
   real path is under a root and precedes the hard-link refusal and the block-mode spelling check, so a denied entry that

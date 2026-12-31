@@ -16,11 +16,14 @@ command-line tool (decision C12) with durable writes.
 | `Roots` | `IReadOnlyList<string>` | empty | Allowed roots (folders or files), relative to the base or absolute. |
 | `DenyPatterns` | `IReadOnlyList<string>` | empty | Paths below a root never reached (C17); refused at `Follow`. |
 | `ReadOnly` | `bool` | false | Refuse every change with `Denied` (a file root is read-only anyway). |
-| `AllowHardLinks` | `bool` | false | Read files with more than one hard link in the contained modes (D2). |
+| `AllowHardLinks` | `bool` | false | Hard-linked names: reads, writes, deletions, moves (D2, G2, G3, G8). |
 | `AcceptReducedGuarantees` | `bool` | false | Opt in to reduced guarantees (D5; threat model R11, R15). |
 | `Durability` | `Durability` | `Durable` | `Relaxed` skips every flush of an atomic write (threat model R25). |
 
-`ScopeAccess` is `Read` or `Write`. `Durability` (declared in `ScopeOptions.cs` beside `ScopeAccess`) is `Durable` (0,
+`ScopeAccess` is `Read` or `Write`. At `Follow` there is nothing for `AllowHardLinks` and `AcceptReducedGuarantees` to
+decide (no hard-link rule, no roots to classify, no guarantee to reduce), so both are ignored there and never refused
+(a caller that already passes them keeps working). `Durability` (declared in `ScopeOptions.cs` beside `ScopeAccess`) is
+`Durable` (0,
 the default: the content is flushed before the replacement and, on Linux and macOS, the folder after it, also after a
 replacement at open or an exclusive creation, whose content the caller flushes) or `Relaxed` (nothing is flushed; the
 replacement stays atomic). The values name what the caller gets, not which call is skipped, as

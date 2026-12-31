@@ -79,6 +79,26 @@ sections:
             tests:
               - PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation
 
+          - id: FileScope-Policy-NestedRootsNeverOpenedByPath
+            title: >-
+              In the within and block modes the Policy subsystem shall open by their paths only the outermost roots of a
+              scope that has more than one root, as the host wrote them, and reach every root that lies inside another
+              by a contained walk from the held handle of the outer root, so that no link below an outer root is opened
+              or followed before the mode decides it, and refuse the creation of the scope, with nothing opened by that
+              path, for a root whose path leads through a link to a network, device, or volume target.
+            justification: |
+              Decomposes FileScope-System-NestedRootsNeverOpenedByPath (decision C13, threat model R27). The root set
+              places each root with a walk that follows no link, opens the outermost ones, and reaches a nested one
+              through its outer root, so the walker and the evaluator decide every link below an outer root before
+              anything behind it is contacted.
+            children:
+              - FileScope-Policy-RootSet-Place
+              - FileScope-Policy-RootSet-Nested
+              - FileScope-Policy-RootSet-NestedUntraceable
+            tests:
+              - PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation
+              - RootSet_Open_NestedRootBelowALink_NeverOpenedByPath
+
           - id: FileScope-Policy-NestedRootsIdentity
             title: >-
               In the within and block modes the Policy subsystem shall decide which root of a scope lies inside which by
@@ -336,12 +356,15 @@ sections:
               following it, the entry at a name that an operation acts on as a name: refuse with the LinkRefused fault,
               naming the link as written, a symbolic link or junction at the block level, allow it at the within and
               follow levels, and refuse with the HardLinkRefused fault a file with more than one hard link unless hard links
-              are allowed, leaving a missing name, a folder, and the follow level to the operation.
+              are allowed, leaving a missing name, a folder, and the follow level to the operation; the top name of a tree
+              deletion is such a name, and a hard-linked file inside a tree that is deleted is removed as a name and not
+              decided.
             justification: |
-              Decomposes FileScope-System-DeleteNameRules (decision C14, rules G1 and G2). One place decides the rules for
-              every operation that acts on a name and never follows a link, so a later one cannot decide them
-              differently; the block level never touches a link, and a hard-linked name is refused for the reason a read
-              of it is (decision D2). A move decides both of its names by it (FileScope-System-MoveLinks and
+              Decomposes FileScope-System-DeleteNameRules (decision C14, rules G1 and G2), and
+              FileScope-System-DeleteTreeHardLinkAtName and FileScope-System-DeleteTreeHardLinkInside. One place decides
+              the rules for every operation that acts on a name and never follows a link, so a later one cannot decide
+              them differently; the block level never touches a link, and a hard-linked name is refused for the reason a
+              read of it is (decision D2). A move decides both of its names by it (FileScope-System-MoveLinks and
               FileScope-System-MoveHardLinks).
             children:
               - FileScope-Policy-AccessEvaluator-NameEntry
@@ -350,6 +373,7 @@ sections:
             tests:
               - PolicySubsystem_NameRules_LinkAndHardLinkAtDeletedName_DecidedPerMode
               - PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether
+              - FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed
 
           - id: FileScope-Policy-TreeLinkRule
             title: >-
@@ -576,23 +600,33 @@ sections:
 
           - id: FileScope-Policy-FaultPrecedence
             title: >-
-              The Policy subsystem shall decide the gates of a change before it walks anything (the path's own text and
-              position under the roots, then a read-only scope and a file root with the Denied fault), report the first
-              fault met on the walk, a path that a deny pattern matches included, before the rule of the final name (a
-              denied name, then a hard-linked name, and a link at the name), and keep Check, which walks nothing, to
-              the gates.
+              The Policy subsystem shall decide the gates of any operation before it walks anything (the text of the
+              path, which includes an alternate data stream, and at the contained levels a short name, a trailing dot
+              or space, a network form and a path outside the roots; then, for a change, a read-only scope and a file
+              root with the Denied fault), report the first fault met on the walk, where at each name a link whose own
+              name a deny pattern matches is Denied before the level refuses the link and a path that a deny pattern
+              matches is Denied on the real path of each opened entry before the hard-link rule, then decide the final
+              name of a change (the Windows name rules, the deny patterns, a link at the name), then the rules of the
+              name's entry (a missing name or a kind that does not fit, a link, a hard-linked name, and the roots by
+              identity), and keep Check, which walks nothing, to the gates; a move decides the name rules of both of its
+              ends before a missing source.
             justification: |
-              Decomposes FileScope-System-FaultPrecedence (FileScope issue 55). A gate needs no file system, so a refused
-              scope or root is reported whatever the path holds, and the rules of a name are judged only for a path the
-              walk reached; Check promises no file-system access, so it reports the gates and allows what only the walk
-              or the name would refuse. A deny pattern is not a gate, because it needs the real path: it is decided at the
-              end of the walk and at the final name, and before the hard-link rule, so a denied entry is reported as
-              denied and not as hard-linked (FileScope issue 58, decision C17).
+              Decomposes FileScope-System-FaultPrecedence (FileScope issue 55; decision C14, rule G7). A gate needs no
+              file system, so a refused scope or root is reported whatever the path holds, and the rules of a name are
+              judged only for a path the walk reached; Check promises no file-system access, so it reports the gates and
+              allows what only the walk or the name would refuse. A deny pattern is not a gate, because it needs the
+              real path: it is decided at the link of the walk, at the end of the walk, and at the final name, always
+              before the hard-link rule and before the rule of a link, so a denied entry is reported as denied and not as
+              a link or as hard-linked, for every operation (FileScope issue 58, decision C17). A move reads both names
+              before it decides on either, which the order of its oracle pins, and the name rules of its two ends come
+              before a missing source.
             children:
               - FileScope-Policy-Scope-FaultPrecedence
               - FileScope-Policy-AccessEvaluator-DenyOrder
+              - FileScope-Policy-PathWalker-DenyLinks
             tests:
               - PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins
+              - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation
 
           - id: FileScope-Policy-TryForms
             title: >-

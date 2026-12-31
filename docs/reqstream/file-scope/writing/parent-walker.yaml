@@ -144,17 +144,20 @@ sections:
 
               - id: FileScope-Writing-ParentWalker-Precedence
                 title: >-
-                  The ParentWalker unit shall decide a reach in a fixed order: the lexical decision, then the gates
-                  before any folder is opened (a file root with the Denied fault and, when asked, a root that runs with
-                  reduced guarantees with the NetworkRefused fault), then the walk, in which the first fault wins (a
-                  reduced folder met on the way, when asked, is refused as soon as it is reached), and only then the
-                  final-name rule (under Windows rules a trailing dot or space and a reserved device name, then a name that
-                  a deny pattern of the scope matches), before the first folder is created.
+                  The ParentWalker unit shall decide a reach in a fixed order (rule G7): the lexical decision, then the
+                  gates before any folder is opened (a file root with the Denied fault and, when asked, a root that runs
+                  with reduced guarantees with the NetworkRefused fault), then the walk, in which the first fault wins (a
+                  link whose own name a deny pattern matches is Denied before the level refuses the link, and a reduced
+                  folder met on the way, when asked, is refused as soon as it is reached), and only then the final-name
+                  rules (under Windows rules a trailing dot or space and a reserved device name, then a name that a deny
+                  pattern of the scope matches, then a link at the name), before the first folder is created; the rules
+                  of the name's entry, from its metadata, are the caller's, after the reach.
                 justification: |
                   Decomposes FileScope-Writing-FaultPrecedence. The file-system class of a root is known before a path is
                   walked, so a caller that cannot report a reduction is refused at once, and the rules of a name are
                   judged only for a name that the walk reached, so a refused folder is never hidden by a name rule
-                  (FileScope issue 55).
+                  (FileScope issue 55); a denied name is decided before its link and before its metadata is read, so it is
+                  Denied whatever else it is (decision C14, rule G7).
                 tests:
                   - ParentWalker_Reach_GatesThenWalkThenFinalName_FirstFaultWins
                   - ParentWalker_Reach_FileRoot_Denied

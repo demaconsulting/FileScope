@@ -212,7 +212,8 @@ sections:
           way from the outer root to the nested root cannot redirect it: the block mode refuses the creation of the
           scope when the way uses a link, the within mode when the way uses a link whose target is under no root, with
           a message that names the root and says to name its real path; a nested root reached without a link, or by a
-          link that the within mode allows, behaves as before.
+          link that the within mode allows, behaves as before. Only the outermost roots shall be opened by their paths,
+          as the host wrote them; a nested root shall never be opened by its path (FileScope-System-NestedRootsNeverOpenedByPath).
         tags: [system, security]
         justification: |
           The trust that the host's own path to a root is sound does not extend to a path that runs through content of
@@ -226,6 +227,35 @@ sections:
           - FileScope_Contained_NestedRootWithoutLinks_ReadsListsAndGlobs
           - FileScope_Contained_NestedFileRoot_ThroughLinkRefusedWithoutLinkRead
           - FileScope_Contained_NestedRootThroughLinkInsideOuter_WithinOpensBlockRefuses
+
+      - id: FileScope-System-NestedRootsNeverOpenedByPath
+        title: >-
+          In the contained link modes, when a scope has more than one root, the library shall open by their paths only
+          the outermost roots, exactly as the host wrote them, and shall reach every root that lies inside another by a
+          walk from the held folder of the outer root under the scope's link mode, so that no link below an outer root
+          is opened or followed, and no name it leads to is contacted, before the policy decides: a link at the block
+          level is refused before it is read, and a link at the within level is followed only to a target under an open
+          root; a link on the path of a root that leads to a network, device, or volume target shall never be followed,
+          and the scope shall be refused with the InvalidOption fault with nothing opened by that path.
+        tags: [system, security]
+        justification: |
+          Opening a root by its path follows every link on the path and contacts what the last link names: a link
+          planted below an outer root, to \\attacker\share, made Windows authenticate to the share (a credential leak), and
+          on Linux and macOS the open of a link's target can run the open handler of a device, a FIFO, a userspace file
+          system, or an automount, before the scope has decided anything (decision C13, threat model R27). The path to
+          an outermost root is the host's own and trusted, so a root that is itself a link to a share is followed;
+          naming a root authorizes opening it as written. What remains is stated as a residual of R27: a root named
+          only through an alias of the host's own can have a link on another root's path read and walked by names, never
+          opened by path, before the outer root is known.
+        children:
+          - FileScope-Policy-NestedRootsNeverOpenedByPath
+        tests:
+          - FileScope_Contained_NestedRootThroughLink_CreationRefused
+          - FileScope_Contained_NestedRootWithoutLinks_ReadsListsAndGlobs
+          - RootSet_Open_NestedRootBelowALink_NeverOpenedByPath
+          - RootSet_Open_NestedRootBelowALinkAndOuterAlias_OnlyTheOuterIsOpenedByPath
+          - RootSet_Open_NestedRootWithoutLink_ReachedByAWalkNotByPath
+          - "windows@RootSet_Open_LinkToANetworkShare_NeverOpenedByPath"
 
       - id: FileScope-System-NestedRootsIdentity
         title: >-
@@ -682,18 +712,25 @@ sections:
       - id: FileScope-System-DenyPatternsLinks
         title: >-
           In the within mode a link into a denied folder, and a write through a link whose target is denied, shall be
-          refused with the Denied fault, decided on the real path of the target and never on the link's own name; in
-          the block mode the link shall be refused with the LinkRefused fault before anything behind it is looked at;
-          and a hard link to a denied file shall be refused with the HardLinkRefused fault unless the caller allowed
-          hard links.
+          refused with the Denied fault, decided on the real path of the target; in the block mode a link whose own
+          name is allowed and whose target is denied shall be refused with the LinkRefused fault before anything behind
+          it is looked at; a link whose own name a deny pattern matches shall be refused with the Denied fault in both
+          modes, for every operation, before the block level refuses the link; the denied name of a hard link to a
+          denied file shall be refused with the Denied fault, and the allowed name of such a hard link shall be refused
+          with the HardLinkRefused fault unless the caller allowed hard links, except where the real path of a
+          hard-linked file may name any of its links (macOS) and the name cannot be told, where it shall be refused with
+          the Denied fault, also under the allowance.
         tags: [system, security]
         justification: |
           A link planted in an allowed folder must not be a way into a denied one (FileScope issue 58, threat model
           T5 and R21). At the within level the link is followed and the entry it lands on is what is decided, so a
           link cannot turn a denied folder into an allowed read, listing, or write; at the block level no link is
-          entered, so the denied content is never read. A hard link is another name of the same file and no path check
-          can see it, so it is refused by the existing hard-link rule; a caller that allows hard links accepts that a
-          denied file is reachable under its other name, a residual risk (R34) that is stated and tested.
+          entered, so the denied content is never read. A link whose own name is denied is Denied, not LinkRefused,
+          so the reason does not depend on the level or on the operation (decision C14, G7). A hard link is another
+          name of the same file and no path check can see it, so it is refused by the existing hard-link rule when
+          its own name is allowed; a caller that allows hard links accepts that a denied file is reachable under its
+          other name, a residual risk (R34) that is stated and tested. Where the name that opened a hard-linked file
+          cannot be told, deny fails closed before the hard-link rule, and both are refusals.
         children:
           - FileScope-Policy-DenyPatterns
           - FileScope-Writing-DenyPatterns
@@ -701,6 +738,7 @@ sections:
           - FileScope_DenyPatterns_LinkIntoDeniedFolder_DeniedAtWithin_LinkRefusedAtBlock
           - FileScope_DenyPatterns_WriteThroughLinkToDeniedTarget_DeniedAtWithin
           - FileScope_DenyPatterns_HardLinkIntoDeniedFile_RefusedByDefault
+          - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation
 
       - id: FileScope-System-DenyPatternsMoves
         title: >-
@@ -1162,30 +1200,47 @@ sections:
 
       - id: FileScope-System-FaultPrecedence
         title: >-
-          When a write, an exclusive creation, or a move meets more than one fault, the library shall report them in a
-          fixed order: first the gates, decided before any folder is opened (the path's own text and its position under
-          the roots, then a read-only scope and a file root, both Denied, then the file-system class of the root when
-          the caller cannot report a reduction), for both paths of a move before either is walked; then the first fault
-          met on the path walked from the root (the source's, then the destination's); then the rule of the final name
-          (a link at the name, the rule of a hard-linked name, and under Windows rules a reserved device name), for the
-          source and then for an existing destination of a move; and last the operation's own check (Exists for an
-          exclusive creation, NotRegularFile for a folder at the name, and for a move the missing source, the mounts,
-          the roots, a folder moved into itself, and the destination entry, in that order).
+          When an operation of any kind (a read, a listing, a write, an exclusive creation, a folder creation, a
+          deletion of any kind, or a move) meets more than one fault, the library shall report the first in one fixed
+          order, which decides only which reason is given and never whether the operation is allowed: (1) the gates,
+          decided before any folder is opened (the text of the path, with an alternate data stream, and at the
+          contained levels a short name, a name that ends in a dot or a space, a network form, and a path outside every
+          root; then a read-only scope and a file root for a change, both Denied; then the file-system class of the root
+          when the caller cannot report a reduction), for both paths of a move before either is walked; (2) the walk
+          from the root, one folder at a time, the first fault winning, where at each name a link whose own name a deny
+          pattern refuses is Denied before the link is refused by the level, and each opened entry is decided in the
+          order kind, locality, a removed name, the real path under a root, the deny patterns on the real path, the
+          hard-link rule of a read, and the spelling of the real path; (3) the final name of a change, which is not
+          opened: the Windows name rules, then the deny patterns on the final name, then a link at the name; (4) the
+          rules of the name's entry, from its metadata: a missing name and a kind that does not fit, a link the
+          operation acts on as a name, a hard-linked name, and then the roots by identity (decision C16); and (5) the
+          operation's own checks (Exists, NotEmpty, for a move the mounts, the roots, a folder moved into itself, the
+          existing destination and then the deny patterns of both ends, and for a tree deletion the scan for a denied
+          entry and then, at the block level, the scan for a link). A move reads both names before it decides on
+          either, so it is the one exception: the name rules of its two ends come before a missing source.
         tags: [system, security]
         justification: |
           A refusal must not depend on which of several checks happens to run first, or an adopter that maps a fault
           to a message, a retry, or an audit entry sees a result that changes with the order of the code. The order
           follows the walk of the path from the root, so the first fault met is the one the path has and a later rule
-          is judged only for a path that is reachable; a gate that needs no file system comes before any walk. The
-          rule changes only which refusal is reported, never whether an operation is allowed (FileScope issue 55;
-          the owner's decision of 2026-12-29, recorded in the design's Fault Precedence). A move has two paths and
-          applies the same order across both (FileScope-System-MoveFaultOrder, issue 57).
+          is judged only for a path that is reachable; a gate that needs no file system comes before any walk. A
+          deny pattern is decided on the real path, so it is not a gate, but it is decided before a link is refused
+          and before the metadata of a name is read, so a denied name is Denied whatever else it is, for every
+          operation alike (decision C17; FileScope issue 58). The rule changes only which refusal is reported, never
+          whether an operation is allowed (FileScope issue 55; the owner's decision of 2026-12-29, recorded in the
+          design's Fault Precedence, G7). A move has two paths and applies the same order across both, with the one
+          stated exception that its name rules come before a missing source, which the order of its oracle pins and
+          which discloses nothing that a read would not (FileScope-System-MoveFaultOrder, issue 57). A tree deletion
+          decides its top name as a deletion does and the roots right after it (FileScope-System-DeleteTreeHardLinkAtName).
         children:
           - FileScope-Policy-FaultPrecedence
           - FileScope-Writing-FaultPrecedence
         tests:
           - FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported
           - FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks
+          - FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules
+          - FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans
+          - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation
 
       - id: FileScope-System-Durability
         title: >-
@@ -1621,6 +1676,45 @@ sections:
         tests:
           - FileScope_DeleteTree_LinkAtName_BlockRefusedLikeDeleteWithinAndFollowRemovedTargetKept
           - FileScope_DeleteTree_SymbolicLinkToFileInTree_BlockRefusedNothingDeletedWithinAndFollowRemoved
+
+      - id: FileScope-System-DeleteTreeHardLinkAtName
+        title: >-
+          In the contained link modes a tree deletion of a path that is itself a file with more than one hard link shall
+          be refused with the HardLinkRefused fault unless the scope allows hard links, as a deletion of the same name
+          is (then removing only that name), before the decision of the roots, so that the hard link of the file of a
+          file root is refused as a hard link without the allowance and as the file of a file root with it; the follow
+          level shall be unchanged.
+        tags: [system, security]
+        justification: |
+          A hard-linked name can be a name of a file outside every root, and a tree deletion of a file is a deletion of
+          that name, so it follows the rule of the deletion of a name and not a rule of its own (decision C14, rules G2
+          and G7; threat model R33 and R35). Before this rule only a link at the top name was decided as a deletion
+          decides it. The order is the one of the other operations: the name rules, then the roots by identity.
+        children:
+          - FileScope-Writing-TreeDeletionNameRules
+          - FileScope-Policy-NameRules
+        tests:
+          - FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed
+          - FileScope_DeleteTree_HardLinkOfFileRootLeaf_NameRulesBeforeRootRule
+          - FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans
+
+      - id: FileScope-System-DeleteTreeHardLinkInside
+        title: >-
+          A tree deletion shall remove a file with more than one hard link that lies inside the tree as a name, without
+          the allowance of hard links and without looking at the files of the tree one by one, leaving the data under
+          every other name of the file as it was.
+        tags: [system, security]
+        justification: |
+          Removing a name reads, changes and destroys nothing of any other name of the file (threat model R33 and R35).
+          A scan of every file of the tree for a link count would stat every file and refuse the trees that people really
+          delete (package stores, hard-linked backups, build caches) with the allowance of hard links as the only answer,
+          which would also unlock reads and writes; and it cannot be complete, since a hard link can be added after the
+          scan. The top name is the one name the caller names, so it is decided by the rule of a deletion
+          (FileScope-System-DeleteTreeHardLinkAtName).
+        children:
+          - FileScope-Writing-TreeDeletionNameRules
+        tests:
+          - FileScope_DeleteTree_HardLinkedFileInsideTree_RemovedAsNameOtherNameKeepsData
 
       - id: FileScope-System-DeleteTreeLinkScanFailClosed
         title: >-

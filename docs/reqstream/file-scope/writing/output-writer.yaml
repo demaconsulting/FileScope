@@ -60,15 +60,20 @@ sections:
 
               - id: FileScope-Writing-OutputWriter-Precedence
                 title: >-
-                  The OutputWriter unit shall decide a write or an exclusive creation in a fixed order, so that the first
+                  The OutputWriter unit shall decide an operation of a change in a fixed order (rule G7), so that the first
                   fault in the order is the one reported: the refusal of the ParentWalker unit (its gates, then the first
-                  fault of the walk, then the rule of the final name, a link at the name included); then the rule of the
-                  target's name (a hard-linked name unless hard links are allowed; a folder or special file); and, for an
-                  exclusive creation, the existing entry (Exists) only after the walk was clean.
+                  fault of the walk, then the rules of the final name, a denied name and then a link at the name included);
+                  then the rules of the name's entry, from its metadata (a missing name and a folder or special file; a
+                  link at a name the operation acts on; a hard-linked name unless hard links are allowed), and then the
+                  roots by identity (the file of a file root is Denied, a root or a folder that holds one is
+                  NotRegularFile), for a deletion, a conditional deletion and a replacing write alike; and, for an
+                  exclusive creation, the existing entry (Exists) only after the walk was clean. A move reads both of its
+                  names before it decides on either, so the name rules of its two ends come before a missing source.
                 justification: |
                   Decomposes FileScope-Writing-FaultPrecedence. A name that is refused for its own reason must not hide
                   a folder that is refused first, and the existing entry that an exclusive creation meets is judged only
-                  for a name that the walk reached (FileScope issue 55).
+                  for a name that the walk reached (FileScope issue 55). The roots are decided last among the name's rules
+                  because the decision needs the entry's identity, which is read from its metadata (decision C16).
                 tests:
                   - OutputWriter_Write_SeveralFaults_WalkThenFinalNameThenOperation
 

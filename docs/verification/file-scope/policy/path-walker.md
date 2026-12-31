@@ -89,11 +89,15 @@ Each requirement is followed by the tests that verify it.
   handle pins the folder
   against the swap and both modes read the original file.
 
-**FileScope-Policy-PathWalker-Block** - block mode refuses every link:
+**FileScope-Policy-PathWalker-Block** - block mode refuses every link, and a link whose own name the deny patterns
+refuse is `Denied` first (decision C14, rule G7):
 
 - `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - a folder link to an inside folder is refused with
   `LinkRefused` in block mode.
 - `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - also listed above.
+- `FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation` - at the one place where
+  the walk refuses a link, the deny patterns are asked about the link's own name first, so the same link is `Denied`
+  instead (see *DenyLinks* below).
 
 **FileScope-Policy-PathWalker-Within** - links are followed only by walking their targets:
 
@@ -415,15 +419,19 @@ Verification Design*); the roots are opened without them, so nested roots are ne
   deletion, or the proof of a folder creation opens it, is decided on the real path of the opened child: a denied child
   is `Denied` and a sibling is opened.
 
-**FileScope-Policy-PathWalker-DenyLinks** (issue 58, decision C17) - a link is decided on its target's real path at
-Within and refused as a link at Block:
+**FileScope-Policy-PathWalker-DenyLinks** (issue 58, decision C17; decision C14, rule G7) - a link is decided on its
+target's real path at Within and refused as a link at Block, unless its own name is denied, which is `Denied` first:
 
 - `PathWalker_TryOpen_WithinLinkIntoDenied_Refused` - at Within a link whose target is a denied folder is decided on
   the target's real path, for a read of a file below it, of the folder, and of the link itself, and nothing behind the
   link is opened.
-- `PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst` - at Block a link into a denied folder is `LinkRefused`
-  before the entry behind it is opened, so the denied content is never read and the refusal names the link, not the
-  denied path.
+- `PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst` - at Block a link into a denied folder (its own name
+  allowed) is `LinkRefused` before the entry behind it is opened, so the denied content is never read and the refusal
+  names the link, not the denied path.
+- `FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation` (a system scenario that
+  drives the walker for every operation) - a link whose own name the deny patterns refuse (`other/.git`, to an allowed
+  folder) is `Denied`, not `LinkRefused`, for a read and a listing at Block; at Within a read and a listing follow the
+  link and decide on the target's real path, which is allowed.
 
 **FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
 

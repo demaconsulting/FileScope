@@ -45,7 +45,8 @@ shared walker are the same without it. The differences are in how much policy si
 - **Mount points.** `os.Root` documents that it does not limit them. FileScope refuses them at the contained levels
   (`MountCrossing`), also when reduced guarantees are accepted.
 - **Hard links.** The sources cited here do not discuss them. For FileScope they are a policy question:
-  `HardLinkRefused` unless `AllowHardLinks`, decided on the link count of the open file.
+  `HardLinkRefused` unless `AllowHardLinks`, decided on the link count of the open file for a name that an operation
+  names directly (a hard-linked file inside a tree that `DeleteTree` removes is removed as a name).
 - **A platform that cannot give the guarantees.** `os.Root` documents a weaker behavior on some platforms. FileScope
   refuses a contained scope there unless the caller accepts reduced guarantees, and every result then says so.
 - **Withholding part of a root.** The sources cited here do not discuss it. FileScope has deny patterns, decided on the

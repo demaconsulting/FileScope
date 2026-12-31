@@ -12,7 +12,7 @@ two opt-ins:
 | Roots | The folders or single files the program may use | `Roots` |
 | Level (link mode) | How links, hard links, mounts, and file systems are treated | `LinkMode` |
 | Access rules | Whether the scope is read-only, and which parts of a root are withheld | `ReadOnly`, `DenyPatterns` |
-| Opt-in: hard links | A hard-linked name may be read, written, deleted, or moved | `AllowHardLinks` |
+| Opt-in: hard links | A directly named hard link may be read, written, deleted, or moved | `AllowHardLinks` |
 | Opt-in: reduced guarantees | A root or file system FileScope cannot verify may be used | `AcceptReducedGuarantees` |
 
 A scope that is created at the `Follow` level is the *trusted* scope (`Scope.Trusted()`): it holds nothing open and
@@ -28,14 +28,19 @@ scope has no roots, and giving it any is refused with `InvalidOption` when the s
 not an access decision). There are three kinds of root:
 
 - **A folder root** grants everything below the folder. The folders above a root are trusted, because the host wrote
-  them: a repository checked out below a link still works as a root.
+  them: a repository checked out below a link still works as a root. Naming a root authorizes opening it as written, so
+  a root that is itself a link to a share contacts the share (a contained scope then refuses it with `NetworkRefused`
+  unless it accepts reduced guarantees, but the open has happened); write the real path, or the UNC form, if that is
+  not wanted.
 - **A file root** is one existing regular file. It behaves exactly like a folder root that contains only that file,
   except that it is always read-only. What it grants is the file *itself*, found by its file identity when the scope was
   created, never whatever has its name now: a different file that was renamed over it is outside the roots.
 - **A nested root** is a root that lies inside another root of the same scope, for example `docs` and `docs/shared`. The
-  path to it runs through the content of the outer root, which a contained scope does not trust, so it is opened
-  *through* the outer root under the level of the scope, never by its own path. A link planted inside the outer root
-  therefore cannot redirect it. Which root is inside which is decided by the file system, not by how the roots are
+  path to it runs through the content of the outer root, which a contained scope does not trust, so it is never opened
+  by its own path: it is reached by a walk from the held handle of its outer root, under the level of the scope. A link
+  planted below the outer root is therefore decided by the link mode (`Block` refuses it, `Within` follows it only to a
+  place under an open root) before anything it names is opened, so it cannot redirect the root or make the host open a
+  place of the attacker's choosing. Which root is inside which is decided by the file system, not by how the roots are
   spelled.
 
 A scope that has several roots checks a path against all of them. The roots are not a list of text prefixes: they are
@@ -66,7 +71,9 @@ meets:
 - A **link** is a symbolic link (to a file or to a folder) or a Windows junction. Other reparse points, such as cloud
   placeholders, are ordinary files and folders.
 - A **hard link** is another name of the same file. It cannot be told apart from the original name, and it may name a
-  file that lies outside every root. Only the link count of the open file reveals it.
+  file that lies outside every root. Only the link count of the open file reveals it. The rule looks at a hard-linked
+  name that an operation names directly; a tree that `DeleteTree` removes is not searched for hard-linked files, and
+  one inside it is removed as a name (section 3).
 - A **mount** is another file system attached inside a root (a bind mount or another volume). Its entries have names
   inside the root and content outside it.
 - A **file system that is not local** (a network share, FUSE, overlayfs, the FAT family, and others that FileScope
@@ -93,8 +100,10 @@ is refused when it is created, because level 1 has no roots to anchor a pattern 
 ignored.
 
 The match is made on the *real path of the entry that was opened*, or on the exact name an operation is about to use
-below a folder that was opened, never on the spelling the caller wrote. A listing leaves a denied entry out and reports
-it as a diagnostic, so that a short listing is never mistaken for the whole folder. Deny patterns are a narrowing rule,
+below a folder that was opened, never on the spelling the caller wrote. A link whose own name a pattern refuses is
+`Denied` wherever the scope would otherwise refuse it as a link (at `Block`), for a read, a listing, a change, and a
+move alike. A listing leaves a denied entry out and reports it as a diagnostic, so that a short listing is never
+mistaken for the whole folder. Deny patterns are a narrowing rule,
 not a way to make content unreachable by anyone: another name of the same content (a hard link under `AllowHardLinks`, a
 path below another root) is not denied, and a host that must not leak a file keeps it outside every root.
 

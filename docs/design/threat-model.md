@@ -103,12 +103,15 @@ agent this means:
   that identity. The name only selects which written path is looked at, and can only refuse. A different file that has
   the name (the file replaced, or a case variant in a folder that tells case apart) is outside the roots, whatever the
   platform's rule for names says.
-- The contained modes trust only a path the host wrote itself: a root inside another root of the scope is opened through
-  that root under the link mode, never by its path, so a link planted in a root cannot redirect a root nested in it.
-  **Which root is inside which is decided by the file system, never by spelling:** the path of a root is walked name by
-  name from the file-system root, and the first folder it stands in that has the identity of another folder root, with a
+- The contained modes trust only a path the host wrote itself: a root inside another root of the scope is never opened
+  by its path, but reached through that root under the link mode, so a link planted in a root cannot redirect a root
+  nested in it, and nothing a link below an outer root names is opened or followed before the scope decides.
+  **Which root is inside which is decided by the file system, never by spelling:** the path of every root of a scope
+  with two or more roots is walked name by name from the file-system root without following a link, and the first folder
+  it stands in that has the identity of another folder root, with a
   name still to be walked below it, makes the root nested in that root, whatever alias, link, short name, case, form, or
-  order the roots were given in; everything below that folder is walked from its held handle under the link mode, and
+  order the roots were given in; only the outermost roots are opened by path, as the host wrote them, and everything
+  below that folder is walked from its held handle under the link mode, and
   only the ancestors above it, which the host wrote, stay trusted. No decision about nesting compares the text of two
   roots.
 - **Where a link target lands is decided by the file system, never by the spelling of the target.** An absolute target
@@ -127,10 +130,13 @@ agent this means:
   extends the first to a tree deletion: `DeleteTree` at `Block` refuses a tree that contains a link (R35).
 - There is no per-root write flag: a write reaches only a folder root of a scope that is not read-only, so "a root that
   permits writing" never means more than that, and a write-through target must be under a root of the same scope.
-- When several faults apply to one operation the reported one is fixed (decision C14, *Fault Precedence*): the gates,
-  then the first fault of the walk from the root (the deny patterns on the real path of the opened entry are decided at
-  the end of each walk, decision C17), then the rule of the final name (the deny patterns on the final name come after
-  the Windows name rules and before any change), then the operation's own check.
+- When several faults apply to one operation the reported one is fixed (decision C14, *Fault Precedence*, the canonical
+  list in the design's *Introduction*): the gates, then the first fault of the walk from the root (a link whose own name
+  the deny patterns refuse is `Denied` there, before a link is refused; the deny patterns on the real path of the opened
+  entry are decided at the end of each walk, decision C17), then the rules of the final name (the deny patterns on the
+  final name come after the Windows name rules and before any change), then the rules of the name's entry (a link, a
+  hard-linked file, the roots), then the operation's own check. The order decides only which reason is given, never
+  whether an operation is allowed.
 
 ## Attacker Capabilities
 
@@ -200,10 +206,19 @@ destination (T2, T3) Block refuses, and Within and Follow move the link as a nam
 is neither read nor changed); at a hard-linked name (T4) Within and Block refuse the source and an existing destination
 unless `AllowHardLinks`; across mounts (T3) the move is refused and nothing is copied (R30, R32).
 
+For a link that sends credentials on open (T12): a root is opened only as the host wrote it, and a link planted below an
+outer root, whether it leads to `\\attacker\share`, a device, or another volume, is never opened or followed before the
+scope decides: the roots are placed by a walk that follows no link (a network, device, or volume target is never
+followed by it), and a nested root is reached through its outer root under the link mode, where a link at Block is
+refused before it is read and at Within its target must be under an open root. The one residual is R27 (an outer root
+named only through an alias or link of the host's own).
+
 For deny patterns (decision C17, issue 58), a denied path is refused at every operation (reads, metadata, listings,
 globs, writes, creations, deletions, and both ends of a move) at Within and Block alike: a link into a denied folder
-(T2, T3) is decided on the real path of its target at Within, and refused as a link at Block before the denied content
-is looked at; a write through a link to a denied target is refused at Within; a move takes a file or folder into, out
+(T2, T3) is decided on the real path of its target at Within, and at Block refused as a link before the denied content
+is looked at (a link whose own name is denied is `Denied`, for a read as for a change: deny comes before the link rule,
+decision C14, G7, and only a link whose own name is allowed and whose target is denied is `LinkRefused` at Block); a
+write through a link to a denied target is refused at Within; a move takes a file or folder into, out
 of, or between denied parts of a root only if neither end, and no entry of a moved folder, is denied where it is or
 where it will be; a short (8.3) name, a case variant, a Unicode form, a `\\?\` prefix, a stream, or a trailing dot or
 space of a denied name never reaches it (R21). Follow has no roots, so it refuses deny patterns when the scope is
@@ -250,6 +265,7 @@ actually opened, never on path text alone.
   is a folder that exists and nothing is created; at `Follow` a link to a folder is a folder that exists), a dangling
   link or a link to a file is refused with `Exists`, and no folder is created from a link's text. A deletion removes a
   link itself, never its target, at `Within` and `Follow`; at `Block` it refuses a link (`LinkRefused`, rule G1 of C14,
+  or `Denied` when the link's own name is denied, which is decided first, G7;
   R30), and in the contained modes a hard-linked name is refused unless the scope allows hard links (`HardLinkRefused`,
   rule G2), both decided from the name's metadata read relative to the held folder, without following it, and refuses a
   folder. The entry removed is the entry decided on: on Windows the name is opened for deletion without sharing deletion
@@ -288,11 +304,11 @@ actually opened, never on path text alone.
   identity, so a cycle or an alias is entered once (T10). In the contained modes every selected file is opened for its
   facts and decided like a metadata query, so a hard link to an outside file is refused rather than listed as a match
   (T4).
-- **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder
-  above a root later cannot move the boundary. A root inside another root is opened through that root under the link
-  mode (*Nested Roots*, below). *File Roots*, below, describes the roots that are a single file. A root is never subject
-  to the scope's deny patterns (they exclude names below a root, and the host granted the root itself); the patterns of
-  a scope are anchored to the deepest root that contains an entry (*Nested Roots*, R21).
+- **Roots** are opened when the scope is created and held until it is disposed, so renaming or replacing a folder above
+  a root later cannot move the boundary. A root inside another root is never opened by its path: it is reached through
+  that root under the link mode (*Nested Roots*, below). *File Roots*, below, describes the roots that are a single
+  file. A root is never subject to the scope's deny patterns (they exclude names below a root, and the host granted the
+  root itself); the patterns of a scope are anchored to the deepest root that contains an entry (*Nested Roots*, R21).
 
 ### Nested Roots
 
@@ -306,29 +322,43 @@ outside every root when it was opened as the host's own path, in both modes and 
   name by name from the file-system root, stands in a folder that has A's file-system identity and still has a name to
   walk below it; equal identities are duplicates, not nested, and a file root contains nothing. The file system decides,
   never the spelling: an alias or junction of A, a symbolic link to A, a link to a link planted inside A, a link into
-  the middle of A, a short (8.3) name, a case variant, an extended (`\\?\`) or network form, and the order the roots
-  are given in all lead to the same folder, so none of them can hide a root from the rule (the reproduction of the hole
-  that a text comparison left: `outer/vendor` a junction to `outside`, and a sibling `alias` a junction to `outer`, so
-  that the roots `outer` and `alias/vendor` opened `outside` as the host's own path). B is opened from A's held handle,
-  one name at a time and never by its path, by the walk every access uses, under the scope's link mode. The outer
-  roots are opened first, whatever order the roots are given in, so the order is never a grant. The roots are first
-  opened as the host wrote them only to learn what they are (their kind and the identity of their folders); nothing is
-  decided on those handles, a nested root's is closed, and the folder reached by the held walk must be the folder that
-  was learned.
+  the middle of A, a short (8.3) name, a case variant, an extended (`\\?\`) or network form, and the order the roots are
+  given in all lead to the same folder, so none of them can hide a root from the rule (the reproduction of the hole that
+  a text comparison left: `outer/vendor` a junction to `outside`, and a sibling `alias` a junction to `outer`, so that
+  the roots `outer` and `alias/vendor` opened `outside` as the host's own path). B is never opened by its path: it is
+  reached from A's held handle, one name at a time, by the walk every access uses, under the scope's link mode, and that
+  walk also tells whether B is a file or a folder (nothing is learned by opening B's path first). The outer roots are
+  opened first, whatever order the roots are given in, so the order is never a grant. In a scope with two or more roots,
+  every root is first *placed*: its path is walked name by name from the file-system root by a walk that never follows a
+  link (it stops in front of the first link without reading it) and reads the identity of the folders it stands in from
+  handles. A root whose path has no link is placed at once; a walk that stands in a root with a name still below it
+  stops there (the root is nested, and nothing below that point is opened, read, or followed). Only the outermost roots
+  are then opened by path, exactly as the host wrote them (naming a root authorizes opening it as written), and what the
+  open reaches must be what the placement found (`Changed` otherwise). Before 0.4.0 every root was opened by path first
+  only to learn what it is, so a link planted below an outer root, to a network share, was opened (a connection and an
+  automatic authentication on Windows) before the scope decided anything; that is closed.
 - **What stays trusted.** The folders above the first folder the walk stands in that is another root are the host's own
   path, links included (a host may write `/var`, a junction, or a drive alias); everything at or below a root's folder
-  is that root's content and is walked from its held handle under the link mode, however the path reached it. A link's
-  target is walked name by name too (from its own file-system root when absolute), so a path that reaches a root's
-  content through a link outside it is still seen to enter that root. A scope with a single folder root has nothing to
-  classify and is opened as before.
+  is that root's content and is walked from its held handle under the link mode, however the path reached it. A root
+  whose path passes a link that stands in no known root is the host's own path, or content of a root that is not placed
+  yet: the roots are placed again as roots are found, and only when no root can be placed without it is the link of one
+  root read and its target walked by names (never a network, device, or volume target), which is the residual of R27.
+  A link's target is walked name by name too (from its own file-system root when absolute), so a path that reaches a
+  root's content through a link outside it is still seen to enter that root. A scope with a single root has nothing to
+  place and is opened as before.
 - **Refused as a whole.** At Block a link on the way refuses the creation with `LinkRefused`, naming the link when it is
-  a name the root was written with; at Within a link whose target is under no open root refuses it with `OutsideRoots`.
+  a name the root was written with (before the link is read or followed); at Within a link whose target is under no
+  open root refuses it with `OutsideRoots`.
   There is no new fault: a nested root that is refused fails the whole creation, as any other bad root does, so the
-  grant never changes silently, and the message says to name the root by its real path. Roots that are each other's
-  container have no root to be opened through and are refused with `InvalidOption`, as is a root whose path cannot be
-  walked by names (a link to a network, device, or volume target, a folder the process cannot search, or on macOS before
-  13 read): it cannot be shown to stay clear of the other roots. A root that is named inside a file root does not exist
-  and is `NotFound`. A root whose walk and whose learned open disagree is `Changed`.
+  grant never changes silently, and the message says to name the root by its real path. Of two roots that are each
+  written through the other's link, the one given first is the host's own path and the other is reached by a contained
+  walk and refused at its link (`LinkRefused` at Block, `OutsideRoots` at Within); there is no refusal for it of its
+  own. A root whose path cannot be walked by names (a link to a network, device, or volume target, which is never
+  followed, a folder the process cannot search, or on macOS before 13 read) is refused with `InvalidOption`, with
+  nothing opened: it cannot be shown to stay clear of the other roots, and this holds for every scope with two or more
+  roots, also when the others are file roots or duplicates. A root that is named inside a file root does not exist
+  and is `NotFound`. A root whose walk and whose open by path disagree, or whose folder is not the one first looked at,
+  is `Changed`.
 - **Every rule of a walk applies.** A nested root on another mount than the folder that contains it is `MountCrossing`
   (R3: a nested root is not the held-root exception, because an unprivileged bind or FUSE mount planted at exactly the
   nested path is the attack), a nested root on a file system that is not local is classified as not local (R15), and
@@ -353,7 +383,7 @@ the way nesting is: by what the folders are, never by how the target is spelled 
 target was mapped onto a root by comparing its text with the root's requested and real spelling).
 
 - **Walked, then restarted from a held root.** The absolute target is walked name by name from its file-system root,
-  opening each name relative to the folder held before it without following a link, by the same walk that classifies
+  opening each name relative to the folder held before it without following a link, by the same walk that places
   nested roots (`RootSet.Land`, which shares its code with the nested-root walk). A link met on the way is read and its
   target walked in turn (a relative one from the link's folder, an absolute one from its own file-system root, `..` back
   to the folder held before). The identity of every folder the walk stands in is compared with the open roots
@@ -850,8 +880,11 @@ there is no command line to inject into.
   onto the destination name - still inside the verified folder, so nothing outside the roots is read or changed - and
   the identity confirmation after the rename reports the write as `Changed` rather than as written. The temporary name
   is random (`.fs-<12 lowercase hex digits>.tmp`, a stable pattern from 0.2.0) and the file is owner-only when it
-  replaces an existing file, which narrows but
-  does not close this window. Such a writer could equally replace the destination after a successful write, so the
+  replaces an existing file, which narrows but does not close this window. The same window applies to the identity check
+  of the roots (decision C16): the destination is checked before the rename but replaced by name, so a root's file that
+  a racer moves onto the destination name in between is replaced. The racer has write access to the folder that holds
+  it and could already rename or remove it, so nothing is amplified, and nothing outside the roots is read or changed
+  (R33 (1)). Such a writer could equally replace the destination after a successful write, so the
   exposure is limited to a false `Changed` and a destination whose content that writer chose. The confirmation needs
   identities read from handles. On the name-based fallback (R11) identity is derived from the path, so the confirmation
   is skipped and the write is reported as written. Every step there is name based anyway. A contained write is reported
@@ -1065,42 +1098,63 @@ there is no command line to inject into.
   `Denied`, by identity, also through a folder root, a link, or a hard-link name, before anything is created or
   removed; the stale-temporary cleanup skips such a file. Before 0.4.0 this was enforced by path at the gate only, so a
   folder root that also held the file reached it.
-- **R27 - Nested roots (FileScope issue 54).** A root inside another root is opened through the outer root under the
-  link mode; the controls are listed in *Nested Roots*. The residuals are deliberate. **A named link is refused, never
-  repaired:** a root that the host wrote through a link inside another root (for example `docs/shared` where `shared` is
-  a link to a folder outside `docs`) fails the creation of the scope, at Block and at Within when the target is outside
-  every root, where it was once opened; the host names the real path instead, and the error says so. **A mount is not
-  the held-root exception for a nested root:** a mounted file system inside the outer root cannot be a nested root and
-  is `MountCrossing`; grant the mounted folder as a root of its own and the outer root as narrower roots around it.
-  **Names are checked on the way:** under the Windows rules a nested root spelled with a short (8.3) name is
-  `ShortName`. **The way is decided at creation, and later:** the handles held for the roots keep the opened way in
-  place on Windows (R9), and on Linux and macOS a link created afterwards is met, and refused or mapped, by every access
-  as for any path below a root. **Nesting is decided by identity, with these limits:** the decision is made from handles
-  and never from spelling, so aliases, links, short names, case, forms, and order cannot hide a root. *The window:* the
-  roots are opened as the host wrote them to learn their identities and walked by names afterwards, so content of a
-  root that changes between the two is seen as a mismatch (`Changed`, fail closed) or as a nested root walked under
-  the link mode at that moment; a root cannot be made to look outside another root by a change inside it, because a
-  path that enters a root's folder is seen to enter it whatever the content below. A change to the host's own ancestors
-  during creation is out of scope, as before. *A non-link alias is not seen:* a folder that is the same file-system
-  object as a folder inside a root but is reached through something other than a link (a bind mount, a drive alias
-  made with `subst`, a hard-linked folder) is walked by names without ever standing in the root that contains it, so a
-  root named through such an alias is the host's own path; a host that makes such an alias and grants both has placed
-  it itself, as it places a mount (R3). *Cost:* in a scope with more than one folder root the path of each root is
-  walked by names from the file-system root, so every folder on it must be searchable by the process. The walk opens a
-  folder only to look names up in it, to read a link in it, and to read its identity, so a folder that denies reading
-  but allows searching (mode 711 for another user) is passed with a search-only open (`O_PATH` on Linux, `O_SEARCH` on
-  macOS 13 and later; used only when the read open is denied, and only for these steps, never to list or read) and
-  does not refuse the scope. Where the platform has no such open (macOS before 13) a folder that is only searchable
-  cannot be walked, and, like a link whose target is a network, device, or volume form, it refuses the root
-  with `InvalidOption`); a scope with a single folder root is not walked and behaves as before. **Roots given by real
-  paths of other roots:** a root written through the real path of another root (as `/private/var` for `/var` on macOS)
-  stands in that root and is nested; roots that are each other's container, and a root whose path cannot be walked by
-  names, are refused with `InvalidOption` (fail closed; a host that writes such roots names each by its real path).
-  **The outer roots are
-  the host's own:** the paths of roots that are not inside another root stay trusted, because the host wrote them (a
-  write access to their ancestors before the scope is created is out of scope). **A nested root, and a folder that holds
-  one, is never deleted** (decision C16, R33): `DeleteTree` refuses it with `NotRegularFile` before it deletes anything,
-  decided by identity, so the root and its content are not destroyed from above.
+- **R27 - Nested roots (FileScope issue 54).** A root inside another root is never opened by its path: it is reached
+  through the outer root under the link mode; the controls are listed in *Nested Roots*. The residuals are deliberate.
+  **A named link is refused, never repaired:** a root that the host wrote through a link inside another root (for
+  example `docs/shared` where `shared` is a link to a folder outside `docs`) fails the creation of the scope, at Block
+  and at Within when the target is outside every root, where it was once opened; the host names the real path instead,
+  and the error says so. **A mount is not the held-root exception for a nested root:** a mounted file system inside the
+  outer root cannot be a nested root and is `MountCrossing`; grant the mounted folder as a root of its own and the outer
+  root as narrower roots around it. **Names are checked on the way:** under the Windows rules a nested root spelled with
+  a short (8.3) name is `ShortName`. **The way is decided at creation, and later:** the handles held for the roots keep
+  the opened way in place on Windows (R9), and on Linux and macOS a link created afterwards is met, and refused or
+  mapped, by every access as for any path below a root. **Nesting is decided by identity, with these limits:** the
+  decision is made from handles and never from spelling, so aliases, links, short names, case, forms, and order cannot
+  hide a root. *The window:* the roots are placed by a walk by names, then the outermost are opened as the host wrote
+  them, so content of a root that changes between the two is seen as a mismatch (`Changed`, fail closed) or as a nested
+  root walked under the link mode at that moment; a root cannot be made to look outside another root by a change inside
+  it, because a path that enters a root's folder is seen to enter it whatever the content below. A change to the host's
+  own ancestors during creation is out of scope, as before. *A non-link alias is not seen:* a folder that is the same
+  file-system object as a folder inside a root but is reached through something other than a link (a bind mount, a drive
+  alias made with `subst`, a hard-linked folder) is walked by names without ever standing in the root that contains it,
+  so a root named through such an alias is the host's own path; a host that makes such an alias and grants both has
+  placed it itself, as it places a mount (R3). *Cost:* in a scope with more than one root (a file root, or a duplicate,
+  included) the path of each root is walked by names from the file-system root, so every folder on it must be searchable
+  by the process. The walk opens a folder only to look names up in it, to read a link in it, and to read its identity,
+  so a folder that denies reading but allows searching (mode 711 for another user) is passed with a search-only open
+  (`O_PATH` on Linux, `O_SEARCH` on macOS 13 and later; used only when the read open is denied, and only for these
+  steps, never to list or read) and does not refuse the scope. Where the platform has no such open (macOS before 13) a
+  folder that is only searchable cannot be walked, and, like a link whose target is a network, device, or volume form,
+  it refuses the root with `InvalidOption`); a scope with a single root is not walked and behaves as before. **Roots
+  given by real paths of other roots:** a root written through the real path of another root (as `/private/var` for
+  `/var` on macOS) stands in that root and is nested; a root whose path cannot be walked by names is refused with
+  `InvalidOption` (fail closed; a host that writes such roots names each by its real path); of two roots each written
+  through the other's link, the one given first is the host's own path and the other is reached by a contained walk and
+  refused at its link (`LinkRefused` at Block, `OutsideRoots` at Within), so there is no separate refusal for roots that
+  are each other's container. **A root named only through an alias of the host's own (the residual of placing, 0.4.0):**
+  a nested root is never opened by its path, and a link below an outer root is never read or opened while the outer root
+  is known (the walk stops in front of it). The case that remains is an outer root that the host names *only* through an
+  alias or link of its own (for example `/var/x` where `/var` is a link, with no other spelling of the outer root among
+  the roots), with an attacker's link below it on the path of *another* root that has fewer names before that link than
+  the alias has before its own: the roots cannot all be placed without reading a link, so the link of that other root is
+  read and its target walked **by names** (real opens of the target's path components with `O_NOFOLLOW|O_DIRECTORY`,
+  never a path open of the target; a network, device, or volume target is never followed, so there is no network contact
+  on Windows) before the outer root is known. What that walk can cause is the opening of plain folders on the attacker's
+  target path, and **UNVERIFIED** (not tested on a running autofs; it follows from the kernel's lookup flags, in which
+  the final component of an `O_PATH` or `O_NOFOLLOW` open is not an automount trigger and an intermediate component is)
+  an automount of an intermediate component on POSIX. Also, the strict walk opens plain folders below an outer root
+  before the outer root is known when that outer root is itself reached through a link (an automount point among them,
+  also **UNVERIFIED**). There is no credential leak on POSIX (no automatic authentication to a name the attacker
+  chooses) unless the automount daemon has a wildcard map; the exposure is a side effect and a hang, not a read or a
+  change outside the roots. It needs the host to have spelled an outer root only through an alias, which the host
+  controls; naming the real path, or one spelling of the outer root that has no link, closes it. **Naming a root
+  authorizes opening it as written:** an outermost root that is a link to a share contacts the share when it is opened
+  (`Scope.Create` then refuses it with `NetworkRefused` unless reduced guarantees are accepted, but the open has
+  happened); a host that does not want that writes the real path, or the UNC form. **The outer roots are the host's
+  own:** the paths of roots that are not inside another root stay trusted, because the host wrote them (a write access
+  to their ancestors before the scope is created is out of scope). **A nested root, and a folder that holds one, is
+  never deleted** (decision C16, R33): `DeleteTree` refuses it with `NotRegularFile` before it deletes anything, decided
+  by identity, so the root and its content are not destroyed from above.
 - **R28 - Writes through links (FileScope issue 55, decision C13).** A write at a name that is a link follows the link
   mode; the controls are in *Decisions on Handles* (writes). The residuals are deliberate. **The retarget race is a
   correctness residual, not an escape:** every hop reads the link on a held folder handle, the target text is walked
@@ -1265,7 +1319,8 @@ there is no command line to inject into.
   root anywhere below it, or the folder that holds a file root's file). **Controls:** the decision is made by file
   identity, never by path text: the entry's own metadata (`RootSet.IsRoot`, `RootSet.IsFileRootLeaf`) and the folders
   each root's held handle stands in now (`RootSet.HoldsRoot`, read from the handle's real path and walked by names), so
-  every spelling, alias, link, case or short-name variant, and every hard link of a file root's file is found; one
+  every spelling, alias, link, case or short-name variant, and every hard link of a file root's file that is named
+  directly is found (one inside a tree that `DeleteTree` removes is removed as a name, residual (3)); one
   function (`AccessEvaluator.CheckRootEntry`) decides it for `Move`, `Delete`, `DeleteIf`, every replacing write and the
   tree deletion (the cleanup and `DeleteEmptyFolder` make the same identity decision through `IsFileRootLeaf` and
   `IsHeldRoot`); it is asked **before anything is created or removed** (a tree
@@ -1274,16 +1329,30 @@ there is no command line to inject into.
   faults are the ones a move uses: `NotRegularFile` for a root or a holder, `Denied` for the file of a file root.
   `DeleteEmptyFolder` of a root is refused by identity (`NotRegularFile`) and of a holder is `NotEmpty` (a holder is
   never empty, so nothing is removed). `CreateNew` and `CreateFolder` over a root change nothing. The follow level has
-  no roots, so it is unchanged. **Residuals:** (1) on Linux and macOS a root, or a folder that holds one, swapped or
+  no roots, so it is unchanged. **The order:** the rules of the name's entry (a link at `Block`, a hard-linked file)
+  come before this rule for every operation, `DeleteTree`'s top name included (decision C14, G2 and G7), so the hard
+  link of the file of a file root is `HardLinkRefused` without `AllowHardLinks` and `Denied` with it.
+  **Residuals:** (1) on Linux and macOS a root, or a folder that holds one, swapped or
   moved into the name between the decision and the call (windows of R23 for `DeleteEmptyFolder`, R30 for `Delete`, R32
-  for a move) by a racer that already has write access to the root's parent and could rename or remove it itself, which
-  is no amplification; on Windows a folder root is pinned (R9), so there is no window for it, while the file of a file
-  root is not held and is covered by the same no-amplification argument; (2) a `DeleteTree` of a tree into
+  for a move, and R17 for a replacing write: on Linux and macOS the temporary file is renamed onto the destination by
+  name, so a file root's file that a racer moves onto the destination name between the identity check and the rename is
+  replaced, and a folder root or a folder that holds one swapped in the same way is a name the rename cannot replace
+  (`renameat` of a file onto a folder fails)) by a racer that already has write access to the root's parent (the folder
+  that holds the file, for a file root) and could rename or remove it itself, which
+  is no amplification, and nothing outside the roots is read or changed; on Windows a folder root is pinned (R9), so
+  there is no window for it, while the file of a file root is not held and is covered by the same no-amplification
+  argument; (2) a `DeleteTree` of a tree into
   which a root is moved after the decision, which no per-folder re-check inside the walk covers (an `fstat` per folder
-  was considered and rejected as cost without a boundary benefit); (3) a hard-link name of a file root's inode elsewhere
-  in a tree being deleted is removed as a name and does not destroy the root's own name, which is why the interior of a
-  tree is not looked at file by file; (4) false refusals: `DeleteTree` of any folder is `NotRegularFile` while a root's
-  place cannot be traced, as `Move` already behaves. **Consumer impact:** a host that grants a file as a file root
+  was considered and rejected as cost without a boundary benefit; the same window as (1), and as R35 (1) for a link);
+  (3) a hard-linked file inside a tree being deleted, a hard-link name of a file root's inode among them, is removed as a
+  name, by design, without `AllowHardLinks` and without looking at the files one by one (decision G2 covers the names an
+  operation names, and the top name of `DeleteTree`): removing a name reads, changes, and destroys nothing of any other
+  name of the file, and it does not destroy the root's own name; a per-file scan before the removal would stat every
+  file and refuse the trees people really delete (package stores, `cp -al` backups, compiler caches) with
+  `AllowHardLinks` as the only answer, which would also unlock reads and writes, and it could not be complete (a hard
+  link added after the scan, as R35 (1) says for links); (4) false refusals: `DeleteTree` of any folder is
+  `NotRegularFile` while a root's place cannot be traced, as `Move` already behaves (R35 (4) lists the false refusals
+  of the link scan). **Consumer impact:** a host that grants a file as a file root
   **and** writes or deletes it through a folder root now gets `Denied`; it drops the file root.
 - **R34 - Deny patterns: residual risks (FileScope issue 58, decision C17; extends R21).** A deny pattern decides on the
   real path and on names; it is a narrowing rule of the scope, not a mechanism that makes denied content unreachable by
@@ -1353,7 +1422,9 @@ there is no command line to inject into.
   root itself, and brace alternatives are expanded by FileScope and literal in AgentKit.
 - **R35 - `DeleteTree` at `Block` and a link in the tree (FileScope decision C18, owner decision of 2026-12-30; extends
   G1 and R30).** `Block` never touches a link, so a tree deletion at `Block` does not remove one either. **Controls:**
-  `TreeDeleter.DeleteTree` refuses a path that is itself a link (the decision `Delete` makes, `CheckNameEntry`) and, for a
+  `TreeDeleter.DeleteTree` decides the rules of its top name first, as `Delete` does (`CheckNameEntry`: a path that is
+  itself a link is refused at `Block`, and a hard-linked file at the top name is `HardLinkRefused` unless
+  `AllowHardLinks`, decision C14, G2 and G7) and, for a
   folder, scans the whole tree for a link before the first removal (`AccessEvaluator.RefusesLinkInTree`,
   `CheckLinkInTree`): every folder is opened without following a link, relative to the handle of its parent, so a link
   is found by its own name and its target is never listed, entered, or touched; the first link found is `LinkRefused`
@@ -1365,10 +1436,14 @@ there is no command line to inject into.
   tree after the scan and before its removal is removed as a name and never followed (the window of R23, R30, and R32:
   an actor that can create an entry in a folder of the tree can already delete the tree's entries); the scan is a policy
   decision, not a boundary, and the removal itself never follows a link; (2) a hard-linked file inside a tree is removed
-  as a name (as R33 states for the interior of a tree), so G2 is not extended to it; (3) the scan lists each folder of
+  as a name, by design, without `AllowHardLinks` and without looking at files one by one (R33 (3) gives the reasons: a
+  name removed destroys nothing of any other name, a per-file scan would stat every file and refuse the trees people
+  really delete, and it could not be complete), so G2 is not extended to the interior of a tree, only to the top name;
+  (3) the scan lists each folder of
   the tree once more, so a deletion at `Block` costs a second traversal, bounded as the removal is (2000 levels);
   (4) false refusals: a tree that holds a link that its owner would have wanted removed is refused, and the fix is to
-  remove the link by other means or to use a scope at `Within` or `Follow`. `Within`, `Follow`, and `ScratchDirectory`
+  remove the link by other means or to use a scope at `Within` or `Follow` (R33 (4) lists the false refusals of the root
+  rule). `Within`, `Follow`, and `ScratchDirectory`
   (a `Follow` scope) are unchanged. **Consumer impact:** a tool that deletes a tree through a `Block` scope and meets a
   link in it now gets `LinkRefused`.
 

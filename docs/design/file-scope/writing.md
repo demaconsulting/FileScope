@@ -75,30 +75,35 @@ follow mode the parent is opened by path, following links, and missing folders a
 their parent opened the same way. When `refuseReduced` is set (by the throwing forms of `Scope`, whose results cannot
 report a reduced guarantee), a folder reached with reduced guarantees is refused with `NetworkRefused` as soon as it is
 reached, before any folder is created inside it, and the change that `OutputWriter` would make next is not made. The
-order of the decisions is fixed (decision C14, rule G7, the Policy design's *Fault Precedence*): the gates (a file root,
-and with `refuseReduced` a root that runs with reduced guarantees) before any folder is opened, then the first fault of
-the walk, then the rules of the final name (so a refused folder on the way is reported before a reserved name, and no
-folder is created for a refused name). The deny patterns of the scope (decision C17) sit at two places that already
-exist: a folder reached by the walk is decided on its real path at the end of the walk (so a denied ancestor refuses a
-change before the name is looked at), and the final name is decided by `AccessEvaluator.CheckDeniedName` right after the
-Windows name rules and before anything is changed, on the real path of the held folder plus the name, whether or not the
-name exists. When folders are still to be created, the whole chain of missing folders plus the final name is decided
-once, before the first folder is created, so a denied name creates no folder at all. The target of a write through a
-link is decided the same way, on the target folder's real path and the target's name. An operation with two paths
-(`Move`) decides the gates of both first (`ParentWalker.Gate`) and creates the destination's missing folders only after
-everything is decided (`ReachGated` with `beforeCreate`, which receives the deepest existing folder and the names below
-it that lead to the destination). See *ParentWalker* below.
+order of the decisions is fixed (decision C14, rule G7: the canonical list is in the design's *Introduction* and is
+copied into the Policy design's *Fault Precedence*): the gates (a file root, and with `refuseReduced` a root that runs
+with reduced guarantees) before any folder is opened, then the first fault of the walk (a link whose own name the deny
+patterns refuse is `Denied` there, and never `LinkRefused`), then the rules of the final name (so a refused folder on
+the way is reported before a reserved name, and no folder is created for a refused name), then the rules of the name's
+entry (a missing name, a link, a hard-linked file, then the roots by identity), then the operation's own checks. The
+deny patterns of the scope (decision C17) sit at the places that already exist: a folder reached by the walk is decided
+on its real path at the end of the walk (so a denied ancestor refuses a change before the name is looked at), and the
+final name is decided by `AccessEvaluator.CheckDeniedName` right after the Windows name rules and before anything is
+changed, on the real path of the held folder plus the name, whether or not the name exists. When folders are still to be
+created, the whole chain of missing folders plus the final name is decided once, before the first folder is created, so
+a denied name creates no folder at all. The target of a write through a link is decided the same way, on the target
+folder's real path and the target's name. An operation with two paths (`Move`) decides the gates of both first
+(`ParentWalker.Gate`) and creates the destination's missing folders only after everything is decided (`ReachGated` with
+`beforeCreate`, which receives the deepest existing folder and the names below it that lead to the destination). See
+*ParentWalker* below.
 
 #### OutputWriter
 
 `WriteFile(path, content)`:
 
-1. Reach the parent with `createMissing`, in the fixed fault order of decision C14 (*Fault Precedence*): the gates (a
-   file root; with `refuseReduced` a root that runs with reduced guarantees), then the walk, whose first fault wins, and
+1. Reach the parent with `createMissing`, in the fixed fault order of decision C14 (*Fault Precedence*, rule G7): the
+   gates (a file root; with `refuseReduced` a root that runs with reduced guarantees), then the walk, whose first fault
+   wins, and
    only then the final name: a trailing dot or space is refused with `InvalidName` and, on Windows, a reserved device
    name with `ReservedName`, because Windows would otherwise write a different file or a device; no folder is created
    for a name that is refused. When the final name is a link in a contained scope, the link mode decides here
-   (decision C13): Block refuses it with `LinkRefused`, and Within walks it from held handles and continues with the
+   (decision C13): Block refuses it with `LinkRefused` (`Denied` when the link's own name is denied, decided first), and
+   Within walks it from held handles and continues with the
    folder and name of its target, which must pass the same name check and lie under a folder root (the target's
    folder is the "parent" of the steps below); at Follow the link's own folder and name are kept.
 2. If the destination exists and is a regular file, read its permissions (on Linux and macOS) from the name's metadata,
@@ -149,11 +154,14 @@ open it for reading only when it shares `FileShare.Delete`. A crash between crea
 the name can leave an empty temporary file of the stable pattern, as an atomic write can.
 
 `Delete(path)` reaches the parent without creating folders, reads the final name's metadata relative to the parent
-handle without following it, and removes the name without following it. In the fixed fault order (decision C14, G7): a
+handle without following it, and removes the name without following it. In the fixed fault order (decision C14, G7): the
+reach (gates, walk, the Windows name rules, then the deny patterns on the final name, so a denied name is `Denied`
+whether or not it exists and whether or not it is a link); a
 missing entry is `NotFound` and a folder that is not a link is refused with `NotRegularFile` (the operation's own
 refusals, which need no rule of the name); then the shared name rule `AccessEvaluator.CheckNameEntry` (rules G1 and G2):
 a link at `Block` is refused with `LinkRefused` naming it, and a hard-linked file is refused with `HardLinkRefused` in
-the contained modes unless `AllowHardLinks`; only then is the name removed. A link is removed as the link (never its
+the contained modes unless `AllowHardLinks`; then the roots by identity (`CheckRootEntry`, decision C16); only then is
+the name removed. A link is removed as the link (never its
 target) at `Within` and `Follow`, and with `AllowHardLinks` only the name is removed while the other names keep the
 file. The decision and the removal are two calls, so a name swapped between them is removed as what it now is inside the
 verified folder (threat model R23). `Move` applies the same name rules to both of its names (rules G2, G3, and G6,
@@ -185,10 +193,12 @@ decision creates no folder (a failure of the rename itself can leave the folders
 reads both final names without following them and decides the name rules of the source and of an existing destination
 with `AccessEvaluator.CheckNameEntry` (G1 and G2: at `Block` a link at either name is `LinkRefused`; in the contained
 modes a hard-linked file, as the source or as the destination to replace, is `HardLinkRefused` unless `AllowHardLinks`,
-G3; with it only that name is moved or replaced), and then the operation's own checks in a fixed order: a missing source
-(`NotFound`), the two folders on different mounted file systems (`MountCrossing`, never copied), the roots by identity
-(a root, or a folder that holds one, is `NotRegularFile`; the file of a file root is `Denied`), a folder moved into
-itself or its own subtree (`Unsupported`), and the entry at the destination (`Exists`). Only then
+G3; with it only that name is moved or replaced), **before a missing source** (the one exception of the canonical G7: a
+move reads both names before it decides on either, so a move whose source is missing and whose existing destination is
+hard-linked is `HardLinkRefused`, not `NotFound`), and then the operation's own checks in a fixed order: a missing
+source (`NotFound`), the two folders on different mounted file systems (`MountCrossing`, never copied), the roots by
+identity (a root, or a folder that holds one, is `NotRegularFile`; the file of a file root is `Denied`), a folder moved
+into itself or its own subtree (`Unsupported`), and the entry at the destination (`Exists`). Only then
 `AccessEvaluator.CheckMoveEnds` (the scope's deny patterns, decision C17: the real path of both held folders read again,
 the source and the destination as it will be after the move including the folders still to be created, and, for a
 folder, a bounded scan of its subtree for entries that are denied where they are or where they will be), the
@@ -289,14 +299,17 @@ also when it is read-only (only entries inside the tree are touched, because not
 than its parent with `MountCrossing` (entries before it may already be removed), and a tree deeper than a fixed limit
 with `Changed`. On Windows a sharing violation is retried a small, fixed number of times before it is reported. A
 missing entry inside the tree is not an error, so two concurrent deletions do not fail each other; a missing target is
-`NotFound`. With deny patterns (decision C17) the reach decides the top name and every folder above it, and a folder is
-then scanned for denied entries (`AccessEvaluator.CheckSubtree`, bounded, failing closed) after the root rule and before
-the first removal: a tree that holds a denied entry, or whose subtree cannot be proved free of one, is refused with
-`Denied` and nothing is deleted. While removing, each entry is matched against the patterns again before it is removed,
-so a denied entry that appeared after the scan is never deleted (the deletion stops with `Denied`; only that race can
-leave a partial deletion). At `Block`, which never touches a link, the tree is also scanned for a link before the first
-removal (decision C18, after the deny scan): a path that is itself a link, and a folder that holds a link at any depth,
-are refused with `LinkRefused` and nothing is deleted; `Within` and `Follow` remove the link as a name.
+`NotFound`. The rules of the top name are decided as `Delete` decides them (decision G2: a link at `Block`, a
+hard-linked file in the contained modes unless `AllowHardLinks`; the hard-linked files inside the tree are removed as
+names and not looked at one by one), then the root rule. With deny patterns (decision C17) the reach decides the top
+name and every folder above it, and a folder is scanned for denied entries (`AccessEvaluator.CheckSubtree`, bounded,
+failing closed) before the first removal: a tree that holds a denied entry, or whose subtree cannot be proved free of
+one, is refused with `Denied` and nothing is deleted. While removing, each entry is matched against the patterns again
+before it is removed, so a denied entry that appeared after the scan is never deleted (the deletion stops with `Denied`;
+only that race can leave a partial deletion). At `Block`, which never touches a link, the tree is also scanned for a
+link before the first removal (decision C18, after the deny scan): a path that is itself a link, and a folder that holds
+a link at any depth, are refused with `LinkRefused` and nothing is deleted; `Within` and `Follow` remove the link as a
+name.
 
 #### ScratchDirectory
 

@@ -680,10 +680,13 @@ the decision instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolde
 the same way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would throw,
 except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*). Deny
 patterns exclude subtrees such as `.git` from the roots (see the next section). Roots may be nested: a root inside
-another root is opened through it under the link mode (which root is inside which is decided by the file system, not by
-how the roots are spelled), so a link planted in the outer root cannot redirect it, and the scope is refused when it is
-created if the way to the nested root uses a link that the mode refuses (name the real path; see *Concepts*, *Nested
-Roots*).
+another root is reached through it under the link mode and never opened by its own path (which root is inside which is
+decided by the file system, not by how the roots are spelled), so a link planted in the outer root cannot redirect it
+and is never opened or followed, even when it names a network share, and the scope is refused when it is created if the
+way to the nested root uses a link that the mode refuses (name the real path; see *Concepts*, *Nested Roots*). Naming a
+root authorizes opening it as written: a root that is itself a link to a share contacts the share (`Scope.Create` then
+refuses it with `NetworkRefused` unless `AcceptReducedGuarantees` is set, but the open has happened), so write the real
+path, or the UNC form, if that is not wanted.
 
 ## Withholding Parts of a Root With Deny Patterns
 
@@ -956,7 +959,7 @@ swapped for a link at the last moment is kept. A folder with entries is refused 
 with `LinkRefused` in every link mode and is neither removed nor followed (use `Delete`, at `within` or `follow`, to
 remove the link itself). A file or a missing name is `NotFound`. Otherwise it is refused like `Delete`: a read-only
 scope, a path outside the roots, a root itself, and a link on the way that the link mode refuses. On Linux and macOS an
-empty nested root moved onto the name in the instant before the removal is not detected (threat model R23).
+empty nested root moved onto the name in the instant before the removal is not detected (threat model R23 and R33 (1)).
 
 ## Deleting a File Only If It Is Unchanged
 
@@ -977,10 +980,10 @@ at its name before it is deleted, is never deleted in its stead: the deletion is
 deleted. On Windows the file is held, from the open to the deletion, so that nobody else can write, rename, or delete
 it, and a file another program already holds open for writing fails with a sharing violation (`IOException`, error 32).
 On Linux and macOS the file is checked again immediately before it is deleted; a program that replaces the file in the
-instant between that check and the deletion can lose its new file (threat model R23), and a program that already has the
-file open can keep writing to it after it is deleted. The file must be a regular file: a symbolic link or junction at
-the name is refused with `LinkRefused` and kept, a folder with `NotRegularFile`, and in the contained modes a file with
-more than one hard link with `HardLinkRefused` unless `AllowHardLinks` is set.
+instant between that check and the deletion can lose its new file (threat model R23 and R30), and a program that already
+has the file open can keep writing to it after it is deleted. The file must be a regular file: a symbolic link or
+junction at the name is refused with `LinkRefused` and kept, a folder with `NotRegularFile`, and in the contained modes
+a file with more than one hard link with `HardLinkRefused` unless `AllowHardLinks` is set.
 
 ## Cleaning Up After a Crash
 
@@ -1033,10 +1036,14 @@ removed as a link and its target is untouched. **At `block`, which never touches
 any depth, and a path that is itself a link, is refused with `LinkRefused` before anything is removed** (decision C18):
 the message names the first link found, the whole tree stays as it was, and no target is touched. Remove the link by
 other means, or use a scope at `within` or `follow`, to delete such a tree. It clears the read-only attribute on Windows
-where needed. A missing entry at the top is
-`NotFound` (`TryDeleteTree` returns it); a missing entry found inside the tree is ignored. A read-only scope refuses it,
-and a contained scope refuses a path outside the roots. **A root is never deleted** (decision C16): a folder that is a
-root or holds a nested root (or the folder of a file root's file) is refused with `NotRegularFile` before anything is
+where needed. A missing entry at the top is `NotFound` (`TryDeleteTree` returns it); a missing entry found inside the
+tree is ignored. **At its top name `DeleteTree` follows `Delete`:** a file with more than one hard link named at the top
+is refused with `HardLinkRefused` in the contained modes unless the scope sets `AllowHardLinks` (then only that name is
+removed), before the rule of the roots. **A hard-linked file inside the tree is removed as a name**, without
+`AllowHardLinks`, and the other names of the file keep its content (threat model R33 (3) and R35 (2)); a link created in
+the tree after the scan at `block` is removed as a name and never followed (R35 (1)). A read-only scope refuses it, and
+a contained scope refuses a path outside the roots. **A root is never deleted** (decision C16): a folder that is a root
+or holds a nested root (or the folder of a file root's file) is refused with `NotRegularFile` before anything is
 removed, and the file of a file root is `Denied`; delete the part of the tree that holds no root instead. This is
 decided by file identity, so every spelling of the folder gives the same refusal. With deny patterns (see *Withholding
 Parts of a Root With Deny Patterns*), a folder whose tree holds a denied entry is refused with `Denied` before the first

@@ -51,7 +51,9 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_Reach_RootOutsideAndFinalNameHazards_Refused` - the root itself is `NotRegularFile`, a path outside
     the roots is `OutsideRoots` before any folder is created, and on Windows `f.txt.` is `InvalidName` and `CON` and
     `x/nul.txt` are `ReservedName` in the follow and within modes, with no folder created.
-- `FileScope-Writing-ParentWalker-Precedence` (decision C14, rule G7):
+- `FileScope-Writing-ParentWalker-Precedence` (decision C14, rule G7, the one order for every operation; the walker
+  decides stages 1 to 3: the gates, the walk, and the final name; the rules of the name's entry, stage 4, are the
+  caller's, after the reach):
   - `ParentWalker_Reach_GatesThenWalkThenFinalName_FirstFaultWins` - with the whole root reported on a network file
     system (reduced guarantees accepted) and `root/esc` a folder link to the outside, asking for the refusal of a
     reduction reports `NetworkRefused` (the gate) before the link, and without the request the reach reports

@@ -587,8 +587,9 @@ explains the model to callers, tool authors, and reviewers: the concepts, the th
 heatmap and why monotonicity matters, the principles, the pitfalls, the operating-system gotchas, how the model is kept
 true, the prior art, and the command-line contract. It contains no scenario of its own: its two pictures are the
 generated heatmaps, so the document cannot disagree with the data. The documentation build runs
-`generate --split 30` of the tool into `docs/security_model/generated/` (four parts of each picture, split at a tier
-boundary or an operation band so that each fits a page), compiles the project with `--strict`, and FileAssert validates
+`generate --split 30` of the tool into `docs/security_model/generated/` (five parts of the staircase and four of the
+lookup, split at a tier boundary or an operation band so that each fits a page), compiles the project with `--strict`,
+and FileAssert validates
 the PDF (`PrintMark_SecurityModelPdf`). The matrix, the tool, and the document are one review set.
 
 ## Risk Control Measures
@@ -689,7 +690,8 @@ scope):
 **Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
 handle after reading the name's metadata without following it: a link is removed itself, never its target, at `Within`
-and `Follow` and refused with `LinkRefused` at `Block`, and a hard-linked name is refused with `HardLinkRefused` in the
+and `Follow` and refused with `LinkRefused` at `Block` (`Denied` when the link's own name is denied, decided first, G7),
+and a hard-linked name is refused with `HardLinkRefused` in the
 contained modes unless `AllowHardLinks` (decision C14, G1 and G2). A durable creation flushes the folder after it
 (Linux and macOS), so the new name survives a power loss; its content is the caller's to flush.
 
@@ -701,8 +703,9 @@ root is a folder that exists and any other target is refused; at `Follow` a link
 and a file, a link to a file, or a dangling link is `Exists`; nothing is ever created through a link (decision C15).
 
 **Move** (`Scope.Move`, `Scope.TryMove`; one method for a file, a folder, and a link) is an operation on names: it never
-follows a link at the source or at the destination and never copies (decision C15). The steps, in the order of
-*Fault Precedence* (decision C14, G7):
+follows a link at the source or at the destination and never copies (decision C15). The steps, in the order of *Fault
+Precedence* (decision C14, G7; the canonical list is in the design's *Introduction*). **The one exception, kept:** a
+move reads both names before it decides on either, so step 3 comes before a missing source in step 4:
 
 1. **Gates, both paths, before any walk**: the lexical decision, a read-only scope or a file root (`Denied`), and an
    unreported reduced root (`NetworkRefused` for `Move`; the `Try` form performs the move and marks the decision).
@@ -715,15 +718,16 @@ follows a link at the source or at the destination and never copies (decision C1
    modes is `HardLinkRefused` unless `AllowHardLinks` (the source, and an existing destination also without
    `overwrite`), after which only that name is moved or replaced (decision C14, G2 and G3). `Within` and `Follow` move a
    link source as a name and do not check its target again (G6).
-4. **Own checks**: a missing source is `NotFound`; folders on different mounts, or a source folder that is itself
-   another mount point, are `MountCrossing` (nothing is copied, the hint says to copy and then delete); a root, or a
-   folder that holds a root, as source or destination is `NotRegularFile` and the file of a file root is `Denied`, all
-   decided by file identity read from the held handles at move time and never by path text; a folder moved into itself
-   or its own subtree is `Unsupported` (by identity; a chain that cannot be read is left to the operating system, which
-   refuses it too); an existing destination is `Exists` unless `overwrite` is set and it is a file or a link name
-   (a link to a folder included), which is then replaced as a name in one step; a folder never replaces an entry and
-   nothing replaces a folder, a special file at the destination is `Exists`, and so is a destination that is the source
-   (the same entry, so a case-only rename is refused and a two-step rename works).
+4. **Own checks**: a missing source is `NotFound` (after the name rules of step 3: a move whose source is missing and
+   whose existing destination is hard-linked is `HardLinkRefused`); folders on different mounts, or a source folder that
+   is itself another mount point, are `MountCrossing` (nothing is copied, the hint says to copy and then delete); a
+   root, or a folder that holds a root, as source or destination is `NotRegularFile` and the file of a file root is
+   `Denied`, all decided by file identity read from the held handles at move time and never by path text; a folder moved
+   into itself or its own subtree is `Unsupported` (by identity; a chain that cannot be read is left to the operating
+   system, which refuses it too); an existing destination is `Exists` unless `overwrite` is set and it is a file or a
+   link name (a link to a folder included), which is then replaced as a name in one step; a folder never replaces an
+   entry and nothing replaces a folder, a special file at the destination is `Exists`, and so is a destination that is
+   the source (the same entry, so a case-only rename is refused and a two-step rename works).
 5. **Deny patterns**: with the scope's deny patterns (decision C17), `AccessEvaluator.CheckMoveEnds` is called with both
    ends after these checks and before anything is created or renamed: the real path of each held folder is read again,
    a denied source or a denied destination (as it will be after the move, the folders still to be created included) is
@@ -789,8 +793,11 @@ stream disposed without a commit, or a failing action, removes the temporary fil
 **Tree deletion** (`Scope.DeleteTree`) reaches the parent folder without creating folders and removes the target
 depth-first relative to open folder handles: every folder is entered by a no-follow open, every file or link is removed
 by name (a link as the link), and the folder itself last. A folder on another mounted file system is refused with
-`MountCrossing`. Before anything is removed the top name is decided by identity (decision C16): a root, a folder that
-holds a root, and the file of a file root are refused (`NotRegularFile`, `Denied`) and nothing is deleted first.
+`MountCrossing`. Before anything is removed the rules of the top name are decided as `Delete` decides them (decision
+C14, G1 and G2: a link at `Block` is `LinkRefused`, a hard-linked file in the contained modes is `HardLinkRefused`
+unless `AllowHardLinks`), and then by identity (decision C16): a root, a folder that holds a root, and the file of a
+file root are refused (`NotRegularFile`, `Denied`) and nothing is deleted first. Files inside the tree are removed as
+names and are not looked at one by one.
 
 **Scratch workspace** (`ScratchDirectory`) creates a unique folder under the system temporary folder and deletes it with
 the same tree deletion when disposed, unless `DEMA_KEEP_TEMP` is `1`.

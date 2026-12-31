@@ -17,7 +17,7 @@ where the level decides.](heatmap-bands-1.vl.json){#fig:lookup-1}
 of a tree that holds a link.
 
 ![Lookup, part 3 of 4: the gates and the structure of a scope, which are read-only scopes, file roots, nested roots,
-and deny patterns.](heatmap-bands-3.vl.json){#fig:lookup-3}
+and deny patterns. A dagger marks a cell that differs on macOS.](heatmap-bands-3.vl.json){#fig:lookup-3}
 
 @fig:lookup-3 lists the gates: the decisions that depend on the state of the scope rather than on the entry.
 

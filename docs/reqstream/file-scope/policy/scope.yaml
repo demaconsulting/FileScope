@@ -16,9 +16,12 @@ sections:
                   The Scope unit shall create a scope from options, refusing a base that is not fully qualified with the
                   Unsupported fault, an undefined link mode, roots in the follow mode, and no roots in a contained mode
                   with the InvalidOption fault, and a missing root with the NotFound fault, and shall capture each root
-                  as the real path of its open handle.
+                  as the real path of its open handle; in the follow mode there is no boundary and nothing to decide, so
+                  the options that allow hard links and accept reduced guarantees shall be ignored there.
                 justification: |
-                  Configuration errors are reported when the scope is created, before any input is read.
+                  Configuration errors are reported when the scope is created, before any input is read. The follow
+                  level promises neither a boundary nor race safety, so an allowance of what it never refuses is not an
+                  error and has no effect.
                 tests:
                   - Scope_Create_TrustedAndContainedFactories_DefaultsApplied
                   - Scope_Create_InvalidOptions_Refused
@@ -254,14 +257,17 @@ sections:
 
               - id: FileScope-Policy-Scope-FaultPrecedence
                 title: >-
-                  The Scope unit shall report the faults of a write in a fixed order: the path's own text and position
-                  under the roots, then the read-only gate with the Denied fault (before anything is walked, whatever a
-                  link on the way or a hard-linked name would say), then the first fault of the walk, then the rule of
-                  the final name; and Check shall report the first two and allow what only the walk or the name would
-                  refuse.
+                  The Scope unit shall report the faults of any operation in the fixed order of rule G7: the text of the
+                  path and its position under the roots, then the read-only gate with the Denied fault for a change
+                  (before anything is walked, whatever a link on the way or a hard-linked name would say), then the first
+                  fault of the walk, then the rule of the final name; a move decides the gates of both paths before it
+                  walks either and the name rules of both ends before a missing source; and Check shall report the
+                  first two and allow what only the walk or the name would refuse.
                 justification: |
                   Decomposes FileScope-Policy-FaultPrecedence. The facade makes the gate decision itself before it hands
-                  the path to the Writing subsystem, so a read-only scope never reaches a walk (FileScope issue 55).
+                  the path to the Writing subsystem, so a read-only scope never reaches a walk (FileScope issue 55). The
+                  one order covers every operation (decision C14, rule G7), so a read, a listing and a change give the
+                  same reason for the same refusal.
                 tests:
                   - Scope_Write_SeveralFaults_TextThenReadOnlyGateThenWalkThenName
                   - Scope_Contained_FileRoot_AllChangeOperations_DeniedNothingChanged

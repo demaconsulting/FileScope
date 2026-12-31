@@ -46,9 +46,12 @@ sections:
 
               - id: FileScope-Policy-PathWalker-Block
                 title: >-
-                  In block mode the PathWalker unit shall refuse any link met on the walk with LinkRefused.
+                  In block mode the PathWalker unit shall refuse any link met on the walk with LinkRefused, unless the
+                  link's own name is one that a deny pattern of the scope matches, which it shall refuse with Denied
+                  (FileScope-Policy-PathWalker-DenyLinks).
                 justification: |
-                  Block mode accepts no links at all.
+                  Block mode accepts no links at all; the one refusal of a link is made at one place, and a denied name is
+                  reported as denied before it is reported as a link (decision C14, rule G7).
                 tests:
                   - PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses
                   - PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained
@@ -402,12 +405,18 @@ sections:
               - id: FileScope-Policy-PathWalker-DenyLinks
                 title: >-
                   In the within mode the PathWalker unit shall decide a link into a denied folder on the real path of the
-                  entry the walk lands on and refuse it with the Denied fault, and in the block mode refuse the link with
-                  the LinkRefused fault before the denied entry is reached.
+                  entry the walk lands on and refuse it with the Denied fault, and in the block mode refuse a link whose
+                  own name is allowed with the LinkRefused fault before the denied entry is reached; in the block mode a
+                  link whose own name a deny pattern matches shall be refused with the Denied fault instead, decided at
+                  the one place where the walk refuses a link, before it is refused, for every operation.
                 justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, threat model T5 and R21). The link's own
-                  name says nothing about what it reaches; the decision is on the entry the walk opened, and a block-mode
-                  walk never enters the link, so the denied content is not looked at.
+                  Decomposes FileScope-Policy-DenyPatterns and FileScope-Policy-FaultPrecedence (FileScope issue 58,
+                  threat model T5 and R21, decision C14 rule G7). The link's own name says nothing about what it reaches,
+                  so at the within level the decision is on the entry the walk opened, and a block-mode walk never enters
+                  the link, so the denied content is not looked at; but a name that the patterns refuse is refused as
+                  denied whatever it is, so the reason does not depend on the level, and the walk asks the evaluator once,
+                  where it would otherwise refuse the link.
                 tests:
                   - PathWalker_TryOpen_WithinLinkIntoDenied_Refused
                   - PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst
+                  - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation

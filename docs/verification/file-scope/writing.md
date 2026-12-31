@@ -49,7 +49,17 @@ refusal carries the expected `PathFault`.
 - `FileScope-Writing-CreateNew`:
   - `WritingSubsystem_CreateNew_ExistingNameOrLink_Exists` - an existing file and a folder link at the name are refused
     with `Exists`; a new name is created.
-- `FileScope-Writing-FaultPrecedence` (decision C14, rule G7):
+- `FileScope-Writing-FaultPrecedence` (decision C14, rule G7, the one order for every operation): the order is 1. the
+  gates (no folder is opened; a move decides both paths' gates before it walks either: a file root, and the
+  file-system class of the root when the caller cannot report a reduction); 2. the walk, the first fault winning, a link
+  whose own name the deny patterns refuse being `Denied` before the level refuses the link; 3. the final name of a
+  change (the Windows name rules, the deny patterns on the final name, a link at the name); 4. the rules of the name's
+  entry (a missing name and a kind that does not fit, a link the operation acts on as a name, a hard-linked name, then
+  the roots by identity); 5. the operation's own checks (`Exists`, `NotEmpty`, a move's mounts, roots, folder moved into
+  itself, existing destination and deny patterns, a tree deletion's scan for a denied entry and then for a link); the
+  one exception is that a move reads both names before it decides on either, so the name rules of both ends come before
+  a missing source (see `docs/design/introduction.md`, *Fault Precedence*). The system scenarios of every operation are
+  under *FaultPrecedence* in `docs/verification/file-scope.md`.
   - `WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins` - with the whole root reported on a
     network file system (reduced guarantees accepted), an exclusive creation through `root/esc` (a folder link to the
     outside) that cannot report a reduction is `NetworkRefused` (the gate) before the link; on a normal root it is

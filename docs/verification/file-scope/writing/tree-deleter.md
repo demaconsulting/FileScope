@@ -68,7 +68,23 @@ fault.
     (injected), one that holds a link below it is entered and the tree is `LinkRefused`, one that cannot be opened
     (access denied) makes the deletion throw `UnauthorizedAccessException` with every file remaining, and one the open
     proves is not a folder does not refuse the tree, which is removed.
-- `FileScope-Writing-TreeDeleter-Roots` (decision C16; the roots are given to `OpenRoots`):
+- `FileScope-Writing-TreeDeleter-NameRules` (decision C14, rules G2 and G7; the top name is decided as `Delete` decides
+  it, after the walk and before the rule of the roots; the system scenarios drive it through the scope, see
+  *DeleteTree* in `docs/verification/file-scope.md`):
+  - `FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed` - a hard-linked file at the top name is
+    `HardLinkRefused` at Within and Block with the fault and message of `Delete`, nothing is removed, and with
+    `AllowHardLinks` only that name goes and the other name keeps the data; Follow removes it as a name.
+  - `FileScope_DeleteTree_HardLinkOfFileRootLeaf_NameRulesBeforeRootRule` - the hard link of the file of a file root is
+    `HardLinkRefused` without the allowance (the name rules come first) and `Denied` with it (the roots), both names
+    kept.
+  - `FileScope_DeleteTree_HardLinkedFileInsideTree_RemovedAsNameOtherNameKeepsData` - a hard-linked file inside the tree
+    is removed as a name at every level without the allowance and without a per-file scan (by design, threat model R33
+    and R35); the other name keeps the content.
+  - `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` - the order for `DeleteTree`: the gate, the walk,
+    a missing name, the name rules (a link at Block, a hard-linked file), the roots, the deny scan, then the scan for a
+    link; every refusal removes nothing.
+- `FileScope-Writing-TreeDeleter-Roots` (decision C16; the roots are given to `OpenRoots`; the roots are decided after
+  the rules of the top name):
   - `TreeDeleter_DeleteTree_HolderOfRootOrFileRootFile_RefusedBeforeAnyRemoval` - with the roots the tree itself, a
     nested folder root `a/nested`, and a file root `f/leaf.txt`, `DeleteTree` of `a` (a holder), of `a/nested` (the
     root), and of `f` (the folder of the file root's file) is `NotRegularFile` in the within and block modes, **the log
