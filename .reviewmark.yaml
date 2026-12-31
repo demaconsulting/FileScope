@@ -83,6 +83,7 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.RootProtection.cs"  # integration tests (roots are never changed)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.FileAccessOptions.cs"  # integration tests (file-access options)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.DenyPatterns.cs"  # integration tests (deny patterns)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.InvalidNames.cs"  # integration tests (names with no normalized form)
   # FileScope-Design Review (one per system)
   - id: FileScope-Design
     title: Review that FileScope Design is Consistent and Complete

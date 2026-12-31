@@ -227,7 +227,12 @@ internal sealed class TreeDeleter
                 IReadOnlyList<string>? entryKey = null;
                 if (key is not null)
                 {
-                    entryKey = [.. key, PathKey.Prepare(entry.Name)];
+                    if (!PathKey.TryPrepare(entry.Name, out var preparedName))
+                    {
+                        return PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnnormalizableHint);
+                    }
+
+                    entryKey = [.. key, preparedName];
                     if (Parents.Walker.Evaluator.Deny.IsEntryDenied(entryKey))
                     {
                         return PathDecision.Refuse(PathFault.Denied, input, DenyRules.DeniedHint);

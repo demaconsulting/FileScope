@@ -637,7 +637,9 @@ decide name safety and containment, not exclusion. Exclusion is the job of the d
 which are matched on the real path of the opened entry (and on the exact name an operation will use), so that case and
 normalization variants, an 8.3 alias, a `\\?\` prefix, a trailing dot or space, a stream suffix, and a link into a
 denied folder cannot avoid them: a path that passes the checks above is also judged on the opened entry against the
-deny patterns (R21, R34). The refusals of a malformed name (`InvalidName`, `ReservedName`, `AlternateStream`,
+deny patterns (R21, R34). A name that has no Unicode normalization form (an unpaired surrogate or U+FFFE) cannot be
+matched, so a deny decision refuses it instead of guessing, and a pattern that contains one is `InvalidPattern` (R34,
+item 7). The refusals of a malformed name (`InvalidName`, `ReservedName`, `AlternateStream`,
 `ShortName`) keep coming first where the lexical rules decide them, so a stream or a trailing-dot spelling of a denied
 name is refused for what it is and never reaches the content.
 
@@ -928,10 +930,17 @@ there is no command line to inject into.
   always normalized: the Linux FAT family and the WSL Windows-drive mount (`/mnt/c`, measured: a case variant and an 8.3
   alias are echoed as they were looked up) report the spelling the entry was found by, and the macOS FAT driver is not
   verified (`F_GETPATH` is documented to report the on-disk spelling of APFS and HFS+). Those file systems are not on
-  the local allowlist (R16), so a contained scope reaches them only with `AcceptReducedGuarantees`; there, a real-path
+  the local allowlist (R16): **the FAT family is recognized by the type the primitives detect, never by path text** (the
+  Linux `f_type` 0x4D44, which is both vfat and msdos, and the macOS type name `msdos`, are classified `Unknown`; exFAT
+  and every other type outside the allowlist are `Unknown` too, and the tests pin both classifications), so a contained
+  scope reaches them only with `AcceptReducedGuarantees`; there, a real-path
   segment with the alias shape (`PathSyntax.IsShortNameShape`, `~N`) is refused with `ShortName` instead of being
   trusted, and so is a final name the operation will use (the caller's text, or the final name of a link's target, which
-  the walk never resolves to a long real path) under Windows rules or on a folder that is not local. A name that the
+  the walk never resolves to a long real path) under Windows rules or on a folder that is not local, which is how a
+  FAT volume is treated like Windows. `Scope.Trusted()` and every `Follow` scope refuse deny patterns, so no scope that
+  is local-by-default can carry a pattern that an alias avoids. **Issue 38 is resolved** by that rule (checked and
+  pinned in 0.4.0: the gap the issue feared, a FAT volume reporting as local, does not exist, and a test fails if a FAT
+  type is ever classified local). A name that the
   file system listed is the stored name and is not tested. A legitimate `ABCDEF~1.TXT` is therefore refused where deny
   patterns are set and the name could be an alias. *Alternate streams, trailing dots and spaces, device forms, and
   `\\?\` prefixes:* a stream suffix is `AlternateStream`, a trailing dot or space is `InvalidName`, and a device,
@@ -1317,6 +1326,24 @@ there is no command line to inject into.
      when deny patterns are set.
   6. **Unverified platforms.** The macOS FAT driver and the macOS code paths have not run where this was written, and
      nothing here claims they were verified; CI is where they first run.
+  7. **A name with no normalized form (issue 44).** A name is matched in Unicode normalization form C, and an unpaired
+     surrogate or U+FFFE (which NTFS can store in a name, and a caller can write in text) has none: .NET refuses to
+     normalize it with an `ArgumentException`. **A pattern** that contains one is refused with `InvalidPattern` (the
+     hint gives the position), so no pattern is ever compiled that could not match. **A name** is never matched as it
+     is,
+     because a spelling that avoids the normalized comparison (`cafe` plus a combining accent, then a lone surrogate)
+     could avoid a pattern that matches its normalized spelling, so wherever a deny decision meets such a name it is
+     **refused (fail closed)**: `Denied` with a hint of its own (`DenyRules.UnnormalizableHint`) for the final name of a
+     change, for a name met by the subtree scan of a move or a tree deletion (nothing is moved or deleted), and for a
+     real path from an open handle (the entry is `Denied`); a listing leaves it out and reports it in `Diagnostics` as
+     `Denied`, and a glob reports it as a `Refused` diagnostic and never opens it. No new fault is needed: `Denied` is
+     the fault of every other name that cannot be proved free of a pattern. Without deny patterns such a name matches no
+     pattern (`GlobPattern.IsMatch` is false, a glob walk passes the entry over without a diagnostic, and
+     `PathIdentity` compares it as it is), never an exception. The Windows primitives list and rename the name as its
+     UTF-16 code units, so the name that is refused is the name on the disk (an earlier listing replaced the surrogate
+     by U+FFFD, which showed an entry under a name it did not have); Linux and macOS cannot hold such a name, but a name
+     that is not valid UTF-8 is still shown with U+FFFD by .NET and cannot be opened by that name (a residual of the
+     runtime, not decided here).
   **Consumer impact:** none today (the option is new and additive). A host that migrates from the interim deny filter of
   AgentKit translates its patterns: AgentKit matches a single name at any depth (`.git`) and also judges the root's own
   name, FileScope matches root-anchored relative paths (an AgentKit pattern `p` becomes `**/p`) and never judges the

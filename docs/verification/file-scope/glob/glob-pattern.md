@@ -21,6 +21,20 @@ assertion gives its expected result.
 
 - `GlobPattern_Parse_MalformedPatterns_ThrowInvalidPattern` - an empty pattern, `**` inside a segment, unterminated
   classes, `[]`, `[!]`, and a reversed range are refused with `InvalidPattern`, as an input fault naming the pattern.
+- `GlobPattern_Parse_InvalidCodePoint_ThrowsInvalidPatternNamingPosition` - a lone high surrogate, a lone low
+  surrogate, and U+FFFE, at the start, in a segment, in a brace group, and after a valid pair, are refused with
+  `InvalidPattern` and a hint naming the position, never an `ArgumentException` (issue 44). The names are built in code,
+  because an attribute argument is stored as UTF-8 and cannot hold an unpaired surrogate.
+- `GlobPattern_Parse_InvalidCodePointInListOrValidSupplementary_RefusedOrAccepted` - the same code points are refused
+  in a pattern list (include, exclusion, and ignore pattern), while a valid surrogate pair and U+FFFF still parse and
+  match.
+
+**FileScope-Glob-GlobPattern-UnnormalizableName**:
+
+- `GlobPattern_IsMatch_InvalidCodePointInName_FalseNeverThrows` - a name with an invalid code point matches no pattern
+  (a wildcard, a literal, a list, and a filter), never throws, while a valid name still matches.
+- `GlobPattern_NamesLiteralSegment_InvalidCodePointInName_FalseNeverThrows` - the walk queries answer false and give no
+  key for such a name.
 
 **FileScope-Glob-GlobPattern-Wildcards**:
 

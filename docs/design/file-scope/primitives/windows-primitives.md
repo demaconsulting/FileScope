@@ -92,7 +92,10 @@ sequential layout. `ntdll.dll` and `kernel32.dll` are imported with source-gener
   is set and the extended-attribute length otherwise, so the tag is read only for reparse points. The listing never
   decides a walk: the walker reopens each name with `FILE_OPEN_REPARSE_POINT` and classifies the handle. Listing never
   opens or looks up a child, so a volume mounted inside the folder is a mount-point reparse point reported as `Link`
-  and never crossed, and `OtherFileSystem` is never set.
+  and never crossed, and `OtherFileSystem` is never set. The name is read as its UTF-16 code units exactly as stored
+  (`ReadName`), never through `Encoding.Unicode`, which would replace an unpaired surrogate (a name NTFS can store) by
+  U+FFFD and list the entry under a name it does not have (issue 44); the rename information carries the destination
+  name's code units the same way.
 - **`IsLink` and `KindOf`**: internal static helpers that implement the name-surrogate rule on attributes and tags.
 
 **Write side** - `CreateFile` calls `NtCreateFile` relative to the folder with `GENERIC_READ | GENERIC_WRITE | DELETE`,

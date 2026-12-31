@@ -35,6 +35,23 @@ sections:
                 tests:
                   - DenyRules_Create_RootedDriveDotDotAndEmptyName_InvalidPattern
                   - DenyRules_Create_EmptyMalformedAndNull_Refused
+                  - DenyRules_Create_InvalidCodePointInPattern_InvalidPattern
+
+              - id: FileScope-Policy-DenyRules-Unnormalizable
+                title: >-
+                  The DenyRules unit shall give no key for a real path with a segment that has no Unicode normalization
+                  form (an unpaired surrogate or U+FFFE), so its caller refuses it, and shall refuse with the Denied fault
+                  and the unnormalizable hint a subtree scan that meets an entry with such a name, never matching the
+                  name as it is and never throwing.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 44, decision C17, threat model R34). A name
+                  matched without its normalization could avoid a pattern that matches its normalized spelling, so a name
+                  that cannot be normalized cannot be proved free of the patterns and fails closed, like every other name
+                  that cannot be proved.
+                tests:
+                  - DenyRules_SegmentsBelow_InvalidCodePointInSegment_NoKey
+                  - DenyRules_TryGetSegmentsBelow_UnnormalizableUnreadableAndKey_Distinguished
+                  - DenyRules_ScanSubtree_InvalidCodePointInEntryName_DeniedUnnormalizable
 
               - id: FileScope-Policy-DenyRules-NullArguments
                 title: >-

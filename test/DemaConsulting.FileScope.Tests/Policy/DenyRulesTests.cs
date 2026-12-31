@@ -45,7 +45,7 @@ public class DenyRulesTests
             Assert.True(rules.IsDenied(["docs", "secrets", "k"]));
             Assert.True(rules.IsDenied(["DOCS", "Secrets"]));
             Assert.True(rules.IsDenied(["CAF\u00c9"]));
-            Assert.True(rules.IsDenied([PathKey.Prepare("cafe\u0301")]));
+            Assert.True(rules.IsDenied([PathKey.PrepareOrRaw("cafe\u0301")]));
             Assert.False(rules.IsDenied(["docs", "public"]));
         }
     }
@@ -235,6 +235,105 @@ public class DenyRulesTests
         Assert.Equal(["docs", "caf\u00e9", "x"], below!);
         Assert.Empty(itself!);
         Assert.Null(shorter);
+    }
+
+    /// <summary>Names with a code point that has no normalized form, built in code (an attribute cannot hold an unpaired surrogate).</summary>
+    public static readonly TheoryData<string> InvalidNames = ["a\uD800b", "a\uDC00b", "a\uFFFEb"];
+
+    /// <summary>
+    ///     Validates that a real path with a segment that has no normalized form (a lone surrogate or U+FFFE, which NTFS can
+    ///     store) yields no key, so a caller refuses it (fail closed), and never throws (issue 44).
+    /// </summary>
+    /// <param name="segment">A segment with an invalid code point.</param>
+    [Theory]
+    [MemberData(nameof(InvalidNames))]
+    public void DenyRules_SegmentsBelow_InvalidCodePointInSegment_NoKey(string segment)
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        using var scope = tree.Open(LinkMode.Within);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var below = DenyRules.SegmentsBelow(tree.R("docs/" + segment + "/x"), root, scope.Roots.Rules);
+
+        // Assert
+        Assert.Null(below);
+    }
+
+    /// <summary>
+    ///     Validates that a scan refuses a subtree that holds an entry whose name has no normalized form: no pattern can
+    ///     be proved not to match it, so it is Denied with the unnormalizable hint (fail closed), never an
+    ///     ArgumentException, and every handle is closed (issue 44).
+    /// </summary>
+    /// <param name="name">A name with an invalid code point.</param>
+    [Theory]
+    [MemberData(nameof(InvalidNames))]
+    public void DenyRules_ScanSubtree_InvalidCodePointInEntryName_DeniedUnnormalizable(string name)
+    {
+        // Arrange: top lists one more entry that is named with the invalid code point
+        using var tree = new TestTree();
+        tree.Write("top/ok.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapEntries = entries => [.. entries, new DirectoryEntry(name, EntryKind.File)],
+        };
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var decision = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, decision.Fault);
+        Assert.Equal(DenyRules.UnnormalizableHint, decision.Hint);
+        Assert.Empty(primitives.Leaked(folder));
+    }
+
+    /// <summary>Deny patterns with a code point that has no normalized form, built in code (an attribute cannot hold an unpaired surrogate).</summary>
+    public static readonly TheoryData<string> InvalidPatterns = ["secrets/\uD800", "**/\uDC00", "a\uFFFE"];
+
+    /// <summary>
+    ///     Validates that a real path with no key says why: a segment with no normalized form is unnormalizable, a path
+    ///     shorter than the root is unreadable, and an ordinary path has a key.
+    /// </summary>
+    [Fact]
+    public void DenyRules_TryGetSegmentsBelow_UnnormalizableUnreadableAndKey_Distinguished()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        using var scope = tree.Open(LinkMode.Within);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var unnormalizable = DenyRules.TryGetSegmentsBelow(tree.R("docs/a\uD800b"), root, scope.Roots.Rules, out var none);
+        var unreadable = DenyRules.TryGetSegmentsBelow(Path.GetPathRoot(tree.Root)!, root, scope.Roots.Rules, out _);
+        var key = DenyRules.TryGetSegmentsBelow(tree.R("docs/x"), root, scope.Roots.Rules, out var below);
+
+        // Assert
+        Assert.Equal(BelowStatus.Unnormalizable, unnormalizable);
+        Assert.Empty(none);
+        Assert.Equal(BelowStatus.Unreadable, unreadable);
+        Assert.Equal(BelowStatus.Key, key);
+        Assert.Equal(["docs", "x"], below);
+    }
+
+    /// <summary>
+    ///     Validates that deny patterns that are not valid are refused when the rules are created: a pattern with a lone
+    ///     surrogate or U+FFFE is an InvalidPattern, not an ArgumentException (issue 44).
+    /// </summary>
+    /// <param name="pattern">A pattern with an invalid code point.</param>
+    [Theory]
+    [MemberData(nameof(InvalidPatterns))]
+    public void DenyRules_Create_InvalidCodePointInPattern_InvalidPattern(string pattern)
+    {
+        // Act
+        var error = Assert.Throws<PathException>(() => DenyRules.Create([pattern], PathRules.Posix));
+
+        // Assert
+        Assert.Equal(PathFault.InvalidPattern, error.Fault);
     }
 
     /// <summary>

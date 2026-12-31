@@ -55,6 +55,93 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that every write form follows the link mode at the final name, not only TryWriteAllText (issue 55):
+    ///     WriteFile, WriteAllText, Write with a callback, OpenWriteAtomic with a commit, and CreateOrReplace, in their
+    ///     non-throwing forms, at a symbolic link whose target lies under the root. Block refuses each with LinkRefused
+    ///     naming the link as written and changes nothing; Within writes through to the target, which is replaced in its
+    ///     own folder, with the link left in place; Follow replaces the name and leaves the target as it was. No temporary
+    ///     file is left behind.
+    /// </summary>
+    [Fact]
+    public void FileScope_WriteForms_SymbolicLinkAtName_EveryFormFollowsTheLevel()
+    {
+        // Arrange: every form of a write, each returning the decision it got
+        (string Name, Func<Scope, PathDecision> Run)[] forms =
+        [
+            ("TryWriteFile", scope => { scope.TryWriteFile("latest.txt", "NEW"u8, out var decision); return decision; }),
+            ("TryWriteAllText", scope => { scope.TryWriteAllText("latest.txt", "NEW", out var decision); return decision; }),
+            ("TryWrite", scope => { scope.TryWrite("latest.txt", stream => stream.Write("NEW"u8), out var decision); return decision; }),
+            ("TryOpenWriteAtomic", scope =>
+            {
+                if (scope.TryOpenWriteAtomic("latest.txt", out var stream, out var decision))
+                {
+                    using (stream)
+                    {
+                        stream.Write("NEW"u8);
+                        stream.Commit();
+                    }
+                }
+
+                return decision;
+            }),
+            ("TryCreateOrReplace", scope =>
+            {
+                if (scope.TryCreateOrReplace("latest.txt", out var stream, out var decision))
+                {
+                    using (stream)
+                    {
+                        stream.Write("NEW"u8);
+                    }
+                }
+
+                return decision;
+            }),
+        ];
+
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var (name, run) in forms)
+            {
+                // Arrange: root/latest.txt is a symbolic link to root/releases/v1.txt
+                using var tree = new TestTree();
+                tree.Write("releases/v1.txt", "V1");
+                tree.SymbolicLink("latest.txt", tree.R("releases/v1.txt"));
+                using var scope = tree.OpenScope(mode);
+                var label = $"{mode}/{name}";
+
+                // Act
+                var decision = run(scope);
+
+                // Assert
+                var link = new FileInfo(tree.R("latest.txt")).LinkTarget;
+                switch (mode)
+                {
+                    case LinkMode.Block:
+                        Assert.False(decision.IsAllowed, label);
+                        Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                        Assert.Equal("latest.txt", decision.LinkPath);
+                        Assert.Equal("V1", File.ReadAllText(tree.R("releases/v1.txt")));
+                        Assert.NotNull(link);
+                        break;
+                    case LinkMode.Within:
+                        Assert.True(decision.IsAllowed, label + " " + decision.Message);
+                        Assert.Equal("NEW", File.ReadAllText(tree.R("releases/v1.txt")));
+                        Assert.NotNull(link);
+                        break;
+                    default:
+                        Assert.True(decision.IsAllowed, label + " " + decision.Message);
+                        Assert.Equal("V1", File.ReadAllText(tree.R("releases/v1.txt")));
+                        Assert.Null(link);
+                        Assert.Equal("NEW", File.ReadAllText(tree.R("latest.txt")));
+                        break;
+                }
+
+                Assert.Empty(Directory.GetFiles(tree.Root, ".fs-*.tmp", SearchOption.AllDirectories));
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates that the Follow level is unchanged by link-aware writes (the owner decided on 2026-12-29 that Follow
     ///     keeps replacing the name and never writes through it): a
     ///     symbolic link to the outside at the written name is replaced as a name by every write form, and the file it

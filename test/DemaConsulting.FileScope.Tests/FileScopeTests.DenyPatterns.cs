@@ -709,6 +709,65 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the alias rule on a FAT volume mounted under Linux or macOS (issue 38): FAT finds an entry by its short
+    ///     (8.3) alias as well as by its long name, and the primitives classify it from its detected type (vfat or msdos
+    ///     on Linux, msdos on macOS) as a file system that is not local, never from the path text, so with deny patterns
+    ///     an alias such as LONGFI~1.TXT of a denied long name is refused with ShortName where it could reach the denied
+    ///     entry (the rule that Windows has), by a read and by every write form, while the denied long name stays Denied
+    ///     and the same alias-shaped name on a local file system is an ordinary name. The volume is reported through the
+    ///     primitives' locality seam, since a FAT volume cannot be assumed to be mounted. Skipped on Windows, where the
+    ///     lexical gate refuses every written alias shape first.
+    /// </summary>
+    [Fact]
+    public void FileScope_DenyPatterns_FatFileSystem_AliasOfDeniedName_RefusedAsShortNameLikeWindows()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows refuses a written alias shape at the lexical gate");
+        var fat = new[]
+        {
+            ("vfat/msdos on Linux", LinuxPrimitives.ClassifyFileSystemType(0x4D44UL)),
+            ("msdos on macOS", MacPrimitives.ClassifyFileSystem("msdos", 0x00001000, 0)),
+        };
+        Assert.All(fat, volume => Assert.NotEqual(FileSystemLocality.Local, volume.Item2));
+        foreach (var (label, locality) in fat)
+        {
+            // Arrange: docs/LongFileName.txt is denied; LONGFI~1.TXT is the alias a FAT volume would also resolve
+            using var tree = new TestTree();
+            tree.Write("docs/LongFileName.txt", "SECRET");
+            tree.Write("docs/public.md", "PUBLIC");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                MapLocality = (_, _) => locality,
+            };
+            using var fatScope = tree.OpenScope(LinkMode.Within, primitives, acceptReducedGuarantees: true, denyPatterns: ["docs/LongFileName.txt"]);
+            using var localScope = tree.OpenScope(LinkMode.Within, denyPatterns: ["docs/LongFileName.txt"]);
+
+            // Act
+            var alias = fatScope.TryWriteAllText("docs/LONGFI~1.TXT", "X", out var aliasWrite);
+            var aliasCreate = fatScope.TryCreateNew("docs/LONGFI~1.TXT", out var stream, out var aliasCreateDecision);
+            stream?.Dispose();
+            var aliasDelete = fatScope.TryDelete("docs/LONGFI~1.TXT", out var aliasDeleteDecision);
+            var aliasMove = fatScope.TryMove("docs/public.md", "docs/LONGFI~1.TXT", overwrite: false, out var aliasMoveDecision);
+            var longName = fatScope.TryWriteAllText("docs/LongFileName.txt", "X", out var longDecision);
+            var ordinary = fatScope.TryWriteAllText("docs/other.txt", "OTHER", out _);
+            var local = localScope.TryWriteAllText("docs/ABCDEF~1.TXT", "LOCAL", out _);
+
+            // Assert
+            Assert.False(alias || aliasCreate || aliasDelete || aliasMove, label);
+            Assert.Equal(PathFault.ShortName, aliasWrite.Fault);
+            Assert.Equal(PathFault.ShortName, aliasCreateDecision.Fault);
+            Assert.Equal(PathFault.ShortName, aliasDeleteDecision.Fault);
+            Assert.Equal(PathFault.ShortName, aliasMoveDecision.Fault);
+            Assert.False(longName, label);
+            Assert.Equal(PathFault.Denied, longDecision.Fault);
+            Assert.True(ordinary, label);
+            Assert.True(local, label);
+            Assert.False(File.Exists(tree.R("docs/LONGFI~1.TXT")), label);
+            Assert.Equal("SECRET", File.ReadAllText(tree.R("docs/LongFileName.txt")));
+            Assert.Equal("PUBLIC", File.ReadAllText(tree.R("docs/public.md")));
+        }
+    }
+
+    /// <summary>
     ///     Validates the documented residual of hard links: they are refused by default (so a hard link into a denied file
     ///     cannot be read under another name), and with AllowHardLinks the caller accepts that another name of a denied
     ///     file is read by that name, because deny decides by name; the denied name itself stays denied. Where the real

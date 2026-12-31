@@ -124,7 +124,8 @@ the literal base of the pattern that selected it, and that `Pattern`. `MatchCoun
 pattern decided. `Diagnostics` reports patterns that matched nothing, missing literal paths, folders that could not be
 read, links that were not entered, folders skipped as already visited or beyond the depth limit, and entries the scope
 refused (with their `Fault`). A glob never throws for a refusal. A pattern that cannot be used throws `PathException`
-when the list is built: `InvalidPattern` for a malformed pattern, or the path fault of a refused form such as
+when the list is built: `InvalidPattern` for a malformed pattern (including one with an unpaired surrogate or U+FFFE,
+which no name can be matched against; the message gives the position), or the path fault of a refused form such as
 `DriveRelative` or `Escapes`. Brace expansion depends on the call's options, so with `Braces` set, a pattern that
 expands to more than 256 alternatives, or whose alternatives change its root, throws `InvalidPattern` when
 `Scope.Glob`, `IsMatch`, or `Filter` is called. A negative `MaxDepth` throws `ArgumentOutOfRangeException` when the

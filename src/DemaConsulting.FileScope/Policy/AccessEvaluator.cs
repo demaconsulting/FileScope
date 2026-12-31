@@ -322,9 +322,12 @@ internal sealed class AccessEvaluator
     ///     <para>
     ///         A name shaped like a short (8.3) alias is refused with <see cref="PathFault.ShortName"/> where an alias
     ///         could reach a denied name and the walk never resolves the name to a real path: under Windows rules (a name
-    ///         from a link's target is text), and on a file system that is not local (the Linux and macOS primitives accept
-    ///         only local file systems that have no aliases, and report an alias as the caller looked it up). Nothing is
-    ///         decided when the scope has no deny patterns.
+    ///         from a link's target is text), and on a file system that is not local. The FAT family (vfat or msdos on
+    ///         Linux, msdos on macOS) finds an entry by its alias, reports the alias as the caller looked it up, and is
+    ///         never classified local, so it is decided by the type the primitives detect and never by the path text
+    ///         (issue 38). A name with no normalized form (an unpaired surrogate or U+FFFE) is refused with
+    ///         <see cref="PathFault.Denied"/> and <see cref="DenyRules.UnnormalizableHint"/>, because no pattern can be
+    ///         proved not to match it. Nothing is decided when the scope has no deny patterns.
     ///     </para>
     /// </remarks>
     /// <param name="folder">The held, verified folder that holds the first name.</param>
@@ -349,14 +352,19 @@ internal sealed class AccessEvaluator
     /// </summary>
     /// <remarks>
     ///     The folder was decided on its open handle; each listed name is matched as the folder's real path plus the name.
-    ///     A listed name is the name the file system stores, so it is not tested for an alias shape. When the real path
-    ///     is unknown or lies under no root, nothing can be proved free, so every name is denied (fail closed).
+    ///     A listed name is the name the file system stores, so it is not tested for an alias shape; a listed name with no
+    ///     normalized form (an unpaired surrogate or U+FFFE) cannot be matched and is denied (fail closed). When the real
+    ///     path is unknown or lies under no root, nothing can be proved free, so every name is denied (fail closed).
     /// </remarks>
     /// <param name="realPath">The real path of the listed folder, as reported from its handle, or <see langword="null"/>.</param>
     /// <param name="entries">The entries the folder holds.</param>
-    /// <returns>The denied names; empty when the scope has no deny patterns.</returns>
+    /// <returns>
+    ///     The denied names, each with the hint of its refusal (<see cref="DenyRules.DeniedHint"/> for a pattern,
+    ///     <see cref="DenyRules.UnnormalizableHint"/> for a name or a real path with no normalized form,
+    ///     <see cref="DenyRules.UnprovableHint"/> for an unknown real path); empty when the scope has no deny patterns.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="entries"/> is null.</exception>
-    public IReadOnlyList<string> DeniedListedNames(string? realPath, IReadOnlyList<DirectoryEntry> entries)
+    public IReadOnlyList<DeniedName> DeniedListedNames(string? realPath, IReadOnlyList<DirectoryEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         if (!HasDenyRules || !Roots.IsContained)
@@ -365,17 +373,46 @@ internal sealed class AccessEvaluator
         }
 
         var root = realPath is null ? null : Roots.RootForRealPath(realPath);
-        var below = root is null ? null : DenyRules.SegmentsBelow(realPath!, root, Roots.Rules);
-        if (below is null)
+        IReadOnlyList<string> below = [];
+        var status = root is null ? BelowStatus.Unreadable : DenyRules.TryGetSegmentsBelow(realPath!, root, Roots.Rules, out below);
+        if (status != BelowStatus.Key)
         {
-            return entries.Select(entry => entry.Name).ToList();
+            var hint = HintOf(status);
+            return entries.Select(entry => new DeniedName(entry.Name, hint)).ToList();
         }
 
+        // A name with no normalized form (an unpaired surrogate or U+FFFE) cannot be matched, so it is denied (fail closed)
+        var parent = below;
         return entries
-            .Where(entry => Deny.IsDenied([.. below, PathKey.Prepare(entry.Name)]))
-            .Select(entry => entry.Name)
+            .Select(entry => (entry.Name, Hint: DeniedHintOf(parent, entry.Name)))
+            .Where(item => item.Hint is not null)
+            .Select(item => new DeniedName(item.Name, item.Hint!))
             .ToList();
     }
+
+    /// <summary>
+    ///     Decides whether a listed name is denied below a folder, and why.
+    /// </summary>
+    /// <param name="folder">The folder's key below its root.</param>
+    /// <param name="name">The listed name.</param>
+    /// <returns>The hint of the refusal, or <see langword="null"/> when the name is not denied.</returns>
+    private string? DeniedHintOf(IReadOnlyList<string> folder, string name)
+    {
+        if (!PathKey.TryPrepare(name, out var prepared))
+        {
+            return DenyRules.UnnormalizableHint;
+        }
+
+        return Deny.IsDenied([.. folder, prepared]) ? DenyRules.DeniedHint : null;
+    }
+
+    /// <summary>
+    ///     Returns the hint of the refusal of a real path that has no key.
+    /// </summary>
+    /// <param name="status">Why there is no key (not <see cref="BelowStatus.Key"/>).</param>
+    /// <returns><see cref="DenyRules.UnnormalizableHint"/> or <see cref="DenyRules.UnprovableHint"/>.</returns>
+    private static string HintOf(BelowStatus status) =>
+        status == BelowStatus.Unnormalizable ? DenyRules.UnnormalizableHint : DenyRules.UnprovableHint;
 
     /// <summary>
     ///     Decides whether a folder may be deleted as a tree, or moved, from what its subtree holds, before anything is
@@ -433,19 +470,29 @@ internal sealed class AccessEvaluator
             return (PathDecision.Refuse(PathFault.Changed, input), []);
         }
 
-        var below = DenyRules.SegmentsBelow(real, root, Roots.Rules);
-        if (below is null)
+        var status = DenyRules.TryGetSegmentsBelow(real, root, Roots.Rules, out var below);
+        if (status != BelowStatus.Key)
         {
-            return (PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnprovableHint), []);
+            return (PathDecision.Refuse(PathFault.Denied, input, HintOf(status)), []);
         }
 
-        List<string> key = [.. below, .. names.Select(PathKey.Prepare)];
+        // A name with no normalized form (an unpaired surrogate or U+FFFE, which NTFS can store) cannot be matched in
+        // normalization form C, so no pattern can be proved not to match it: refuse it (fail closed), never throw
+        if (!PathKey.TryPrepareAll(names, out var preparedNames))
+        {
+            return (PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnnormalizableHint), []);
+        }
+
+        List<string> key = [.. below, .. preparedNames];
         if (Deny.IsDenied(key))
         {
             return (PathDecision.Refuse(PathFault.Denied, input, DenyRules.DeniedHint), key);
         }
 
-        // A name that is text (not a name the file system listed) could be an alias of a denied name
+        // A name that is text (not a name the file system listed) could be an alias of a denied name: on Windows, and on
+        // a file system not known to be local. A FAT volume (vfat or msdos on Linux, msdos on macOS), which finds an entry
+        // by its short alias as well as by its long name, is never classified local (R16), so it is decided here by the
+        // type the primitives detect, never by the text of the path (issue 38)
         if (DenyRules.HasAliasShape(names) && (Roots.Rules.IsWindows || Roots.Primitives.GetLocality(folder) != FileSystemLocality.Local))
         {
             return (PathDecision.Refuse(PathFault.ShortName, input, DenyRules.AliasHint), key);
@@ -886,13 +933,16 @@ internal sealed class AccessEvaluator
     /// </summary>
     /// <remarks>
     ///     The key is the real path below the deepest root that contains it (the anchor); the root itself is never denied.
-    ///     Windows reports the long name in its on-disk case for whatever spelling opened the entry, and the Linux and
-    ///     macOS primitives accept only local file systems, which have no aliases; on a file system that is not local
-    ///     (which a scope accepts only with reduced guarantees) the path is echoed as it was looked up, so a segment shaped
-    ///     like a short (8.3) alias is refused with <see cref="PathFault.ShortName"/> instead of being trusted. Case is
+    ///     Windows reports the long name in its on-disk case for whatever spelling opened the entry. On Linux and macOS a
+    ///     file system that finds entries by alias (the FAT family: vfat or msdos on Linux, msdos on macOS) is never
+    ///     classified local, so it is a file system that is not local, which a scope accepts only with reduced guarantees:
+    ///     there the path is echoed as it was looked up, so a segment shaped
+    ///     like a short (8.3) alias is refused with <see cref="PathFault.ShortName"/> instead of being trusted (decided by
+    ///     the file-system type the primitives detect, never by the path text). Case is
     ///     ignored by the match, so a spelling that differs only by case is denied wherever the file system reports it.
     ///     When the real path cannot name the entry unambiguously (macOS, a hard-linked file) nothing can be proved, so the
-    ///     entry is denied (fail closed).
+    ///     entry is denied (fail closed); so is a real path with a segment that has no normalized form (an unpaired
+    ///     surrogate or U+FFFE).
     /// </remarks>
     /// <param name="facts">The facts of the open handle.</param>
     /// <param name="realPath">The real path of the open handle.</param>
@@ -902,10 +952,15 @@ internal sealed class AccessEvaluator
     private PathDecision CheckDeniedOpened(EntryFacts facts, string realPath, HeldRoot? realRoot, string input)
     {
         // An ambiguous real path cannot be matched
-        var below = realRoot is null ? null : DenyRules.SegmentsBelow(realPath, realRoot, Roots.Rules);
-        if (below is null)
+        if (realRoot is null)
         {
             return PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnprovableHint);
+        }
+
+        var status = DenyRules.TryGetSegmentsBelow(realPath, realRoot, Roots.Rules, out var below);
+        if (status != BelowStatus.Key)
+        {
+            return PathDecision.Refuse(PathFault.Denied, input, HintOf(status));
         }
 
         // The root itself has no name below it
@@ -1025,6 +1080,16 @@ internal sealed class AccessEvaluator
         return Spelling.Spelled;
     }
 }
+
+/// <summary>
+///     A name of a listing that the deny patterns of the scope refuse, with the reason.
+/// </summary>
+/// <param name="Name">The listed name.</param>
+/// <param name="Hint">
+///     The hint of the refusal: <see cref="DenyRules.DeniedHint"/>, <see cref="DenyRules.UnnormalizableHint"/>, or
+///     <see cref="DenyRules.UnprovableHint"/>.
+/// </param>
+internal readonly record struct DeniedName(string Name, string Hint);
 
 /// <summary>
 ///     Both ends of a move as the scope has them when it takes its last decision, before anything is created or renamed

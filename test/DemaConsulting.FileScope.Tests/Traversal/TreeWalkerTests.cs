@@ -354,4 +354,51 @@ public class TreeWalkerTests
             Assert.True(report.Diagnostics.Count >= 2, label);
         }
     }
+
+    /// <summary>Names with a code point that has no normalized form, built in code (an attribute cannot hold an unpaired surrogate).</summary>
+    public static readonly TheoryData<string> InvalidNames = ["bad\uD800", "bad\uDC00.txt", "bad\uFFFE"];
+
+    /// <summary>
+    ///     Validates that a walk passes over an entry whose name has no normalized form (an unpaired surrogate or U+FFFE,
+    ///     injected into the listing) without throwing and without opening it: it is not matched, and is silently passed
+    ///     over without deny patterns; with deny patterns it is reported as a Refused diagnostic with Denied (fail closed);
+    ///     the entries with valid names are matched either way.
+    /// </summary>
+    /// <param name="name">A name with an invalid code point.</param>
+    [Theory]
+    [MemberData(nameof(InvalidNames))]
+    public void TreeWalker_Walk_InvalidCodePointInEntryName_PassedOverOrRefusedWhenDenyPatternsSet(string name)
+    {
+        foreach (var patterns in new[] { Array.Empty<string>(), ["**/*.pem"] })
+        {
+            // Arrange: the listing of the root holds one more entry that no file system could hold
+            using var tree = new TestTree();
+            tree.Write("pub/c.txt");
+            tree.Write("a.txt");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                MapEntries = entries => entries.Any(entry => entry.Name == "a.txt") ? [.. entries, new DirectoryEntry(name, EntryKind.File)] : entries,
+            };
+            using var scope = tree.Open(LinkMode.Within, primitives, denyPatterns: patterns);
+
+            // Act
+            var report = scope.WalkTree(PatternList.Of("**/*"));
+
+            // Assert
+            var label = patterns.Length == 0 ? "plain" : "deny";
+            Assert.Equal(["a.txt", "pub/c.txt"], report.Matched(tree));
+            if (patterns.Length == 0)
+            {
+                Assert.Empty(report.Diagnostics);
+            }
+            else
+            {
+                var refused = Assert.Single(report.Diagnostics);
+                Assert.Equal((name, PathDiagnosticKind.Refused, PathFault.Denied), (refused.Path, refused.Kind, refused.Fault));
+            }
+
+            Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).ToArray()));
+            Assert.True(report.Matches.Count == 2, label);
+        }
+    }
 }

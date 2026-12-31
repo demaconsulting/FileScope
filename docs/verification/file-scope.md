@@ -397,6 +397,10 @@ safety only, and report their outcome counts.
   `FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName` - with `latest.txt` a
   symbolic link to `releases/v1.txt`, Block refuses the write naming the link and changes nothing, Within replaces the
   target and keeps the link, and Follow replaces the link name and keeps the target;
+  `FileScope_WriteForms_SymbolicLinkAtName_EveryFormFollowsTheLevel` - the same three outcomes for every write form
+  (`TryWriteFile`, `TryWriteAllText`, `TryWrite` with a callback, `TryOpenWriteAtomic` with a commit, and
+  `TryCreateOrReplace`): Block refuses each with `LinkRefused` naming the link, Within writes through to the target and
+  keeps the link, Follow replaces the name and keeps the target, with no temporary file left;
   `FileScope_FollowWrite_SymbolicLinkAtName_ReplacedAsNameTargetKept` - pins the unchanged Follow level for the
   streamed, whole, and replace-at-open forms, with the outside files kept;
   `FileScope_ContainedWrite_FolderLinkAtName_BlockRefusesWithinRefusesTargetKind` - with a link that needs no privilege,
@@ -727,7 +731,28 @@ refuses everything.
   `FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName` (Ubuntu and macOS; skipped on Windows,
   where the lexical gate refuses every written alias shape first) - on a file system that is not local (accepted only
   with reduced guarantees) a name shaped like a short alias is `ShortName` where an alias could name a denied entry,
-  while the same name on a local file system is an ordinary name.
+  while the same name on a local file system is an ordinary name;
+  `FileScope_DenyPatterns_FatFileSystem_AliasOfDeniedName_RefusedAsShortNameLikeWindows` (Ubuntu and macOS; skipped on
+  Windows) - issue 38: with the localities that the Linux and macOS classifiers report for a FAT volume (`f_type` 0x4D44
+  and the type name `msdos`, asserted not to be `Local`) the alias `LONGFI~1.TXT` of a denied long name is `ShortName`
+  for a write, an exclusive creation, a deletion, and a move, the long name stays `Denied`, an ordinary name works, and
+  the alias-shaped name on a local file system is an ordinary name; nothing is created or changed.
+- **InvalidCodePoints** (issue 44): `FileScope_InvalidCodePointPattern_EveryEntryPoint_InvalidPattern` - a lone high
+  surrogate, a lone low surrogate, and U+FFFE in a pattern are `InvalidPattern` from `GlobPattern.Parse`, from a pattern
+  list used for a glob, and from the deny patterns of a scope;
+  `FileScope_PlainMatching_InvalidCodePointInName_MatchesNothingNeverThrows` - without deny patterns such a name
+  (injected into a listing) matches no pattern and is not selected by a glob, and nothing throws;
+  `FileScope_DenyPatterns_InvalidCodePointInEntryName_FailsClosedInListGlobScanAndMove` - with deny patterns such an
+  entry is left out of a listing and reported `Denied`, reported as a refused glob entry (both with the unnormalizable
+  hint in the diagnostic's message), and refuses a tree deletion
+  and a folder move of its folder with `Denied` and the unnormalizable hint, changing nothing;
+  `FileScope_DenyPatterns_InvalidCodePointInFinalName_DeniedBeforeAnyChange` - as a final name it is `Denied` for a
+  write, an exclusive creation, a folder creation, a chain, a deletion, and a move, before anything is changed, while an
+  ordinary new name works; `FileScope_DenyPatterns_InvalidCodePointNameOnDisk_DeniedFailClosed` (Windows; NTFS stores an
+  unpaired surrogate, so this is the real thing) - a real file and folder named so are `Denied` with the unnormalizable
+  hint by a read of the final name, by a read and a listing through the folder (its real path has the name), left out
+  of a listing, refused by a glob and a tree deletion (each with the hint), and without deny patterns match nothing
+  and throw nothing.
 
 ### Reading Referenced Content
 

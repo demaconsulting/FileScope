@@ -8,8 +8,9 @@ namespace DemaConsulting.FileScope;
 /// <remarks>
 ///     Windows and macOS file systems ignore case and Linux file systems do not; macOS file systems also ignore the
 ///     Unicode normalization form of a name. Using one comparer for every equality, dictionary key, containment test,
-///     and deduplication removes the conflicting case rules found across the consuming tools. Stateless and
-///     thread-safe.
+///     and deduplication removes the conflicting case rules found across the consuming tools. A name that has no
+///     normalized form (an unpaired surrogate or U+FFFE, which NTFS can store) is compared as it is on macOS, where the
+///     others are normalized first, so comparing, hashing, and preparing never throw for it. Stateless and thread-safe.
 /// </remarks>
 public static class PathIdentity
 {
@@ -42,11 +43,80 @@ public static class PathIdentity
     /// </summary>
     /// <param name="path">The path text. Must not be null.</param>
     /// <param name="rule">The identity rule.</param>
-    /// <returns>Normalization form C for <see cref="IdentityRule.IgnoreCaseNormalized"/>, else the text unchanged.</returns>
+    /// <returns>
+    ///     Normalization form C for <see cref="IdentityRule.IgnoreCaseNormalized"/>, else the text unchanged; also the
+    ///     text unchanged when it cannot be normalized (see <see cref="TryNormalize"/>), so preparing never throws.
+    /// </returns>
     internal static string Prepare(string path, IdentityRule rule) =>
-        rule == IdentityRule.IgnoreCaseNormalized && !path.IsNormalized(NormalizationForm.FormC)
-            ? path.Normalize(NormalizationForm.FormC)
-            : path;
+        rule == IdentityRule.IgnoreCaseNormalized && TryNormalize(path, out var normalized) ? normalized : path;
+
+    /// <summary>
+    ///     Converts text to Unicode normalization form C without throwing for text that has no normalized form.
+    /// </summary>
+    /// <remarks>
+    ///     Text that cannot be normalized, an unpaired surrogate or U+FFFE (a name NTFS can store, which the .NET
+    ///     normalization APIs refuse with <see cref="ArgumentException"/>), reports false so a caller chooses what an
+    ///     unnormalizable name means: a glob matches nothing with it, a deny decision refuses it (fail closed), and an
+    ///     identity comparison uses it as it is. The rule is the same on every platform: the runtime's own refusal
+    ///     (which differs by platform) is only a backstop for a code point this does not name. ASCII is always valid and
+    ///     already normalized, so it is returned without a scan of the normalization tables.
+    /// </remarks>
+    /// <param name="text">The text. Must not be null.</param>
+    /// <param name="normalized">The text in normalization form C when this returns true; the text unchanged otherwise.</param>
+    /// <returns>True when the text has a normalized form; false for text with an invalid code point.</returns>
+    internal static bool TryNormalize(string text, out string normalized)
+    {
+        normalized = text;
+        if (Ascii.IsValid(text))
+        {
+            return true;
+        }
+
+        if (IndexOfInvalidCodePoint(text) >= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            normalized = text.IsNormalized(NormalizationForm.FormC) ? text : text.Normalize(NormalizationForm.FormC);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            // A code point this platform's normalization refuses that IndexOfInvalidCodePoint does not name
+            normalized = text;
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     Finds the first code point that has no normalized form: an unpaired surrogate or U+FFFE.
+    /// </summary>
+    /// <param name="text">The text. Must not be null.</param>
+    /// <returns>The index of the first invalid UTF-16 code unit, or -1 when there is none.</returns>
+    internal static int IndexOfInvalidCodePoint(string text)
+    {
+        var index = 0;
+        while (index < text.Length)
+        {
+            var c = text[index];
+            if (char.IsHighSurrogate(c) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+            {
+                index += 2;
+                continue;
+            }
+
+            if (char.IsSurrogate(c) || c == '\uFFFE')
+            {
+                return index;
+            }
+
+            index++;
+        }
+
+        return -1;
+    }
 
     /// <summary>
     ///     Creates the comparer for an identity rule.

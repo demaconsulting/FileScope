@@ -282,6 +282,43 @@ public class WindowsPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that listing reports a name that NTFS stores with an unpaired surrogate exactly as it is stored (the
+    ///     code units are not replaced by U+FFFD, which would list the entry under a name it does not have), so the name
+    ///     listed opens the same entry (issue 44).
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_ListNames_UnpairedSurrogateName_ReportedExactlyAndOpens()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange: a file and a folder whose names hold a lone high and a lone low surrogate
+        using var tree = new TestTree();
+        var file = "lone\uD800.txt";
+        var folder = "dir\uDC00";
+        try
+        {
+            tree.Write(file, "LONE");
+            tree.Write(folder + "/x.txt");
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            Assert.Skip("this volume cannot hold a name with an unpaired surrogate: " + ex.Message);
+        }
+
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var names = primitives.ListNames(root).Select(e => e.Name).Order(StringComparer.Ordinal).ToList();
+        var opened = primitives.OpenChild(root, file, OpenIntent.Facts);
+        opened.Handle?.Dispose();
+
+        // Assert
+        Assert.Equal([folder, file], names);
+        Assert.Equal(ChildStatus.Opened, opened.Status);
+    }
+
+    /// <summary>
     ///     Validates that a held folder cannot be renamed or replaced while its handle is open (pinning).
     /// </summary>
     [Fact]

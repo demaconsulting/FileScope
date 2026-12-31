@@ -1215,7 +1215,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         // FILE_RENAME_INFORMATION: Flags or ReplaceIfExists u32 @0, RootDirectory (pointer-aligned) @ptr,
         // FileNameLength u32 @2*ptr, FileName @2*ptr+4; the buffer is at least the structure's size
         var pointer = IntPtr.Size;
-        var name = Encoding.Unicode.GetBytes(destinationName);
+        // The name's UTF-16 code units as they are: an unpaired surrogate must not become U+FFFD (a different name)
+        var name = new byte[destinationName.Length * 2];
+        Buffer.BlockCopy(destinationName.ToCharArray(), 0, name, 0, name.Length);
         var nameOffset = (2 * pointer) + 4;
         var buffer = new byte[Math.Max(nameOffset + name.Length, (2 * pointer) + 8)];
         BitConverter.TryWriteBytes(buffer.AsSpan(0, 4), flags);
@@ -1301,6 +1303,26 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
+    ///     Reads a UTF-16 name from a buffer exactly as the file system stores it.
+    /// </summary>
+    /// <remarks>
+    ///     NTFS stores any sequence of UTF-16 code units, including an unpaired surrogate. <see cref="Encoding.Unicode"/>
+    ///     would replace one with U+FFFD, which lists an entry under a name it does not have (the name cannot be opened,
+    ///     and a deny pattern would be matched against the substitute), so the code units are copied as they are and a
+    ///     consumer that must match the name refuses one that has no normalized form (issue 44).
+    /// </remarks>
+    /// <param name="buffer">The buffer.</param>
+    /// <param name="offset">The byte offset of the name.</param>
+    /// <param name="length">The length of the name in bytes.</param>
+    /// <returns>The name.</returns>
+    private static string ReadName(byte[] buffer, int offset, int length)
+    {
+        var chars = new char[length / 2];
+        Buffer.BlockCopy(buffer, offset, chars, 0, chars.Length * 2);
+        return new string(chars);
+    }
+
+    /// <summary>
     ///     Appends the entries of one FILE_FULL_DIR_INFO listing buffer.
     /// </summary>
     /// <param name="buffer">The buffer filled by GetFileInformationByHandleEx.</param>
@@ -1317,7 +1339,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             var attributes = BitConverter.ToUInt32(buffer, offset + 56);
             var length = BitConverter.ToInt32(buffer, offset + 60);
             var tag = BitConverter.ToUInt32(buffer, offset + 64);
-            var name = Encoding.Unicode.GetString(buffer, offset + 68, length);
+            var name = ReadName(buffer, offset + 68, length);
             if (name is not ("." or ".."))
             {
                 entries.Add(new DirectoryEntry(name, KindOf(attributes, tag)));

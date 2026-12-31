@@ -45,6 +45,48 @@ public class PathIdentityTests
         Assert.True(PathIdentity.Prepare(decomposed, IdentityRule.IgnoreCaseNormalized).IsNormalized(NormalizationForm.FormC));
     }
 
+    /// <summary>Names (or text) and what the normalization of each reports, built in code (an attribute cannot hold an unpaired surrogate).</summary>
+    public static readonly TheoryData<string, bool, int> NamesByValidity = new()
+    {
+        { "a\uD800b", false, 1 },
+        { "a\uDC00b", false, 1 },
+        { "\uD800", false, 0 },
+        { "a\uFFFEb", false, 1 },
+        { "a\uDC00\uD800b", false, 1 },
+        { "a\uD83D\uDE00b", true, -1 },
+        { "a\uFFFFb", true, -1 },
+        { "caf\u00E9", true, -1 },
+    };
+
+    /// <summary>
+    ///     Validates that text with no normalized form (an unpaired surrogate or U+FFFE) never throws from the macOS
+    ///     rule: it is reported as not normalizable, compared and hashed as it is, and a valid surrogate pair is fine.
+    /// </summary>
+    /// <param name="name">A name.</param>
+    /// <param name="valid">Whether the name has a normalized form.</param>
+    /// <param name="position">The index of the first invalid code unit, or -1.</param>
+    [Theory]
+    [MemberData(nameof(NamesByValidity))]
+    public void PathIdentity_TryNormalize_InvalidCodePoints_ReportedNeverThrown(string name, bool valid, int position)
+    {
+        // Act
+        var result = PathIdentity.TryNormalize(name, out var normalized);
+        var comparer = PathIdentity.ForRule(IdentityRule.IgnoreCaseNormalized);
+        var equal = comparer.Equals(name, name.ToUpperInvariant());
+        var hash = comparer.GetHashCode(name);
+
+        // Assert
+        Assert.Equal(valid, result);
+        Assert.Equal(position, PathIdentity.IndexOfInvalidCodePoint(name));
+        Assert.Equal(PathIdentity.Prepare(name, IdentityRule.IgnoreCaseNormalized), normalized);
+        Assert.True(equal);
+        Assert.Equal(hash, comparer.GetHashCode(name));
+        if (!valid)
+        {
+            Assert.Equal(name, normalized);
+        }
+    }
+
     /// <summary>
     ///     Validates that the public comparer and comparison follow the current operating system.
     /// </summary>

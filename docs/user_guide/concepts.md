@@ -417,8 +417,11 @@ patterns at `LinkMode.Follow` is refused when it is created, with `InvalidOption
 **Syntax.** A pattern is a FileScope glob (see *Glob Patterns*), written relative to a root with `/` as the separator,
 with `*`, `**`, `?`, `[...]`, and `{a,b}` alternatives (the braces are on). There is no `!`: a pattern cannot allow
 anything. An empty or malformed pattern, a rooted or drive pattern, a pattern with a leading `..`, and a pattern that
-names no entry (such as `.`) are refused with `InvalidPattern` when the scope is created, because none could match
-below a root and would silently deny nothing; a null element is an `ArgumentNullException`.
+names no entry (such as `.`), and a pattern with an unpaired surrogate or U+FFFE (no name can be matched against it) are
+refused with `InvalidPattern` when the scope is created, because none could match
+below a root and would silently deny nothing; a null element is an `ArgumentNullException`. A **name** that has no
+normalization form (the same code points, which NTFS can store) is refused with `Denied` where it is met, because it
+cannot be proved free of a pattern; a listing reports it in `Diagnostics`.
 
 **Anchor.** Each pattern is matched against the path of the entry **below the deepest root that grants the access**, so
 `docs/secrets/**` with the root `C:\work` is `C:\work\docs\secrets`, and `**/.git` is a `.git` entry at any depth. With

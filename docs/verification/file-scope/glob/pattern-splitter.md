@@ -22,6 +22,9 @@ Every test passes on every platform with the expected literal base, segments, ta
   their base before the first wildcard segment.
 - `PatternSplitter_Split_PosixForms_LiteralBase` - a leading `/` is the root, `\` is a name character, and `?` after
   the root is a wildcard.
+- `PatternSplitter_Split_InvalidCodePoint_InvalidPatternNamingPosition` - under both rule sets (and with braces) an
+  unpaired surrogate or U+FFFE is refused with `InvalidPattern` before the pattern is split, with a hint naming the
+  position of the first such code unit, while a valid surrogate pair splits (issue 44).
 
 **FileScope-Glob-PatternSplitter-Prefixes**:
 

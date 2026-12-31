@@ -125,6 +125,36 @@ re-checks*, below).
     exists and is denied, and a diagnostic names the denied entry; macOS (the FAT driver and the `F_GETPATH` real path)
     is not verified.
 
+- **Fixed: a pattern or a name with an unpaired surrogate or U+FFFE no longer throws `ArgumentException` (issue 44).**
+  Names are compared in Unicode normalization form C, which .NET refuses for a lone high or low surrogate and for
+  U+FFFE; NTFS can store such a name, and a caller can write one. `GlobPattern.Parse` (and `PatternList`, and the deny
+  patterns of a scope) threw the runtime's `ArgumentException`, which no member documents, and a deny decision on a real
+  name could throw the same way. No `PathFault` and no public member is added. **A pattern** that contains one is now
+  `InvalidPattern` (a `PathException`), naming the position; the rule is the same on every platform, and a valid
+  surrogate pair and U+FFFF are still accepted. **Plain matching** (no deny patterns) treats such a name as matching
+  nothing: `GlobPattern.IsMatch` is false (as it already was for any text that cannot be normalized), a glob walk does
+  not select or enter the entry and reports nothing, and `PathIdentity.Comparer` (macOS rule) compares it as it is.
+  **With deny patterns the decision fails closed**: a name that cannot be matched cannot be proved free of the patterns,
+  so it is `Denied` (the same fault as every other name that cannot be proved, with a hint of its own) as a final name
+  of a write, a creation, a deletion, or a move; when met by the scan of a folder move or a tree deletion (nothing is
+  changed); and as an opened entry whose real path has one; a listing leaves it out and reports it in `Diagnostics`, and
+  a glob reports it as a `Refused` diagnostic and never opens it. The audit of every normalization call in the library
+  found these places and no other that could throw. **Windows listing fix:** the primitives listed an NTFS name by
+  decoding its UTF-16 with a replacement fallback, so a lone surrogate showed as U+FFFD (an entry under a name it does
+  not have, which could not be opened); names are now listed and renamed as their exact code units. Linux and macOS
+  cannot store such a name (a name that is not valid UTF-8 still shows with U+FFFD, a runtime limit that is unchanged).
+  See threat model R34, item 7.
+- **Checked: FAT short names and deny patterns (issue 38) are resolved; no behavior changes.** The feared gap, a FAT
+  volume that reports as local so an alias such as `LONGFI~1.TXT` reaches a denied long name, does not exist: the Linux
+  `f_type` of vfat and msdos (0x4D44) and the macOS type `msdos` are classified from the detected file-system type as
+  not local, deny patterns are refused at `Follow` and for `Scope.Trusted()`, and the alias-shape refusal (`ShortName`)
+  applies to every file system that is not local, which treats FAT like Windows. New tests pin the classification and
+  the refusal end to end through the locality seam. The macOS FAT driver is still not verified on a Mac (threat model
+  R21, R34).
+- **Tested: every write form follows the link mode at the final name (issue 55, decision C13).** The behavior is
+  unchanged; `WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace` (the non-throwing forms) are
+  now each verified at all three levels through the public API.
+
 - **A scope never destroys or moves a root (decision C16, owner rule of 2026-12-29; threat model R33).** No operation
   of a scope deletes, replaces, or moves **a root, the file of a file root, or a folder that holds a root** (a nested
   folder root anywhere below it, or the folder that holds a file root's file). It is decided by **file identity, never

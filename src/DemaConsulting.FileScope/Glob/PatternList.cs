@@ -404,10 +404,10 @@ internal sealed class ListMatcher
     /// </summary>
     /// <param name="folder">The prepared folder path.</param>
     /// <param name="name">The name in the folder.</param>
-    /// <returns>True when an include names the entry literally.</returns>
+    /// <returns>True when an include names the entry literally; false for a name that cannot be normalized.</returns>
     public bool NamesLiteralSegment(PathKey folder, string name)
     {
-        var prepared = PathKey.Prepare(name);
-        return Entries.Any(entry => !entry.Exclude && entry.Matcher.NamesLiteralSegment(folder, prepared));
+        return PathKey.TryPrepare(name, out var prepared) &&
+               Entries.Any(entry => !entry.Exclude && entry.Matcher.NamesLiteralSegment(folder, prepared));
     }
 }

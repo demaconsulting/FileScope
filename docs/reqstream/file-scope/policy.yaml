@@ -522,12 +522,14 @@ sections:
               - FileScope-Policy-AccessEvaluator-DenyOpened
               - FileScope-Policy-AccessEvaluator-DenyName
               - FileScope-Policy-AccessEvaluator-DenyAliases
+              - FileScope-Policy-AccessEvaluator-DenyUnnormalizable
               - FileScope-Policy-AccessEvaluator-DenyOrder
               - FileScope-Policy-AccessEvaluator-DenySubtree
               - FileScope-Policy-PathWalker-DenyReal
               - FileScope-Policy-PathWalker-DenyLinks
               - FileScope-Policy-DenyRules-Syntax
               - FileScope-Policy-DenyRules-InvalidPattern
+              - FileScope-Policy-DenyRules-Unnormalizable
               - FileScope-Policy-DenyRules-NullArguments
               - FileScope-Policy-DenyRules-NoPatterns
               - FileScope-Policy-DenyRules-PrefixRule

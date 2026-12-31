@@ -116,6 +116,7 @@ sections:
               Decomposes FileScope-System-PathIdentity.
             children:
               - FileScope-Paths-PathIdentity-Comparer
+              - FileScope-Paths-PathIdentity-Unnormalizable
             tests:
               - PathsSubsystem_Identity_CurrentPlatform_UsedForContainment
 

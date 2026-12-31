@@ -24,3 +24,15 @@ sections:
                   - PathIdentity_ForRule_IgnoreCase_CaseEqual
                   - PathIdentity_ForRule_Normalized_DecomposedEqualsComposed
                   - PathIdentity_Comparer_CurrentPlatform_FollowsOperatingSystem
+
+              - id: FileScope-Paths-PathIdentity-Unnormalizable
+                title: >-
+                  The PathIdentity unit shall report text that has no Unicode normalization form (an unpaired surrogate or
+                  U+FFFE) as not normalizable, by the same rule on every platform, and never throw for it when it
+                  prepares, compares, or hashes a name: such a name is compared as it is.
+                justification: |
+                  NTFS can store such a name and a caller can write one; the runtime refuses to normalize it with an
+                  exception that no API of the library documents (FileScope issue 44). Callers choose what it means (a
+                  pattern is refused, a match is false, a deny decision refuses it), which needs a non-throwing answer.
+                tests:
+                  - PathIdentity_TryNormalize_InvalidCodePoints_ReportedNeverThrown

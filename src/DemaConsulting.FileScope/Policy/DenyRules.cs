@@ -36,6 +36,12 @@ internal sealed class DenyRules
     /// <summary>The hint of a refusal when the scope cannot prove that a path or a subtree is free of denied names.</summary>
     public const string UnprovableHint = "the path cannot be proved free of denied names (a deny pattern is set)";
 
+    /// <summary>
+    ///     The hint of a refusal of a name that has no normalized form (an unpaired surrogate or U+FFFE): it cannot be
+    ///     matched in normalization form C, so no pattern can be proved not to match it.
+    /// </summary>
+    public const string UnnormalizableHint = "a name contains an unpaired surrogate or U+FFFE, so it cannot be matched against the deny patterns and is refused (a deny pattern is set)";
+
     /// <summary>The hint of a refusal of a name shaped like a short (8.3) alias where an alias could reach a denied name.</summary>
     public const string AliasHint = "a name shaped like a short (8.3) alias is refused while deny patterns are set, because it could name a denied entry";
 
@@ -175,13 +181,34 @@ internal sealed class DenyRules
     /// <param name="realPath">The real path of an opened entry, as the operating system reported it.</param>
     /// <param name="root">The root the real path lies under (the deepest by real path).</param>
     /// <param name="rules">The lexical rules of the scope's primitives.</param>
-    /// <returns>The segments below the root (empty for the root itself), or <see langword="null"/> when the path cannot be read.</returns>
+    /// <returns>
+    ///     The segments below the root (empty for the root itself), or <see langword="null"/> when the path cannot be
+    ///     read or a segment cannot be normalized (an unpaired surrogate or U+FFFE, which NTFS can store): nothing can be
+    ///     proved, so the caller refuses (fail closed). A caller that reports why uses <see cref="TryGetSegmentsBelow"/>.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
-    public static IReadOnlyList<string>? SegmentsBelow(string realPath, HeldRoot root, PathRules rules)
+    public static IReadOnlyList<string>? SegmentsBelow(string realPath, HeldRoot root, PathRules rules) =>
+        TryGetSegmentsBelow(realPath, root, rules, out var below) == BelowStatus.Key ? below : null;
+
+    /// <summary>
+    ///     Returns the key of a real path as <see cref="SegmentsBelow"/> does, and says why there is none.
+    /// </summary>
+    /// <param name="realPath">The real path of an opened entry, as the operating system reported it.</param>
+    /// <param name="root">The root the real path lies under (the deepest by real path).</param>
+    /// <param name="rules">The lexical rules of the scope's primitives.</param>
+    /// <param name="below">The segments below the root (empty for the root itself) when there is a key; otherwise empty.</param>
+    /// <returns>
+    ///     <see cref="BelowStatus.Key"/> with the key, <see cref="BelowStatus.Unnormalizable"/> when a segment has no
+    ///     normalized form (the caller refuses with <see cref="UnnormalizableHint"/>), or <see cref="BelowStatus.Unreadable"/>
+    ///     when the path cannot be read or is shorter than the root (the caller refuses with <see cref="UnprovableHint"/>).
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public static BelowStatus TryGetSegmentsBelow(string realPath, HeldRoot root, PathRules rules, out IReadOnlyList<string> below)
     {
         ArgumentNullException.ThrowIfNull(realPath);
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(rules);
+        below = [];
         ParsedPath real;
         try
         {
@@ -189,13 +216,22 @@ internal sealed class DenyRules
         }
         catch (PathException)
         {
-            return null;
+            return BelowStatus.Unreadable;
         }
 
         var all = PathNormalizer.CollapseSegments(real.Segments, rooted: true);
-        return all.Count < root.RealSegments.Count
-            ? null
-            : all.Skip(root.RealSegments.Count).Select(PathKey.Prepare).ToList();
+        if (all.Count < root.RealSegments.Count)
+        {
+            return BelowStatus.Unreadable;
+        }
+
+        if (!PathKey.TryPrepareAll(all.Skip(root.RealSegments.Count), out var prepared))
+        {
+            return BelowStatus.Unnormalizable;
+        }
+
+        below = prepared;
+        return BelowStatus.Key;
     }
 
     /// <summary>
@@ -215,7 +251,9 @@ internal sealed class DenyRules
     ///     <para>
     ///         The scan fails closed (<see cref="PathFault.Denied"/> with <see cref="UnprovableHint"/>) when it cannot
     ///         prove the subtree free of denied names: more than <see cref="MaxScanEntries"/> entries, deeper than
-    ///         <see cref="MaxScanDepth"/> levels, a folder on another mount, or a folder that cannot be read. Operating-system
+    ///         <see cref="MaxScanDepth"/> levels, a folder on another mount, a folder that cannot be read, or an entry whose
+    ///         name has no normalized form (<see cref="UnnormalizableHint"/>, so a name that no pattern can be proved not to
+    ///         match is never passed over). Operating-system
     ///         errors that are not decisions propagate. Every handle opened is closed before the call returns.
     ///     </para>
     /// </remarks>
@@ -282,7 +320,11 @@ internal sealed class DenyRules
                     return Unprovable(input);
                 }
 
-                var prepared = PathKey.Prepare(entry.Name);
+                if (!PathKey.TryPrepare(entry.Name, out var prepared))
+                {
+                    return PathDecision.Refuse(PathFault.Denied, input, UnnormalizableHint);
+                }
+
                 List<string> here = [.. frame.Source, prepared];
                 List<string>? there = frame.Destination is null ? null : [.. frame.Destination, prepared];
                 if (IsEntryDenied(here) || (there is not null && IsEntryDenied(there)))
@@ -415,4 +457,19 @@ internal sealed class DenyRules
         /// </summary>
         public int Next { get; set; }
     }
+}
+
+/// <summary>
+///     Why a real path has, or has no, key below a root (<see cref="DenyRules.TryGetSegmentsBelow"/>).
+/// </summary>
+internal enum BelowStatus
+{
+    /// <summary>The path has a key.</summary>
+    Key,
+
+    /// <summary>The path cannot be read, or is shorter than the root: it cannot be proved free of denied names.</summary>
+    Unreadable,
+
+    /// <summary>A segment has no Unicode normalization form (an unpaired surrogate or U+FFFE): it cannot be matched.</summary>
+    Unnormalizable,
 }
