@@ -164,6 +164,13 @@ automount on an intermediate component (**unverified**: it has not been run on a
 the kernel's lookup flags, under which the last component of an open with `O_PATH` or `O_NOFOLLOW` is not an automount
 trigger and the components before it are). There is no credential leak on POSIX, because nothing there authenticates to
 a name chosen by the attacker unless the automount daemon has a wildcard map; the exposure is a side effect and a hang.
+A root whose own path **cannot be walked by names** (a link on or above it to a share, device, or volume target, an
+empty target or a loop, or a folder the process cannot search) is not refused: it is opened as written, like any other
+outermost root, and it cannot be recognized as a container. A second root that lies inside it **and** is reached through
+the same untraceable link above it (both necessarily unwalkable) is therefore not found nested and is also opened as
+written, so a link planted between the two is followed by that open. It needs the host to name both roots through one
+link to a share, device, or volume (or an unsearchable ancestor) and an attacker able to plant a link inside the outer
+one; a root below an outer root that can be walked is still stopped by the walk of that outer root.
 
 On Windows several windows do not exist: a folder root is held without delete sharing, so it can be neither renamed nor
 opened for deletion, and a file opened for a conditional deletion or a move is held while the decision is made. The

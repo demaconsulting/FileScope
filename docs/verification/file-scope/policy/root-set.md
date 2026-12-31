@@ -58,8 +58,9 @@ path passed to the open by path (`OpenRoot`) and every link read, and check what
   file-system root, in both orders.
 - `RootSet_Open_LinkToANetworkShare_NeverOpenedByPath` (Windows only: no other platform stores a network target; the
   requirement links it with a `windows@` prefix) - with a hook that reads the links on a root's path as links to
-  `\\attacker\share`, an outermost root and a root below another are refused (`InvalidOption`, and a nested refusal),
-  and nothing but the file-system root and the host's own outer root is opened by path, in both modes.
+  `\\attacker\share`, an outermost root that is itself such a link is opened as written (it is the host's own input),
+  a root below another root is refused (a nested refusal, never opened by path), and nothing but the file-system root
+  and the host's own outer roots is opened by path, in both modes.
 - `RootSet_Open_RootPathRetargetedAfterPlacing_RefusedChanged` - see **FileScope-Policy-RootSet-NestedUntraceable**.
 
 **FileScope-Policy-RootSet-Nested** - a root inside another root is reached through it under the link mode, never by its
@@ -129,16 +130,25 @@ root inside a file root does not exist:
 - `RootSet_Open_RootInsideFileRoot_RefusedNotFound` - a path below a file root does not exist (a file contains nothing):
   `NotFound`, and no handle is left open.
 
-**FileScope-Policy-RootSet-NestedUntraceable** - a path that cannot be walked by names fails closed:
+**FileScope-Policy-RootSet-NestedUntraceable** - a path that cannot be walked by names is the host's own path and is
+opened as written (an outermost root, never a container; threat model R27):
 
-- `RootSet_Open_RootPathThatCannotBeWalked_RefusedInvalidOption` - with the fault-injecting primitives, a folder on the
-  way that cannot be opened (access denied) and a link whose target is empty (cannot be followed by names) each refuse
-  the root with `InvalidOption`, the message says the path must be walked name by name, and no handle is left open.
+- `RootSet_Open_RootPathThatCannotBeWalked_OutermostOpenedAsWritten` - with the fault-injecting primitives, a folder on
+  the way that cannot be opened (access denied) and a link whose target is empty (cannot be followed by names) each give
+  a held outermost root that was opened by path as written, not a refusal; a root named missing below the link is still
+  `NotFound`, and no handle is left open.
+- `RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk` (both modes, both root orders, an absolute and a
+  relative stored target; the macOS `/tmp` case) - with a link above the outer root, the outer root is opened by path
+  as written and the root inside it by a contained walk, and nothing else is opened by path.
+- `RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused` (both modes) - a link that is the
+  parent of an outermost root keeps working, the roots are held, and a link planted below the outer root is still
+  refused before it is opened.
 - `RootSet_Open_RootPathRetargetedAfterPlacing_RefusedChanged` - a link on a root's path is retargeted by a hook just
   before the root is opened by path, so the open reaches another folder than the one the placement found: `Changed`,
   and no handle is left open.
-- `RootSet_Open_LinkToANetworkShare_NeverOpenedByPath` (Windows only; see **FileScope-Policy-RootSet-Place**) - a link
-  on a root's path that is read as a link to a share is refused `InvalidOption` and never followed.
+- `RootSet_Open_LinkToANetworkShare_NeverOpenedByPath` (Windows only; see **FileScope-Policy-RootSet-Place**) - a root
+  that is itself a link read as a link to a share is opened as written; below an outer root it is refused and never
+  followed.
 
 **FileScope-Policy-RootSet-NestedFileRoot** - a file root inside another root is opened through it:
 
@@ -202,7 +212,8 @@ like a folder root that contains only that file:
 - `RootSet_Open_RootsBelowSearchOnlyFolder_OpenedAndLandedByNames` (Ubuntu; macOS 13 and later; skipped on Windows, as
   root, and before macOS 13) - two roots below a folder with mode 311 (for its owner `-wx`: the permissions 711 gives
   another user) are opened in both contained modes, and an absolute target through the folder lands under the second
-  root with the names below it; before the change opening them threw `InvalidOption`.
+  root with the names below it; before the change opening them threw `InvalidOption`. A search-only folder that cannot
+  be passed (macOS before 13) makes a root unwalkable, which is opened as written and not refused.
 
 **FileScope-Policy-RootSet-FileRootExact** - a file root matches exactly its own path:
 

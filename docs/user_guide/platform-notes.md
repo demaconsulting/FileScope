@@ -169,15 +169,16 @@ APFS volume, or a case-sensitive Windows folder), whatever the platform's rule s
 a folder made case-sensitive with the Windows folder attribute for it, where that is permitted (the test skips
 otherwise); a case-sensitive macOS volume is documented only.
 
-**Folders that are only searchable.** With more than one root, or an absolute link target at `within`, FileScope
-walks the path to the roots by names (see *Concepts*, *Nested Roots*). A folder on that path that the process may search
-but not read (mode 711 for another user, `--x`) is passed: the walk opens it only to look names up in it, read links in
-it, and read its identity, so after the read is denied it retries with a search-only open (`O_PATH` on Linux; `O_SEARCH`
-on macOS 13 and later) and never lists or reads through that handle. **macOS before 13 has no search-only open, so there
-such a folder refuses the scope with `InvalidOption`** (a scope with a single root is not walked and is not
-affected); grant the folder that holds the roots, or make the folders readable. Covered by tests that skip as root and
-before macOS 13: run on Ubuntu; the macOS open follows the headers of XNU (macOS 13 and later) and has not been run on a
-Mac by its author, so the same tests run on macOS in CI.
+**Folders that are only searchable.** With more than one root, or an absolute link target at `within`, FileScope walks
+the path to the roots by names (see *Concepts*, *Nested Roots*). A folder on that path that the process may search but
+not read (mode 711 for another user, `--x`) is passed: the walk opens it only to look names up in it, read links in it,
+and read its identity, so after the read is denied it retries with a search-only open (`O_PATH` on Linux; `O_SEARCH` on
+macOS 13 and later) and never lists or reads through that handle. **macOS before 13 has no search-only open, so there
+such a folder makes the root unwalkable: the scope is not refused, the root is opened as you wrote it, like any
+outermost root, and it is never treated as containing another root** (see *Concepts*, *Nested Roots*; a scope with a
+single root is not walked and is not affected). Covered by tests that skip as root and before macOS 13: run on Ubuntu;
+the macOS open follows the headers of XNU (macOS 13 and later) and has not been run on a Mac by its author, so the same
+tests run on macOS in CI.
 
 **macOS hard links.** The real path of a file with more than one hard link can name any of its links on macOS, so two
 hard links of one file may report the same `FinalPath` (and the answer can vary between runs). Compare identities with

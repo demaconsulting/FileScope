@@ -1443,17 +1443,20 @@ public class RootSetTests
     }
 
     /// <summary>
-    ///     Validates that a root whose path cannot be walked name by name is refused with InvalidOption, because it
-    ///     cannot be shown to stay clear of the other roots: a folder on its way that cannot be opened, and a link on its
-    ///     way whose target cannot be followed by names. No handle is left open.
+    ///     Validates that a root whose path cannot be walked name by name is not refused: links above or at an outermost
+    ///     root are the host's own input, so the root is an outermost root, opened as written. A folder on its way that
+    ///     cannot be searched, and a link on its way whose target cannot be followed by names (a network, device, or
+    ///     volume target, here an empty one), both give a held root, opened by path, and no handle is left open; a root
+    ///     that is missing is still NotFound.
     /// </summary>
     [Fact]
-    public void RootSet_Open_RootPathThatCannotBeWalked_RefusedInvalidOption()
+    public void RootSet_Open_RootPathThatCannotBeWalked_OutermostOpenedAsWritten()
     {
         // Arrange: base/hop links to outside; roots 'root' and 'outside' (the first) and 'root' and 'hop' (the second)
         using var tree = new TestTree();
         var hop = Path.Join(tree.Base, "hop");
         TestTree.CreateFolderLink(hop, tree.Outside);
+        var openedByPath = new List<string>();
         var denied = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
         {
             MapOpenChild = (name, result) =>
@@ -1470,26 +1473,105 @@ public class RootSetTests
         var emptyTarget = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
         {
             MapReadLink = (name, target) => name == "hop" ? string.Empty : target,
+            Before = (operation, path) =>
+            {
+                if (operation == PrimitiveOperation.OpenRoot && path is not null)
+                {
+                    openedByPath.Add(path);
+                }
+            },
         };
 
         // Act
-        var openError = Assert.Throws<PathException>(() =>
-        {
-            using var roots = RootSet.Open(denied, tree.Base, [tree.Root, tree.Outside], LinkMode.Block, false);
-        });
-        var linkError = Assert.Throws<PathException>(() =>
-        {
-            using var roots = RootSet.Open(emptyTarget, tree.Base, [tree.Root, hop], LinkMode.Block, false);
-        });
+        using var unsearchable = RootSet.Open(denied, tree.Base, [tree.Root, tree.Outside], LinkMode.Block, false);
+        using var linked = RootSet.Open(emptyTarget, tree.Base, [tree.Root, hop], LinkMode.Block, false);
+        var missing = Assert.Throws<PathException>(() => RootSet.Open(emptyTarget, tree.Base, [tree.Root, Path.Join(hop, "missing")], LinkMode.Block, false));
 
         // Assert
-        Assert.Equal(PathFault.InvalidOption, openError.Fault);
-        Assert.Equal(tree.Outside, openError.Input);
-        Assert.Equal(PathFault.InvalidOption, linkError.Fault);
-        Assert.Equal(hop, linkError.Input);
-        Assert.Contains("walked name by name", linkError.Message);
-        Assert.Empty(denied.Leaked());
-        Assert.Empty(emptyTarget.Leaked());
+        Assert.Equal([tree.Root, tree.Outside], unsearchable.Roots.Select(root => root.RealPath));
+        Assert.Equal([tree.Root, tree.Outside], linked.Roots.Select(root => root.RealPath));
+        Assert.Contains(hop, openedByPath);
+        Assert.Equal(PathFault.NotFound, missing.Fault);
+        Assert.Empty(denied.Leaked(unsearchable.Roots.Select(root => root.Handle).ToArray()));
+        Assert.Empty(emptyTarget.Leaked(linked.Roots.Select(root => root.Handle).ToArray()));
+    }
+
+    /// <summary>
+    ///     Validates that a link above the outermost root keeps working, as the host wrote it, with a root inside it:
+    ///     with <c>base/tmp</c> a link to <c>base/private/tmp</c> (the macOS <c>/tmp</c> case, also with the target stored
+    ///     relative, as macOS stores it) and the roots <c>tmp/a</c> and <c>tmp/a/b</c> in either order, the outer root is
+    ///     opened by path as written and the inner one by a contained walk, at both contained levels; nothing else is
+    ///     opened by path.
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    /// <param name="innerFirst">True to give the inner root before the outer one.</param>
+    /// <param name="relativeTarget">True to report the link's target as a relative path.</param>
+    [Theory]
+    [InlineData(LinkMode.Block, false, false)]
+    [InlineData(LinkMode.Block, true, true)]
+    [InlineData(LinkMode.Within, false, true)]
+    [InlineData(LinkMode.Within, true, false)]
+    public void RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk(LinkMode mode, bool innerFirst, bool relativeTarget)
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var real = Path.Join(tree.Base, "private", "tmp");
+        Directory.CreateDirectory(Path.Join(real, "a", "b"));
+        var tmp = Path.Join(tree.Base, "tmp");
+        TestTree.CreateFolderLink(tmp, real);
+        var opened = new List<string>();
+        var primitives = Recording(opened, []);
+        if (relativeTarget)
+        {
+            primitives.MapReadLink = (name, target) => name == "tmp" ? Path.Join("private", "tmp") : target;
+        }
+
+        var outer = Path.Join(tmp, "a");
+        var inner = Path.Join(tmp, "a", "b");
+
+        // Act
+        using var roots = RootSet.Open(primitives, tree.Base, innerFirst ? [inner, outer] : [outer, inner], mode, false);
+
+        // Assert
+        Assert.Equal(innerFirst ? [Path.Join(real, "a", "b"), Path.Join(real, "a")] : [Path.Join(real, "a"), Path.Join(real, "a", "b")], roots.Roots.Select(root => root.RealPath));
+        Assert.All(opened, path => Assert.True(path == outer || path == Path.GetPathRoot(path), $"opened by path: {path}"));
+        Assert.Contains(outer, opened);
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link or junction that is the parent of an outermost root keeps working, as the host
+    ///     wrote it: with <c>base/home</c> a link to <c>base/real</c> (a home folder reached through a link), the roots
+    ///     <c>home/proj</c>, an unrelated root, and a root inside <c>home/proj</c> given through the real path are all
+    ///     held, the outer roots opened by path as written; and a link planted below the outer root is still refused
+    ///     before it is opened.
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    [Theory]
+    [InlineData(LinkMode.Block)]
+    [InlineData(LinkMode.Within)]
+    public void RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused(LinkMode mode)
+    {
+        // Arrange: base/home -> base/real; real/proj holds sub, and vendor, a link to outside
+        using var tree = new TestTree();
+        var real = Path.Join(tree.Base, "real");
+        Directory.CreateDirectory(Path.Join(real, "proj", "sub"));
+        TestTree.CreateFolderLink(Path.Join(real, "proj", "vendor"), tree.Outside);
+        Directory.CreateDirectory(tree.O("styles"));
+        var home = Path.Join(tree.Base, "home");
+        TestTree.CreateFolderLink(home, real);
+        var opened = new List<string>();
+        var primitives = Recording(opened, []);
+        var proj = Path.Join(home, "proj");
+
+        // Act
+        using var roots = RootSet.Open(primitives, tree.Base, [proj, tree.Root, Path.Join(home, "proj", "sub")], mode, false);
+        opened.Clear();
+        var refused = Assert.ThrowsAny<Exception>(() => RootSet.Open(primitives, tree.Base, [proj, Path.Join(home, "proj", "vendor", "styles")], mode, false));
+
+        // Assert
+        Assert.Equal([Path.Join(real, "proj"), tree.Root, Path.Join(real, "proj", "sub")], roots.Roots.Select(root => root.RealPath));
+        Assert.IsType<PathAccessException>(refused);
+        Assert.All(opened, path => Assert.True(path == proj || path == Path.GetPathRoot(path), $"opened by path: {path}"));
     }
 
     /// <summary>
@@ -1668,10 +1750,11 @@ public class RootSetTests
     }
 
     /// <summary>
-    ///     Validates that a link that names another machine is never contacted: where a link on the path of a root leads
-    ///     to a network target (the form Windows stores for a link to a share), the root is refused without opening it by
-    ///     path, for an outermost root and, at both contained levels, for a root below another root. Windows only: no
-    ///     other platform stores such a target.
+    ///     Validates that a link below an outer root that names another machine is never contacted: where a link on the
+    ///     path of a root below another root leads to a network target (the form Windows stores for a link to a share) the
+    ///     root is refused at both contained levels without opening anything by path but the outer root; a root that is
+    ///     itself such a link, above or at an outermost root, is the host's own input and is opened as written. Windows
+    ///     only: no other platform stores such a target.
     /// </summary>
     /// <param name="mode">The link mode.</param>
     [Theory]
@@ -1691,13 +1774,15 @@ public class RootSetTests
         primitives.MapReadLink = (_, target) => target is null ? null : @"\??\UNC\attacker\share\x";
 
         // Act
-        var outer = Assert.Throws<PathException>(() => RootSet.Open(primitives, tree.Base, [tree.Root, hop], mode, false));
+        using var outer = RootSet.Open(primitives, tree.Base, [tree.Root, hop], mode, false);
         var nested = Record.Exception(() => RootSet.Open(primitives, tree.Base, [tree.Root, tree.R("vendor/styles")], mode, false));
 
-        // Assert: nothing but the file-system root and the host's own outer root was opened by path
-        Assert.Equal(PathFault.InvalidOption, outer.Fault);
+        // Assert: a root that is itself such a link is the host's own input and is opened as written; below an outer root
+        // nothing but the file-system root and the outer roots was opened by path, and the link was refused
+        Assert.Equal(2, outer.Roots.Count);
         Assert.IsType<PathAccessException>(nested);
-        Assert.All(opened, path => Assert.True(path == tree.Root || path == Path.GetPathRoot(path), $"opened by path: {path}"));
-        Assert.Empty(primitives.Leaked());
+        Assert.All(opened, path => Assert.True(path == tree.Root || path == hop || path == Path.GetPathRoot(path), $"opened by path: {path}"));
+        Assert.Contains(hop, opened);
+        Assert.Empty(primitives.Leaked(outer.Roots.Select(root => root.Handle).ToArray()));
     }
 }

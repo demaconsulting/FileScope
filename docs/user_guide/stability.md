@@ -191,9 +191,11 @@ scope is reached through that root under the link mode and never opened by its o
 named through a link inside another root is refused when the scope is created, so `Scope.Contained` and `Scope.Create`
 throw where they used to succeed; name the real path. Only the outermost roots are opened by path, as you wrote them, so
 a link planted below an outer root is never opened or followed before the scope decides it (even one to a network
-share); a scope with more than one root now refuses with `InvalidOption` a root whose path cannot be walked by names,
-also when the other roots are file roots or duplicates, and a link on a root's path to a network, device, or volume
-target is never followed. (2) A write follows the scope's link mode at its final name (issue 55, decision C13): `block`
+share); a scope with more than one root treats a root whose path cannot be walked by names (a link on or above it to a
+network, device, or volume target, a loop, or a folder the process cannot search) as an outermost root and opens it as
+you wrote it, as 0.3.0 did, and it is never a container of another root; no refusal is added for it, and a link on a
+root's path to a network, device, or volume target is never followed by the walk that decides nesting. (2) A write
+follows the scope's link mode at its final name (issue 55, decision C13): `block`
 refuses a symbolic link or junction at a written name (`LinkRefused`), `within` replaces the link's target when it lies
 under a folder root of a scope that is not read-only (and refuses any other target), and a hard-linked name is refused
 with `HardLinkRefused` in both contained modes unless `AllowHardLinks`. A tool that wrote through a `block` or `within`

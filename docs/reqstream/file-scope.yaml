@@ -235,8 +235,8 @@ sections:
           walk from the held folder of the outer root under the scope's link mode, so that no link below an outer root
           is opened or followed, and no name it leads to is contacted, before the policy decides: a link at the block
           level is refused before it is read, and a link at the within level is followed only to a target under an open
-          root; a link on the path of a root that leads to a network, device, or volume target shall never be followed,
-          and the scope shall be refused with the InvalidOption fault with nothing opened by that path.
+          root; a link on the path of an outermost root that leads to a network, device, or volume target is the host's
+          own path and shall not be refused: the root is opened as written, as any outermost root is.
         tags: [system, security]
         justification: |
           Opening a root by its path follows every link on the path and contacts what the last link names: a link
@@ -272,7 +272,8 @@ sections:
           outside folder as the host's own path in both modes, and its secret was readable (FileScope issue 54, review of
           2026-12-29). The file system tells which folder a path stands in, so aliases, junctions, short names, case,
           forms, and order cannot hide a root from the rule. A scope with several folder roots must be able to walk each
-          root's path by names to decide it, and fails closed when it cannot.
+          root's path by names to decide it, and a root whose path cannot be walked (a link on or above it to a share,
+          device, or volume, or an unsearchable folder) is the host's own path and is opened as written.
         children:
           - FileScope-Policy-NestedRootsIdentity
         tests:
@@ -395,7 +396,8 @@ sections:
           Deciding nesting by identity walks the path of each root by names, which first required every folder on it to
           be readable and refused such a scope with InvalidOption. A walk by names needs only the permission to look a
           name up, so the folder is passed with a search-only open where the platform has one (FileScope issue 54,
-          review of 2026-12-29). macOS before 13 has none and keeps the refusal.
+          review of 2026-12-29). macOS before 13 has none: such a folder makes the root unwalkable, which is opened as
+          written and contains no other root (threat model R27), so the scope is not refused for it.
         children:
           - FileScope-Policy-SearchOnlyAncestors
         tests:

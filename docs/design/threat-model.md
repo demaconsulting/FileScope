@@ -334,7 +334,9 @@ outside every root when it was opened as the host's own path, in both modes and 
   handles. A root whose path has no link is placed at once; a walk that stands in a root with a name still below it
   stops there (the root is nested, and nothing below that point is opened, read, or followed). Only the outermost roots
   are then opened by path, exactly as the host wrote them (naming a root authorizes opening it as written), and what the
-  open reaches must be what the placement found (`Changed` otherwise). Before 0.4.0 every root was opened by path first
+  open reaches must be what the placement found (`Changed` otherwise). A root whose own path cannot be walked by names
+  (see below) is the exception: it is opened as written and there is nothing to compare. Before 0.4.0 every root was
+  opened by path first
   only to learn what it is, so a link planted below an outer root, to a network share, was opened (a connection and an
   automatic authentication on Windows) before the scope decided anything; that is closed.
 - **What stays trusted.** The folders above the first folder the walk stands in that is another root are the host's own
@@ -347,18 +349,22 @@ outside every root when it was opened as the host's own path, in both modes and 
   root's content through a link outside it is still seen to enter that root. A scope with a single root has nothing to
   place and is opened as before.
 - **Refused as a whole.** At Block a link on the way refuses the creation with `LinkRefused`, naming the link when it is
-  a name the root was written with (before the link is read or followed); at Within a link whose target is under no
-  open root refuses it with `OutsideRoots`.
-  There is no new fault: a nested root that is refused fails the whole creation, as any other bad root does, so the
-  grant never changes silently, and the message says to name the root by its real path. Of two roots that are each
-  written through the other's link, the one given first is the host's own path and the other is reached by a contained
-  walk and refused at its link (`LinkRefused` at Block, `OutsideRoots` at Within); there is no refusal for it of its
-  own. A root whose path cannot be walked by names (a link to a network, device, or volume target, which is never
-  followed, a folder the process cannot search, or on macOS before 13 read) is refused with `InvalidOption`, with
-  nothing opened: it cannot be shown to stay clear of the other roots, and this holds for every scope with two or more
-  roots, also when the others are file roots or duplicates. A root that is named inside a file root does not exist
-  and is `NotFound`. A root whose walk and whose open by path disagree, or whose folder is not the one first looked at,
-  is `Changed`.
+  a name the root was written with (before the link is read or followed); at Within a link whose target is under no open
+  root refuses it with `OutsideRoots`. There is no new fault: a nested root that is refused fails the whole creation, as
+  any other bad root does, so the grant never changes silently, and the message says to name the root by its real path.
+  Of two roots that are each written through the other's link, the one given first is the host's own path and the other
+  is reached by a contained walk and refused at its link (`LinkRefused` at Block, `OutsideRoots` at Within); there is no
+  refusal for it of its own. A root whose path cannot be walked by names (a link on or above it whose target is a
+  network, device, or volume form, which is never followed, an empty target or a loop, or a folder the process cannot
+  search, or on macOS before 13 one that denies reading) is **not refused**: links above or at an outermost root are the
+  host's own input and must keep working, so such a root is an outermost root, opened by path as the host wrote it, with
+  no identity check against the placement, and it is never a container of another root, because its identity is not
+  known before it is opened (R27). Placement is repeated while other roots are placed first, so a root whose path runs
+  through a link below a known outer root is still stopped by that outer root's walk before the link is read. Only a
+  link below an outer root, on the way to a nested root, is refused. A root named missing is `NotFound`, and the one
+  `InvalidOption` left in placement is the safety bound, when the folders on the paths of the roots keep changing and
+  the placement does not settle. A root that is named inside a file root does not exist and is `NotFound`. A root whose
+  walk and whose open by path disagree, or whose folder is not the one first looked at, is `Changed`.
 - **Every rule of a walk applies.** A nested root on another mount than the folder that contains it is `MountCrossing`
   (R3: a nested root is not the held-root exception, because an unprivileged bind or FUSE mount planted at exactly the
   nested path is the attack), a nested root on a file system that is not local is classified as not local (R15), and
@@ -1119,42 +1125,54 @@ there is no command line to inject into.
   alias made with `subst`, a hard-linked folder) is walked by names without ever standing in the root that contains it,
   so a root named through such an alias is the host's own path; a host that makes such an alias and grants both has
   placed it itself, as it places a mount (R3). *Cost:* in a scope with more than one root (a file root, or a duplicate,
-  included) the path of each root is walked by names from the file-system root, so every folder on it must be searchable
-  by the process. The walk opens a folder only to look names up in it, to read a link in it, and to read its identity,
-  so a folder that denies reading but allows searching (mode 711 for another user) is passed with a search-only open
-  (`O_PATH` on Linux, `O_SEARCH` on macOS 13 and later; used only when the read open is denied, and only for these
-  steps, never to list or read) and does not refuse the scope. Where the platform has no such open (macOS before 13) a
-  folder that is only searchable cannot be walked, and, like a link whose target is a network, device, or volume form,
-  it refuses the root with `InvalidOption`); a scope with a single root is not walked and behaves as before. **Roots
-  given by real paths of other roots:** a root written through the real path of another root (as `/private/var` for
-  `/var` on macOS) stands in that root and is nested; a root whose path cannot be walked by names is refused with
-  `InvalidOption` (fail closed; a host that writes such roots names each by its real path); of two roots each written
-  through the other's link, the one given first is the host's own path and the other is reached by a contained walk and
-  refused at its link (`LinkRefused` at Block, `OutsideRoots` at Within), so there is no separate refusal for roots that
-  are each other's container. **A root named only through an alias of the host's own (the residual of placing, 0.4.0):**
-  a nested root is never opened by its path, and a link below an outer root is never read or opened while the outer root
-  is known (the walk stops in front of it). The case that remains is an outer root that the host names *only* through an
-  alias or link of its own (for example `/var/x` where `/var` is a link, with no other spelling of the outer root among
-  the roots), with an attacker's link below it on the path of *another* root that has fewer names before that link than
-  the alias has before its own: the roots cannot all be placed without reading a link, so the link of that other root is
-  read and its target walked **by names** (real opens of the target's path components with `O_NOFOLLOW|O_DIRECTORY`,
-  never a path open of the target; a network, device, or volume target is never followed, so there is no network contact
-  on Windows) before the outer root is known. What that walk can cause is the opening of plain folders on the attacker's
-  target path, and **UNVERIFIED** (not tested on a running autofs; it follows from the kernel's lookup flags, in which
-  the final component of an `O_PATH` or `O_NOFOLLOW` open is not an automount trigger and an intermediate component is)
-  an automount of an intermediate component on POSIX. Also, the strict walk opens plain folders below an outer root
-  before the outer root is known when that outer root is itself reached through a link (an automount point among them,
-  also **UNVERIFIED**). There is no credential leak on POSIX (no automatic authentication to a name the attacker
-  chooses) unless the automount daemon has a wildcard map; the exposure is a side effect and a hang, not a read or a
-  change outside the roots. It needs the host to have spelled an outer root only through an alias, which the host
-  controls; naming the real path, or one spelling of the outer root that has no link, closes it. **Naming a root
-  authorizes opening it as written:** an outermost root that is a link to a share contacts the share when it is opened
-  (`Scope.Create` then refuses it with `NetworkRefused` unless reduced guarantees are accepted, but the open has
-  happened); a host that does not want that writes the real path, or the UNC form. **The outer roots are the host's
-  own:** the paths of roots that are not inside another root stay trusted, because the host wrote them (a write access
-  to their ancestors before the scope is created is out of scope). **A nested root, and a folder that holds one, is
-  never deleted** (decision C16, R33): `DeleteTree` refuses it with `NotRegularFile` before it deletes anything, decided
-  by identity, so the root and its content are not destroyed from above.
+  included) the path of each root is walked by names from the file-system root. The walk opens a folder only to look
+  names up in it, to read a link in it, and to read its identity, so a folder that denies reading but allows searching
+  (mode 711 for another user) is passed with a search-only open (`O_PATH` on Linux, `O_SEARCH` on macOS 13 and later;
+  used only when the read open is denied, and only for these steps, never to list or read) and does not refuse the
+  scope. Where the platform has no such open (macOS before 13) a folder that is only searchable cannot be walked, and,
+  like a link whose target is a network, device, or volume form, it makes the root *unwalkable*: the root is not refused
+  but opened as written (see the next paragraph); a scope with a single root is not walked and behaves as before.
+  **Roots given by real paths of other roots:** a root written through the real path of another root (as `/private/var`
+  for `/var` on macOS) stands in that root and is nested; of two roots each written through the other's link, the one
+  given first is the host's own path and the other is reached by a contained walk and refused at its link (`LinkRefused`
+  at Block, `OutsideRoots` at Within), so there is no separate refusal for roots that are each other's container. **A
+  root whose path cannot be walked by names is opened as written (the residual of placing, 0.4.0):** a link on or above
+  an outermost root that leads to a network, device, or volume form, an empty target or a loop, or a folder the process
+  cannot search, is the host's own path, which must keep working (0.3.0 opened every root by path as written, and
+  refused none of these), so it is not refused: the root is an outermost root, opened by path as the host wrote it, with
+  no identity check against the placement, and it is not a container of another root, because its identity is not known
+  before it is opened. A root named missing is `NotFound`, and a root whose path runs through a link below a known outer
+  root is still stopped by that outer root's walk before the link is read, so only a link below an outer root, on the
+  way to a nested root, is refused. The one `InvalidOption` left in placement is the safety bound, when the folders on
+  the paths of the roots keep changing. **Two roots reached through one untraceable link are both opened as written:**
+  because a root whose own path cannot be walked by names is opened as written and cannot be recognized as a container,
+  a second root that lies inside it and is reached through the same untraceable link above it (so both are necessarily
+  unwalkable) is not found nested and is also opened as written, so a link planted between the two is followed by that
+  open; it needs the host to name both roots through one link to a share, device, or volume (or an unsearchable
+  ancestor) and an attacker able to plant a link inside the outer one. **A root named only through an alias of the
+  host's own (the residual of placing, 0.4.0):** a nested root is never opened by its path, and a link below an outer
+  root is never read or opened while the outer root is known (the walk stops in front of it). The case that remains is
+  an outer root that the host names *only* through an alias or link of its own (for example `/var/x` where `/var` is a
+  link, with no other spelling of the outer root among the roots), with an attacker's link below it on the path of
+  *another* root that has fewer names before that link than the alias has before its own: the roots cannot all be placed
+  without reading a link, so the link of that other root is read and its target walked **by names** (real opens of the
+  target's path components with `O_NOFOLLOW|O_DIRECTORY`, never a path open of the target; a network, device, or volume
+  target is never followed, so there is no network contact on Windows) before the outer root is known. What that walk
+  can cause is the opening of plain folders on the attacker's target path, and **UNVERIFIED** (not tested on a running
+  autofs; it follows from the kernel's lookup flags, in which the final component of an `O_PATH` or `O_NOFOLLOW` open is
+  not an automount trigger and an intermediate component is) an automount of an intermediate component on POSIX. Also,
+  the strict walk opens plain folders below an outer root before the outer root is known when that outer root is itself
+  reached through a link (an automount point among them, also **UNVERIFIED**). There is no credential leak on POSIX (no
+  automatic authentication to a name the attacker chooses) unless the automount daemon has a wildcard map; the exposure
+  is a side effect and a hang, not a read or a change outside the roots. It needs the host to have spelled an outer root
+  only through an alias, which the host controls; naming the real path, or one spelling of the outer root that has no
+  link, closes it. **Naming a root authorizes opening it as written:** an outermost root that is a link to a share
+  contacts the share when it is opened (`Scope.Create` then refuses it with `NetworkRefused` unless reduced guarantees
+  are accepted, but the open has happened); a host that does not want that writes the real path, or the UNC form. **The
+  outer roots are the host's own:** the paths of roots that are not inside another root stay trusted, because the host
+  wrote them (a write access to their ancestors before the scope is created is out of scope). **A nested root, and a
+  folder that holds one, is never deleted** (decision C16, R33): `DeleteTree` refuses it with `NotRegularFile` before it
+  deletes anything, decided by identity, so the root and its content are not destroyed from above.
 - **R28 - Writes through links (FileScope issue 55, decision C13).** A write at a name that is a link follows the link
   mode; the controls are in *Decisions on Handles* (writes). The residuals are deliberate. **The retarget race is a
   correctness residual, not an escape:** every hop reads the link on a held folder handle, the target text is walked

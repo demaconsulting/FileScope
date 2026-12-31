@@ -33,10 +33,9 @@ internal sealed class RootSet : IDisposable
     private const string NestedRootMountHint =
         "a root inside another root must be on the same mounted file system as the folder that contains it";
 
-    /// <summary>The fix of the refusal of a root whose path cannot be walked name by name.</summary>
-    private const string UntraceableRootHint =
-        "the path to this root must be walked name by name, from the file-system root, to tell whether it passes through another root, " +
-        "and a folder or link on its way cannot be (a link to a network, device, or volume target, a folder the process cannot open, or a path that changed); name the root by its real path";
+    /// <summary>The fix of the refusal of roots whose placement does not settle.</summary>
+    private const string UnstablePlacementHint =
+        "the folders on the paths of the roots keep changing, so it cannot be told which root lies inside which; create the scope again once they are stable";
 
     /// <summary>The fix of the refusal of a root that is not the folder it was placed at.</summary>
     private const string RootChangedHint =
@@ -311,7 +310,7 @@ internal sealed class RootSet : IDisposable
             }
 
             held[index] = OpenRoot(primitives, baseDirectory, requested[index], roots[index], rules);
-            if (placed is not null && (held[index]!.FolderIdentity != placed[index].End || held[index]!.IsFile != placed[index].IsFile))
+            if (placed is not null && !placed[index].Unwalkable && (held[index]!.FolderIdentity != placed[index].End || held[index]!.IsFile != placed[index].IsFile))
             {
                 throw PathDecision.Refuse(PathFault.Changed, roots[index], RootChangedHint).ToException();
             }
@@ -384,8 +383,13 @@ internal sealed class RootSet : IDisposable
     ///     </para>
     ///     <para>
     ///         The walk of a root that is a file ends in the folder that holds it. A root that is missing is
-    ///         refused as such (<see cref="PathFault.NotFound"/>); a path that cannot be walked by names is refused
-    ///         (<see cref="PathFault.InvalidOption"/>), because it cannot be shown to stay clear of the other roots.
+    ///         refused as such (<see cref="PathFault.NotFound"/>). A path that cannot be walked by names (a link to a
+    ///         network, device, or volume target, a folder the process cannot search, a loop) is not refused: links above
+    ///         or at an outermost root are the host's own input, so such a root is an outermost root, opened as written,
+    ///         and it is never a container of another root (its identity is not known before it is opened); another root
+    ///         below an outer root and through such a link is stopped by that outer root's walk before the link.
+    ///         While the walk of a root cannot end, other roots are placed first, and the root is walked again whenever
+    ///         the containers change.
     ///     </para>
     /// </remarks>
     /// <param name="primitives">The primitives.</param>
@@ -407,13 +411,17 @@ internal sealed class RootSet : IDisposable
             var known = candidates;
             for (var index = 0; index < count; index++)
             {
+                // A path that cannot be walked by names (a link to a network, device, or volume target, a folder the process
+                // cannot search, a loop) is the host's own path above any root it could be inside of, or it would have
+                // stopped in a known container first: it is an outermost root, opened as the host wrote it. It cannot be a
+                // container, because its identity is not known without opening it (residual R27)
                 var landing = Trace(
                     primitives,
                     requested[index],
                     (identity, below) => below.Count > 0 && known.Contains(identity),
                     PathWalker.MaxLinks,
                     following[index] ? TraceMode.RootFollowing : TraceMode.RootStrict) ??
-                    throw new PathException(PathFault.InvalidOption, roots[index], UntraceableRootHint);
+                    new Landing(null, [], 0, default, 0, Unwalkable: true);
                 if (landing.Missing)
                 {
                     throw new PathException(PathFault.NotFound, roots[index], NotARootHint);
@@ -423,7 +431,7 @@ internal sealed class RootSet : IDisposable
             }
 
             var outermost = landings
-                .Where(landing => landing is { Container: null, IsFile: false, BlockedAt: null })
+                .Where(landing => landing is { Container: null, IsFile: false, BlockedAt: null, Unwalkable: false })
                 .Select(landing => landing.End)
                 .ToHashSet();
             if (!outermost.SetEquals(candidates))
@@ -444,7 +452,7 @@ internal sealed class RootSet : IDisposable
                 .First()] = true;
         }
 
-        throw new PathException(PathFault.InvalidOption, roots[0], UntraceableRootHint);
+        throw new PathException(PathFault.InvalidOption, roots[0], UnstablePlacementHint);
     }
 
     /// <summary>
@@ -711,6 +719,9 @@ internal sealed class RootSet : IDisposable
     ///     written with: the container then holds what the link names, and the root's own name, a link, is in the folder
     ///     <paramref name="Holder"/>, which is not inside any root.
     /// </param>
+    /// <param name="Unwalkable">
+    ///     True when the path of the root cannot be walked by names, so the root is an outermost root, opened as written.
+    /// </param>
     private sealed record Landing(
         FileIdentity? Container,
         IReadOnlyList<string> Remaining,
@@ -721,7 +732,8 @@ internal sealed class RootSet : IDisposable
         int? BlockedAt = null,
         bool Missing = false,
         FileIdentity? Holder = null,
-        bool ViaLastLink = false);
+        bool ViaLastLink = false,
+        bool Unwalkable = false);
 
     /// <summary>
     ///     How <see cref="Trace"/> reads a path.
