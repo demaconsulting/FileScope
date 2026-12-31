@@ -5,4 +5,7 @@
   <Folder Name="/test/">
     <Project Path="test/DemaConsulting.FileScope.Tests/DemaConsulting.FileScope.Tests.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/DemaConsulting.FileScope.SecurityMatrix/DemaConsulting.FileScope.SecurityMatrix.csproj" />
+  </Folder>
 </Solution>

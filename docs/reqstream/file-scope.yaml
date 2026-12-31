@@ -1893,3 +1893,246 @@ sections:
           - FileScope-Policy-FileAccessNoReducedGuarantees
         tests:
           - FileScope_FileAccessOptions_HardLinkedContentFile_RefusedWithoutSwitch
+
+      - id: FileScope-System-SecurityMatrixDecision
+        title: >-
+          For every scenario of the security matrix and every level, follow, within and block, the library shall give
+          the recorded decision: an allowance with the recorded observable effect (read back from the tree), a refusal
+          with the recorded fault, or the recorded configuration error where the level takes no roots or deny
+          patterns.
+        tags: [system, security]
+        justification: |
+          The security model of the library is a table of scenarios by levels (docs/security_model/security-matrix.yaml)
+          and a picture generated from it; a picture that nothing executes is a claim, so every cell is run against the
+          real library and the decision, the fault, and the effect of the cell (the hue of the picture) are asserted,
+          with the owner's rules that a tier is defined by what the entry is and that no security decision compares
+          path text.
+        tests:
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
+          - "ubuntu@FileScope_SecurityMatrix_SecondVolumeCells_GiveTheRecordedDecision"
+
+      - id: FileScope-System-SecurityMatrixNoRootsAtFollow
+        title: >-
+          A scope that is given a root at the follow level shall be refused as a configuration error, which is the
+          reason the security matrix gives for every cell that is not applicable at follow.
+        tags: [system, security]
+        justification: |
+          Follow has no roots, so a cell that says "not applicable: no roots" is a claim about the library; the claim
+          is executed once instead of being left as a word in a picture.
+        tests:
+          - FileScope_SecurityMatrix_NotApplicableCells_NoRootsAtFollow
+
+      - id: FileScope-System-SecurityMatrixRefusalChangesNothing
+        title: >-
+          For every scenario of the security matrix that a level refuses, the refusal shall leave the root, the
+          folder outside it, and any second volume unchanged.
+        tags: [system, security]
+        justification: |
+          A refusal that has already changed something is not a refusal; the cells that refuse are read back from the
+          tree, not only from the exception.
+        tests:
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
+          - "ubuntu@FileScope_SecurityMatrix_SecondVolumeCells_GiveTheRecordedDecision"
+
+      - id: FileScope-System-SecurityMatrixWriteFormsAgree
+        title: >-
+          For every scenario of the security matrix that writes, every form of the write (write all text, write a file,
+          write through a stream, open an atomic write, and create or replace) shall give the same decision and effect
+          as the others.
+        tags: [system, security]
+        justification: |
+          The write forms are separate entry points; a decision that holds for one of them and not for another would
+          leave a way around the level, so the cell is run through each form and the forms are compared.
+        tests:
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
+
+      - id: FileScope-System-SecurityMatrixSkipOnlyUnmet
+        title: >-
+          A cell of the security matrix shall be skipped only where the machine lacks what the matrix says the cell
+          requires, never for any other reason, and every skip shall be counted in the test output.
+        tags: [system, security]
+        justification: |
+          A cell that stops running without notice turns the picture back into a claim. The conditions a cell needs
+          are data, so a skip is explicit, and a group of cells reports as skipped only when none of its cells could
+          run.
+        tests:
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
+          - "ubuntu@FileScope_SecurityMatrix_SecondVolumeCells_GiveTheRecordedDecision"
+          - "windows@FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision"
+
+      - id: FileScope-System-SecurityMatrixRequiredLinksFail
+        title: >-
+          A run that requires links shall fail instead of skipping a cell of the security matrix that needs a file
+          symbolic link or a hard link.
+        tags: [system, security]
+        justification: |
+          The CI run requires links (FILESCOPE_REQUIRE_LINKS=1) so that a missing capability on a build machine fails
+          the build and a cell cannot silently stop running there.
+        tests:
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision
+
+      - id: FileScope-System-SecurityMatrixSpellings
+        title: >-
+          Every spelling of an entry that the security matrix lists (case, dot segments, doubled separators, the
+          absolute path, the extended-length prefix, a trailing dot or space, an alternate stream, and a written 8.3
+          alias) shall get the decision of the plain spelling of the same entry, never a looser one, where the platform
+          maps the spelling to the entry, and the refusal of the name rule (InvalidName, AlternateStream, or
+          ShortName) where the form itself is refused first.
+        tags: [system, security]
+        justification: |
+          A security decision that compares path text can be avoided by another spelling of the same entry (threat
+          model R21 and R34; owner decision that a security decision never compares path text). The spellings are rows
+          of the matrix with the decision of their plain spelling as the default, so a difference is a declared
+          exception (a name rule) and never an accident, and each row is executed against the library. A spelling that
+          the platform does not map to the entry, or a volume that tells names apart by case, is skipped explicitly
+          and the other spellings still run.
+        tests:
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - "windows@FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision"
+          - "windows@FileScope_SecurityMatrix_CaseInsensitiveCells_GiveTheRecordedDecision"
+          - "macos@FileScope_SecurityMatrix_CaseInsensitiveCells_GiveTheRecordedDecision"
+
+      - id: FileScope-System-SecurityMatrixUnnormalizableNames
+        title: >-
+          For every scenario of the security matrix about a name that has no Unicode normalization form (an unpaired
+          surrogate or U+FFFE), a scope with deny patterns shall refuse the name with Denied at within and block
+          (as a final name of a change, as a real entry, and as an entry that a move or a tree deletion meets), a
+          listing shall leave it out and report it, and a scope without deny patterns shall not refuse it for that
+          reason.
+        tags: [system, security]
+        justification: |
+          A name that cannot be normalized cannot be matched, and a name matched without its normalization could avoid
+          a pattern that matches its normalized spelling (issue 44, threat model R34 item 7). The rows of the matrix
+          state the fail-closed decision at each level and are executed against the library; the rows about real
+          entries need a volume that keeps an unpaired surrogate (NTFS) and are skipped explicitly elsewhere, while the
+          rows that inject the name into a listing or use it as a final name run on every platform.
+        tests:
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - "windows@FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision"
+
+      - id: FileScope-System-SecurityMatrixFatAlias
+        title: >-
+          For the security matrix scenario of the 8.3 alias of a denied name on a file system that is not local (a FAT
+          volume), accepted with reduced guarantees, a scope with deny patterns shall refuse the alias with ShortName
+          for a write, an exclusive creation, a deletion, and a move at within and block.
+        tags: [system, security]
+        justification: |
+          A FAT volume finds an entry by its generated alias and is never classified as local, so an alias-shaped name
+          there is treated like Windows and refused instead of matched (issue 38, threat model R34). The row runs with
+          an injected file-system type, because no real FAT volume is available to every build.
+        tests:
+          - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
+
+      - id: FileScope-System-LevelsMonotonicStricterLevel
+        title: >-
+          On the decisions the library gives for the scenarios of the security matrix, a stricter level shall never
+          allow what a looser level refuses.
+        tags: [system, security]
+        justification: |
+          The three levels are a promise that each one is at least as strict as the one before; the picture of the
+          matrix is a staircase, and the staircase is the proof (FileScope security model). The data file is checked
+          for it by the lint check of the matrix, and this test checks it again on what the library actually did, so a
+          change that makes a stricter level more permissive in any scenario is found by the test and not only by a
+          reader of the picture.
+        tests:
+          - FileScope_SecurityMatrix_ObservedDecisions_NeverLooserAtAStricterLevel
+
+      - id: FileScope-System-LevelsMonotonicTiers
+        title: >-
+          On the decisions the library gives, going down the tiers of the security matrix, from ordinary entries to
+          structure and state, the level from which an entry is refused shall never move to a stricter level.
+        tags: [system, security]
+        justification: |
+          A tier is defined by what the entry is, and the more unusual the entry the earlier a level refuses it; a
+          change that lets a more unusual entry through at a level that refuses a more ordinary one breaks the
+          staircase, and is found in what the library did and not only in the data.
+        tests:
+          - FileScope_SecurityMatrix_ObservedTiers_FirstRefusingLevelNeverStricterDownTheTiers
+
+      - id: FileScope-System-SecurityMatrixCheckRowRule
+        title: >-
+          The check of the security matrix shall fail a matrix in which a stricter level allows what a looser level
+          refuses in a scenario.
+        tags: [system, security]
+        justification: |
+          The data of the matrix is the specification; a specification that breaks its own staircase must not pass the
+          lint step, and the repository carries a negative test so that the check cannot stop checking.
+        tests:
+          - FileScope_SecurityMatrixCheck_SoundMatrix_NoViolation
+          - FileScope_SecurityMatrixCheck_StricterLevelAllowsWhatLooserRefuses_Fails
+
+      - id: FileScope-System-SecurityMatrixCheckTierRule
+        title: >-
+          The check of the security matrix shall fail a matrix in which the level from which a tier is refused is
+          stricter than the level for an earlier tier.
+        tags: [system, security]
+        justification: |
+          The refused region only grows going down the tiers; the check holds the data to it, and a negative test shows
+          that it does.
+        tests:
+          - FileScope_SecurityMatrixCheck_TierRefusesAtAStricterLevelThanAnEarlierTier_Fails
+
+      - id: FileScope-System-SecurityMatrixCheckPlatformView
+        title: >-
+          The check of the security matrix shall fail a matrix whose staircase holds as written but breaks on a platform
+          for which a cell states a different outcome.
+        tags: [system, security]
+        justification: |
+          A cell may say a different outcome on a platform (macOS answers Denied where the other platforms answer
+          HardLinkRefused); the staircase must hold on that platform too, or a model that is sound on the machine of
+          the author would be unsound on another.
+        tests:
+          - FileScope_SecurityMatrixCheck_PlatformOutcomeBreaksTheStaircase_Fails
+
+      - id: FileScope-System-SecurityMatrixCheckUndeclaredException
+        title: >-
+          The check of the security matrix shall fail a matrix in which an exception to the staircase occurs in a row
+          that does not declare it.
+        tags: [system, security]
+        justification: |
+          The exceptions (a configuration error, a cell that is not applicable, a difference in the kind of action, an
+          option of the scope) are data, not code; an exception that nobody declared is an accident of the data and not
+          a decision of the owner.
+        tests:
+          - FileScope_SecurityMatrixCheck_UndeclaredException_Fails
+
+      - id: FileScope-System-SecurityMatrixCheckStaleException
+        title: >-
+          The check of the security matrix shall fail a matrix in which a row declares an exception that no longer
+          occurs in the row.
+        tags: [system, security]
+        justification: |
+          A declaration that outlives its exception hides the next change that needs the same words; the check keeps
+          the declarations and the data in step.
+        tests:
+          - FileScope_SecurityMatrixCheck_StaleDeclaredException_Fails
+
+      - id: FileScope-System-SecurityMatrixHeatmapRefusesUnsound
+        title: >-
+          The generator of the security matrix heatmaps shall refuse a matrix that fails the check and draw nothing.
+        tags: [system, security]
+        justification: |
+          The pictures of the Security Model document are the staircase made visible; a picture of an unsound model
+          must never be published.
+        tests:
+          - FileScope_SecurityMatrixHeatmap_UnsoundMatrix_RefusedNothingDrawn
+
+      - id: FileScope-System-SecurityMatrixHeatmapPlatformMark
+        title: >-
+          The generator of the security matrix heatmaps shall mark with a dagger, in both pictures, every cell whose
+          outcome differs on a platform, and no other cell.
+        tags: [system, security]
+        justification: |
+          The picture shows the outcome of most platforms; the dagger tells the reader that another platform answers
+          differently, so the difference is never hidden in the picture.
+        tests:
+          - FileScope_SecurityMatrixHeatmap_PlatformDifference_MarkedWithDaggerInBothFigures

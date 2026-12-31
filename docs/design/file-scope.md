@@ -525,6 +525,60 @@ Integration Design*.
 The unit-level dependencies are recorded in the SysML2 model as `dependency` statements and shown per subsystem in the
 subsystem designs; `sysml2tools query dependencies --element FileScope::FileScopeSystem` lists them.
 
+## Security Matrix
+
+The security model of the library is data: the matrix `docs/security_model/security-matrix.yaml` lists scenarios (an
+operation on an entry, or the creation of a scope) as rows and the three levels (Follow, Within, Block) as columns.
+Every cell states what the library does: an allowance with its observable effect, a refusal with its fault, a
+configuration error (a level that takes no roots or deny patterns), or not applicable (Follow has no roots). Rows belong
+to a tier, which the owner defined by what the entry is and not by which rule refuses it (0 ordinary, 1 links that stay
+inside, 2 links that escape, 3 hard links, 4 environment, 5 structure and state, 6 opted in) and to an operation band
+for the lookup picture. Spelling rows (case, dot segments, doubled separators, the absolute path, the extended-length
+prefix, a trailing dot or space, an alternate stream, a written 8.3 alias) restate a base row with another path text and
+inherit its cells; a security decision never compares path text, so a spelling is never looser than the plain one, and
+the only differences are the declared name rules. The matrix is verification infrastructure, not a software item: it has
+no unit of its own. The requirements `FileScope-System-SecurityMatrixDecision` (with its family: no roots at Follow, a
+refusal changes nothing, the write forms agree, the skip rules), `FileScope-System-SecurityMatrixSpellings`,
+`FileScope-System-LevelsMonotonicStricterLevel`, `FileScope-System-LevelsMonotonicTiers`, and the
+`FileScope-System-SecurityMatrixCheck...` and `FileScope-System-SecurityMatrixHeatmap...` requirements describe what it
+guarantees.
+
+Three parts work on the one file, with one loader and one schema (`MatrixModel.cs`, `MatrixLoader.cs`):
+
+- **The tool** `tools/DemaConsulting.FileScope.SecurityMatrix` (one target framework, .NET 10, the `YamlDotNet` package)
+  has two commands. `check` is the lint check `security-matrix` of `lint.ps1` and applies the rules below. `generate`
+  writes the two heatmaps as Vega-Lite sources, the global staircase proof (tiers, the operation band within a tier, the
+  spellings last) and the operation-band lookup, from the same rows, byte-stable, optionally split at section boundaries
+  so that a figure fits a page; `--render` also writes a PNG of each with the CanvasNet tool, for review. Generated
+  pictures go to the git-ignored `docs/security_model/generated/` and are never committed.
+- **The tests** link the tool's model, loader, check, and generator sources into the test project (a project that
+  targets .NET 8 to .NET 11 cannot reference a .NET 10 executable) and run every cell against the real library in
+  `FileScopeTests.SecurityMatrix.cs`. `SecurityMatrixExecutor` (in `Support/`) maps the closed vocabulary of a scenario
+  (`Vocabulary.cs`) to a fresh `TestTree`, one call through the public API of a real `Scope` (every write form, both
+  read forms), and an observation read back from the tree: allowed or refused, the fault, and the effect (created,
+  replaced, written at the link target, name replaced, lands outside, and so on), so the hue of a cell is a tested
+  claim; a refusal must leave the tree and the outside folder unchanged. `SecurityMatrixRun` runs each cell once and the
+  facts report them by group. Facts are few and named, because ReqStream links a test by name and never splits a theory.
+- **The checks** over the data (`MatrixCheck.cs`, shared with the tests) are: C0 the shape (known tiers, bands, effects,
+  faults of `PathFault`, conditions, and a scenario vocabulary that is closed); C1 the monotone rule of every row (once
+  a level refuses, every stricter level refuses; cells that are no access decision are ignored); C2 the tier staircase
+  (every row of a tier is first refused at the same level, and that level never moves to a stricter one going down the
+  tiers; a row refused at every level is no decision of the level, and a row with options compares for equal options
+  only); C3 the exceptions are explicit (a configuration error, a cell that is not applicable, a stand-in fixture, a
+  difference in the kind of action, an option row, and a name rule must each be declared in the `markers` of the row,
+  and a declared marker that does not occur is an error); C4 Follow has no refusal of its own; C5 a spelling is never
+  looser than its base. The tests `FileScope_SecurityMatrix_ObservedDecisions_NeverLooserAtAStricterLevel` and
+  `FileScope_SecurityMatrix_ObservedTiers_FirstRefusingLevelNeverStricterDownTheTiers` apply C1 and C2 again to what the
+  library did, and `FileScopeTests.SecurityMatrixChecks.cs` runs the checks and the generator in process on small
+  matrices written in the tests, each with one fault, so that a check cannot stop checking unnoticed. The generator
+  runs the checks first and refuses a matrix that fails them.
+
+**Platform rule.** A cell names what it needs from the machine (`requires`: file symbolic links, hard links, native
+primitives, Windows, a case-insensitive volume, 8.3 names, a second volume). A cell is skipped only when the machine
+lacks a condition, with the reason counted in the test output; a missing link capability fails instead of skipping when
+`FILESCOPE_REQUIRE_LINKS=1`, as in CI. A fact skips as a whole only when no cell of its group could run, after every
+executable cell passed.
+
 ## Risk Control Measures
 
 FileScope has no safety-critical functionality (IEC 62304 §5.3.3). It is, however, a security boundary for agent hosts,

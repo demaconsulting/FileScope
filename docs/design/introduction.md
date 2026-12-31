@@ -248,6 +248,14 @@ src/DemaConsulting.FileScope/
 
 src/DemaConsulting.FileScope/buildTransitive/
 └── DemaConsulting.FileScope.targets, BannedSymbols.FileScope.txt   — the opt-in banned-API list for adopters
+
+tools/DemaConsulting.FileScope.SecurityMatrix/
+└── Program.cs, MatrixModel.cs, MatrixLoader.cs, MatrixCheck.cs, Staircase.cs, Vocabulary.cs, HeatmapGenerator.cs
+                        — verification infrastructure, not a software item: checks the security matrix and draws its
+                        heatmaps (see the *Security Matrix* section of the system design)
+
+docs/security_model/
+└── security-matrix.yaml   — the security matrix: scenarios by levels, executed cell by cell by the system tests
 ```
 
 The folder list above is the intended layout; the test project `test/DemaConsulting.FileScope.Tests/` mirrors it.

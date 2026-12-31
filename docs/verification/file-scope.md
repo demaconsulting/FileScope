@@ -15,9 +15,10 @@ in the fault-injecting test seam described in the introduction, and in the fail-
 primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
 local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` and, for the glob, resource, file-root, file-access, and deny-pattern
-scenarios, its partials `FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`, `FileScopeTests.FileRoots.cs`,
-`FileScopeTests.FileAccessOptions.cs`, and `FileScopeTests.DenyPatterns.cs` in the `DemaConsulting.FileScope.Tests`
+System tests reside in `FileScopeTests.cs` and, for the glob, resource, file-root, file-access, deny-pattern, and
+security-matrix scenarios, its partials `FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`,
+`FileScopeTests.FileRoots.cs`, `FileScopeTests.FileAccessOptions.cs`, `FileScopeTests.DenyPatterns.cs`, and
+`FileScopeTests.SecurityMatrix.cs` in the `DemaConsulting.FileScope.Tests`
 project; test names use the prefix `FileScope`.
 
 ## Test Environment
@@ -753,6 +754,96 @@ refuses everything.
   hint by a read of the final name, by a read and a listing through the folder (its real path has the name), left out
   of a listing, refused by a glob and a tree deletion (each with the hint), and without deny patterns match nothing
   and throw nothing.
+
+### Security Matrix
+
+The scenarios below are in `FileScopeTests.SecurityMatrix.cs` and execute the cells of
+`docs/security_model/security-matrix.yaml` (one per scenario and level) through the public `Scope` API on a fresh
+temporary tree per cell, with the executor in `Support/SecurityMatrixExecutor.cs` and the run and skip logic in
+`Support/SecurityMatrixRun.cs`. Each cell passes only when the decision (allowed or refused), the fault of a refusal,
+and the effect of an allowance, read back from the tree (created, replaced, written at the link target, name replaced,
+link removed, lands outside, and so on), are the ones the matrix records; a refusal must leave the root, the outside
+folder, and any second volume byte for byte unchanged, a conditional deletion's predicate must not run, and every form
+of a write (`TryWriteAllText`, `TryWriteFile`, `TryWrite`, `TryOpenWriteAtomic`, `TryCreateOrReplace`) and both read
+forms must give the same observation. Variants of a row (another target kind, another operation with the same decision)
+run through the same cell. A cell that is not applicable asserts its one reason: a scope that is given a root at Follow
+is refused with `InvalidOption`. A cell is skipped only for a condition the data names (`requires`): a platform, or a
+capability that a run need not require; each fact prints the number of cells executed and skipped with the reasons, a
+fact skips as a whole only when no cell of its group could run and only after every runnable cell passed, and a run with
+`FILESCOPE_REQUIRE_LINKS=1` fails instead of skipping a cell that needs symbolic or hard links.
+
+- **SecurityMatrixDecision**: `FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision` (cells that need nothing
+  special, hard links at most), `FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision` (file symbolic links;
+  a privilege on Windows), `FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision` (injected mounts and file
+  systems, which need the native primitives), and `FileScope_SecurityMatrix_SecondVolumeCells_GiveTheRecordedDecision`
+  (Ubuntu; a move across a real second volume at Follow, skipped where no writable folder on another mount exists).
+  Each cell compares the decision, the fault, and the effect read back from the tree with the matrix.
+- **SecurityMatrixNoRootsAtFollow**: `FileScope_SecurityMatrix_NotApplicableCells_NoRootsAtFollow` - the reason of the
+  cells that are not applicable: a scope given a root at Follow is refused with `InvalidOption`.
+- **SecurityMatrixRefusalChangesNothing**, **SecurityMatrixWriteFormsAgree**, **SecurityMatrixSkipOnlyUnmet**, and
+  **SecurityMatrixRequiredLinksFail**: the cell facts above. A refusal is read back from the tree (the root, the outside
+  folder, and any second volume byte for byte unchanged), every form of a write gives one observation, a skip is only
+  for a condition the data names and is counted in the output, and with `FILESCOPE_REQUIRE_LINKS=1` a cell that needs a
+  link and cannot get one fails.
+- **SecurityMatrixSpellings**: the portable cells above include the dot-segment, doubled-separator, and absolute
+  spellings; `FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision` (Windows) the extended-length prefix,
+  the trailing dot and space (`InvalidName`), the alternate stream (`AlternateStream`), and the written 8.3 alias
+  (`ShortName`, skipped where 8.3 names are disabled); and
+  `FileScope_SecurityMatrix_CaseInsensitiveCells_GiveTheRecordedDecision` (Windows and macOS, skipped where the volume
+  tells names apart by case) the case variants.
+- **SecurityMatrixUnnormalizableNames** (issue 44): the deny-pattern rows about a name with no Unicode normalization
+  form, in `docs/security_model/security-matrix.yaml`. The rows that need no particular file system run in
+  `FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision`: a final name with an unpaired surrogate or U+FFFE is
+  `Denied` at `Within` and `Block` for a write, a chain, an exclusive creation, a folder creation, a deletion, and a
+  move (and a configuration error at `Follow`, which takes no deny patterns), a listing that holds such an entry
+  (injected through the primitives seam) leaves it out and reports it, and a tree deletion or a folder move of that
+  folder is `Denied` and changes nothing. `FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision`
+  (Windows; NTFS stores an unpaired surrogate, skipped where the volume does not keep one) runs the real entries: a read
+  of the file, a read and a listing through the folder, and a tree deletion are `Denied`, a listing of the folder
+  reports the names, and the control row reads the same entries at all three levels where no deny pattern is set.
+- **SecurityMatrixFatAlias** (issue 38): the row `deny-fat-alias-arg`, run by
+  `FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision` - with a file system that is not local (the
+  locality is injected through the primitives seam, as the classification of a FAT volume gives it) and
+  `AcceptReducedGuarantees`, the 8.3 alias of a denied name is `ShortName` at `Within` and `Block` for a write, an
+  exclusive creation, a deletion, and a move, and nothing is created.
+- **LevelsMonotonicStricterLevel**: `FileScope_SecurityMatrix_ObservedDecisions_NeverLooserAtAStricterLevel` - on the
+  observed decisions of the cells that ran, in every row once a level refuses every stricter level that ran refuses.
+- **LevelsMonotonicTiers**: `FileScope_SecurityMatrix_ObservedTiers_FirstRefusingLevelNeverStricterDownTheTiers` - going
+  down the tiers the first level that refuses never moves to a stricter one (rows refused at every level and rows with
+  options are not decisions of the level, as the data declares; a row with a skipped cell is not compared).
+
+The staircase of the data file itself is checked by the lint check `security-matrix` of `lint.ps1`
+(`dotnet run --project tools/DemaConsulting.FileScope.SecurityMatrix -- check docs/security_model/security-matrix.yaml`),
+which exits with every violation listed: the shape of the file, the monotone rule of every row, the tier staircase, the
+declaration of every exception (a configuration error, a cell that is not applicable, a stand-in fixture, a difference
+in the kind of action, an option row, a name rule) and the absence of a stale declaration, Follow, and the spelling
+rows. The repository asserts no text of a checked-in file for this: the scenarios below run the check
+(`MatrixCheck`) and the heatmap generator (`HeatmapGenerator`) in process, in `FileScopeTests.SecurityMatrixChecks.cs`,
+on small matrices written in the tests, a sound one and ones with a single fault each, and expect exactly that
+violation, so a check that stops checking fails a test and not only a reader. The checked-in matrix itself is checked
+by the lint step and executed by the facts above.
+
+- **SecurityMatrixCheckRowRule**: `FileScope_SecurityMatrixCheck_SoundMatrix_NoViolation` (the control: a sound matrix
+  has no violation, so the others fail for their fault only) and
+  `FileScope_SecurityMatrixCheck_StricterLevelAllowsWhatLooserRefuses_Fails` - a row that refuses at Within and allows
+  at Block fails.
+- **SecurityMatrixCheckTierRule**:
+  `FileScope_SecurityMatrixCheck_TierRefusesAtAStricterLevelThanAnEarlierTier_Fails` - a tier first refused at Block
+  after an earlier tier first refused at Within fails.
+- **SecurityMatrixCheckPlatformView**:
+  `FileScope_SecurityMatrixCheck_PlatformOutcomeBreaksTheStaircase_Fails` - a matrix that is sound as written, with a
+  cell that says another outcome where a platform condition holds (the macOS condition of the real matrix is of this
+  kind) and breaks the monotone rule there, fails with the platform named.
+- **SecurityMatrixCheckUndeclaredException**: `FileScope_SecurityMatrixCheck_UndeclaredException_Fails` - a
+  configuration error in a row that does not declare `config-error` fails.
+- **SecurityMatrixCheckStaleException**: `FileScope_SecurityMatrixCheck_StaleDeclaredException_Fails` - a row that
+  declares `config-error` without a cell that is one fails.
+- **SecurityMatrixHeatmapRefusesUnsound**: `FileScope_SecurityMatrixHeatmap_UnsoundMatrix_RefusedNothingDrawn` - the
+  generator throws with the violation and a message that nothing was generated, and `generate` of the tool exits with 2
+  before it writes a file.
+- **SecurityMatrixHeatmapPlatformMark**:
+  `FileScope_SecurityMatrixHeatmap_PlatformDifference_MarkedWithDaggerInBothFigures` - exactly one cell, the one that
+  differs on a platform, carries the dagger in each of the two figures; with no split a picture is one figure.
 
 ### Reading Referenced Content
 

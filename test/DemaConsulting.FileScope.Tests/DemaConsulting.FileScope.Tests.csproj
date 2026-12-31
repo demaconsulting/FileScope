@@ -78,6 +78,20 @@
     <AdditionalFiles Include="..\..\BannedSymbols.txt" />
   </ItemGroup>
 
+  <!-- The security matrix: the specification the system tests execute cell by cell. The model, loader, and checks are
+       the sources of the matrix tool (tools/DemaConsulting.FileScope.SecurityMatrix), linked so that one loader and one
+       schema serve both, and so that the checks and the heatmap generator are tested in process; a test project that targets net8.0 to net11.0 cannot reference the net10.0-only executable. -->
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+    <Compile Include="..\..\tools\DemaConsulting.FileScope.SecurityMatrix\MatrixModel.cs" Link="SecurityMatrix\MatrixModel.cs" />
+    <Compile Include="..\..\tools\DemaConsulting.FileScope.SecurityMatrix\MatrixLoader.cs" Link="SecurityMatrix\MatrixLoader.cs" />
+    <Compile Include="..\..\tools\DemaConsulting.FileScope.SecurityMatrix\MatrixCheck.cs" Link="SecurityMatrix\MatrixCheck.cs" />
+    <Compile Include="..\..\tools\DemaConsulting.FileScope.SecurityMatrix\HeatmapGenerator.cs" Link="SecurityMatrix\HeatmapGenerator.cs" />
+    <Compile Include="..\..\tools\DemaConsulting.FileScope.SecurityMatrix\Staircase.cs" Link="SecurityMatrix\Staircase.cs" />
+    <Compile Include="..\..\tools\DemaConsulting.FileScope.SecurityMatrix\Vocabulary.cs" Link="SecurityMatrix\Vocabulary.cs" />
+    <None Include="..\..\docs\security_model\security-matrix.yaml" Link="security-matrix.yaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Project References -->
   <ItemGroup>
     <ProjectReference Include="..\..\src\DemaConsulting.FileScope\DemaConsulting.FileScope.csproj" />
