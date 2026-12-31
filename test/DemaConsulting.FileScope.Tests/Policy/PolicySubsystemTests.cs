@@ -1336,27 +1336,28 @@ public class PolicySubsystemTests
         string[] patterns = ["docs/secrets/**"];
         var followed = Assert.Throws<PathException>(() => Scope.Create(new ScopeOptions { BaseDirectory = tree.Root, DenyPatterns = patterns }));
 
-        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        foreach (var scope in new[] { LinkMode.Within, LinkMode.Block }.Select(mode => tree.OpenScope(mode, denyPatterns: patterns)))
         {
-            using var scope = tree.OpenScope(mode, denyPatterns: patterns);
+            using (scope)
+            {
+                // Act
+                var checkedPath = scope.Check("docs/secrets/key.txt", ScopeAccess.Read);
+                var decisions = new List<PathDecision>();
+                scope.TryReadAllText("docs/secrets/key.txt", out _, out var read);
+                scope.TryGetInfo("docs/secrets/key.txt", out _, out var info);
+                scope.TryList("docs/secrets", out _, out var list);
+                scope.TryWriteAllText("docs/secrets/new.txt", "X", out var write);
+                scope.TryMove("docs/public.md", "docs/secrets/p.md", false, out var into);
+                scope.TryMove("docs/secrets/key.txt", "docs/key.txt", false, out var outOf);
+                scope.TryDelete("docs/secrets/key.txt", out var delete);
+                decisions.AddRange([read, info, list, write, into, outOf, delete]);
 
-            // Act
-            var checkedPath = scope.Check("docs/secrets/key.txt", ScopeAccess.Read);
-            var decisions = new List<PathDecision>();
-            scope.TryReadAllText("docs/secrets/key.txt", out _, out var read);
-            scope.TryGetInfo("docs/secrets/key.txt", out _, out var info);
-            scope.TryList("docs/secrets", out _, out var list);
-            scope.TryWriteAllText("docs/secrets/new.txt", "X", out var write);
-            scope.TryMove("docs/public.md", "docs/secrets/p.md", false, out var into);
-            scope.TryMove("docs/secrets/key.txt", "docs/key.txt", false, out var outOf);
-            scope.TryDelete("docs/secrets/key.txt", out var delete);
-            decisions.AddRange([read, info, list, write, into, outOf, delete]);
-
-            // Assert
-            Assert.True(checkedPath.IsAllowed);
-            Assert.All(decisions, decision => Assert.Equal(PathFault.Denied, decision.Fault));
-            Assert.Equal("K", File.ReadAllText(tree.R("docs/secrets/key.txt")));
-            Assert.Equal("P", scope.ReadAllText("docs/public.md"));
+                // Assert
+                Assert.True(checkedPath.IsAllowed);
+                Assert.All(decisions, decision => Assert.Equal(PathFault.Denied, decision.Fault));
+                Assert.Equal("K", File.ReadAllText(tree.R("docs/secrets/key.txt")));
+                Assert.Equal("P", scope.ReadAllText("docs/public.md"));
+            }
         }
 
         Assert.Equal(PathFault.InvalidOption, followed.Fault);

@@ -290,8 +290,11 @@ internal sealed class DenyRules
                     return PathDecision.Refuse(PathFault.Denied, input, DeniedHint);
                 }
 
-                // Only a real folder is entered, and only when a pattern could still match below it at either place
-                if (entry.Kind != EntryKind.Folder || !(CouldDenyBelow(here) || (there is not null && CouldDenyBelow(there))))
+                // Only a folder is entered, and only when a pattern could still match below it at either place. An entry of
+                // another kind is not skipped unproved: a folder whose metadata the file system denied is listed as another
+                // kind, so it is probed below like a folder (a name that is not a folder is then proved by the open)
+                if (entry.Kind is not (EntryKind.Folder or EntryKind.Other) ||
+                    !(CouldDenyBelow(here) || (there is not null && CouldDenyBelow(there))))
                 {
                     continue;
                 }
@@ -341,7 +344,7 @@ internal sealed class DenyRules
     /// <param name="handle">The opened folder, which is closed here when it cannot be scanned.</param>
     /// <param name="source">The folder's key where it is now.</param>
     /// <param name="destination">The folder's key after a move, or <see langword="null"/>.</param>
-    /// <returns>The frame; <see langword="null"/> for a folder on another mount or one that cannot be read.</returns>
+    /// <returns>The frame; <see langword="null"/> for a folder on another mount (or one whose mount cannot be told) or one that cannot be read.</returns>
     private static ScanFrame? Enter(
         IFileSystemPrimitives primitives,
         FsHandle parent,
@@ -351,11 +354,12 @@ internal sealed class DenyRules
     {
         try
         {
-            // A folder on another mount is not the subtree the scope decides on
+            // A folder on another mount is not the subtree the scope decides on, and a mount that cannot be told is not
+            // proved to be the same one (fail closed)
             if ((primitives.Capabilities & PrimitiveCapabilities.HandleMount) != 0 &&
-                primitives.GetMountId(parent) is { } parentMount &&
-                primitives.GetMountId(handle) is { } folderMount &&
-                parentMount != folderMount)
+                (primitives.GetMountId(parent) is not { } parentMount ||
+                 primitives.GetMountId(handle) is not { } folderMount ||
+                 parentMount != folderMount))
             {
                 handle.Dispose();
                 return null;

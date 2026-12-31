@@ -1293,7 +1293,11 @@ there is no command line to inject into.
      an entry reached below a different root of a nested set is judged below that root (*Nested Roots*), so a pattern
      written for the outer root alone does not withhold it. On macOS a hard-linked file's real path may name another
      link (`HardLinkPathsAmbiguous`): the entry is **denied (fail closed)** when deny patterns are set, which can refuse
-     an allowed hard-linked file.
+     an allowed hard-linked file. The order is the same on every platform, deny and then the hard-link rule (G7), but
+     what it yields differs where the real path is ambiguous: the allowed name of a hard link to a denied file is
+     `HardLinkRefused` on Windows and Linux (the real path is the name that opened it, which no pattern matches) and
+     `Denied` on macOS, and under `AllowHardLinks` it is read on Windows and Linux and refused with `Denied` on macOS.
+     Both are refusals, and the macOS one only over-blocks.
   3. **Races.** The decision is made on the real path read after the open, and then on the held folder's real path read
      again at the final name, at the seam of a move (immediately before the rename) and immediately before a folder is
      created, so an actor that already has write access can still rename an ancestor after the last check, and the

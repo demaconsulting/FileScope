@@ -350,6 +350,123 @@ public class DenyRulesTests
     }
 
     /// <summary>
+    ///     Validates that a folder whose mount cannot be told is not proved to be on the mount of its parent and fails
+    ///     closed, whichever of the two mounts is unknown (skipped where the platform reports no mounts).
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_UnknownMountId_FailsClosed()
+    {
+        // Arrange
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen((platform.Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
+        using var tree = new TestTree();
+        tree.Write("top/inner/f.txt");
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act: the mount of the folder below the top is unknown, then the mount of the top (the parent of inner is the top)
+        var results = new List<(PathDecision Decision, bool Leaked)>();
+        foreach (var unknown in new[] { tree.R("top/inner"), tree.R("top") })
+        {
+            var primitives = new FaultInjectingPrimitives(platform)
+            {
+                MapMountId = (real, mount) => string.Equals(real, unknown, StringComparison.OrdinalIgnoreCase) ? null : mount,
+            };
+            using var folder = primitives.OpenRoot(tree.Root);
+            results.Add((rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top"), primitives.Leaked(folder).Any()));
+        }
+
+        using var knownFolder = platform.OpenRoot(tree.Root);
+        var known = rules.ScanSubtree(platform, knownFolder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.All(results, result =>
+        {
+            Assert.Equal(PathFault.Denied, result.Decision.Fault);
+            Assert.Contains(DenyRules.UnprovableHint, result.Decision.Message, StringComparison.Ordinal);
+            Assert.False(result.Leaked);
+        });
+        Assert.True(known.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that an entry listed as another kind (a folder whose metadata the file system denied is listed so) is
+    ///     not skipped unproved: when it cannot be opened as a folder because access is denied, the subtree fails closed.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_OtherKindEntryAccessDenied_FailsClosed()
+    {
+        // Arrange: top/locked is listed as another kind and cannot be opened
+        using var tree = new TestTree();
+        tree.Write("top/locked/f.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapEntries = entries => [.. entries.Select(entry => entry.Name == "locked" ? entry with { Kind = EntryKind.Other } : entry)],
+            MapOpenChild = (name, result) => name == "locked" ? new ChildResult(null, ChildStatus.AccessDenied) : result,
+        };
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var decision = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, decision.Fault);
+        Assert.Contains(DenyRules.UnprovableHint, decision.Message, StringComparison.Ordinal);
+        Assert.Empty(primitives.Leaked(folder));
+    }
+
+    /// <summary>
+    ///     Validates that an entry listed as another kind that opens as a folder is looked into like one, so a denied
+    ///     entry inside it is found.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_OtherKindEntryThatIsFolder_Entered()
+    {
+        // Arrange: top/odd is listed as another kind but is a folder that holds a .git folder
+        using var tree = new TestTree();
+        tree.Write("top/odd/deeper/.git/HEAD");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapEntries = entries => [.. entries.Select(entry => entry.Name == "odd" ? entry with { Kind = EntryKind.Other } : entry)],
+        };
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var decision = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, decision.Fault);
+        Assert.Contains(DenyRules.DeniedHint, decision.Message, StringComparison.Ordinal);
+        Assert.Empty(primitives.Leaked(folder));
+    }
+
+    /// <summary>
+    ///     Validates that an entry of another kind that the open proves is not a folder (a pipe, a socket, a device) does
+    ///     not refuse a subtree that holds nothing denied.
+    /// </summary>
+    [Fact]
+    public void DenyRules_ScanSubtree_OtherKindEntryNotAFolder_Allowed()
+    {
+        // Arrange: top/special is listed as another kind and is not a folder
+        using var tree = new TestTree();
+        tree.Write("top/special");
+        tree.Write("top/ok/f.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapEntries = entries => [.. entries.Select(entry => entry.Name == "special" ? entry with { Kind = EntryKind.Other } : entry)],
+        };
+        using var folder = primitives.OpenRoot(tree.Root);
+        var rules = DenyRules.Create(["**/.git"], PathRules.Current);
+
+        // Act
+        var decision = rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top");
+
+        // Assert
+        Assert.True(decision.IsAllowed, decision.Message);
+        Assert.Empty(primitives.Leaked(folder));
+    }
+    /// <summary>
     ///     Validates that a folder in the subtree that the process cannot list cannot be proved free of denied names and
     ///     fails closed, while the same scan allows the subtree once it can be listed (skipped where the platform cannot
     ///     make a folder unreadable for this process, for example when running as root).

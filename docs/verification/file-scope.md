@@ -243,21 +243,23 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   guarantees accepted the scope reports no race safety and every allowed read, listing, or glob, including through
   the folder hard link, is marked `ReducedGuarantees`.
 - **MountBoundaries**: with a folder of a real tree placed on another mount by injected mount identifiers (as a bind
-  mount of an outside folder would be), `FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing` refuses a
-  read below the folder and of a single file on another mount with `MountCrossing` (a `PathAccessException` from
+  mount of an outside folder would be), `FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing` refuses a read
+  below the folder and of a single file on another mount with `MountCrossing` (a `PathAccessException` from
   `ReadAllText`) in within and block mode with and without reduced guarantees, while a read on the root's mount is
-  allowed and a trusted scope reads the file; `FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged`
-  refuses an overwrite of an existing file, a creation in a new subfolder, and a deletion there and changes nothing;
+  allowed and a trusted scope reads the file; `FileScope_DeleteTree_UnknownMountId_RefusedMountCrossingNothingDeleted`
+  refuses a tree deletion of a folder whose mount cannot be told with `MountCrossing` and deletes nothing, while a
+  folder with a known mount is deleted; `FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged` refuses an
+  overwrite of an existing file, a creation in a new subfolder, and a deletion there and changes nothing;
   `FileScope_ContainedGlob_FolderOnAnotherMount_RefusedNothingListed` matches only the files on the root's mount,
   reports one `Refused` diagnostic with `MountCrossing`, and never lists the mounted folder, while the follow mode
   matches below it; `FileScope_Contained_MountAddedAsRoot_Allowed` reads, lists, writes, and globs below the mounted
   folder when it is a root too. `FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing` (Ubuntu and macOS)
   refuses a real local mount directly below a local folder (`/run` or another mount below `/`; a volume below
-  `/System/Volumes`) for a listing and a glob, and `FileScope_ContainedGlob_VolumeMountPointJunction_Refused`
-  (Windows) shows that a junction to the volume GUID path of the test volume is refused as a link (`LinkRefused` in
-  block, `OutsideRoots` in within). Before the fix (this pull request) the reads, writes, and globs reached the
-  mounted folder; the manual unprivileged bind-mount check on WSL 2 in the PathWalker verification shows the escape
-  before and the refusal after the fix.
+  `/System/Volumes`) for a listing and a glob, and `FileScope_ContainedGlob_VolumeMountPointJunction_Refused` (Windows)
+  shows that a junction to the volume GUID path of the test volume is refused as a link (`LinkRefused` in block,
+  `OutsideRoots` in within). Before the fix (this pull request) the reads, writes, and globs reached the mounted folder;
+  the manual unprivileged bind-mount check on WSL 2 in the PathWalker verification shows the escape before and the
+  refusal after the fix.
 - **ReducedGuarantees**: `FileScope_Contained_MountNotLocalUnderLocalRoot_ReportsReducedGuarantees` reports `root/mnt`
   of a real tree on an unknown file system: without the opt-in the read of `mnt/f.txt` is refused with
   `NetworkRefused`; with reduced guarantees accepted it is allowed and marked `ReducedGuarantees` in its decision and
@@ -565,15 +567,16 @@ safety only, and report their outcome counts.
   a missing source too (a gate, before the walk, so no destination folder is created), and in a scope with a file root
   and a folder root a move onto the file root, from the file root, and from a missing source onto the file root are
   `Denied`, and nothing changes.
-- **MoveMounts**: `FileScope_Move_BetweenMounts_MountCrossingNothingCopiedNoFolderCreated` (native primitives; skipped
-  on the managed fallback) - with `root/two` reported on another mount (injected, so no privilege and every platform),
-  a move from `root/one` into it, directly and into folders that do not exist yet, is
+- **MoveMounts**: `FileScope_Move_UnknownMountId_MountCrossingNothingMoved` (native primitives) - with the mount of the
+  destination folder unknown (an injected query that fails), a move is `MountCrossing` in both contained modes and
+  nothing is moved or created; `FileScope_Move_BetweenMounts_MountCrossingNothingCopiedNoFolderCreated` (native
+  primitives; skipped on the managed fallback) - with `root/two` reported on another mount (injected, so no privilege
+  and every platform), a move from `root/one` into it, directly and into folders that do not exist yet, is
   `MountCrossing` in both contained modes (decided before the rename), the source is kept, nothing is copied, and no
-  folder is created; a link
-  source is still `LinkRefused` at Block first (the name rules come before the own checks, MoveFaultOrder);
-  `FileScope_Move_RealOtherFileSystem_MountCrossingNothingCopied` (Linux; linked with an `ubuntu@` filter only) - with
-  a second root on a real tmpfs folder under `/dev/shm`, a move into it is `MountCrossing`, nothing is
-  copied, and a move of a missing file inside it is `NotFound`; it is skipped on Windows and wherever there is no
+  folder is created; a link source is still `LinkRefused` at Block first (the name rules come before the own checks,
+  MoveFaultOrder); `FileScope_Move_RealOtherFileSystem_MountCrossingNothingCopied` (Linux; linked with an `ubuntu@`
+  filter only) - with a second root on a real tmpfs folder under `/dev/shm`, a move into it is `MountCrossing`, nothing
+  is copied, and a move of a missing file inside it is `NotFound`; it is skipped on Windows and wherever there is no
   `/dev/shm` or the folder is on the temporary folder's mount (macOS has no `/dev/shm`, so there the real cross-device
   result is the Primitives subsystem test `PrimitivesSubsystem_MoveName_RealOtherFileSystem_CrossDeviceNothingCopied`).
   The cross-device status of the system call itself is verified by the Primitives subsystem and by the unit tests of

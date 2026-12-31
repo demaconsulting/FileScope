@@ -215,6 +215,40 @@ sections:
                 tests:
                   - DenyRules_ScanSubtree_OtherMount_Unprovable
 
+              - id: FileScope-Policy-DenyRules-UnknownMount
+                title: >-
+                  The DenyRules unit shall refuse with the Denied fault a subtree that holds a folder whose mount cannot be
+                  told.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A folder that is not proved
+                  to be on the mount of its parent is not proved to be the subtree the scope decides on, and an unknown
+                  result must not be taken for a safe one.
+                tests:
+                  - DenyRules_ScanSubtree_UnknownMountId_FailsClosed
+
+              - id: FileScope-Policy-DenyRules-UnclassifiedEntry
+                title: >-
+                  The DenyRules unit shall look into an entry of unknown kind as into a folder, and shall refuse with the
+                  Denied fault a subtree that holds such an entry that it cannot open.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A file system that records
+                  no entry type lists a folder whose metadata is denied as another kind; skipping it would let a denied
+                  entry inside it escape the scan.
+                tests:
+                  - DenyRules_ScanSubtree_OtherKindEntryAccessDenied_FailsClosed
+                  - DenyRules_ScanSubtree_OtherKindEntryThatIsFolder_Entered
+
+              - id: FileScope-Policy-DenyRules-SpecialFile
+                title: >-
+                  The DenyRules unit shall not refuse a subtree because of an entry that is proved not to be a folder, such as
+                  a pipe, a socket, or a device.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). Failing closed is for what
+                  cannot be proved; a special file that holds nothing must not make every tree that contains one
+                  undeletable.
+                tests:
+                  - DenyRules_ScanSubtree_OtherKindEntryNotAFolder_Allowed
+
               - id: FileScope-Policy-DenyRules-UnreadableFolder
                 title: >-
                   The DenyRules unit shall refuse with the Denied fault a subtree that holds a folder that cannot be read.

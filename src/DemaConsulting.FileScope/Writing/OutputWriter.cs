@@ -1113,8 +1113,9 @@ internal sealed class OutputWriter
         ulong? sourceMount = null;
         if ((Primitives.Capabilities & PrimitiveCapabilities.HandleMount) != 0)
         {
+            // A mount that cannot be told is not proved to be the same one (fail closed)
             sourceMount = Primitives.GetMountId(from.Folder!);
-            if (sourceMount is not null && Primitives.GetMountId(destinationFolder) is { } other && other != sourceMount)
+            if (sourceMount is null || Primitives.GetMountId(destinationFolder) is not { } other || other != sourceMount)
             {
                 return PathDecision.Refuse(PathFault.MountCrossing, destination, MountCrossingHint);
             }
@@ -1155,18 +1156,20 @@ internal sealed class OutputWriter
     /// </summary>
     /// <param name="from">The reached source folder and name.</param>
     /// <param name="folderMount">The mount of the source's folder.</param>
-    /// <returns>True when the entry is on another mount.</returns>
+    /// <returns>True when the entry is on another mount, or cannot be proved to be on the same one.</returns>
     private bool IsOtherMount(ParentResult from, ulong folderMount)
     {
+        // An entry that cannot be opened for its facts, or whose mount cannot be told, is not proved to be on the same
+        // mount (fail closed)
         var opened = Primitives.OpenChild(from.Folder!, from.Name, OpenIntent.Facts);
         if (opened.Handle is null)
         {
-            return false;
+            return true;
         }
 
         using (opened.Handle)
         {
-            return Primitives.GetMountId(opened.Handle) is { } mount && mount != folderMount;
+            return Primitives.GetMountId(opened.Handle) is not { } mount || mount != folderMount;
         }
     }
 

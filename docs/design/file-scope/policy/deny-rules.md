@@ -82,12 +82,15 @@ when the key `source + r` is denied or, when a `destination` key is given, `dest
 the post-move anchor (a root-anchored pattern stops matching when an ancestor moves and starts matching when something
 moves under it). A folder is entered only when a pattern could still match below it at either place (`CouldDenyBelow`),
 so a subtree that provably holds nothing denied is never listed. A link is checked by its own name and never entered (it
-moves and is removed as a link, rule G6); a name that is gone, or is now a link or a file, is not a folder to enter. The
-scan **fails closed** (`Denied` with `UnprovableHint`) when it cannot prove the subtree free: more than `MaxScanEntries`
-entries, deeper than `MaxScanDepth` levels, a folder on another mount (`GetMountId`, when the primitives report it), or
-a folder it may not read. The top name that is no longer a folder is `Changed`. Every handle is closed before the call
-returns, because Windows would refuse the rename of a folder that is held; operating-system errors that are not
-decisions propagate as `IOException`.
+moves and is removed as a link, rule G6); a name that is gone, or is now a link or a file, is not a folder to enter. An
+entry listed as another kind is not skipped: the file system lists a folder whose metadata it denied as another kind, so
+the entry is opened like a folder when a pattern could match below it. The open proves it is not a folder (a pipe, a
+socket, or a device), or it is entered, or access is denied and the scan fails closed; no unknown result is taken for a
+safe one. The scan **fails closed** (`Denied` with `UnprovableHint`) when it cannot prove the subtree free: more than
+`MaxScanEntries` entries, deeper than `MaxScanDepth` levels, a folder on another mount or whose mount cannot be told
+(`GetMountId` of the folder and of its parent, when the primitives report mounts), or a folder it may not read. The top
+name that is no longer a folder is `Changed`. Every handle is closed before the call returns, because Windows would
+refuse the rename of a folder that is held; operating-system errors that are not decisions propagate as `IOException`.
 
 #### Short Names
 

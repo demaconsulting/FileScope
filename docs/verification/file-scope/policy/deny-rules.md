@@ -111,12 +111,23 @@ are scanned before and after a move or a deletion:
   listings hold no path under the outside folder), and the same link is `Denied` when a pattern matches the link's own
   name.
 
-**FileScope-Policy-DenyRules-OtherMount**, **-UnreadableFolder**, **-EntryLimit**, **-DepthLimit**, **-Changed**, and
-**-HandlesClosed** - what cannot be proved free of denied names is refused, and no scan leaves a folder open:
+**FileScope-Policy-DenyRules-OtherMount**, **-UnknownMount**, **-UnclassifiedEntry**, **-SpecialFile**,
+**-UnreadableFolder**, **-EntryLimit**, **-DepthLimit**, **-Changed**, and **-HandlesClosed** - what cannot be proved
+free of denied names is refused, and no scan leaves a folder open:
 
 - `DenyRules_ScanSubtree_OtherMount_Unprovable` - (skipped where the platform reports no mounts) a folder below the top
   that is reported on another mount is refused with `Denied` and the message of the unprovable hint, and no handle is
   left open.
+- `DenyRules_ScanSubtree_UnknownMountId_FailsClosed` - (skipped where the platform reports no mounts) a folder whose own
+  mount cannot be told, and a folder whose parent's mount cannot be told (a mount query that fails, injected), are each
+  refused with `Denied` and the unprovable hint, no handle is left open, and the same scan with known mounts is allowed.
+- `DenyRules_ScanSubtree_OtherKindEntryAccessDenied_FailsClosed` - an entry that the listing reports as another kind
+  (as a folder whose metadata was denied is) and whose open is denied is refused with `Denied` and the unprovable hint
+  instead of being skipped.
+- `DenyRules_ScanSubtree_OtherKindEntryThatIsFolder_Entered` - an entry listed as another kind that opens as a folder
+  is looked into, and the denied `.git` folder inside it is found.
+- `DenyRules_ScanSubtree_OtherKindEntryNotAFolder_Allowed` - an entry listed as another kind that the open proves is not
+  a folder does not refuse the subtree.
 - `DenyRules_ScanSubtree_UnreadableFolder_FailsClosed` - (skipped where the folder cannot be made unreadable for the
   process, such as when running as root) a folder below the top that the process cannot list (mode 000 on Linux and
   macOS, an access control entry that denies listing on Windows) is refused with `Denied` and the unprovable hint,

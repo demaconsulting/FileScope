@@ -287,7 +287,7 @@ internal sealed class TreeDeleter
     /// </summary>
     /// <param name="parent">The folder that holds <paramref name="folder"/>.</param>
     /// <param name="folder">The folder.</param>
-    /// <returns>True when both report a mount and they differ.</returns>
+    /// <returns>True when the mounts differ, or when either cannot be told (fail closed).</returns>
     private bool CrossesMount(FsHandle parent, FsHandle folder)
     {
         if ((Primitives.Capabilities & PrimitiveCapabilities.HandleMount) == 0)
@@ -295,9 +295,10 @@ internal sealed class TreeDeleter
             return false;
         }
 
+        // A mount that cannot be told is not proved to be the same one (fail closed)
         var parentMount = Primitives.GetMountId(parent);
         var folderMount = Primitives.GetMountId(folder);
-        return parentMount is not null && folderMount is not null && parentMount != folderMount;
+        return parentMount is null || folderMount is null || parentMount != folderMount;
     }
 
     /// <summary>

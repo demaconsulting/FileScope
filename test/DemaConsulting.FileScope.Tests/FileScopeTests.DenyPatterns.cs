@@ -711,7 +711,10 @@ public partial class FileScopeTests
     /// <summary>
     ///     Validates the documented residual of hard links: they are refused by default (so a hard link into a denied file
     ///     cannot be read under another name), and with AllowHardLinks the caller accepts that another name of a denied
-    ///     file is read by that name, because deny decides by name; the denied name itself stays denied.
+    ///     file is read by that name, because deny decides by name; the denied name itself stays denied. Where the real
+    ///     path of a hard-linked file may name any of its links (macOS), the name cannot be told, so the deny step fails
+    ///     closed first: the allowed name is then refused with Denied, also under AllowHardLinks (both are refusals; the
+    ///     order is the same everywhere, deny before the hard-link rule, G7).
     /// </summary>
     [Fact]
     public void FileScope_DenyPatterns_HardLinkIntoDeniedFile_RefusedByDefault()
@@ -727,12 +730,14 @@ public partial class FileScopeTests
         var allowedRead = allowing.TryReadAllText("docs/alias.txt", out var allowedText, out _);
         var denied = allowing.TryReadAllText("docs/secrets/key.txt", out _, out var deniedDecision);
 
-        // Assert
+        // Assert: the real path of a hard-linked file is unambiguous on Windows and Linux (the name that opened it), so
+        // the allowed name is judged by itself; on macOS it may name any link, so deny fails closed before the hard-link rule
+        var ambiguous = FileSystemPrimitives.ForCurrentPlatform().HardLinkPathsAmbiguous;
         Assert.False(byDefault);
         Assert.Null(defaultText);
-        Assert.Equal(PathFault.HardLinkRefused, defaultDecision.Fault);
-        Assert.True(allowedRead);
-        Assert.Equal("KEY", allowedText);
+        Assert.Equal(ambiguous ? PathFault.Denied : PathFault.HardLinkRefused, defaultDecision.Fault);
+        Assert.Equal(!ambiguous, allowedRead);
+        Assert.Equal(ambiguous ? null : "KEY", allowedText);
         Assert.False(denied);
         AssertDenied(deniedDecision, "denied name");
     }
