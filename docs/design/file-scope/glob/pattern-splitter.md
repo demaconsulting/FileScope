@@ -19,7 +19,11 @@ alternative, `.` removed), and `HasWildcard`; `LiteralBase` renders the base in 
 
 **`Split(pattern, rules, braces)`**:
 
-1. Refuse an empty pattern or one with NUL with `InvalidPattern`.
+1. Refuse an empty pattern or one with NUL with `InvalidPattern`, and a pattern with a code point that has no normalized
+   form (an unpaired surrogate or U+FFFE, issue 44) with `InvalidPattern` and a hint naming its position
+   (`PathIdentity.IndexOfInvalidCodePoint`, with `TryNormalize` as the backstop for a code point the runtime refuses).
+   Names are compared in normalization form C, so such a pattern could never match, and the runtime would refuse to
+   compile it with an undocumented `ArgumentException`.
 2. Parse the text with `PathSyntax.Parse` under the given rules; a malformed network prefix becomes `InvalidPattern`,
    and a drive-relative, root-relative, or device-namespace form is refused with its path fault.
 3. With braces, expand the alternatives (`ExpandBraces`); only an actual expansion makes `{` a wildcard character.

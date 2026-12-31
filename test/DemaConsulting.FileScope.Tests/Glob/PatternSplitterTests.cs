@@ -6,6 +6,36 @@ namespace DemaConsulting.FileScope.Tests.Glob;
 /// </summary>
 public class PatternSplitterTests
 {
+    /// <summary>Patterns with a code point that has no normalized form, built in code (an attribute cannot hold an unpaired surrogate).</summary>
+    public static readonly TheoryData<string, int> InvalidPatterns = new()
+    {
+        { "a\uD800b/*", 1 },
+        { "docs/\uDC00", 5 },
+        { "*/\uFFFE.md", 2 },
+        { "ok/\uD83D\uDE00/\uD800", 6 },
+    };
+
+    /// <summary>
+    ///     Validates that a pattern with an unpaired surrogate or U+FFFE is refused with InvalidPattern before it is split,
+    ///     under both rule sets, naming the position of the first such code unit (issue 44), while a valid surrogate pair
+    ///     splits.
+    /// </summary>
+    /// <param name="pattern">The pattern.</param>
+    /// <param name="position">The expected position of the first invalid code unit.</param>
+    [Theory]
+    [MemberData(nameof(InvalidPatterns))]
+    public void PatternSplitter_Split_InvalidCodePoint_InvalidPatternNamingPosition(string pattern, int position)
+    {
+        // Act
+        var windows = Assert.Throws<PathException>(() => PatternSplitter.Split(pattern, PathRules.Windows, braces: false));
+        var posix = Assert.Throws<PathException>(() => PatternSplitter.Split(pattern, PathRules.Posix, braces: true));
+        var pair = PatternSplitter.Split("ok/\uD83D\uDE00/*", PathRules.Posix, braces: false);
+
+        // Assert
+        Assert.All([windows, posix], error => Assert.Equal(PathFault.InvalidPattern, error.Fault));
+        Assert.All([windows, posix], error => Assert.Contains($"at position {position}", error.Message, StringComparison.Ordinal));
+        Assert.Equal("ok/\uD83D\uDE00", pair.LiteralBase);
+    }
     /// <summary>
     ///     Validates that rooted prefixes are literal by construction under the Windows rules, so the '?' of '\\?\' is
     ///     never a wildcard, and the base ends before the first wildcard segment.

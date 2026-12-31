@@ -76,7 +76,8 @@ internal static class PatternSplitter
     /// <returns>The split pattern.</returns>
     /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
     /// <exception cref="PathException">
-    ///     Thrown with <see cref="PathFault.InvalidPattern"/> for an empty pattern, a NUL character, a network prefix
+    ///     Thrown with <see cref="PathFault.InvalidPattern"/> for an empty pattern, a NUL character, a code point that has
+    ///     no normalized form (an unpaired surrogate or U+FFFE; the hint names its position), a network prefix
     ///     without a server or share, too many brace alternatives, or alternatives that change the root; with
     ///     <see cref="PathFault.DriveRelative"/>, <see cref="PathFault.RootRelative"/>, or
     ///     <see cref="PathFault.DeviceNamespace"/> for those Windows forms; and with <see cref="PathFault.Escapes"/> for a
@@ -89,6 +90,18 @@ internal static class PatternSplitter
         if (pattern.Length == 0 || pattern.Contains('\0', StringComparison.Ordinal))
         {
             throw Invalid(pattern, "write a non-empty pattern without NUL characters");
+        }
+
+        // A code point with no normalized form cannot be matched (names are compared in normalization form C); the
+        // runtime would refuse it with an undocumented ArgumentException later
+        var invalid = PathIdentity.IndexOfInvalidCodePoint(pattern);
+        if (invalid >= 0 || !PathIdentity.TryNormalize(pattern, out _))
+        {
+            throw Invalid(
+                pattern,
+                invalid >= 0
+                    ? $"remove the invalid Unicode code point (an unpaired surrogate or U+FFFE) at position {invalid}"
+                    : "remove the code point that Unicode normalization refuses");
         }
 
         // Classify the prefix as a path: rooted prefixes are literal, hidden-state forms are refused

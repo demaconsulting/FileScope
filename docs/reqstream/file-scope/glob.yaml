@@ -13,13 +13,16 @@ sections:
             title: >-
               The Glob subsystem shall match '*' within one segment, '**' as zero or more whole segments, '?' as one
               non-separator character, and '[...]' character sets, ranges, and negations, and refuse '**' that is
-              not a whole segment and any other malformed pattern with the InvalidPattern fault.
+              not a whole segment, a pattern with an unpaired surrogate or U+FFFE (which no name can be matched
+              against), and any other malformed pattern with the InvalidPattern fault, and match no pattern against a
+              name that has such a code point.
             justification: |
               Decomposes FileScope-System-GlobSyntax; the ReviewMark conformance suite seeds the expected
               results. A malformed pattern in a configuration file must be reported where it is read, with a
               fault of its own, rather than silently match nothing.
             children:
               - FileScope-Glob-GlobPattern-Parse
+              - FileScope-Glob-GlobPattern-UnnormalizableName
               - FileScope-Glob-GlobPattern-Wildcards
               - FileScope-Glob-GlobPattern-Bounded
               - FileScope-Glob-PatternSplitter-Split

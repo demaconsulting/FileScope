@@ -361,16 +361,33 @@ sections:
                   opened entry on a file system that is not local under non-Windows rules, and a name taken from text (a
                   written final name or a link target's final name) under Windows rules or in a folder that is not local;
                   and leave a name that is not shaped like an alias, and any name on a local file system under
-                  non-Windows rules, to the pattern match.
+                  non-Windows rules, to the pattern match; the FAT family (vfat and msdos on Linux, msdos on macOS) shall be
+                  such a file system, recognized by the file-system type the primitives detect and never by the text of
+                  the path.
                 justification: |
                   Decomposes FileScope-Policy-DenyPatterns (FileScope issue 38, issue 58, decision C17). Where the real path
                   is the on-disk long name, an alias is matched as the name it is. Where the system echoes the spelling that
                   was looked up (FAT, network, and userspace file systems), or where a name comes from text that no walk
                   resolved, the shape is the only evidence of an alias, so it is refused rather than guessed at; the cost is
-                  a false refusal of an ordinary name of that shape on such a file system.
+                  a false refusal of an ordinary name of that shape on such a file system. A FAT volume is never classified
+                  local, so the refusal covers it without a test of the path.
                 tests:
                   - AccessEvaluator_CheckOpened_AliasShapeOnNonLocalFileSystem_ShortName
                   - AccessEvaluator_CheckDeniedName_AliasShapedText_ShortNameUnderWindowsRulesAndNonLocal
+                  - AccessEvaluator_CheckDeniedName_FatFileSystemUnderPosixRules_AliasShapedNameShortName
+
+              - id: FileScope-Policy-AccessEvaluator-DenyUnnormalizable
+                title: >-
+                  When deny patterns are set the AccessEvaluator unit shall refuse with the Denied fault and the
+                  unnormalizable hint a final name, or a name in a chain of names, that has no Unicode normalization form
+                  (an unpaired surrogate or U+FFFE), and shall deny a listed name that has none, without throwing.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 44, decision C17, threat model R34). A name that
+                  cannot be normalized cannot be matched, and matching it as it is could avoid a pattern that matches its
+                  normalized spelling, so it fails closed with the fault of every name that cannot be proved free of a
+                  pattern.
+                tests:
+                  - AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed
 
               - id: FileScope-Policy-AccessEvaluator-DenyListing
                 title: >-

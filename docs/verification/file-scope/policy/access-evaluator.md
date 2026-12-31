@@ -273,6 +273,18 @@ where the real path cannot settle it:
 - `AccessEvaluator_CheckDeniedName_AliasShapedText_ShortNameUnderWindowsRulesAndNonLocal` - a name is text and is never
   resolved to a real path, so under Windows rules and on a file system that is not local a name shaped like a short
   (8.3) alias is `ShortName` because it could name a denied entry; on a local POSIX file system it is an ordinary name.
+- `AccessEvaluator_CheckDeniedName_FatFileSystemUnderPosixRules_AliasShapedNameShortName` - issue 38: the localities
+  that the Linux and macOS classifiers report for the FAT family (`f_type` 0x4D44, which is vfat and msdos, and the
+  type name `msdos`) are not `Local` (asserted), and with those localities on the held folder the alias `LONGFI~1.TXT`
+  of a denied long name is `ShortName` under POSIX rules, as under Windows rules, while on the localities of ext4 and
+  APFS it is an ordinary name; the decision comes from the detected type and never from the path text.
+
+**FileScope-Policy-AccessEvaluator-DenyUnnormalizable** - a name with no normalized form (issue 44):
+
+- `AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed` - a lone high surrogate, a lone low
+  surrogate, and U+FFFE, as a final name, in a chain of names, as a listed name, and in the real path of a listed
+  folder, are `Denied` with the unnormalizable hint (or listed as denied), never an exception; an ordinary name beside
+  them is allowed, and a scope without deny patterns lists nothing as denied.
 
 **FileScope-Policy-AccessEvaluator-DenyListing** - the names a listing returns (issue 58, decision C17):
 

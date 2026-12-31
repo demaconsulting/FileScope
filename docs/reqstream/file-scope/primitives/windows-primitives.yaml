@@ -87,11 +87,14 @@ sections:
               - id: FileScope-Primitives-WindowsPrimitives-List
                 title: >-
                   On Windows the WindowsPrimitives unit shall list an open folder by handle, reporting each entry's
-                  kind without following links.
+                  kind without following links and its name exactly as stored, including an unpaired surrogate.
                 justification: |
-                  Listing by handle keeps the listing on the folder that was checked.
+                  Listing by handle keeps the listing on the folder that was checked. A name replaced by U+FFFD would
+                  list an entry under a name it does not have and hide it from a decision on its real name (FileScope
+                  issue 44).
                 tests:
                   - "windows@WindowsPrimitives_ListNames_ReportsKinds"
+                  - "windows@WindowsPrimitives_ListNames_UnpairedSurrogateName_ReportedExactlyAndOpens"
 
               - id: FileScope-Primitives-WindowsPrimitives-Pinning
                 title: >-

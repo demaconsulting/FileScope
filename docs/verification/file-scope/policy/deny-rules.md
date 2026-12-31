@@ -56,6 +56,16 @@ glob that is matched as data, and one that could silently deny nothing is refuse
 - `DenyRules_Create_EmptyMalformedAndNull_Refused` - an empty pattern, an unclosed class, `**` inside a segment, and an
   embedded null character are refused with `InvalidPattern`; a null pattern, a null list, and null path rules throw
   `ArgumentNullException`; no patterns is the empty rules, and one pattern is not.
+- `DenyRules_Create_InvalidCodePointInPattern_InvalidPattern` - a pattern with a lone surrogate or U+FFFE is refused
+  with `InvalidPattern`, never an `ArgumentException` (issue 44).
+
+**FileScope-Policy-DenyRules-Unnormalizable** - a name that cannot be normalized cannot be proved free of the patterns:
+
+- `DenyRules_SegmentsBelow_InvalidCodePointInSegment_NoKey` - a real path with a lone surrogate or U+FFFE in a segment
+  yields no key, so the caller refuses it (fail closed), and nothing throws.
+- `DenyRules_ScanSubtree_InvalidCodePointInEntryName_DeniedUnnormalizable` - a scan whose listing holds such a name
+  (injected through the primitives seam, so it runs on every platform) is `Denied` with the unnormalizable hint, and no
+  handle is left open.
 
 **FileScope-Policy-DenyRules-PrefixRule**, **-FolderPattern**, **-RootNotDenied**, and **-EntryAlone** - a path is
 denied when it, or a folder above it, matches a pattern:

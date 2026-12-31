@@ -1164,6 +1164,85 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates the alias rule on a FAT file system under POSIX rules (issue 38): a FAT volume (vfat or msdos on
+    ///     Linux, msdos on macOS) finds an entry by its short alias as well as by its long name, and is classified by the
+    ///     primitives' own type detection, never as local, so a name shaped like an alias is refused with ShortName where
+    ///     deny patterns are set, while the same name on a local ext4 or APFS volume is an ordinary name. The decision
+    ///     comes from the detected type, never from the text of the path.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckDeniedName_FatFileSystemUnderPosixRules_AliasShapedNameShortName()
+    {
+        // Arrange: the localities that the Linux and macOS classifiers report for the FAT family and for local volumes
+        var vfat = LinuxPrimitives.ClassifyFileSystemType(0x4D44UL);
+        var msdos = MacPrimitives.ClassifyFileSystem("msdos", 0x00001000, 0);
+        var ext4 = LinuxPrimitives.ClassifyFileSystemType(0xEF53UL);
+        var apfs = MacPrimitives.ClassifyFileSystem("apfs", 0x00001000, 0);
+        Assert.Equal(FileSystemLocality.Local, ext4);
+        Assert.Equal(FileSystemLocality.Local, apfs);
+        Assert.NotEqual(FileSystemLocality.Local, vfat);
+        Assert.NotEqual(FileSystemLocality.Local, msdos);
+        var outcomes = new List<string>();
+
+        foreach (var locality in new[] { vfat, msdos, ext4, apfs })
+        {
+            var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+            primitives.Facts["/root/docs"] = File1 with { Kind = EntryKind.Folder, Locality = locality };
+            using var scope = OpenScripted(primitives, LinkMode.Within, "/root", ["docs/LongFileName.txt"], acceptReduced: true);
+            primitives.Existing.Add("/root/docs");
+            using var docs = scope.Roots.Primitives.OpenRoot("/root/docs");
+
+            // Act
+            var alias = scope.Evaluator.CheckDeniedName(docs, ["LONGFI~1.TXT"], "docs/LONGFI~1.TXT");
+            var longName = scope.Evaluator.CheckDeniedName(docs, ["LongFileName.txt"], "docs/LongFileName.txt");
+            outcomes.Add($"{alias.Fault}/{longName.Fault}");
+        }
+
+        // Assert: the alias is refused on FAT (its long name is denied by the pattern), and is an ordinary name elsewhere
+        Assert.Equal(["ShortName/Denied", "ShortName/Denied", "None/Denied", "None/Denied"], outcomes);
+    }
+
+    /// <summary>Names with a code point that has no normalized form, built in code (an attribute cannot hold an unpaired surrogate).</summary>
+    public static readonly TheoryData<string> InvalidNames = ["a\uD800b", "a\uDC00b", "a\uFFFEb"];
+
+    /// <summary>
+    ///     Validates that a name with a code point that has no normalized form (a lone surrogate or U+FFFE, which NTFS
+    ///     can store) is refused with Denied and the unnormalizable hint where deny patterns are set, whether it is the
+    ///     final name, one of a chain, or a listed name, and never throws; a scope without patterns decides nothing
+    ///     (issue 44).
+    /// </summary>
+    /// <param name="name">A name with an invalid code point.</param>
+    [Theory]
+    [MemberData(nameof(InvalidNames))]
+    public void AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed(string name)
+    {
+        // Arrange
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
+        using var denying = OpenScripted(primitives, LinkMode.Within, "/root", ["**/*.pem"]);
+        using var plain = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", []);
+        primitives.Existing.Add("/root/docs");
+        using var docs = denying.Roots.Primitives.OpenRoot("/root/docs");
+        DirectoryEntry[] entries = [new(name, EntryKind.File), new("ok.txt", EntryKind.File)];
+
+        // Act
+        var final = denying.Evaluator.CheckDeniedName(docs, [name], "docs/x");
+        var chain = denying.Evaluator.CheckDeniedName(docs, ["ok", name, "f.txt"], "docs/ok/x/f.txt");
+        var ordinary = denying.Evaluator.CheckDeniedName(docs, ["ok.txt"], "docs/ok.txt");
+        var listed = denying.Evaluator.DeniedListedNames("/root/docs", entries);
+        var realPath = denying.Evaluator.DeniedListedNames("/root/" + name, entries);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, final.Fault);
+        Assert.Equal(DenyRules.UnnormalizableHint, final.Hint);
+        Assert.Equal(PathFault.Denied, chain.Fault);
+        Assert.Equal(DenyRules.UnnormalizableHint, chain.Hint);
+        Assert.True(ordinary.IsAllowed);
+        Assert.Equal([name], listed);
+        Assert.Equal([name, "ok.txt"], realPath);
+        Assert.Empty(plain.Evaluator.DeniedListedNames("/root/docs", entries));
+    }
+
+    /// <summary>
     ///     Validates that listed names are decided on the folder's real path plus the name (no alias test, because a listed
     ///     name is the stored one), and that an unknown real path fails closed with every name denied.
     /// </summary>

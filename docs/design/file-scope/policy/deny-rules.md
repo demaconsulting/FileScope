@@ -19,9 +19,10 @@ a refusal belongs (`AccessEvaluator` does).
 | `IsEmpty` | `bool` | True when there is no pattern; callers skip every deny step. |
 | `MaxScanDepth` | `int` constant | 2000 folder levels, the bound of the tree deletion. |
 | `MaxScanEntries` | `int` constant | 1,000,000 entries a scan looks at. |
-| `DeniedHint`, `UnprovableHint`, `AliasHint` | `string` constants | The hints of the three refusals. |
+| `DeniedHint`, `UnprovableHint`, `AliasHint`, `UnnormalizableHint` | `string` constants | The hints of the refusals. |
 
-A **key** is the list of segments of a path below a root, each in Unicode normalization form C (`PathKey.Prepare`). The
+A **key** is the list of segments of a path below a root, each in Unicode normalization form C (`PathKey.TryPrepare`; a
+segment that has no normalized form has no key, see *Names With No Normalized Form*). The
 **anchor** of a key is the deepest root (by real path) that contains the entry: the caller finds it
 (`RootSet.RootForRealPath`) and `SegmentsBelow` returns the segments after the root's real segments.
 
@@ -71,7 +72,8 @@ caller's decision (see *Short Names*).
 **`SegmentsBelow(string realPath, HeldRoot root, PathRules rules)`** (requirements `FileScope-Policy-DenyRules-Anchor`,
 `-AnyDepth`, `-RealPathLocation`, and `-OutsideRoot`) - the key of a real path: the real path is parsed, collapsed, and
 the segments after the root's real segments are prepared into form C. The root's own path gives an empty key. A path
-that cannot be parsed, or that is shorter than the root, returns `null`, and the caller fails closed (`Denied`).
+that cannot be parsed, that is shorter than the root, or that has a segment with no normalized form (an unpaired
+surrogate or U+FFFE) returns `null`, and the caller fails closed (`Denied`).
 
 **`ScanSubtree(primitives, folder, name, source, destination, input)`** (requirements
 `FileScope-Policy-DenyRules-Subtree`, `-SubtreeMove`, `-SubtreeLinks`, `-OtherMount`, `-UnreadableFolder`,
@@ -88,9 +90,21 @@ the entry is opened like a folder when a pattern could match below it. The open 
 socket, or a device), or it is entered, or access is denied and the scan fails closed; no unknown result is taken for a
 safe one. The scan **fails closed** (`Denied` with `UnprovableHint`) when it cannot prove the subtree free: more than
 `MaxScanEntries` entries, deeper than `MaxScanDepth` levels, a folder on another mount or whose mount cannot be told
-(`GetMountId` of the folder and of its parent, when the primitives report mounts), or a folder it may not read. The top
+(`GetMountId` of the folder and of its parent, when the primitives report mounts), or a folder it may not read; an entry
+whose name has no normalized form is refused with `Denied` and `UnnormalizableHint` (see below). The top
 name that is no longer a folder is `Changed`. Every handle is closed before the call returns, because Windows would
 refuse the rename of a folder that is held; operating-system errors that are not decisions propagate as `IOException`.
+
+#### Names With No Normalized Form
+
+A name is matched in normalization form C, and an unpaired surrogate or U+FFFE (which NTFS can store, issue 44) has
+none: the runtime refuses to normalize it. A pattern that contains one is refused by `Create` with `InvalidPattern`
+(`PatternSplitter.Split`, with the position in the hint). A **name** that contains one is never matched as it is,
+because a name matched without its normalization could avoid a pattern that matches its normalized spelling; each place
+that prepares a name for a key uses `PathKey.TryPrepare` and fails closed: `SegmentsBelow` returns `null`, the scan
+returns `Denied` with `UnnormalizableHint`, and `AccessEvaluator` (`KeyOfNames`, `DeniedListedNames`) and `TreeDeleter`
+refuse the name with `Denied` (the hint `UnnormalizableHint`) or list it as denied. No `PathFault` is added: `Denied` is
+the fault of every other name that cannot be proved free of a pattern.
 
 #### Short Names
 
@@ -102,7 +116,10 @@ covers every platform, in two parts the callers apply (`AccessEvaluator`):
 - **Refuse the alias shape where it cannot.** A real-path segment with the alias shape is refused with `ShortName` where
   the real path is echoed as looked up: a file system that is not local (non-Windows rules; the Linux and macOS
   primitives accept a local file system only, and every FAT, exFAT, WSL Windows-drive, or userspace file system is not
-  local, which a contained scope accepts only with `AcceptReducedGuarantees`). A name that is **text** (the caller's
+  local, which a contained scope accepts only with `AcceptReducedGuarantees`). The FAT family is recognized by the type
+  the primitives detect (the Linux `f_type` 0x4D44, which is vfat and msdos, and the macOS type `msdos`), never by the
+  path text, and is classified `Unknown`, so it is treated like Windows here (issue 38); the classification tests pin
+  it. A name that is **text** (the caller's
   final name, or the final name of a link's target, which the walk never resolves to a long real path) is refused when
   the rules are Windows rules or the folder is not local. A name listed by the file system is the stored name and is not
   tested.
@@ -122,7 +139,7 @@ of a folder, which is the unprovable case) propagate unchanged, after every hand
 #### Dependencies
 
 - **Glob** - `PatternSplitter`, `GlobMatcher` (`Compile`, `IsMatch`, `CouldMatchBelow`), `GlobOptions`, and `PathKey`
-  (`Prepare`, the key type).
+  (`TryPrepare`, `TryPrepareAll`, the key type).
 - **Paths** - `PathSyntax` (`Parse`, `IsShortNameShape`), `PathNormalizer.CollapseSegments`, `PathRules`, `PathFault`,
   `PathException`, and `PathDecision`.
 - **Policy** - `HeldRoot` (the real segments of the anchor).

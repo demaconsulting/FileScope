@@ -6,6 +6,109 @@ namespace DemaConsulting.FileScope.Tests.Glob;
 public class GlobPatternTests
 {
     /// <summary>
+    ///     Patterns with a code point that has no normalized form and the position of it. Built in code because an
+    ///     attribute argument is stored as UTF-8, which cannot hold an unpaired surrogate (it would become U+FFFD).
+    /// </summary>
+    public static readonly TheoryData<string, int> InvalidPatterns = new()
+    {
+        { "a\uD800b", 1 },
+        { "a\uDC00b", 1 },
+        { "a\uFFFEb", 1 },
+        { "\uFFFE", 0 },
+        { "docs/*/\uD800.md", 7 },
+        { "docs/{a,b\uDC00}", 9 },
+        { "a\uDC00\uD800", 1 },
+    };
+
+    /// <summary>Names with a code point that has no normalized form, built in code (see <see cref="InvalidPatterns"/>).</summary>
+    public static readonly TheoryData<string> InvalidNames = ["a\uD800b", "a\uDC00b", "a\uFFFEb", "docs/a\uD800b", "\uD800/x"];
+
+    /// <summary>
+    ///     Validates that a pattern with a code point that has no normalized form (a lone high surrogate, a lone low
+    ///     surrogate, or U+FFFE; issue 44) is refused with the documented InvalidPattern fault naming the position, never
+    ///     an undocumented ArgumentException, wherever it is in the pattern.
+    /// </summary>
+    /// <param name="pattern">A pattern with an invalid code point.</param>
+    /// <param name="position">The expected position in the hint.</param>
+    [Theory]
+    [MemberData(nameof(InvalidPatterns))]
+    public void GlobPattern_Parse_InvalidCodePoint_ThrowsInvalidPatternNamingPosition(string pattern, int position)
+    {
+        // Act
+        var ex = Assert.Throws<PathException>(() => GlobPattern.Parse(pattern));
+
+        // Assert
+        Assert.Equal(PathFault.InvalidPattern, ex.Fault);
+        Assert.Equal(pattern, ex.Input);
+        Assert.Contains($"at position {position}", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Validates that the same invalid code points are refused by a pattern list (a pattern, an exclusion, and an
+    ///     ignore pattern), and that a valid surrogate pair and U+FFFF (a noncharacter that is accepted) still parse.
+    /// </summary>
+    [Fact]
+    public void GlobPattern_Parse_InvalidCodePointInListOrValidSupplementary_RefusedOrAccepted()
+    {
+        // Act
+        var included = Assert.Throws<PathException>(() => PatternList.Of("a\uD800").IsMatch("a"));
+        var excluded = Assert.Throws<PathException>(() => PatternList.Of("*", "!a\uFFFE").IsMatch("a"));
+        var ignored = Assert.Throws<PathException>(() => PatternList.Of("*").Ignore("\uDC00").IsMatch("a"));
+        var pair = GlobPattern.Parse("a\uD83D\uDE00?");
+        var noncharacter = GlobPattern.Parse("a\uFFFF");
+
+        // Assert
+        Assert.All([included, excluded, ignored], ex => Assert.Equal(PathFault.InvalidPattern, ex.Fault));
+        Assert.True(pair.IsMatch("a\uD83D\uDE00b"));
+        Assert.True(noncharacter.IsMatch("a\uFFFF"));
+    }
+
+    /// <summary>
+    ///     Validates that matching a name that has no normalized form never throws and never matches (the documented
+    ///     behavior of plain matching: such a name is not a path a pattern can select), for a wildcard and a literal
+    ///     pattern, as a whole path and as a segment, while a valid name still matches.
+    /// </summary>
+    /// <param name="name">A name with an invalid code point.</param>
+    [Theory]
+    [MemberData(nameof(InvalidNames))]
+    public void GlobPattern_IsMatch_InvalidCodePointInName_FalseNeverThrows(string name)
+    {
+        // Arrange
+        var wildcard = GlobPattern.Parse("**");
+        var star = GlobPattern.Parse("a*b");
+        var literal = GlobPattern.Parse("docs/ab");
+
+        // Act / Assert
+        Assert.False(wildcard.IsMatch(name));
+        Assert.False(star.IsMatch(name));
+        Assert.False(literal.IsMatch(name));
+        Assert.False(PatternList.Of("**").IsMatch(name));
+        Assert.Empty(PatternList.Of("**").Filter([name]));
+        Assert.True(wildcard.IsMatch("docs/ab"));
+    }
+
+    /// <summary>
+    ///     Validates the walk queries on a name that has no normalized form: a walk never enters it, and it is never a
+    ///     literal segment of a pattern, without throwing.
+    /// </summary>
+    [Fact]
+    public void GlobPattern_NamesLiteralSegment_InvalidCodePointInName_FalseNeverThrows()
+    {
+        // Arrange
+        var pattern = GlobPattern.Parse("docs/ab");
+        var list = PatternList.Of("docs/ab").Compile(GlobOptions.Default, PathRules.Current);
+        var folder = PathKey.FromText("docs", PathRules.Current)!;
+
+        // Act / Assert
+        Assert.True(pattern.NamesLiteralSegment("docs", "ab"));
+        Assert.False(pattern.NamesLiteralSegment("docs", "a\uD800"));
+        Assert.False(pattern.CouldMatchBelow("docs/a\uD800"));
+        Assert.True(list.NamesLiteralSegment(folder, "ab"));
+        Assert.False(list.NamesLiteralSegment(folder, "a\uFFFE"));
+        Assert.Null(PathKey.FromText("docs/a\uDC00", PathRules.Current));
+    }
+
+    /// <summary>
     ///     Validates that malformed patterns are refused with the InvalidPattern fault, as an input fault.
     /// </summary>
     /// <param name="pattern">A malformed pattern.</param>

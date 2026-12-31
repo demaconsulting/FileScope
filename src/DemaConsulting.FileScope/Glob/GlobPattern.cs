@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace DemaConsulting.FileScope;
 
 /// <summary>
@@ -76,7 +74,8 @@ public sealed class GlobPattern
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="pattern"/> is null.</exception>
     /// <exception cref="PathException">
     ///     Thrown with <see cref="PathFault.InvalidPattern"/> for an empty pattern, '**' that is not a whole segment, an
-    ///     unterminated or reversed character class, or too many brace alternatives; with
+    ///     unterminated or reversed character class, a code point that has no normalized form (an unpaired surrogate or
+    ///     U+FFFE, named by position in the hint), or too many brace alternatives; with
     ///     <see cref="PathFault.DriveRelative"/>, <see cref="PathFault.RootRelative"/>, or
     ///     <see cref="PathFault.DeviceNamespace"/> for those Windows forms; and with <see cref="PathFault.Escapes"/> for
     ///     a '..' segment after a wildcard segment.
@@ -94,7 +93,7 @@ public sealed class GlobPattern
     ///     the same root. No file-system access.
     /// </remarks>
     /// <param name="relativePath">The path, normally relative to the folder the pattern is written against. Must not be null.</param>
-    /// <returns>True when the path matches; false for a non-matching path, an empty path, or a path form that cannot be normalized.</returns>
+    /// <returns>True when the path matches; false for a non-matching path, an empty path, a path form that cannot be normalized, or a name with a code point that has no normalized form (an unpaired surrogate or U+FFFE, which matches nothing, never throws).</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="relativePath"/> is null.</exception>
     public bool IsMatch(string relativePath)
     {
@@ -148,7 +147,7 @@ public sealed class GlobPattern
     internal bool NamesLiteralSegment(string folder, string name)
     {
         var key = PathKey.FromText(folder, Matcher.Rules);
-        return key is not null && Matcher.NamesLiteralSegment(key, PathKey.Prepare(name));
+        return key is not null && PathKey.TryPrepare(name, out var prepared) && Matcher.NamesLiteralSegment(key, prepared);
     }
 }
 
@@ -165,7 +164,10 @@ internal sealed record PathKey(string Root, IReadOnlyList<string> Segments)
     /// </summary>
     /// <param name="path">The path text.</param>
     /// <param name="rules">The lexical rules.</param>
-    /// <returns>The key, or <see langword="null"/> for empty text, NUL, or a form without a lexical meaning.</returns>
+    /// <returns>
+    ///     The key, or <see langword="null"/> for empty text, NUL, a form without a lexical meaning, or a segment that
+    ///     cannot be normalized (an unpaired surrogate or U+FFFE): such text names nothing a pattern can match.
+    /// </returns>
     public static PathKey? FromText(string path, PathRules rules)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -190,15 +192,20 @@ internal sealed record PathKey(string Root, IReadOnlyList<string> Segments)
         }
 
         var segments = PathNormalizer.CollapseSegments(parsed.Segments, rooted: parsed.IsFullyQualified);
-        return new PathKey(RootKey(parsed.Root), segments.Select(Prepare).ToList());
+        return TryPrepareAll(segments, out var prepared) ? new PathKey(RootKey(parsed.Root), prepared) : null;
     }
 
     /// <summary>
     ///     Prepares a resolved path for matching.
     /// </summary>
+    /// <remarks>
+    ///     A resolved path is a real path the file system reported, not a name that a decision rests on, so a segment that
+    ///     cannot be normalized is kept as it is (see <see cref="PrepareOrRaw"/>); the anchored base of a matcher is
+    ///     prepared the same way, so the two still compare equal.
+    /// </remarks>
     /// <param name="path">The resolved path.</param>
     /// <returns>The key.</returns>
-    public static PathKey FromResolved(ResolvedPath path) => new(RootKey(path.Root), path.Segments.Select(Prepare).ToList());
+    public static PathKey FromResolved(ResolvedPath path) => new(RootKey(path.Root), path.Segments.Select(PrepareOrRaw).ToList());
 
     /// <summary>
     ///     Converts a root to its matching form: forward slashes.
@@ -210,17 +217,57 @@ internal sealed record PathKey(string Root, IReadOnlyList<string> Segments)
     /// <summary>
     ///     Prepares a name for matching: Unicode normalization form C, so decomposed and composed spellings match.
     /// </summary>
+    /// <remarks>
+    ///     Never throws. A name that has no normalized form (an unpaired surrogate or U+FFFE) reports false, and each
+    ///     caller decides: matching text or a walk's entry matches nothing, and a deny decision refuses it (fail closed).
+    /// </remarks>
     /// <param name="name">The name.</param>
-    /// <returns>The name in normalization form C.</returns>
-    public static string Prepare(string name) =>
-        name.IsNormalized(NormalizationForm.FormC) ? name : name.Normalize(NormalizationForm.FormC);
+    /// <param name="prepared">The name in normalization form C when this returns true; the name unchanged otherwise.</param>
+    /// <returns>True when the name could be prepared.</returns>
+    public static bool TryPrepare(string name, out string prepared) => PathIdentity.TryNormalize(name, out prepared);
+
+    /// <summary>
+    ///     Prepares every name of a sequence for matching, all or none.
+    /// </summary>
+    /// <param name="names">The names.</param>
+    /// <param name="prepared">The names in normalization form C when this returns true; empty otherwise.</param>
+    /// <returns>True when every name could be prepared; false when one cannot (see <see cref="TryPrepare"/>).</returns>
+    public static bool TryPrepareAll(IEnumerable<string> names, out List<string> prepared)
+    {
+        prepared = [];
+        foreach (var name in names)
+        {
+            if (!TryPrepare(name, out var one))
+            {
+                prepared = [];
+                return false;
+            }
+
+            prepared.Add(one);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Prepares a name for matching, keeping a name that cannot be normalized as it is.
+    /// </summary>
+    /// <remarks>
+    ///     Only for a name a decision does not rest on: a pattern already validated by <see cref="PatternSplitter"/>, the
+    ///     real path of a folder that anchors a walk, or a child whose name the caller already prepared with
+    ///     <see cref="TryPrepare"/>. A deny decision must never use it, because a name matched as it is could avoid a
+    ///     pattern that matches its normalized spelling.
+    /// </remarks>
+    /// <param name="name">The name.</param>
+    /// <returns>The name in normalization form C, or the name unchanged when it cannot be normalized.</returns>
+    public static string PrepareOrRaw(string name) => TryPrepare(name, out var prepared) ? prepared : name;
 
     /// <summary>
     ///     Returns the key of a child of this folder.
     /// </summary>
-    /// <param name="name">The child's name.</param>
+    /// <param name="name">The child's name; a name that cannot be normalized is kept as it is, so a caller that must not match it checks it first.</param>
     /// <returns>The child's key.</returns>
-    public PathKey Child(string name) => new(Root, [.. Segments, Prepare(name)]);
+    public PathKey Child(string name) => new(Root, [.. Segments, PrepareOrRaw(name)]);
 }
 
 /// <summary>
@@ -283,7 +330,7 @@ internal sealed class GlobMatcher
         _baseComparison = baseRule is { } rule ? PathIdentity.ComparisonFor(rule) : StringComparison.Ordinal;
         var caseComparison = options.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         _rootComparison = baseRule is { } anchoredRule ? PathIdentity.ComparisonFor(anchoredRule) : caseComparison;
-        var baseSegments = basePath.Segments.Select(segment => GlobSegment.Literal(PathKey.Prepare(segment))).ToArray();
+        var baseSegments = basePath.Segments.Select(segment => GlobSegment.Literal(PathKey.PrepareOrRaw(segment))).ToArray();
         _alternatives = tails.Select(tail => baseSegments.Concat(tail).ToArray()).ToList();
     }
 
@@ -342,7 +389,7 @@ internal sealed class GlobMatcher
     public static GlobMatcher Compile(SplitPattern split, GlobOptions options, PathRules rules)
     {
         var tails = split.Tails
-            .Select(tail => tail.Select(segment => GlobSegment.Compile(PathKey.Prepare(segment), split.Text)).ToArray())
+            .Select(tail => tail.Select(segment => GlobSegment.Compile(PathKey.PrepareOrRaw(segment), split.Text)).ToArray())
             .ToList();
         return new GlobMatcher(
             new ResolvedPath(split.Root, split.BaseSegments, rules), tails, split.HasWildcard, options, rules, baseRule: null);

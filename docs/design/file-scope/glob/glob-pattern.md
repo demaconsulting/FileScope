@@ -33,7 +33,9 @@ values are immutable.
 #### Key Methods
 
 **`Parse(pattern, options)`** - splits the pattern with `PatternSplitter.Split` under the current rules (an internal
-overload takes the rules), then compiles each tail segment after converting it to normalization form C: `**` is the
+overload takes the rules), then compiles each tail segment after converting it to normalization form C: a pattern that
+contains an unpaired surrogate or U+FFFE (which has no normalization form, issue 44) is refused first, in
+`PatternSplitter.Split`, with `InvalidPattern` naming the position; `**` is the
 double star; any other segment that contains `**` is refused with `InvalidPattern`; `*`, `?`, and `[` start wildcard
 elements; and a class is parsed with `!` or `^` negating, a `]` first literal, `a-z` ranges, and a `-` first or last
 literal, refusing an unterminated or reversed class with `InvalidPattern`.
@@ -41,10 +43,12 @@ literal, refusing an unterminated or reversed class with `InvalidPattern`.
 **`IsMatch(relativePath)`** - builds a `PathKey` (`PathSyntax.Parse` under the pattern's rules, then
 `PathNormalizer.CollapseSegments`, keeping leading `..` of a relative path); text that is empty, holds NUL, or has a
 form without a lexical meaning (drive-relative, root-relative, device) matches nothing, as does a relative path that
-collapses to nothing. The roots must be equal, compared like the other segments: by the case option (`CaseSensitive`)
-for an unanchored pattern (in-memory matching) and by the path identity rule for an anchored one, whose root is part of
-the opened base (a drive letter is already canonicalized to upper case by the parser, so only UNC server and share names
-can differ in case); then any alternative must match the whole path:
+collapses to nothing, and so does text with a segment that has no normalized form (an unpaired surrogate or U+FFFE:
+`PathKey.TryPrepare` fails, so there is no key and the answer is false, never an exception). The roots must be equal,
+compared like the other segments: by the case option (`CaseSensitive`) for an unanchored pattern (in-memory matching)
+and by the path identity rule for an anchored one, whose root is part of the opened base (a drive letter is already
+canonicalized to upper case by the parser, so only UNC server and share names can differ in case); then any alternative
+must match the whole path:
 
 1. A table `next[j]` records whether the pattern after segment `i` matches the path from segment `j`; it starts true
    only at the end of the path and is filled from the last pattern segment to the first.

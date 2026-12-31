@@ -102,13 +102,17 @@ only when the scope has deny patterns, never the caller's text), finds the deepe
 `DenyRules`. `names` is one final name, or the folders still to be created followed by the final name (decided once,
 before the first folder is created). The decision does not depend on the name existing, so a denied name is refused
 whether or not anything is there. A folder whose real path is unknown or under no root is `Changed`; a real path that
-cannot be read into segments is `Denied` with the unprovable hint (fail closed). After the match, **a name with the
-short (8.3) alias shape** (`DenyRules.HasAliasShape`, which is independent of the operating system) is refused with
-`ShortName` when `Roots.Rules.IsWindows` or the folder's locality is not `Local`: the name is text (the caller's, or the
-target of a link), so on Windows it could be an alias that the handle walk never resolved to a long real path, and on a
-file system that is not local an alias is echoed as looked up. A scope without deny patterns, or without roots (the
-follow mode), allows every name. Callers: `ParentWalker` (`ReachGated`, `CreateMissing`, `ReachWriteTarget`),
-`CheckFolderCreation`, and `CheckMoveEnds` (through the same private routine, `KeyOfNames`).
+cannot be read into segments is `Denied` with the unprovable hint (fail closed), and so is a name with no normalized
+form (an unpaired surrogate or U+FFFE, issue 44), with `DenyRules.UnnormalizableHint`: no pattern can be proved not to
+match it. After the match, **a name with the short (8.3) alias shape** (`DenyRules.HasAliasShape`, which is independent
+of the operating system) is refused with `ShortName` when `Roots.Rules.IsWindows` or the folder's locality is not
+`Local`: the name is text (the caller's, or the target of a link), so on Windows it could be an alias that the handle
+walk never resolved to a long real path, and on a file system that is not local an alias is echoed as looked up. The FAT
+family (vfat and msdos on Linux, msdos on macOS) is such a file system: the primitives classify it from the type they
+detect and never as `Local` (issue 38), so it is treated like Windows by this check without any test of the path text. A
+scope without deny patterns, or without roots (the follow mode), allows every name. Callers: `ParentWalker`
+(`ReachGated`, `CreateMissing`, `ReachWriteTarget`), `CheckFolderCreation`, and `CheckMoveEnds` (through the same
+private routine, `KeyOfNames`).
 
 **`CheckFolderCreation(FsHandle folder, string name, string input)`** (issue 56, decision C15; requirement
 `FileScope-Policy-AccessEvaluator-FolderCreation`) - the single place where the creation of a folder is decided once its
@@ -155,9 +159,10 @@ while it removes. A scope without deny patterns or roots allows and returns an e
 **`DeniedListedNames(string? realPath, IReadOnlyList<DirectoryEntry> entries)`** (requirement
 `FileScope-Policy-AccessEvaluator-DenyListing`) - which of the names a listing returned are denied, for `Scope.List`:
 each name is matched as the folder's real path (from the folder's handle) plus the name, below the deepest root. A
-listed name is the name the file system stores, so it is not tested for the alias shape. When the real path is unknown,
-or lies under no root, or cannot be read into segments, nothing can be proved free and **every** name is denied (fail
-closed). An empty list in a scope without deny patterns.
+listed name is the name the file system stores, so it is not tested for the alias shape; a listed name with no
+normalized form (an unpaired surrogate or U+FFFE) cannot be matched and is denied (fail closed). When the real path is
+unknown, or lies under no root, or cannot be read into segments (including a segment with no normalized form), nothing
+can be proved free and **every** name is denied (fail closed). An empty list in a scope without deny patterns.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the

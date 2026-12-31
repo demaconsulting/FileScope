@@ -100,6 +100,7 @@ sections:
               not say so (decision C6). The diagnostic names the entry (threat model R34).
             children:
               - FileScope-Traversal-TreeWalker-Denied
+              - FileScope-Traversal-TreeWalker-Unnormalizable
               - FileScope-Traversal-GlobEnumerator-Denied
             tests:
               - TraversalSubsystem_Glob_DeniedEntriesReportedAsRefusedDiagnostics

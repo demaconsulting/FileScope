@@ -42,7 +42,10 @@ folder itself, or the full path when outside it).
 
 **Listing** - `ListNames` on the held handle; an operating-system error is `Unreadable`; `AccessEvaluator.CheckListing`
 decides a listing whose entry was classified on another file system (`Refused`/`NetworkRefused`, or allowed and marked
-reduced); the entries are sorted in ordinal order.
+reduced); the entries are sorted in ordinal order. An entry whose name has no normalized form (an unpaired surrogate or
+U+FFFE, issue 44) cannot be matched in normalization form C: it is neither selected nor entered, and without deny
+patterns it is passed over silently; with deny patterns no pattern can be proved not to match it, so it is reported
+`Refused` with `Denied` (`DenyRules.UnnormalizableHint`) and never opened (fail closed).
 
 **Folder entry** - `ListMatcher.Below(child, MaxDepth)` decides first, so an excluded or unreachable folder is never
 opened (`DepthLimited` is reported). Then `PathWalker.OpenChild(folder, root, requested, name, ReadFolder)`: a link

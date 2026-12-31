@@ -61,6 +61,9 @@ supplementary network test passes or skips.
 - `FileScope-Primitives-WindowsPrimitives-List` (Windows):
   - `WindowsPrimitives_ListNames_ReportsKinds` - a folder, a file, and a junction are listed as `Folder`, `File`, and
     `Link`.
+  - `WindowsPrimitives_ListNames_UnpairedSurrogateName_ReportedExactlyAndOpens` - a file and a folder whose NTFS names
+    hold a lone high and a lone low surrogate are listed with those exact names (not U+FFFD), and the listed name opens
+    the entry (issue 44); skipped where the volume cannot hold the name.
 - `FileScope-Primitives-WindowsPrimitives-Pinning` (Windows):
   - `WindowsPrimitives_OpenChild_HeldFolder_CannotBeRenamed` - while a child folder is held, `Directory.Move` of it
     fails and the folder stays in place.

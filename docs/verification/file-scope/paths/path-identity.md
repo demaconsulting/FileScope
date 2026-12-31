@@ -16,7 +16,7 @@ expectation, so it is meaningful on each runner of the CI matrix (Windows, Linux
 
 #### Acceptance Criteria
 
-The unit passes when all four tests below pass on every target framework and on Windows, Linux, and macOS.
+The unit passes when all five tests below pass on every target framework and on Windows, Linux, and macOS.
 
 #### Test Scenarios
 
@@ -28,3 +28,10 @@ The unit passes when all four tests below pass on every target framework and on 
   differently cased spelling are equal with equal hash codes, and `Prepare` returns normalization form C.
 - `PathIdentity_Comparer_CurrentPlatform_FollowsOperatingSystem` - the public comparer ignores case except on Linux,
   and `Comparison` is `Ordinal` on Linux and `OrdinalIgnoreCase` elsewhere.
+
+##### FileScope-Paths-PathIdentity-Unnormalizable: Names With No Normalized Form
+
+- `PathIdentity_TryNormalize_InvalidCodePoints_ReportedNeverThrown` - a lone high surrogate, a lone low surrogate,
+  U+FFFE, and a reversed pair are reported as not normalizable with the position of the first invalid code unit (the
+  names are built in code, because an attribute cannot hold an unpaired surrogate), a valid pair, U+FFFF, and a
+  composed name are normalizable, and the macOS comparer compares and hashes every one of them without throwing.

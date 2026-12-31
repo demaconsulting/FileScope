@@ -14,13 +14,16 @@ sections:
               - id: FileScope-Glob-PatternSplitter-Split
                 title: >-
                   The PatternSplitter unit shall split a pattern at the first segment that contains `*`, `?`, `[`, or,
-                  when braces expand, `{`, into a literal base and a tail, under explicit Windows or POSIX rules.
+                  when braces expand, `{`, into a literal base and a tail, under explicit Windows or POSIX rules, and
+                  refuse with the InvalidPattern fault, before splitting, a pattern with an unpaired surrogate or U+FFFE.
                 justification: |
                   The literal base is the folder a walk starts from; explicit rules let both forms be tested on every
-                  operating system.
+                  operating system. Such a code point has no normalization form, so no name could match it (FileScope
+                  issue 44).
                 tests:
                   - PatternSplitter_Split_PrefixForms_LiteralBase
                   - PatternSplitter_Split_PosixForms_LiteralBase
+                  - PatternSplitter_Split_InvalidCodePoint_InvalidPatternNamingPosition
 
               - id: FileScope-Glob-PatternSplitter-Prefixes
                 title: >-

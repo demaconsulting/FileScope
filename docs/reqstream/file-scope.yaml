@@ -754,7 +754,8 @@ sections:
           extended-length prefix, a trailing dot or space, and an alternate data stream name shall reach the entry
           and be refused with the Denied fault, or be refused as the invalid name, stream, or short name they are,
           never allowed; and where a file system could name a denied entry by a short alias the library cannot
-          resolve, a name shaped like an alias shall be refused with the ShortName fault.
+          resolve, a name shaped like an alias shall be refused with the ShortName fault, which includes a FAT volume
+          on Linux or macOS (recognized by its detected type, never by the path text).
         tags: [system, security]
         justification: |
           Every spelling hazard of FileScope issue 38 is a way to reach a denied entry under a name the pattern does not
@@ -775,6 +776,35 @@ sections:
           - "windows@FileScope_DenyPatterns_Windows_ExtendedPrefixTrailingDotSpaceAndStream_CannotAvoidDeny"
           - "ubuntu@FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName"
           - "macos@FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName"
+          - "ubuntu@FileScope_DenyPatterns_FatFileSystem_AliasOfDeniedName_RefusedAsShortNameLikeWindows"
+          - "macos@FileScope_DenyPatterns_FatFileSystem_AliasOfDeniedName_RefusedAsShortNameLikeWindows"
+
+      - id: FileScope-System-InvalidCodePoints
+        title: >-
+          A pattern with an unpaired surrogate or U+FFFE shall be refused with the InvalidPattern fault, never an
+          undocumented exception; a name with such a code point shall match no pattern without deny patterns; and with
+          deny patterns a name with one, met as a final name, in a listing, in the scan of a move or a tree deletion, or
+          on the disk, shall be refused with the Denied fault (fail closed) and reported by a listing or a glob, changing
+          nothing.
+        tags: [system, security]
+        justification: |
+          A name is matched in Unicode normalization form C, which the runtime refuses for these code points (FileScope
+          issue 44), and NTFS can store such a name. A pattern that cannot match is refused where it is written. A name
+          matched without its normalization could avoid a pattern that matches its normalized spelling, so where a deny
+          decision rests on the name it cannot be proved free of the patterns and is refused, with the fault of every
+          other name that cannot be proved (decision C17, threat model R34). Without deny patterns the name is simply no
+          path a pattern selects, consistent with the answer of false for any text that cannot be normalized.
+        children:
+          - FileScope-Glob-Syntax
+          - FileScope-Policy-DenyPatterns
+          - FileScope-Traversal-DeniedEntries
+          - FileScope-Writing-DenyPatterns
+        tests:
+          - FileScope_InvalidCodePointPattern_EveryEntryPoint_InvalidPattern
+          - FileScope_PlainMatching_InvalidCodePointInName_MatchesNothingNeverThrows
+          - FileScope_DenyPatterns_InvalidCodePointInEntryName_FailsClosedInListGlobScanAndMove
+          - FileScope_DenyPatterns_InvalidCodePointInFinalName_DeniedBeforeAnyChange
+          - "windows@FileScope_DenyPatterns_InvalidCodePointNameOnDisk_DeniedFailClosed"
 
       - id: FileScope-System-ContainedListing
         title: >-
@@ -1028,6 +1058,7 @@ sections:
           - FileScope-Writing-LinkAwareWrites
         tests:
           - FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName
+          - FileScope_WriteForms_SymbolicLinkAtName_EveryFormFollowsTheLevel
           - FileScope_ContainedWrite_FolderLinkAtName_BlockRefusesWithinRefusesTargetKind
 
       - id: FileScope-System-LinkWriteWithin
@@ -1046,6 +1077,7 @@ sections:
           - FileScope-Writing-LinkAwareWrites
         tests:
           - FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName
+          - FileScope_WriteForms_SymbolicLinkAtName_EveryFormFollowsTheLevel
 
       - id: FileScope-System-LinkWriteWithinRefusals
         title: >-
@@ -1096,6 +1128,7 @@ sections:
           - FileScope-Writing-LinkAwareWrites
         tests:
           - FileScope_WriteThroughLink_PerLevel_BlockRefusesWithinReplacesTargetFollowReplacesName
+          - FileScope_WriteForms_SymbolicLinkAtName_EveryFormFollowsTheLevel
           - FileScope_FollowWrite_SymbolicLinkAtName_ReplacedAsNameTargetKept
           - FileScope_FollowWrite_FolderLinkOnTheWay_WritesOutsideWhileContainedLevelsRefuse
 

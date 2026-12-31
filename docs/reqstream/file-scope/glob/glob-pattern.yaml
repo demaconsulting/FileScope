@@ -14,12 +14,31 @@ sections:
               - id: FileScope-Glob-GlobPattern-Parse
                 title: >-
                   The GlobPattern unit shall compile a pattern into segments, refusing with the InvalidPattern fault an
-                  empty pattern, '**' that is not a whole segment, and an unterminated, empty, or reversed character
-                  class.
+                  empty pattern, '**' that is not a whole segment, an unterminated, empty, or reversed character
+                  class, and a code point that has no Unicode normalization form (an unpaired surrogate or U+FFFE),
+                  naming its position, and never an undocumented exception.
                 justification: |
-                  A pattern that cannot mean what its author wrote is reported as an input fault when it is parsed.
+                  A pattern that cannot mean what its author wrote is reported as an input fault when it is parsed; names
+                  are compared in normalization form C, which the runtime refuses for these code points, and the refusal
+                  must reach the caller as the documented fault (FileScope issue 44).
                 tests:
                   - GlobPattern_Parse_MalformedPatterns_ThrowInvalidPattern
+                  - GlobPattern_Parse_InvalidCodePoint_ThrowsInvalidPatternNamingPosition
+                  - GlobPattern_Parse_InvalidCodePointInListOrValidSupplementary_RefusedOrAccepted
+
+              - id: FileScope-Glob-GlobPattern-UnnormalizableName
+                title: >-
+                  The GlobPattern unit shall treat a path or name with a segment that has no Unicode normalization form
+                  (an unpaired surrogate or U+FFFE) as matching no pattern and as no literal segment of a pattern, and
+                  never throw for it, in matching, in the walk queries, and in a pattern list.
+                justification: |
+                  Plain matching without deny patterns must be defined and consistent for such a name (FileScope issue
+                  44): it is not a path a pattern can select, which agrees with the existing answer of false for text that
+                  cannot be normalized lexically. Where a decision rests on the name (a deny pattern), the caller refuses
+                  it instead (decision C17, threat model R34).
+                tests:
+                  - GlobPattern_IsMatch_InvalidCodePointInName_FalseNeverThrows
+                  - GlobPattern_NamesLiteralSegment_InvalidCodePointInName_FalseNeverThrows
 
               - id: FileScope-Glob-GlobPattern-Wildcards
                 title: >-

@@ -43,13 +43,23 @@ both strings first.
 ##### Prepare(string path, IdentityRule rule)
 
 Returns the text in Unicode normalization form C under `IgnoreCaseNormalized` (only when it is not already
-normalized) and the text unchanged under the other rules. The overload without a rule uses `IdentityRules.Current`.
+normalized) and the text unchanged under the other rules. The overload without a rule uses `IdentityRules.Current`. Text
+that has no normalized form (an unpaired surrogate or U+FFFE) is returned unchanged, so preparing, comparing, and
+hashing never throw for it (issue 44); on macOS such a name is compared as it is.
+
+##### TryNormalize(string text, out string normalized)
+
+Converts text to form C without throwing: true with the normalized text, or false (and the text unchanged) when the text
+holds an unpaired surrogate or U+FFFE (`IndexOfInvalidCodePoint` finds the first, so the rule is the same on every
+platform) or a code point that the runtime's normalization refuses with `ArgumentException` (the backstop). ASCII is
+returned without a scan of the normalization tables. `PathKey.TryPrepare` and `PatternSplitter.Split` use it, so a
+caller decides what an unnormalizable name means (a pattern is refused, a match is false, a deny decision refuses).
 
 #### Error Handling
 
-N/A - the comparisons are total over non-null strings and raise no faults; the only exception is the
-`ArgumentNullException` of `GetHashCode(null)`, which follows the `StringComparer` contract and propagates to the
-caller.
+N/A - the comparisons are total over non-null strings and raise no faults (text with no normalized form is compared as
+it is); the only exception is the `ArgumentNullException` of `GetHashCode(null)`, which follows the `StringComparer`
+contract and propagates to the caller.
 
 #### Dependencies
 

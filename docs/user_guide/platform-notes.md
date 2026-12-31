@@ -200,9 +200,13 @@ FAT driver). Contained scopes refuse the FAT family as an unknown file system (a
 reaches an entry only in the `follow` mode (including `Scope.Trusted()`), in the `within` mode with
 `AcceptReducedGuarantees`, and in the `block` mode with `AcceptReducedGuarantees` when the real path spells the alias;
 the last two are reported as reduced. Deny patterns (issue #38, threat model R21 and R34) refuse an alias-shaped name
-on such a volume instead of matching it; see *Deny Patterns and Alternate Spellings*. Covered: the
-`block`-mode spelling check, with injected real paths on every platform; the behavior of real FAT volumes is
-documented only.
+on such a volume instead of matching it, deciding by the file-system type that the primitives detect and never by the
+path text: the FAT family (Linux `f_type` 0x4D44, which is both vfat and msdos, and the macOS type `msdos`) is never
+classified as a local file system, so it is treated like Windows for this check, and deny patterns are refused at the
+`follow` level and for `Scope.Trusted()`, so no scope that reaches FAT by default has a pattern an alias could avoid;
+see *Deny Patterns and Alternate Spellings*. Covered: the `block`-mode spelling check, with injected real paths on every
+platform; the classification of the FAT types and the alias refusal with injected file-system types; the behavior of
+real FAT volumes is documented only.
 
 **FUSE and other userspace file systems.** A file system run by a program reports whatever that program says about hard
 links and names, so FileScope cannot give the contained-mode guarantees on it. It is refused by default, and with
@@ -238,6 +242,16 @@ from a folder is the stored name and is not checked for the alias shape. Contain
 unless `AcceptReducedGuarantees` is set (see *Network and unknown file systems*), so the rule matters only with that
 opt-in. Covered with injected file-system types on Linux and macOS (the alias rule skips on Windows); the behavior of
 real FAT and NTFS volumes on Linux is documented only, apart from the measurement on the mounted Windows volume.
+
+**Names that cannot be normalized (issue 44).** NTFS can store an unpaired surrogate in a name, and U+FFFE is a
+noncharacter that .NET refuses to normalize; neither has a Unicode normalization form, so a name that contains one
+cannot be matched. A **pattern** that contains one is refused with `InvalidPattern`, naming the position. With deny
+patterns set, a **name** that contains one is refused with `Denied` (fail closed) instead of being matched: the final
+name of a write, a creation, a deletion, or a move; an entry met by the scan of a tree deletion or a folder move
+(nothing is changed); and an opened entry whose real path has one. A listing leaves such an entry out and reports it in
+`Diagnostics`, and a glob reports it as a refused entry. Without deny patterns such a name matches no pattern and never
+throws: `GlobPattern.IsMatch` is false and a glob does not select the entry. Covered on Windows (NTFS) with real names,
+and on every platform by injecting the name into a listing. Linux and macOS file systems cannot store the name.
 
 **Hard links.** Deny patterns match names, not content. A hard link to a denied file has a name that is not denied, so
 the same content can be reached under it. It is refused unless the scope sets `AllowHardLinks`, and then the content of
