@@ -309,14 +309,12 @@ rows:
   - id: delete-tree-control
     tier: 0
     group: gate
-    title: DeleteTree of a tree with no root (links removed as links)
-    scenario: {tree: roots, op: delete-tree, path: free}
+    title: DeleteTree of a tree with no root and no link
+    scenario: {tree: roots, op: delete-tree, path: plain}
     cells:
       follow: {allow: deleted}
       within: {allow: deleted}
-      block:
-        allow: deleted
-        note: the link in the tree is removed as a name at every level; this behavior at Block is pending owner review
+      block: {allow: deleted}
 
   - id: file-root-sibling-control
     tier: 0
@@ -406,6 +404,47 @@ rows:
       - {final: folder-link-in}
       - {final: folder-link-out}
     requires: [symlink-file]
+    cells:
+      follow: {allow: link-removed}
+      within: {allow: link-removed}
+      block: {refuse: LinkRefused}
+
+  - id: delete-tree-link-inside
+    tier: 1
+    group: name
+    title: DeleteTree of a tree that contains a link, at any depth (folder link or junction, any target)
+    oracle: [G1]
+    scenario: {tree: roots, op: delete-tree, path: free}
+    variants:
+      - {path: deep}
+      - {path: deep-in}
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {refuse: LinkRefused}
+
+  - id: delete-tree-link-file-inside
+    tier: 1
+    group: name
+    title: DeleteTree of a tree that contains a file symbolic link, at any depth
+    oracle: [G1]
+    scenario: {tree: roots-file-links, op: delete-tree, path: free-file}
+    variants:
+      - {path: deep-file}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {refuse: LinkRefused}
+
+  - id: delete-tree-link-name
+    tier: 1
+    group: name
+    title: DeleteTree of a path that is itself a link (folder link or junction, any target)
+    oracle: [G1]
+    scenario: {tree: names, op: delete-tree, path: lnk-out}
+    variants:
+      - {path: lnk-in}
     cells:
       follow: {allow: link-removed}
       within: {allow: link-removed}

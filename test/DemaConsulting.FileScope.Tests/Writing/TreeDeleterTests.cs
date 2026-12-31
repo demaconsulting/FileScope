@@ -35,12 +35,13 @@ public class TreeDeleterTests
 
     /// <summary>
     ///     Validates that a folder link (a junction on Windows, a symbolic link elsewhere) inside the tree is removed as
-    ///     the link and its target, outside the tree, keeps every file.
+    ///     the link and its target, outside the tree, keeps every file in the within and follow modes (the block mode
+    ///     refuses such a tree, decision C18).
     /// </summary>
     [Fact]
     public void TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept()
     {
-        foreach (var mode in Enum.GetValues<LinkMode>())
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Follow })
         {
             // Arrange: root/work/link -> outside, which holds the secret files
             using var tree = new TestTree();
@@ -57,6 +58,296 @@ public class TreeDeleterTests
             Assert.False(Directory.Exists(tree.R("work")), mode.ToString());
             Assert.Equal(before, tree.OutsideSnapshot());
         }
+    }
+
+    /// <summary>
+    ///     Validates that the block mode refuses a tree that holds a folder link at any depth (directly below the top
+    ///     folder, deeper, and to a folder under the root) with LinkRefused, naming the link below the top folder, before
+    ///     the primitives are asked to remove a single entry, so the whole tree and every target are intact; and that a
+    ///     tree without a link is still deleted whole in the same scope (decision C18).
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_FolderLinkAtAnyDepth_BlockRefusedBeforeAnyRemoval()
+    {
+        foreach (var (link, target, expected) in new[]
+        {
+            ("work/link", "outside", "link"),
+            ("work/a/b/c/link", "outside", "a/b/c/link"),
+            ("work/a/link-in", "real", "a/link-in"),
+        })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("real/keep.txt", "KEEP");
+            tree.Write("work/top.txt");
+            tree.Write("work/a/b/c/deep.txt");
+            tree.Write("work/z/last.txt");
+            tree.Write("clean/c.txt");
+            tree.FolderLink(link, target == "outside" ? tree.Outside : tree.R(target));
+            var removals = new List<string>();
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                Before = (operation, name) =>
+                {
+                    if (operation is PrimitiveOperation.DeleteChild or PrimitiveOperation.DeleteName or PrimitiveOperation.DeleteEmptyFolder)
+                    {
+                        removals.Add($"{operation}:{name}");
+                    }
+                },
+            };
+            var rootBefore = tree.TreeSnapshot();
+            var outsideBefore = tree.OutsideSnapshot();
+            using var scope = tree.Open(LinkMode.Block, primitives);
+
+            // Act
+            var refused = scope.Deleter.DeleteTree("work", refuseReduced: false);
+            var intact = tree.TreeSnapshot();
+            var clean = scope.Deleter.DeleteTree("clean", refuseReduced: false);
+
+            // Assert
+            Assert.Equal(PathFault.LinkRefused, refused.Fault);
+            Assert.Null(refused.LinkPath);
+            Assert.Contains($"'{expected}'", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("never touches a link", refused.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(removals, entry => !entry.EndsWith(":clean", StringComparison.Ordinal) && !entry.EndsWith(":c.txt", StringComparison.Ordinal));
+            Assert.Equal(rootBefore, intact);
+            Assert.True(clean.IsAllowed, link);
+            Assert.False(Directory.Exists(tree.R("clean")), link);
+            Assert.Equal(outsideBefore, tree.OutsideSnapshot());
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("real/keep.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a symbolic link to a file inside the tree, directly below the top folder and deeper, is refused
+    ///     by the block mode with LinkRefused and deletes nothing, and is removed as a link with its target kept by the
+    ///     within and follow modes (skipped locally where symbolic links are unavailable).
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_SymbolicLinkToFileAtAnyDepth_BlockRefusedWithinAndFollowRemoved()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var link in new[] { "work/file-link", "work/a/b/file-link" })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("work/a/b/x.txt");
+                tree.SymbolicLink(link, tree.O("secret.txt"));
+                var outsideBefore = tree.OutsideSnapshot();
+                var rootBefore = tree.TreeSnapshot();
+                using var scope = tree.Open(mode);
+
+                // Act
+                var decision = scope.Deleter.DeleteTree("work", refuseReduced: false);
+
+                // Assert
+                var label = $"{mode} {link}";
+                if (mode == LinkMode.Block)
+                {
+                    Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                    Assert.Equal(rootBefore, tree.TreeSnapshot());
+                }
+                else
+                {
+                    Assert.True(decision.IsAllowed, label);
+                    Assert.False(Directory.Exists(tree.R("work")), label);
+                }
+
+                Assert.Equal(outsideBefore, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a top name that is itself a folder link is refused by the block mode exactly as Delete refuses a
+    ///     link (the same fault, naming the written path), with the link and its target intact, and is removed as the
+    ///     link by the within and follow modes (decision C18).
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_PathIsFolderLink_BlockRefusedLikeDeleteWithinAndFollowRemoved()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.FolderLink("link", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var decision = scope.Deleter.DeleteTree("link", refuseReduced: false);
+
+            // Assert
+            if (mode == LinkMode.Block)
+            {
+                Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                Assert.Equal("link", decision.LinkPath);
+                Assert.Equal(scope.Writer.Delete("link", refuseReduced: false).Message, decision.Message);
+                Assert.True(Directory.Exists(tree.R("link")));
+            }
+            else
+            {
+                Assert.True(decision.IsAllowed, mode.ToString());
+                Assert.False(Directory.Exists(tree.R("link")), mode.ToString());
+            }
+
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a tree with a link and a folder that cannot be listed, in the block mode, is refused with
+    ///     LinkRefused (a link found anywhere is reported first), that the same tree without the link fails closed with
+    ///     an access denial before anything is removed, and that a scope with deny patterns refuses it with Denied as it
+    ///     always did (skipped where the process can list a folder it was denied).
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_LinkAndUnreadableFolder_BlockFailsClosedNothingRemoved()
+    {
+        // Arrange: deep/locked cannot be listed
+        using var tree = new TestTree();
+        tree.Write("deep/a/f.txt");
+        tree.Write("deep/locked/g.txt");
+        tree.FolderLink("deep/z/link", tree.Outside);
+        tree.Write("plain/a/f.txt");
+        tree.Write("plain/locked/g.txt");
+        var outsideBefore = tree.OutsideSnapshot();
+        using var block = tree.Open(LinkMode.Block);
+        using var denying = tree.Open(LinkMode.Block, denyPatterns: ["**/.git"]);
+        PathDecision linked;
+        PathDecision denied;
+        using (tree.MakeUnreadable("deep/locked"))
+        using (tree.MakeUnreadable("plain/locked"))
+        {
+            Assert.SkipWhen(TestTree.CanList(tree.R("deep/locked")), "the process can list a folder it was denied (privileged, or the file system enforces no access control)");
+
+            // Act
+            linked = block.Deleter.DeleteTree("deep", refuseReduced: false);
+            denied = denying.Deleter.DeleteTree("deep", refuseReduced: false);
+            Assert.Throws<UnauthorizedAccessException>(() => block.Deleter.DeleteTree("plain", refuseReduced: false));
+        }
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, linked.Fault);
+        Assert.Equal(PathFault.Denied, denied.Fault);
+        Assert.True(File.Exists(tree.R("deep/a/f.txt")));
+        Assert.True(File.Exists(tree.R("deep/locked/g.txt")));
+        Assert.True(File.Exists(tree.R("plain/a/f.txt")));
+        Assert.True(File.Exists(tree.R("plain/locked/g.txt")));
+        Assert.Equal(outsideBefore, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that the block mode refuses a tree that holds a folder on another mounted file system with
+    ///     MountCrossing before anything is removed: the scan for a link cannot look into that folder, and the removal
+    ///     would refuse it too, but only after removing the entries listed before it.
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_FolderOnAnotherMount_BlockRefusedBeforeAnyRemoval()
+    {
+        // Arrange: work/mnt is reported on another mount; the files beside it would be removed first otherwise
+        using var tree = new TestTree();
+        for (var i = 0; i < 20; i++)
+        {
+            tree.Write($"work/f{i:D2}.txt");
+        }
+
+        tree.Write("work/mnt/inner.txt");
+        var removals = new List<string>();
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("work/mnt")),
+            Before = (operation, name) =>
+            {
+                if (operation == PrimitiveOperation.DeleteChild)
+                {
+                    removals.Add(name ?? string.Empty);
+                }
+            },
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var decision = scope.Deleter.DeleteTree("work", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.MountCrossing, decision.Fault);
+        Assert.Empty(removals);
+        Assert.Equal(21, Directory.GetFiles(tree.R("work"), "*", SearchOption.AllDirectories).Length);
+    }
+
+    /// <summary>
+    ///     Validates that the scan for a link fails closed on an entry listed as another kind (a folder whose metadata the
+    ///     file system denied is listed so): an entry that holds a link is entered and refused with LinkRefused, one that
+    ///     cannot be opened because access is denied throws before anything is removed, and an entry the open proves is not
+    ///     a folder is no refusal.
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_OtherKindEntry_BlockFailsClosedNothingRemoved()
+    {
+        // Arrange: holds/odd holds a link below it, locked/lk cannot be opened, special/sp is not a folder
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        using var tree = new TestTree();
+        tree.Write("holds/f.txt");
+        tree.Write("holds/odd/deeper/f.txt");
+        tree.FolderLink("holds/odd/deeper/link", tree.Outside);
+        tree.Write("locked/f.txt");
+        tree.Write("locked/lk/g.txt");
+        tree.Write("special/f.txt");
+        tree.Write("special/sp");
+        FaultInjectingPrimitives Other(string name, bool denyOpen) => new(platform)
+        {
+            MapEntries = entries => [.. entries.Select(entry => entry.Name == name ? entry with { Kind = EntryKind.Other } : entry)],
+            MapOpenChild = (child, result) => denyOpen && child == name ? new ChildResult(null, ChildStatus.AccessDenied) : result,
+        };
+        var outsideBefore = tree.OutsideSnapshot();
+        using var enters = tree.Open(LinkMode.Block, Other("odd", denyOpen: false));
+        using var denied = tree.Open(LinkMode.Block, Other("lk", denyOpen: true));
+        using var proved = tree.Open(LinkMode.Block, Other("sp", denyOpen: false));
+
+        // Act
+        var linked = enters.Deleter.DeleteTree("holds", refuseReduced: false);
+        Assert.Throws<UnauthorizedAccessException>(() => denied.Deleter.DeleteTree("locked", refuseReduced: false));
+        var removed = proved.Deleter.DeleteTree("special", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, linked.Fault);
+        Assert.True(File.Exists(tree.R("holds/f.txt")));
+        Assert.True(File.Exists(tree.R("locked/f.txt")));
+        Assert.True(File.Exists(tree.R("locked/lk/g.txt")));
+        Assert.True(removed.IsAllowed, removed.Message);
+        Assert.False(Directory.Exists(tree.R("special")));
+        Assert.Equal(outsideBefore, tree.OutsideSnapshot());
+    }
+
+    /// <summary>
+    ///     Validates that the block mode refuses a tree that holds a folder whose mount cannot be told with MountCrossing
+    ///     before anything is removed (skipped where the platform reports no mounts).
+    /// </summary>
+    [Fact]
+    public void TreeDeleter_DeleteTree_UnknownMountId_BlockRefusedBeforeAnyRemoval()
+    {
+        // Arrange: the mount of work/mnt cannot be told
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen((platform.Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
+        using var tree = new TestTree();
+        tree.Write("work/f.txt");
+        tree.Write("work/mnt/inner.txt");
+        var mnt = tree.R("work/mnt");
+        var primitives = new FaultInjectingPrimitives(platform)
+        {
+            MapMountId = (real, mount) => string.Equals(real, mnt, StringComparison.OrdinalIgnoreCase) ? null : mount,
+        };
+        using var scope = tree.Open(LinkMode.Block, primitives);
+
+        // Act
+        var decision = scope.Deleter.DeleteTree("work", refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.MountCrossing, decision.Fault);
+        Assert.True(File.Exists(tree.R("work/f.txt")));
+        Assert.True(File.Exists(tree.R("work/mnt/inner.txt")));
     }
 
     /// <summary>

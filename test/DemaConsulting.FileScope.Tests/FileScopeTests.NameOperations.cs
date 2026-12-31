@@ -180,11 +180,12 @@ public partial class FileScopeTests
     }
 
     /// <summary>
-    ///     Validates that DeleteTree is unchanged by the name rules of Delete (decision C15 records it as a separate
-    ///     question): a path that is itself a link is removed as the link, never entered, at every level including Block.
+    ///     Validates the link rule of decision C18 for a path that is itself a link: DeleteTree at Block refuses it exactly
+    ///     as Delete does (G1: the same fault, the same message, naming the written path) and keeps the link and its
+    ///     target, and Within and Follow remove the link as a name, never entering it.
     /// </summary>
     [Fact]
-    public void FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel()
+    public void FileScope_DeleteTree_LinkAtName_BlockRefusedLikeDeleteWithinAndFollowRemovedTargetKept()
     {
         foreach (var mode in Enum.GetValues<LinkMode>())
         {
@@ -195,12 +196,217 @@ public partial class FileScopeTests
             using var scope = tree.OpenScope(mode);
 
             // Act
-            scope.DeleteTree("out");
+            var removed = scope.TryDeleteTree("out", out var decision);
+            var asDelete = scope.TryDelete("out", out var deleteDecision);
 
             // Assert
-            Assert.False(Directory.Exists(tree.R("out")), mode.ToString());
+            var label = mode.ToString();
+            if (mode == LinkMode.Block)
+            {
+                Assert.False(removed, label);
+                Assert.False(asDelete, label);
+                Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                Assert.Equal(deleteDecision.Fault, decision.Fault);
+                Assert.Equal(deleteDecision.Message, decision.Message);
+                Assert.Equal("out", decision.LinkPath);
+                Assert.True(Directory.Exists(tree.R("out")), label);
+                Assert.Throws<PathAccessException>(() => scope.DeleteTree("out"));
+            }
+            else
+            {
+                Assert.True(removed, label);
+                Assert.False(Directory.Exists(tree.R("out")), label);
+            }
+
             Assert.Equal(before, tree.OutsideSnapshot());
         }
+    }
+
+    /// <summary>
+    ///     Validates the owner decision C18 for a folder link inside a tree, with a link that needs no privilege (a
+    ///     junction on Windows), directly below the top folder and deeper, to the outside and to a folder under the root:
+    ///     DeleteTree at Block is refused with LinkRefused (both forms, naming the link below the top folder), the whole
+    ///     tree is intact afterwards (nothing was deleted first) and no link target was touched; Within and Follow remove
+    ///     the tree with the link removed as a name, the target kept.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_FolderLinkInTree_BlockRefusedNothingDeletedWithinAndFollowRemovedTargetKept()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var (link, inside) in new[] { ("work/link", false), ("work/a/b/c/link", false), ("work/a/link-in", true) })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("real/keep.txt", "KEEP");
+                tree.Write("work/top.txt");
+                tree.Write("work/a/b/c/deep.txt");
+                tree.Write("work/z/last.txt");
+                tree.FolderLink(link, inside ? tree.R("real") : tree.Outside);
+                var rootBefore = tree.TreeSnapshot();
+                var outsideBefore = tree.OutsideSnapshot();
+                using var scope = tree.OpenScope(mode);
+
+                // Act
+                var removed = scope.TryDeleteTree("work", out var decision);
+
+                // Assert
+                var label = $"{mode} {link}";
+                if (mode == LinkMode.Block)
+                {
+                    Assert.False(removed, label);
+                    Assert.Equal(PathFault.LinkRefused, decision.Fault);
+                    Assert.Contains($"'{link["work/".Length..]}'", decision.Message, StringComparison.Ordinal);
+                    Assert.Equal(PathFault.LinkRefused, Assert.Throws<PathAccessException>(() => scope.DeleteTree("work")).Fault);
+                    Assert.Equal(rootBefore, tree.TreeSnapshot());
+                }
+                else
+                {
+                    Assert.True(removed, label);
+                    Assert.False(Directory.Exists(tree.R("work")), label);
+                }
+
+                Assert.Equal("KEEP", File.ReadAllText(tree.R("real/keep.txt")));
+                Assert.Equal(outsideBefore, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates decision C18 for a symbolic link to a file inside a tree, directly below the top folder and deeper
+    ///     (skipped without the privilege on Windows, failed when the run requires links): refused at Block with nothing
+    ///     deleted, removed as a name at Within and Follow with the target kept; and a file link at the path itself is
+    ///     refused at Block as Delete refuses it.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_SymbolicLinkToFileInTree_BlockRefusedNothingDeletedWithinAndFollowRemoved()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            foreach (var link in new[] { "work/file-link", "work/a/b/file-link" })
+            {
+                // Arrange
+                using var tree = new TestTree();
+                tree.Write("work/a/b/x.txt");
+                tree.SymbolicLink(link, tree.O("secret.txt"));
+                tree.SymbolicLink("top-link", tree.O("f.txt"));
+                var rootBefore = tree.TreeSnapshot();
+                var outsideBefore = tree.OutsideSnapshot();
+                using var scope = tree.OpenScope(mode);
+
+                // Act
+                var tree1 = scope.TryDeleteTree("work", out var treeDecision);
+                var named = scope.TryDeleteTree("top-link", out var namedDecision);
+
+                // Assert
+                var label = $"{mode} {link}";
+                if (mode == LinkMode.Block)
+                {
+                    Assert.False(tree1, label);
+                    Assert.False(named, label);
+                    Assert.Equal(PathFault.LinkRefused, treeDecision.Fault);
+                    Assert.Equal(PathFault.LinkRefused, namedDecision.Fault);
+                    Assert.Equal("top-link", namedDecision.LinkPath);
+                    Assert.Equal(rootBefore, tree.TreeSnapshot());
+                }
+                else
+                {
+                    Assert.True(tree1, label);
+                    Assert.True(named, label);
+                    Assert.False(Directory.Exists(tree.R("work")), label);
+                    Assert.False(File.Exists(tree.R("top-link")), label);
+                }
+
+                Assert.Equal(outsideBefore, tree.OutsideSnapshot());
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Guard (it passes before and after decision C18): a tree with no link in it, however deep and wide, is still
+    ///     deleted whole at every level including Block, and its sibling that holds a link is untouched.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_TreeWithoutLink_DeletedAtEveryLevel()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("work/top.txt");
+            tree.Write("work/a/b/c/deep.txt");
+            tree.Folder("work/empty/inner");
+            tree.Write("linked/keep.txt");
+            tree.FolderLink("linked/out", tree.Outside);
+            var before = tree.OutsideSnapshot();
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var removed = scope.TryDeleteTree("work", out var decision);
+
+            // Assert
+            Assert.True(removed, $"{mode} {decision.Message}");
+            Assert.False(Directory.Exists(tree.R("work")), mode.ToString());
+            Assert.True(File.Exists(tree.R("linked/keep.txt")), mode.ToString());
+            Assert.True(Directory.Exists(tree.R("linked/out")), mode.ToString());
+            Assert.Equal(before, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
+    ///     Validates the order of the refusals of DeleteTree at Block around decision C18: a denied entry in the tree is
+    ///     refused with Denied before a link in it is looked at (a link is never named in a tree that holds a denied
+    ///     entry), a root the tree holds with NotRegularFile before either, a tree that holds a link and a folder that
+    ///     cannot be listed with LinkRefused when the scope has no deny patterns and with Denied when it has, and a tree
+    ///     with such a folder and no link with an access denial (skipped where the process can list a folder it was
+    ///     denied); nothing is deleted in any case.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_LinkInTree_BlockFaultOrderAndUnreadableFolderFailsClosed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("denied/.git/HEAD");
+        tree.FolderLink("denied/link", tree.Outside);
+        tree.Write("holder/nested/n.txt");
+        tree.FolderLink("holder/link", tree.Outside);
+        tree.Write("locked/a/f.txt");
+        tree.Write("locked/locked/g.txt");
+        tree.FolderLink("locked/z/link", tree.Outside);
+        tree.Write("nolink/a/f.txt");
+        tree.Write("nolink/locked/g.txt");
+        var outsideBefore = tree.OutsideSnapshot();
+        using var denying = tree.OpenScopeRoots(LinkMode.Block, [tree.Root, tree.R("holder/nested")], denyPatterns: ["**/.git"]);
+        using var plain = tree.OpenScopeRoots(LinkMode.Block, [tree.Root, tree.R("holder/nested")]);
+
+        // Act
+        var deniedTree = denying.TryDeleteTree("denied", out var deniedDecision);
+        var holderTree = plain.TryDeleteTree("holder", out var holderDecision);
+        PathDecision unreadablePlain;
+        PathDecision unreadableDenying;
+        using (tree.MakeUnreadable("locked/locked"))
+        using (tree.MakeUnreadable("nolink/locked"))
+        {
+            Assert.SkipWhen(TestTree.CanList(tree.R("locked/locked")), "the process can list a folder it was denied (privileged, or the file system enforces no access control)");
+            plain.TryDeleteTree("locked", out unreadablePlain);
+            denying.TryDeleteTree("locked", out unreadableDenying);
+            Assert.Throws<UnauthorizedAccessException>(() => plain.TryDeleteTree("nolink", out _));
+        }
+
+        // Assert
+        Assert.False(deniedTree);
+        Assert.Equal(PathFault.Denied, deniedDecision.Fault);
+        Assert.False(holderTree);
+        Assert.Equal(PathFault.NotRegularFile, holderDecision.Fault);
+        Assert.Equal(PathFault.LinkRefused, unreadablePlain.Fault);
+        Assert.Equal(PathFault.Denied, unreadableDenying.Fault);
+        Assert.True(File.Exists(tree.R("denied/.git/HEAD")));
+        Assert.True(File.Exists(tree.R("holder/nested/n.txt")));
+        Assert.True(File.Exists(tree.R("locked/a/f.txt")));
+        Assert.True(File.Exists(tree.R("locked/locked/g.txt")));
+        Assert.True(File.Exists(tree.R("nolink/a/f.txt")));
+        Assert.True(File.Exists(tree.R("nolink/locked/g.txt")));
+        Assert.Equal(outsideBefore, tree.OutsideSnapshot());
     }
 
     /// <summary>

@@ -162,18 +162,23 @@ public partial class FileScopeTests
     }
 
     /// <summary>
-    ///     Guard (it passes before and after the rule): a tree that holds no root is still deleted, with a link inside it
-    ///     removed as the link and its target kept, and the decision form reports success.
+    ///     Guard for the root rule: a tree that holds no root is still deleted, with a link inside it removed as the link
+    ///     and its target kept where the scope allows a link to be touched (within), and without one at block, which
+    ///     refuses a tree that holds a link (decision C18); the decision form reports success.
     /// </summary>
     [Fact]
-    public void FileScope_DeleteTree_TreeWithoutRootAndWithLinks_StillDeleted()
+    public void FileScope_DeleteTree_TreeWithoutRoot_StillDeletedLinkRemovedWhereAllowed()
     {
         foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
         {
             // Arrange
             using var tree = new TestTree();
             BuildRootRuleTree(tree);
-            tree.FolderLink("w/plain/sub/link", tree.Outside);
+            if (mode == LinkMode.Within)
+            {
+                tree.FolderLink("w/plain/sub/link", tree.Outside);
+            }
+
             var before = tree.OutsideSnapshot();
             using var scope = OpenRootRuleScope(tree, mode);
 

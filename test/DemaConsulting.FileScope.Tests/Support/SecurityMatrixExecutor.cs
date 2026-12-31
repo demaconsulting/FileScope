@@ -308,7 +308,7 @@ internal static class SecurityMatrixExecutor
             case "create-new":
                 return added.Count > 0 ? "created" : "unchanged";
             case "delete" or "delete-tree" or "delete-empty" or "delete-if":
-                return ClassifyDelete(s, o, final, removed);
+                return ClassifyDelete(s, o, final, removed, NameWasLink(f, s, before));
             case "move":
                 return ClassifyMove(s, before, after, modified);
             default:
@@ -357,15 +357,34 @@ internal static class SecurityMatrixExecutor
     /// <param name="o">What the call did.</param>
     /// <param name="final">The entry at the final name.</param>
     /// <param name="removed">The entries that disappeared.</param>
-    /// <returns>The effect identifier.</returns>
-    private static string ClassifyDelete(ScenarioSpec s, Outcome o, string? final, List<string> removed)
+    /// <param name="nameWasLink">True when a tree deletion was asked to delete a path that is itself a link.</param>
+    /// <returns>The effect identifier of the matrix.</returns>
+    private static string ClassifyDelete(ScenarioSpec s, Outcome o, string? final, List<string> removed, bool nameWasLink)
     {
         if (removed.Count == 0 || (s.Op == "delete-if" && !o.Deleted))
         {
             return "unchanged";
         }
 
-        return Fixture.IsLink(final) ? "link-removed" : "deleted";
+        return Fixture.IsLink(final) || nameWasLink ? "link-removed" : "deleted";
+    }
+
+    /// <summary>
+    ///     Tells whether the path of a tree deletion named a link before the call (the link is then removed as a name).
+    /// </summary>
+    /// <param name="f">The fixture.</param>
+    /// <param name="s">The scenario.</param>
+    /// <param name="before">The tree before.</param>
+    /// <returns>True when the root-relative path of the scenario was a link.</returns>
+    private static bool NameWasLink(Fixture f, ScenarioSpec s, SortedDictionary<string, string> before)
+    {
+        if (s.Op != "delete-tree" || s.Path is null || Path.IsPathRooted(s.Path))
+        {
+            return false;
+        }
+
+        var key = Path.GetRelativePath(f.Tree.Base, f.Tree.R(s.Path)).Replace('\\', '/');
+        return before.TryGetValue(key, out var description) && description.StartsWith("L:", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -580,18 +599,33 @@ internal static class SecurityMatrixExecutor
                     t.FolderLink("one/lnk", t.R("one"));
                     OtherFolder = SecondVolume.CreateFolder();
                     break;
-                case "roots" or "roots-hard":
+                case "roots" or "roots-hard" or "roots-file-links":
                     t.Write("a.txt", "A");
                     t.Write("holder/inner/x.txt", "X");
                     t.Write("holder/other.txt", "H");
                     t.Write("sub/shared.txt", "SHARED");
                     t.Write("sub/other.txt", "OTHER");
+                    t.Write("plain/f.txt", "PLAIN");
+                    t.Write("plain/sub/deep/g.txt", "G");
                     t.Write("free/f.txt", "FREE");
                     t.FolderLink("free/lnk", t.Outside);
+                    t.Write("deep/a/b/x.txt", "X");
+                    t.FolderLink("deep/a/b/lnk", t.Outside);
+                    t.Write("target-in/keep.txt", "KEEP");
+                    t.Write("deep-in/y.txt", "Y");
+                    t.FolderLink("deep-in/lnk", t.R("target-in"));
                     t.Folder("empty-root");
                     if (name == "roots-hard")
                     {
                         t.HardLink("hl-shared.txt", t.R("sub/shared.txt"));
+                    }
+
+                    if (name == "roots-file-links")
+                    {
+                        t.Write("free-file/f.txt", "FREE");
+                        t.SymbolicLink("free-file/file-link", t.O("f.txt"));
+                        t.Write("deep-file/a/b/x.txt", "X");
+                        t.SymbolicLink("deep-file/a/b/file-link", t.O("secret.txt"));
                     }
 
                     Roots = [t.Root, t.R("holder/inner"), t.R("empty-root"), t.R("sub/shared.txt"), t.O("secret.txt")];

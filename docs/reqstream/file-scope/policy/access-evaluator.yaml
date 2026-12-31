@@ -254,6 +254,19 @@ sections:
                 tests:
                   - AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode
 
+              - id: FileScope-Policy-AccessEvaluator-LinkInTree
+                title: >-
+                  The AccessEvaluator unit shall decide a link found inside a tree that is being deleted: refuse it at the
+                  block level with the LinkRefused fault, naming the link below the top folder in the hint and leaving the
+                  link path unset, allow it at the within and follow levels, report only the block level as one that asks
+                  for the scan, and refuse a null argument.
+                justification: |
+                  Decomposes FileScope-Policy-TreeLinkRule (decision C18). The block level never touches a link, so a tree
+                  that holds one is not deleted; the traversal is the tree deleter's and the decision is one place, beside the
+                  rule for a link at a name (FileScope-Policy-AccessEvaluator-NameEntry).
+                tests:
+                  - AccessEvaluator_CheckLinkInTree_BlockRefusedNamingLinkWithinAndFollowAllowed
+
               - id: FileScope-Policy-AccessEvaluator-FolderCreation
                 title: >-
                   The AccessEvaluator unit shall decide the creation of a folder at one place, after the name is known to

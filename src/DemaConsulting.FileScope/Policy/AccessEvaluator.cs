@@ -179,7 +179,8 @@ internal sealed class AccessEvaluator
     /// <remarks>
     ///     <para>
     ///         The name rules of decision C14 (G1 and G2), shared by every such operation so that one place decides them
-    ///         (today <see cref="OutputWriter.Delete"/>). A name operation removes or replaces the name and never follows
+    ///         (<see cref="OutputWriter.Delete"/> and, for a link at the top name, the tree deletion, decision C18). A
+    ///         name operation removes or replaces the name and never follows
     ///         a link at it, so a link is decided by the link mode as a name and not by where it points: the block mode
     ///         refuses it with <see cref="PathFault.LinkRefused"/>, naming the link in the caller's text (the block mode
     ///         never touches a link), and the within and follow modes allow it, the name alone being acted on. A
@@ -223,6 +224,45 @@ internal sealed class AccessEvaluator
 
         return PathDecision.Allow(input);
     }
+
+    /// <summary>
+    ///     Gets a value indicating whether the scope never touches a link, so a tree that holds one is not deleted
+    ///     (decision C18): the block mode.
+    /// </summary>
+    public bool RefusesLinkInTree => Roots.Mode == LinkMode.Block;
+
+    /// <summary>
+    ///     Decides whether a tree may be deleted when it holds a link below its top name, from the first link found.
+    /// </summary>
+    /// <remarks>
+    ///     The tree deletion's own rule of decision C18, the counterpart of <see cref="CheckNameEntry"/> for a link that is
+    ///     not at the written name but inside the tree: the block mode never touches a link, not even to remove it, so a
+    ///     tree that holds a link anywhere below its top name is refused with <see cref="PathFault.LinkRefused"/> and
+    ///     nothing is removed; the within and follow modes allow it, the tree deletion removing the link as a name and
+    ///     never following it. The hint names the link by its path below the top name (a name the file system listed in
+    ///     a tree that holds nothing denied, never a link's target); <see cref="PathDecision.LinkPath"/> stays
+    ///     <see langword="null"/> because the link is not a component of the path the caller wrote.
+    /// </remarks>
+    /// <param name="input">The path of the tree as the caller wrote it.</param>
+    /// <param name="relative">The path of the link below the top name, with <c>/</c> as the separator.</param>
+    /// <returns>Refused with <see cref="PathFault.LinkRefused"/> in the block mode; allowed otherwise.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
+    public PathDecision CheckLinkInTree(string input, string relative)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(relative);
+        return RefusesLinkInTree
+            ? PathDecision.RefuseLink(input, linkPath: null, LinkInTreeHint(relative))
+            : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Builds the hint of the refusal of a tree that holds a link.
+    /// </summary>
+    /// <param name="relative">The path of the link below the top name.</param>
+    /// <returns>The hint.</returns>
+    private static string LinkInTreeHint(string relative) =>
+        $"the tree holds the symbolic link or junction {PathMessages.Quote(relative)}, and the block mode never touches a link, not even to remove it; remove the link by other means, or use the within or follow link mode, which remove it as a name";
 
     /// <summary>
     ///     Decides whether an entry may be deleted, replaced, or moved, by identity: no operation of a scope ever destroys

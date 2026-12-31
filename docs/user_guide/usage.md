@@ -1025,11 +1025,15 @@ delete it, so the cleanup gives nobody a way to delete a file they could not del
 ## Deleting a Folder Tree
 
 ```csharp
-scope.DeleteTree("artifacts");   // removes links as links, never enters them
+scope.DeleteTree("artifacts");   // removes links as links, never enters them (a block scope refuses a tree with a link)
 ```
 
-`DeleteTree` never follows a link: a symbolic link or Windows junction inside the tree is removed as a link and its
-target is untouched. It clears the read-only attribute on Windows where needed. A missing entry at the top is
+`DeleteTree` never follows a link: at `follow` and `within` a symbolic link or Windows junction inside the tree is
+removed as a link and its target is untouched. **At `block`, which never touches a link, a tree that contains a link at
+any depth, and a path that is itself a link, is refused with `LinkRefused` before anything is removed** (decision C18):
+the message names the first link found, the whole tree stays as it was, and no target is touched. Remove the link by
+other means, or use a scope at `within` or `follow`, to delete such a tree. It clears the read-only attribute on Windows
+where needed. A missing entry at the top is
 `NotFound` (`TryDeleteTree` returns it); a missing entry found inside the tree is ignored. A read-only scope refuses it,
 and a contained scope refuses a path outside the roots. **A root is never deleted** (decision C16): a folder that is a
 root or holds a nested root (or the folder of a file root's file) is refused with `NotRegularFile` before anything is

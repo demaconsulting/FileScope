@@ -42,7 +42,7 @@ public AtomicWriteStream OpenWriteAtomic(string path);             // commit, th
 public bool TryOpenWriteAtomic(string path, out AtomicWriteStream? stream, out PathDecision decision);
 public void Write(string path, Action<Stream> write);              // replaced when the action returns
 public bool TryWrite(string path, Action<Stream> write, out PathDecision decision);
-public void DeleteTree(string path);                               // links removed as links
+public void DeleteTree(string path);                               // links removed as links (Block refuses a tree with a link)
 public bool TryDeleteTree(string path, out PathDecision decision);
 public void DeleteEmptyFolder(string path);                        // empty, not a link; else refused
 public bool TryDeleteEmptyFolder(string path, out PathDecision decision);
@@ -273,8 +273,9 @@ that opens the destination for writing in place; `CreateOrReplace` replaces it a
 **Tree deletion** - `TryDeleteTree` runs `CheckChange` and then `TreeDeleter.DeleteTree` (see *TreeDeleter*): a file, a
 link, or a folder with everything below it is removed without following links, a missing path is `NotFound`, a read-only
 scope refuses it with `Denied`, and in the contained modes the path must be below a root (a root itself is refused).
-`DeleteTree` throws the refusal's exception and passes `refuseReduced` set to `RefusesUnreported`; `Delete` still
-removes one file or link and refuses a folder, and `DeleteEmptyFolder` removes an empty folder.
+`DeleteTree` throws the refusal's exception and passes `refuseReduced` set to `RefusesUnreported`; at `Block` a path
+that is itself a link, or a folder that holds a link at any depth, is refused with `LinkRefused` (decision C18);
+`Delete` still removes one file or link and refuses a folder, and `DeleteEmptyFolder` removes an empty folder.
 
 **Throwing forms** - `OpenRead`, `List`, and `GetInfo` call their `TryX` form and throw `decision.ToException()` on a
 refusal, so the decision and the exception carry the same fault, message, and hint. The forms whose result cannot carry

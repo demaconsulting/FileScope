@@ -324,6 +324,9 @@ after 1.0, rejecting something that used to work is a breaking change, so each s
 - **C17 - Deny patterns** (2026-12-30): `ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics` (issue 58): a
   narrowing rule decided on the real path of every opened entry and on the exact name every operation will use, at both
   ends of a move, refused at `Follow`; below.
+- **C18 - `DeleteTree` at `Block` refuses a tree that contains a link** (owner decision; extends G1 to trees): a link
+  anywhere below the top name, or at the top name, is refused with `LinkRefused` before anything is removed; `Within`
+  and `Follow` still remove it as a name; below.
 - **D1 - Central type name**: `DemaConsulting.FileScope.Scope`.
 - **D2 - Hard links in contained modes**: Reading or reporting the metadata or existence of a file with more than one
   hard link is refused; so is writing it, as decision C13 states; the planned in-place rewrite will refuse it too.
@@ -418,11 +421,12 @@ already allowed.
   refused with `LinkRefused`, naming the link: `Block` never touches a link, in any operation. **This reverses the rule
   "`Delete` removes the link itself at every level"** of 0.1.0 to 0.3.0 (C13 and the `Delete` design): at `Within` and
   `Follow` the link is still removed, never its target. A tool that removes a stale link at `Block` must use a scope at
-  a lower level, or remove it by other means. `DeleteTree`, `DeleteEmptyFolder`, and `DeleteIf` are unchanged by this
+  a lower level, or remove it by other means. `DeleteEmptyFolder` and `DeleteIf` are unchanged by this
   rule, except that decision C16 (below) adds the refusal of a root:
-  `DeleteEmptyFolder` and `DeleteIf` already refuse a link at the name at every level, and `DeleteTree` still removes a
-  link inside the tree, or a path that is itself a link, as the link (never entered); whether `Block` should refuse that
-  too is a separate decision, not made here.
+  `DeleteEmptyFolder` and `DeleteIf` already refuse a link at the name at every level. `DeleteTree` was left open here
+  (it removed a link inside the tree, or a path that is itself a link, as the link, never entered); **decision C18
+  (below) closes it: `DeleteTree` at `Block` refuses a tree that contains a link, and a path that is itself a link,
+  with `LinkRefused`, before anything is removed**, and `Within` and `Follow` still remove the link as a name.
 - **G2 - A hard-linked name is deleted or moved only with `AllowHardLinks`** (implemented for `Delete` and for `Move`).
   `Delete` and `Move` of a name that is a hard-linked file, in the contained modes, is refused with `HardLinkRefused`
   unless the scope sets `AllowHardLinks`; with it the operation acts on the name (the other names keep the file).
@@ -493,7 +497,8 @@ order):
    holds a root (`NotRegularFile`) and the file of a file root (`Denied`); a folder moved into itself or its own subtree
    (`Unsupported`); and an existing destination (`Exists`). The deny patterns of a move, `CheckMoveEnds`, follow these
    checks and no folder is created before it; `CreateFolder` re-checks the deny patterns immediately before it creates
-   (`CheckFolderCreation`), and `DeleteTree` scans after the root rule and before the first removal. The root refusal of
+   (`CheckFolderCreation`), and `DeleteTree` scans after the root rule and before the first removal: first for a denied
+   entry, then, at `Block`, for a link (decision C18). The root refusal of
    decision C16 is decided at the same place for every operation, by `AccessEvaluator.CheckRootEntry`: after the name
    rules and after a missing name (`NotFound`) and a folder where a file is meant (`NotRegularFile`), and before
    anything is created or removed: `Delete` and `DeleteIf` (after the open decision, before the predicate runs) refuse
@@ -697,8 +702,9 @@ Conflicts with earlier decisions, resolved to the most conservative (refusing) r
 root "behaves exactly like a folder root that contains only that file", and `RootSet.RootFor` that a file root never
 narrows a folder root; a host that grants a file both ways used to be able to change it through the folder root. Reads
 are unchanged, but a **change** to the file of a file root is refused by identity even through a folder root, as R26
-always intended (it was enforced by path at the gate only). `DeleteTree` was "unchanged" by decision C14 (G1 is not
-extended to it): its link handling is unchanged, and the root refusal is added. A root that cannot be placed (its path
+always intended (it was enforced by path at the gate only). `DeleteTree` was "unchanged" by decision C14 (G1 was not
+extended to it; decision C18 below extends it later): its link handling was unchanged by this rule, and the root
+refusal is added. A root that cannot be placed (its path
 cannot be walked by names) makes `DeleteTree` of any folder refuse, exactly as `Move` already behaves (fail closed).
 
 What the rule cannot close on Linux and macOS, because a deletion or a rename has no form by descriptor: a root or a
@@ -820,6 +826,54 @@ filter that the host writes itself decides on the spelling the model gave. Decid
 and the name that will actually be used closes alias, case, link, and prefix games by construction, and deciding at
 every operation (including both ends of a move and a tree deletion) closes the "move it out, then read it" and "delete
 around it" routes. Making it a narrowing rule means no combination of settings can grant more than the roots do.
+
+### C18 - `DeleteTree` at `Block` Refuses a Tree That Contains a Link
+
+Decided by the owner on 2026-12-30, as the answer to the question decision C14 (G1) left open: "whether `Block` should
+refuse that too is a separate decision, not made here". **`DeleteTree` at `Block` refuses a tree that contains a
+symbolic link or junction anywhere inside it**, at any depth, with `LinkRefused`, **before anything is removed**. It is
+G1 applied to a tree: `Block` never touches a link, in any operation, so it does not delete one either, whether the link
+is the target of the call (`Delete`) or lies in what the call deletes (`DeleteTree`). `Within` and `Follow` are
+unchanged: they remove the link as a name and never follow it, and its target is never listed, entered, or touched. No
+new `PathFault` and no new public member: the fault is the one `Delete` uses for a link at `Block`.
+
+- **What is refused.** A folder that holds a link of any kind (a link to a folder, a junction, a link to a file, a
+  dangling link; the target is never looked at) at any depth below it; and, as `Delete` refuses it, a path that is
+  itself a link (the same fault, the same message, `LinkPath` naming the written path, by
+  `AccessEvaluator.CheckNameEntry`). G1 lists the link at the top name together with the link inside the tree as the one
+  open question, and a `DeleteTree` that removed a link at its top name would be a way around G1, so both are decided
+  alike.
+- **The scan comes first.** `TreeDeleter.DeleteTree` scans the tree after the root rule (C16) and the deny scan (C17)
+  and before the first removal, exactly where those pre-scans already stand, and only when the scope's link mode is
+  `Block` (`AccessEvaluator.RefusesLinkInTree`). The scan opens the top folder and every folder below it without
+  following a link, one level at a time through the handle of the parent, lists each, and stops at the first link
+  (`AccessEvaluator.CheckLinkInTree`). Nothing is removed before it ends, so a refusal leaves the whole tree and every
+  target as they were. The deny scan comes first so that a tree that holds a denied entry is `Denied` (the deny rule
+  discloses less) and a link is never named in it.
+- **A tree that cannot be fully looked at fails closed, and a link is reported first.** A folder on another mounted file
+  system, or whose mount cannot be told, is `MountCrossing`, a tree deeper than the removal's limit (2000 levels) is
+  `Changed`, and a folder that cannot be read throws `UnauthorizedAccessException`: the faults the removal would give
+  for the same folder, now before anything is removed. The scan skips such a folder, looks at the rest, and reports a
+  link if it finds one (so the answer does not depend on the order in which the file system lists entries); only when it
+  finds none does the folder's refusal stand. An entry that the file system lists as another kind is opened like a
+  folder, as the deny scan does, so a folder whose metadata was denied cannot hide a link, and one that cannot be opened
+  is a folder that cannot be read. With deny patterns the deny scan, which fails closed for such a folder with `Denied`,
+  comes first, as it did.
+- **The message.** A link inside a tree is not a component of the path the caller wrote, so `PathDecision.LinkPath` is
+  `null` and the hint names the link by its path below the top folder, a name the file system listed in a tree that
+  holds nothing denied (never a link's target).
+- **What does not change.** A tree with no link is deleted at every level; a file with more than one hard link inside a
+  tree is still removed as a name (G2 is not extended to the interior of a tree, as for decision C16); `Within` and
+  `Follow` and `ScratchDirectory` (a `Follow` scope) are unchanged; `DeleteEmptyFolder` and `DeleteIf` already refuse a
+  link at the name at every level.
+- **The window that remains.** A link that is created in the tree after the scan and before it is removed is removed as
+  a name and never followed, as it always was: the scan is a policy decision, not a boundary (threat model R35).
+
+Why: the three levels promise that `Block` never touches a link. A host that confines a tool to `Block` expects it to
+neither follow nor remove one, and a tree deletion that removed links silently was the one place where it did. Refusing
+costs a host that meets a link in a tree one step (remove the link by other means, or use a lower level); removing it
+silently costs the guarantee. The refusal is stricter than or equal to what `Block` did, adds no policy to the lower
+levels, and never allows anything the old rule refused.
 
 ### D1 - Central Type Name
 

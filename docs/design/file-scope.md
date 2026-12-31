@@ -141,7 +141,7 @@ public sealed class Scope : IDisposable, IResourceResolver
     public static bool IsTemporaryName(string name);         // exactly .fs-<12 lowercase hex>.tmp (stable from 0.2.0)
     public int DeleteStaleTemporaries(string folder, TimeSpan minimumAge);   // old temporary files of one folder
     public bool TryDeleteStaleTemporaries(string folder, TimeSpan minimumAge, out int deleted, out PathDecision decision);
-    public void DeleteTree(string path);                     // a tree; links are removed as links, never entered; a root or a folder that holds one is refused (C16)
+    public void DeleteTree(string path);                     // a tree; links are removed as links, never entered (Block refuses a tree that holds a link, C18); a root or a folder that holds one is refused (C16)
     // planned, not available in 0.2.0 (threat model R22)
     public void ReplaceInPlace(string path, ReadOnlySpan<byte> expectedOriginal, ReadOnlySpan<byte> content);
     // Each throwing operation also has a Try... form returning PathDecision (with ReducedGuarantees).

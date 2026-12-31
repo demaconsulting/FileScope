@@ -1251,8 +1251,8 @@ sections:
           The block level promises that no operation touches a link, and a hard-linked name can be a name of a file
           outside every root, so a deletion decides the entry at the name as a read decides it (decision C14, rules G1
           and G2, owner decision of 2026-12-29). This reverses the rule of 0.1.0 to 0.3.0 that Delete removes a link at
-          every level, and only refuses more; the follow level keeps it. DeleteTree's link handling is unchanged and a
-          separate question (FileScope-System-DeleteTree); its refusal of a root is
+          every level, and only refuses more; the follow level keeps it. DeleteTree decides a link in its tree by the
+          same rule at the block level (decision C18, FileScope-System-DeleteTreeLinkInTree); its refusal of a root is
           FileScope-System-RootsNeverChanged. A move decides its names by the same rules
           (FileScope-System-MoveLinks, FileScope-System-MoveHardLinks).
         children:
@@ -1568,21 +1568,75 @@ sections:
 
       - id: FileScope-System-DeleteTree
         title: >-
-          The library shall delete a file, a link, or a folder tree without following links: a link inside the tree is
-          removed as the link and what it points to is never listed or deleted, and a root, a folder that holds a root,
-          or the file of a file root shall never be deleted (FileScope-System-RootsNeverChanged).
+          The library shall delete a file, a link, or a folder tree without following links: where the link mode allows
+          a link to be touched (the within and follow levels) a link inside the tree is removed as the link and what it
+          points to is never listed or deleted, and a root, a folder that holds a root, or the file of a file root shall
+          never be deleted (FileScope-System-RootsNeverChanged).
         tags: [system]
         justification: |
           Tools and tests remove work folders and scratch workspaces, and a recursive delete that follows a
           junction or symbolic link removes content outside the tree or fails on some platforms (issue 11). Decision C14
-          did not extend its link rules (G1) to the tree deletion, and that is unchanged; decision C16 adds the one
-          refusal of a root, up front.
+          left the tree deletion's link rule (G1) open; decision C18 closes it for the block level
+          (FileScope-System-DeleteTreeLinkInTree and FileScope-System-DeleteTreeLinkAtName), and the within and follow
+          levels keep removing a link as a name. Decision C16 adds the one refusal of a root, up front.
         children:
           - FileScope-Writing-TreeDeletion
           - FileScope-Primitives-DeleteBeneath
         tests:
           - FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept
-          - FileScope_DeleteTree_LinkAtName_RemovedAsLinkAtEveryLevel
+          - FileScope_DeleteTree_FolderLinkInTree_BlockRefusedNothingDeletedWithinAndFollowRemovedTargetKept
+          - FileScope_DeleteTree_TreeWithoutLink_DeletedAtEveryLevel
+
+      - id: FileScope-System-DeleteTreeLinkInTree
+        title: >-
+          At the block level a tree deletion shall refuse with the LinkRefused fault, before it deletes anything, a
+          folder tree that contains a symbolic link or junction at any depth, naming the link below the top folder,
+          leaving the whole tree and every link target as they were.
+        tags: [system, security]
+        justification: |
+          The block level promises that no operation touches a link, and a tree deletion that removed links silently
+          was the one operation that did (decision C18, owner decision of 2026-12-30, which extends rule G1 of decision
+          C14 to a tree; threat model R35). The tree is scanned without following a link before the first removal, so a
+          refusal deletes nothing and no target is ever listed or touched. The within and follow levels are unchanged
+          (FileScope-System-DeleteTree).
+        children:
+          - FileScope-Writing-TreeDeletionLinkInTree
+          - FileScope-Policy-TreeLinkRule
+        tests:
+          - FileScope_DeleteTree_FolderLinkInTree_BlockRefusedNothingDeletedWithinAndFollowRemovedTargetKept
+          - FileScope_DeleteTree_SymbolicLinkToFileInTree_BlockRefusedNothingDeletedWithinAndFollowRemoved
+
+      - id: FileScope-System-DeleteTreeLinkAtName
+        title: >-
+          At the block level a tree deletion of a path that is itself a symbolic link or junction shall be refused with
+          the LinkRefused fault and the message that a deletion of the same link gives, leaving the link and its target
+          in place.
+        tags: [system, security]
+        justification: |
+          A tree deletion that removed a link at its top name would be a way around rule G1 (the deletion of a link is
+          refused at the block level), so the two operations give one answer (decision C18, threat model R35). The
+          within and follow levels remove the link as a name and never enter it.
+        children:
+          - FileScope-Writing-TreeDeletionLinkAtName
+        tests:
+          - FileScope_DeleteTree_LinkAtName_BlockRefusedLikeDeleteWithinAndFollowRemovedTargetKept
+          - FileScope_DeleteTree_SymbolicLinkToFileInTree_BlockRefusedNothingDeletedWithinAndFollowRemoved
+
+      - id: FileScope-System-DeleteTreeLinkScanFailClosed
+        title: >-
+          At the block level a tree deletion shall, before it deletes anything, fail closed for a folder tree that holds
+          a folder it cannot look into (a folder that cannot be listed fails the deletion with an access denial), and
+          shall instead report with the LinkRefused fault a link that it finds anywhere in the rest of the tree.
+        tags: [system, security]
+        justification: |
+          A link in a folder that cannot be looked into would otherwise be met only part way through the removal, after
+          entries had been deleted (decision C18, threat model R35). Reporting a link first makes the answer independent of
+          the order in which the file system lists entries. A tree that holds a denied entry is refused with the Denied
+          fault before the scan for a link (decision C17), so a link is never named in it.
+        children:
+          - FileScope-Writing-TreeDeletionLinkScanFailClosed
+        tests:
+          - FileScope_DeleteTree_LinkInTree_BlockFaultOrderAndUnreadableFolderFailsClosed
 
       - id: FileScope-System-RootsNeverChanged
         title: >-
@@ -1608,7 +1662,7 @@ sections:
           - FileScope_DeleteTree_FolderHoldingNestedRoot_RefusedNotRegularFileNothingDeleted
           - FileScope_DeleteTree_NestedRootItself_RefusedNothingDeleted
           - FileScope_DeleteTree_FolderHoldingFileRootFile_RefusedAndFileRootFileItselfDenied
-          - FileScope_DeleteTree_TreeWithoutRootAndWithLinks_StillDeleted
+          - FileScope_DeleteTree_TreeWithoutRoot_StillDeletedLinkRemovedWhereAllowed
           - FileScope_Delete_FileRootFile_ThroughFolderRoot_DeniedAndKept
           - FileScope_WriteReplace_FileRootFile_ThroughFolderRoot_DeniedContentKept
           - FileScope_WriteReplace_FileRootFile_ThroughSymbolicLink_DeniedContentKept

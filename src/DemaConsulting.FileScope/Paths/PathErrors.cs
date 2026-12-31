@@ -338,7 +338,8 @@ public readonly record struct PathDecision(bool IsAllowed, PathFault Fault, stri
     ///     <para>
     ///         It is <see langword="null"/> for every other fault, for an allowed decision, and for a link refusal whose
     ///         component cannot be named in the caller's text: a link above the written path (for example inside the base
-    ///         folder), a link met through another link's target, or a refusal that the operating system reported for the
+    ///         folder), a link inside a tree that a tree deletion refuses (decision C18, named in the hint), a link met
+    ///         through another link's target, or a refusal that the operating system reported for the
     ///         whole path when the link changed before it could be found again. The message then names only the path.
     ///     </para>
     ///     <para>

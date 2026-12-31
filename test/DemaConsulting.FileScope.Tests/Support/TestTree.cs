@@ -522,6 +522,45 @@ internal sealed class TestTree : IDisposable
         Directory.GetFiles(Outside).OrderBy(f => f, StringComparer.Ordinal).Select(f => Path.GetFileName(f) + "=" + File.ReadAllText(f)));
 
     /// <summary>
+    ///     Describes every entry of the root without following a link (a link is named with its target, never entered), so
+    ///     a test can prove that a refused operation changed nothing anywhere in the tree.
+    /// </summary>
+    /// <returns>The entries by root-relative path, one per line, in ordinal order.</returns>
+    public string TreeSnapshot()
+    {
+        var lines = new SortedSet<string>(StringComparer.Ordinal);
+        AddSnapshot(Root, string.Empty, lines);
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    ///     Adds the entries of a folder to a snapshot, without entering a link.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="prefix">The root-relative prefix of its entries.</param>
+    /// <param name="lines">Receives one line per entry.</param>
+    private static void AddSnapshot(string folder, string prefix, SortedSet<string> lines)
+    {
+        foreach (var info in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+        {
+            var key = prefix + info.Name;
+            if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                lines.Add($"{key} -> {info.LinkTarget}");
+            }
+            else if (info is DirectoryInfo)
+            {
+                lines.Add(key + "/");
+                AddSnapshot(info.FullName, key + "/", lines);
+            }
+            else
+            {
+                lines.Add($"{key} = {File.ReadAllText(info.FullName)}");
+            }
+        }
+    }
+
+    /// <summary>
     ///     Removes the tree without following links.
     /// </summary>
     public void Dispose()

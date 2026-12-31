@@ -183,6 +183,49 @@ public class WritingSubsystemTests
     }
 
     /// <summary>
+    ///     Validates decision C18 through the parent walker, the evaluator, and the tree deleter together: at Block a tree
+    ///     that holds a link at depth, and a path that is itself a link, are refused with LinkRefused before any removal
+    ///     (the tree is intact), at Within and Follow the same trees are deleted with the link removed as a name and its
+    ///     target kept.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_TreeDeletionAtBlock_LinkInTreeOrAtName_RefusedBeforeAnyEffect()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("work/a/b/keep.txt", "KEEP");
+            tree.FolderLink("work/a/b/link", tree.Outside);
+            tree.FolderLink("top-link", tree.Outside);
+            var rootBefore = tree.TreeSnapshot();
+            var outsideBefore = tree.OutsideSnapshot();
+            using var scope = tree.Open(mode);
+
+            // Act
+            var inTree = scope.Deleter.DeleteTree("work", refuseReduced: false);
+            var atName = scope.Deleter.DeleteTree("top-link", refuseReduced: false);
+
+            // Assert
+            if (mode == LinkMode.Block)
+            {
+                Assert.Equal(PathFault.LinkRefused, inTree.Fault);
+                Assert.Equal(PathFault.LinkRefused, atName.Fault);
+                Assert.Equal(rootBefore, tree.TreeSnapshot());
+            }
+            else
+            {
+                Assert.True(inTree.IsAllowed, mode.ToString());
+                Assert.True(atName.IsAllowed, mode.ToString());
+                Assert.False(Directory.Exists(tree.R("work")), mode.ToString());
+                Assert.False(Directory.Exists(tree.R("top-link")), mode.ToString());
+            }
+
+            Assert.Equal(outsideBefore, tree.OutsideSnapshot());
+        }
+    }
+
+    /// <summary>
     ///     Validates that replacing an output the process may not read (mode 0200) through the parent walker and the
     ///     output writer keeps its permissions and is confirmed as written (Linux and macOS).
     /// </summary>

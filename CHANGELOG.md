@@ -8,20 +8,20 @@ The versioning and API policy are in the User Guide chapter *Release Status and 
 
 A release that adds the shared file-access command-line helper `FileAccessCommandLine` (issue 60), changes how a
 contained scope opens its roots (issue 54), where an absolute link target lands, what a write does at a name that is a
-link (issue 55), and what `Delete` does with a link or a hard-linked name at the block level (rules G1 and G2 of
-decision C14), and that adds `Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56), `Scope.Move` and
-`Scope.TryMove` (issue 57), and deny patterns (`ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics`, issue 58).
-The public API gains those six members and the type `FileAccessCommandLine` (`PublicAPI.Unshipped.txt` of every target
-framework; `PublicAPI.Shipped.txt` is untouched) and no `PathFault` value is added; what changes besides is which scopes
-are created, and what a write or a deletion in a contained scope does at a symbolic link, a junction, or a hard-linked
-name. **The follow level (`Scope.Trusted()` and `LinkMode.Follow`) keeps its behavior in this release**: a link at a
-written name is replaced as a name, exactly as before, and `Delete` still removes a link or a hard-linked name there.
-The owner decided on 2026-12-29 (comment on issue 55) that Follow keeps "replace the name, never write through" at the
-final name; a link to a folder on the way is followed like any path there (rule G9 below). `Move` is new, so it changes
-no existing behavior; its rules, the owner's G3 and G6, are in effect (see below). The deny patterns are additive too
-(an empty list denies nothing). Two further rules are in this release: **no operation of a scope deletes, replaces, or
-moves a root** (decision C16, below), and `Delete` and `Move` verify the entry they decided on as they act (*Race
-re-checks*, below).
+link (issue 55), and what `Delete` does with a link or a hard-linked name, and `DeleteTree` with a tree that contains a
+link, at the block level (rules G1 and G2 of decision C14, and decision C18), and that adds `Scope.CreateFolder` and
+`Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), and deny patterns
+(`ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics`, issue 58). The public API gains those six members and the
+type `FileAccessCommandLine` (`PublicAPI.Unshipped.txt` of every target framework; `PublicAPI.Shipped.txt` is untouched)
+and no `PathFault` value is added; what changes besides is which scopes are created, and what a write or a deletion in a
+contained scope does at a symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and
+`LinkMode.Follow`) keeps its behavior in this release**: a link at a written name is replaced as a name, exactly as
+before, and `Delete` still removes a link or a hard-linked name there. The owner decided on 2026-12-29 (comment on
+issue 55) that Follow keeps "replace the name, never write through" at the final name; a link to a folder on the way is
+followed like any path there (rule G9 below). `Move` is new, so it changes no existing behavior; its rules, the owner's
+G3 and G6, are in effect (see below). The deny patterns are additive too (an empty list denies nothing). Two further
+rules are in this release: **no operation of a scope deletes, replaces, or moves a root** (decision C16, below), and
+`Delete` and `Move` verify the entry they decided on as they act (*Race re-checks*, below).
 
 ### Additions in 0.4.0
 
@@ -176,6 +176,23 @@ re-checks*, below).
   root's parent, is not caught (R23, R30, R32, R33); on Windows every folder root is pinned, while the file of a file
   root is not held there (R33).
 
+- **`DeleteTree` at `Block` refuses a tree that contains a link (decision C18, owner decision; extends G1 to trees).**
+  `Scope.DeleteTree` and `TryDeleteTree` at `Block`, which never touches a link, now refuse with `LinkRefused`, **before
+  anything is removed**, a folder that holds a symbolic link or junction **anywhere below it, at any depth** (a folder
+  link, a junction, or a file link), and a path that is itself a link (as `Delete` refuses it: the same fault and
+  message). The message names the first link found below the top folder, `LinkPath` is `null` for it (a link inside the
+  tree is not a component of the written path), the whole tree and every link target stay exactly as they were, and a
+  link target is never listed or touched. The scan comes after the root rule (C16) and the deny scan (C17), so a tree
+  that holds a denied entry is still `Denied` and a link is not named in it; a folder the scan cannot look into (on
+  another mounted file system or one whose mount cannot be told, deeper than 2000 levels, or not readable, including an
+  entry of unknown kind that cannot be opened) is refused with the fault the removal would have given (`MountCrossing`,
+  `Changed`, or an access denial), also before anything is removed, but only when no link is found in the rest of the
+  tree (a link is reported first). **This reverses what 0.1.0 to 0.3.0 did** (`DeleteTree` removed a link inside the
+  tree, or at its root, as the link at every level, and G1 left `Block` open as a separate question). `Within` and
+  `Follow` are unchanged: a link is removed as a name and never followed, and `ScratchDirectory` (a `Follow` scope) is
+  unchanged. No `PathFault` and no public member is added. **Consumer impact:** a tool that deletes a tree through a
+  `Block` scope and may meet a link in it now gets `LinkRefused`; remove the link by other means first, or use a scope
+  at `Within` or `Follow`.
 - **`Delete` acts on the name under the owner's rules G1 and G2 (decision C14).** `Scope.Delete` and `TryDelete` read
   the name's metadata from the held folder, without following it, and decide it before removing it. In the contained
   modes: **at `Block` a symbolic link or junction at the name is refused with `LinkRefused`**, naming the link as
@@ -186,15 +203,14 @@ re-checks*, below).
   a link, and a hard-linked name, at every level). **Consumer impact:** a tool that removes a stale link, or a
   hard-linked output, through a `Block` scope now gets a refusal; use a scope at `Within` or `Follow` (which still
   remove a link itself, never its target), set `AllowHardLinks` for a hard-linked name, or remove it by other means.
-  `Follow` and `Scope.Trusted()` are unchanged, and so are the link handling of `DeleteTree` (a path that is itself a
-  link, or a link inside the tree, is still removed as the link at every level and never entered; whether `Block` should
-  refuse that too is a separate decision; the one thing added to it is the refusal of a root, above),
-  `DeleteEmptyFolder`, and `DeleteIf` (which already refuse a link at the name at every level). The hint of a
-  `DeleteEmptyFolder` or `DeleteIf` refusal of a link at `Block` no longer says to use `Delete`, which would refuse it
-  too; it says the block mode never touches a link and that `Delete` removes the link in the within or follow mode. The
-  entry removed is the entry decided on: on Windows the name is opened for deletion and the decided kind and link count
-  are verified on that very handle, and on Linux and macOS the name is read again immediately before the removal (see
-  *Race re-checks* below); the window that remains is threat model R30.
+  `Follow` and `Scope.Trusted()` are unchanged, and so are `DeleteEmptyFolder` and `DeleteIf` (which already refuse a
+  link at the name at every level); `DeleteTree` follows the separate decision C18 (next item), so a link inside a tree,
+  or a path that is itself a link, is still removed as the link and never entered at `Within` and `Follow`, and is
+  refused at `Block`. The hint of a `DeleteEmptyFolder` or `DeleteIf` refusal of a link at `Block` no longer says to use
+  `Delete`, which would refuse it too; it says the block mode never touches a link and that `Delete` removes the link in
+  the within or follow mode. The entry removed is the entry decided on: on Windows the name is opened for deletion and
+  the decided kind and link count are verified on that very handle, and on Linux and macOS the name is read again
+  immediately before the removal (see *Race re-checks* below); the window that remains is threat model R30.
 - **Race re-checks for `Delete` and `Move` (threat model R30 and R32).** A deletion or a move that was decided from a
   reading of a name no longer acts on whatever the name holds by the time of the call. **`Delete`**: on Windows the
   decision is verified on the handle that deletes (opened without deletion sharing, so nobody can rename or remove the

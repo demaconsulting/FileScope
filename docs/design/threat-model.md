@@ -123,7 +123,8 @@ agent this means:
   the entry itself (`Delete`, and `Move`, which acts on names and never follows) acts on the entry; an exclusive
   creation (`CreateNew`) never follows anything and refuses any existing entry. These are the only three ways a link
   name is treated (decision C13). Decision C14 (rules G1, G2, G3, and G6) changed the second for the contained modes:
-  `Block` never touches a link, and a hard-linked name is deleted or moved only with `AllowHardLinks`.
+  `Block` never touches a link, and a hard-linked name is deleted or moved only with `AllowHardLinks`. Decision C18
+  extends the first to a tree deletion: `DeleteTree` at `Block` refuses a tree that contains a link (R35).
 - There is no per-root write flag: a write reaches only a folder root of a scope that is not read-only, so "a root that
   permits writing" never means more than that, and a write-through target must be under a root of the same scope.
 - When several faults apply to one operation the reported one is fixed (decision C14, *Fault Precedence*): the gates,
@@ -1156,9 +1157,10 @@ there is no command line to inject into.
   allows the deletion, so no privilege is gained; it only bypasses the name rules G1 and G2 (a policy bypass, not an
   escape); the removal never follows a link and never removes a folder (`unlinkat` without `AT_REMOVEDIR`). A root
   cannot be reached by it (decision C16, R33): a top-level root is not a name in any verified folder, and a nested root
-  is pinned on Windows. The name-based fallback has no re-check (R11). `DeleteTree` is unchanged for links (decision C14
-  does not extend G1 to it): a path that is itself a link, or a link inside the tree, is removed as the link at every
-  level and never entered. **A moved link is not checked again at move time** (G6): a link is decided when it is used,
+  is pinned on Windows. The name-based fallback has no re-check (R11). `DeleteTree` was left open here (decision C14 did
+  not extend G1 to it); decision C18 closes it, R35: at `Block` a path that is itself a link, or a link inside the tree,
+  is refused with `LinkRefused` before anything is removed, and `Within` and `Follow` still remove it as the link and
+  never enter it. **A moved link is not checked again at move time** (G6): a link is decided when it is used,
   at `Within` as everywhere, and a move grants no reach, so a link moved at `Within` or `Follow` keeps its target text
   and is resolved from held handles, and refused if its target is under no root, when it is next used (a relative link
   that no longer resolves inside the roots after the move is refused by the next read). **A link name at the destination
@@ -1322,7 +1324,8 @@ there is no command line to inject into.
      denied entries it left out, so a host that must not disclose them must not forward the diagnostics.
   5. **Cost and false denials.** A move of a folder, and a tree deletion, list the subtree when a pattern could match
      below it, bounded at 2000 levels and 1,000,000 entries, and a subtree that cannot be proved free (the bound,
-     another mount, an unreadable folder) is `Denied`; the real path of a held folder is read again for every final name
+     another mount or a mount that cannot be told, an unreadable folder, an entry of unknown kind that cannot be
+     opened) is `Denied`; the real path of a held folder is read again for every final name
      when deny patterns are set.
   6. **Unverified platforms.** The macOS FAT driver and the macOS code paths have not run where this was written, and
      nothing here claims they were verified; CI is where they first run.
@@ -1348,6 +1351,26 @@ there is no command line to inject into.
   AgentKit translates its patterns: AgentKit matches a single name at any depth (`.git`) and also judges the root's own
   name, FileScope matches root-anchored relative paths (an AgentKit pattern `p` becomes `**/p`) and never judges the
   root itself, and brace alternatives are expanded by FileScope and literal in AgentKit.
+- **R35 - `DeleteTree` at `Block` and a link in the tree (FileScope decision C18, owner decision of 2026-12-30; extends
+  G1 and R30).** `Block` never touches a link, so a tree deletion at `Block` does not remove one either. **Controls:**
+  `TreeDeleter.DeleteTree` refuses a path that is itself a link (the decision `Delete` makes, `CheckNameEntry`) and, for a
+  folder, scans the whole tree for a link before the first removal (`AccessEvaluator.RefusesLinkInTree`,
+  `CheckLinkInTree`): every folder is opened without following a link, relative to the handle of its parent, so a link
+  is found by its own name and its target is never listed, entered, or touched; the first link found is `LinkRefused`
+  and nothing is removed, so the whole tree is intact after a refusal. The scan comes after the root rule (C16) and the
+  deny scan (C17), at the place those pre-scans already stand; a folder it cannot look into (another mounted file
+  system or one whose mount cannot be told, deeper than the limit, not readable, or an entry of unknown kind that
+  cannot be opened) is refused with the fault the removal would give, or throws, before
+  anything is removed, and only when no link is found elsewhere in the tree. **Residuals:** (1) a link created inside the
+  tree after the scan and before its removal is removed as a name and never followed (the window of R23, R30, and R32:
+  an actor that can create an entry in a folder of the tree can already delete the tree's entries); the scan is a policy
+  decision, not a boundary, and the removal itself never follows a link; (2) a hard-linked file inside a tree is removed
+  as a name (as R33 states for the interior of a tree), so G2 is not extended to it; (3) the scan lists each folder of
+  the tree once more, so a deletion at `Block` costs a second traversal, bounded as the removal is (2000 levels);
+  (4) false refusals: a tree that holds a link that its owner would have wanted removed is refused, and the fix is to
+  remove the link by other means or to use a scope at `Within` or `Follow`. `Within`, `Follow`, and `ScratchDirectory`
+  (a `Follow` scope) are unchanged. **Consumer impact:** a tool that deletes a tree through a `Block` scope and meets a
+  link in it now gets `LinkRefused`.
 
 The TOCTOU spike (branch `spike/toctou-primitives`, draft PR #3) proved the primitives below in CI on Windows Server
 2025 (x64, administrator, so symbolic links were included), Ubuntu with kernel 7.0 (x64, ext4), and macOS 26 (Apple

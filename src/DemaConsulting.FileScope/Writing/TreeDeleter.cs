@@ -2,13 +2,13 @@ namespace DemaConsulting.FileScope;
 
 /// <summary>
 ///     Deletes a folder tree depth-first, relative to open folder handles, removing links as links and never entering
-///     one.
+///     one; the block mode, which never touches a link, refuses a tree that holds one instead.
 /// </summary>
 /// <remarks>
 ///     Every entry is removed by name relative to the folder handle that holds it, and a folder is entered by opening its
 ///     name without following links, so a link or a junction inside the tree is removed as the link and its target is
 ///     never listed or touched (a Windows junction inside a tree makes <see cref="Directory.Delete(string, bool)"/>
-///     fail). A folder on another mounted file system than its parent is never entered. A missing entry is not an error
+///     fail); in the block mode the tree is refused up front when it holds a link (decision C18). A folder on another mounted file system than its parent is never entered. A missing entry is not an error
 ///     inside the tree, so two concurrent deletions do not fail each other. A sharing violation on Windows is retried a
 ///     small, fixed number of times before it is reported. Decisions are returned, not thrown; operating-system errors
 ///     that are not decisions propagate, and the tree is then partly deleted. Thread-safe while the scope's root set is
@@ -51,7 +51,8 @@ internal sealed class TreeDeleter
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The final name is removed without following it: a link is removed as the link and its target is kept, a file
+    ///         The final name is removed without following it: a link is removed as the link (except in the block mode,
+    ///         below) and its target is kept, a file
     ///         is removed, and a folder is emptied depth-first and then removed. A read-only file inside the tree is removed
     ///         too on Windows.
     ///     </para>
@@ -75,6 +76,18 @@ internal sealed class TreeDeleter
     ///         <see cref="PathFault.Denied"/> (only that race can leave a partial deletion). A top name that is a file or
     ///         a link is decided by the reach alone.
     ///     </para>
+    ///     <para>
+    ///         The block mode never touches a link (decision C18, the counterpart of G1 for a tree). Before anything is
+    ///         removed a top name that is a link is refused with <see cref="PathFault.LinkRefused"/> exactly as
+    ///         <see cref="OutputWriter.Delete"/> refuses it, and a folder is scanned (bounded to the depth the removal
+    ///         allows, never entering a link) and refused with <see cref="PathFault.LinkRefused"/>, naming the first link
+    ///         found below the top name, when a symbolic link or junction lies anywhere in it, at any depth; nothing is
+    ///         deleted. The scan comes after the deny scan, so a link is not named in a tree that holds a denied entry. A
+    ///         folder the scan cannot look at is refused with the fault the removal would give (another mounted file
+    ///         system, a tree deeper than the limit) or throws <see cref="UnauthorizedAccessException"/> (it cannot be
+    ///         read), but only when no link is found in the rest of the tree, which is reported first. In the within and
+    ///         follow modes a link is removed as a name and never followed.
+    ///     </para>
     /// </remarks>
     /// <param name="path">The entry as the caller wrote it. Must not be null.</param>
     /// <param name="refuseReduced">True to refuse a deletion whose folder was reached with reduced guarantees.</param>
@@ -82,6 +95,8 @@ internal sealed class TreeDeleter
     ///     The allowed decision (marked <see cref="PathDecision.ReducedGuarantees"/> when reaching the folder ran with
     ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
     ///     <see cref="PathFault.NotRegularFile"/> for a root or a folder that holds one,
+    ///     <see cref="PathFault.LinkRefused"/> in the block mode for a top name that is a link or a tree that holds one
+    ///     (nothing is deleted),
     ///     <see cref="PathFault.Denied"/> for the file of a file root, for a path the deny patterns refuse, and for a subtree
     ///     that holds a denied entry or cannot be proved free of one (nothing is deleted),
     ///     <see cref="PathFault.MountCrossing"/> for a folder on another mounted file system (entries before it may
@@ -114,6 +129,17 @@ internal sealed class TreeDeleter
                 return rooted;
             }
 
+            // The block mode never touches a link: a top name that is a link is refused as Delete refuses it, before the
+            // first removal (decision C18); the link of any other mode is removed as a name
+            if (top.Kind == EntryKind.Link)
+            {
+                var named = Parents.Walker.Evaluator.CheckNameEntry(top, path);
+                if (!named.IsAllowed)
+                {
+                    return named;
+                }
+            }
+
             // A folder whose subtree holds a denied entry is refused up front and nothing is deleted: the scan comes after
             // the root rule and before the first removal (decision C17)
             if (top.Kind == EntryKind.Folder && Parents.Walker.Evaluator.HasDenyRules)
@@ -126,10 +152,156 @@ internal sealed class TreeDeleter
 
                 key = topKey;
             }
+
+            // A folder that holds a link anywhere below it is refused in the block mode, which never touches a link; the
+            // scan comes after the deny scan (so a link is never named in a tree that holds a denied entry) and before the
+            // first removal (decision C18)
+            if (top.Kind == EntryKind.Folder && Parents.Walker.Evaluator.RefusesLinkInTree)
+            {
+                var links = CheckLinks(folder, parent.Name, path);
+                if (!links.IsAllowed)
+                {
+                    return links;
+                }
+            }
         }
 
         var decision = DeleteName(folder, parent.Name, path, depth: 0, key);
         return decision.IsAllowed ? PathDecision.Allow(path).WithReducedGuarantees(parent.Decision.ReducedGuarantees) : decision;
+    }
+
+    /// <summary>
+    ///     Scans a folder tree for a link before anything is removed, for the block mode (decision C18).
+    /// </summary>
+    /// <remarks>
+    ///     The top folder is opened without following a link and every folder below it is entered the same way, one level
+    ///     at a time through the handle of its parent, so a link is found by its own name and never entered. The first
+    ///     link met anywhere is the refusal. A folder that cannot be proved link-free is a refusal too, with the fault
+    ///     the removal would give for it, but only after the whole reachable tree was looked at, so a link is reported
+    ///     whenever there is one: a folder on another mounted file system, or whose mount cannot be told, is
+    ///     <see cref="PathFault.MountCrossing"/>, a tree deeper than the limit <see cref="PathFault.Changed"/>, an entry
+    ///     listed as another kind is opened like a folder (it is entered, proved not to be a folder, or counted as a
+    ///     folder that cannot be read), and a folder that cannot be read throws
+    ///     <see cref="UnauthorizedAccessException"/>, as the removal would. Every handle opened is closed before the call
+    ///     returns.
+    /// </remarks>
+    /// <param name="folder">The open folder that holds the name.</param>
+    /// <param name="name">The name of the top folder.</param>
+    /// <param name="input">The path as the caller wrote it, for decisions.</param>
+    /// <returns>Allowed when the tree holds no link; otherwise the refusal.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when a folder cannot be read and no link was found.</exception>
+    private PathDecision CheckLinks(FsHandle folder, string name, string input)
+    {
+        // Open the top folder without following a link: a name that is no longer a real folder changed since it was read
+        var top = Primitives.OpenChild(folder, name, OpenIntent.ReadFolder);
+        switch (top.Status)
+        {
+            case ChildStatus.Opened:
+                break;
+            case ChildStatus.AccessDenied:
+                throw Denied(input);
+            default:
+                return PathDecision.Refuse(PathFault.Changed, input);
+        }
+
+        var scan = new LinkScan();
+        using (var handle = top.Handle!)
+        {
+            var found = FindLink(folder, handle, string.Empty, input, depth: 0, scan);
+            if (found is { } linked)
+            {
+                return linked;
+            }
+        }
+
+        if (scan.Incomplete is { } incomplete)
+        {
+            return incomplete;
+        }
+
+        return scan.Unreadable ? throw Denied(input) : PathDecision.Allow(input);
+    }
+
+    /// <summary>
+    ///     Looks for a link in an open folder and in every real folder below it.
+    /// </summary>
+    /// <param name="parent">The folder that holds <paramref name="folder"/>.</param>
+    /// <param name="folder">The open folder to look in.</param>
+    /// <param name="relative">The path of <paramref name="folder"/> below the top folder, with <c>/</c> as the separator.</param>
+    /// <param name="input">The path as the caller wrote it, for decisions.</param>
+    /// <param name="depth">The number of folders entered to reach <paramref name="parent"/>.</param>
+    /// <param name="scan">Collects what could not be looked at.</param>
+    /// <returns>The refusal for the first link found, or <see langword="null"/> when there is none in the folder.</returns>
+    private PathDecision? FindLink(FsHandle parent, FsHandle folder, string relative, string input, int depth, LinkScan scan)
+    {
+        if (depth >= MaxDepth || CrossesMount(parent, folder))
+        {
+            scan.Incomplete ??= PathDecision.Refuse(depth >= MaxDepth ? PathFault.Changed : PathFault.MountCrossing, input);
+            return null;
+        }
+
+        IReadOnlyList<DirectoryEntry> entries;
+        try
+        {
+            entries = Primitives.ListNames(folder);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            scan.Unreadable = true;
+            return null;
+        }
+
+        foreach (var entry in entries)
+        {
+            var here = relative.Length == 0 ? entry.Name : $"{relative}/{entry.Name}";
+            if (entry.Kind == EntryKind.Link)
+            {
+                return Parents.Walker.Evaluator.CheckLinkInTree(input, here);
+            }
+
+            // An entry of another kind is not skipped unproved: a folder whose metadata the file system denied is listed as
+            // another kind, so it is probed below like a folder and a name that is not a folder is proved by the open
+            if (entry.Kind is not (EntryKind.Folder or EntryKind.Other))
+            {
+                continue;
+            }
+
+            // A real folder is entered without following a link; a name that vanished or is now a file has nothing to find
+            var child = Primitives.OpenChild(folder, entry.Name, OpenIntent.ReadFolder);
+            switch (child.Status)
+            {
+                case ChildStatus.Link:
+                    return Parents.Walker.Evaluator.CheckLinkInTree(input, here);
+                case ChildStatus.AccessDenied:
+                    scan.Unreadable = true;
+                    break;
+                case ChildStatus.Opened:
+                    using (var handle = child.Handle!)
+                    {
+                        var found = FindLink(folder, handle, here, input, depth + 1, scan);
+                        if (found is not null)
+                        {
+                            return found;
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     What a scan for a link could not look at.
+    /// </summary>
+    private sealed class LinkScan
+    {
+        /// <summary>Gets or sets the refusal for a folder that cannot be entered (another mount, too deep), or <see langword="null"/>.</summary>
+        public PathDecision? Incomplete { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether a folder could not be read.</summary>
+        public bool Unreadable { get; set; }
     }
 
     /// <summary>

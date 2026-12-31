@@ -25,15 +25,64 @@ sections:
 
               - id: FileScope-Writing-TreeDeleter-Links
                 title: >-
-                  The TreeDeleter unit shall remove a symbolic link or junction inside the tree, or named as the target
-                  itself, as the link, never listing, entering, or deleting what it points to.
+                  Where the link mode allows a link to be touched (the within and follow modes) the TreeDeleter unit shall
+                  remove a symbolic link or junction inside the tree, or named as the target itself, as the link, never
+                  listing, entering, or deleting what it points to.
                 justification: |
                   Directory.Delete with the recursive option follows junctions on some platforms and fails on others;
-                  a tree that contains a link to the outside must not take the outside with it.
+                  a tree that contains a link to the outside must not take the outside with it. The block mode refuses
+                  a link instead (FileScope-Writing-TreeDeleter-LinkInTree and -LinkAtName, decision C18).
                 tests:
                   - TreeDeleter_DeleteTree_FolderLinkInsideTree_LinkRemovedTargetKept
+                  - TreeDeleter_DeleteTree_PathIsFolderLink_BlockRefusedLikeDeleteWithinAndFollowRemoved
                   - TreeDeleter_DeleteTree_PathIsFolderLink_LinkRemovedTargetKept
                   - TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept
+
+              - id: FileScope-Writing-TreeDeleter-LinkInTree
+                title: >-
+                  In the block mode the TreeDeleter unit shall, before it removes anything, scan the folder it is asked to
+                  delete without following a link, and refuse with the LinkRefused fault, naming the first link found
+                  below the top folder, a tree that holds a symbolic link or junction at any depth, deleting nothing and
+                  never listing or touching a link's target.
+                justification: |
+                  Decomposes FileScope-Writing-TreeDeletionLinkInTree (decision C18, threat model R35). A tree deletion that
+                  met a link part way would already have removed what lies above and beside it, so the decision is taken
+                  once, up front, and a refusal removes nothing.
+                tests:
+                  - TreeDeleter_DeleteTree_FolderLinkAtAnyDepth_BlockRefusedBeforeAnyRemoval
+                  - TreeDeleter_DeleteTree_SymbolicLinkToFileAtAnyDepth_BlockRefusedWithinAndFollowRemoved
+
+              - id: FileScope-Writing-TreeDeleter-LinkAtName
+                title: >-
+                  In the block mode the TreeDeleter unit shall refuse with the LinkRefused fault, and the message that
+                  the deletion of a link gives, a tree deletion of a path that is itself a symbolic link or junction,
+                  removing nothing.
+                justification: |
+                  Decomposes FileScope-Writing-TreeDeletionLinkAtName (decision C18). The top name is decided by the shared
+                  name rule of the AccessEvaluator unit, so a tree deletion is no way around the refusal of a link at the
+                  block level (rule G1).
+                tests:
+                  - TreeDeleter_DeleteTree_PathIsFolderLink_BlockRefusedLikeDeleteWithinAndFollowRemoved
+
+              - id: FileScope-Writing-TreeDeleter-LinkScanFailClosed
+                title: >-
+                  In the block mode the TreeDeleter unit shall, before it removes anything, refuse a tree that holds a
+                  folder on another mounted file system, or whose mount cannot be told, with the MountCrossing fault, and
+                  fail with an access denial for a tree that holds a folder that cannot be read, including an entry listed
+                  as another kind that it cannot open, unless the scan finds a link elsewhere in the tree, which it reports
+                  first with the LinkRefused fault.
+                justification: |
+                  Decomposes FileScope-Writing-TreeDeletionLinkScanFailClosed (decision C18). A folder the scan cannot look
+                  into cannot be proved free of a link; the faults are the ones the removal would give for the folder, now
+                  before anything is removed, and reporting a link first makes the answer independent of the order in which
+                  the file system lists entries. An unknown result is not taken for a safe one: an entry listed as another
+                  kind (a folder whose metadata was denied is listed so) is opened like a folder, and a mount that cannot
+                  be told is not proved to be the mount of the folder above.
+                tests:
+                  - TreeDeleter_DeleteTree_LinkAndUnreadableFolder_BlockFailsClosedNothingRemoved
+                  - TreeDeleter_DeleteTree_FolderOnAnotherMount_BlockRefusedBeforeAnyRemoval
+                  - TreeDeleter_DeleteTree_UnknownMountId_BlockRefusedBeforeAnyRemoval
+                  - TreeDeleter_DeleteTree_OtherKindEntry_BlockFailsClosedNothingRemoved
 
               - id: FileScope-Writing-TreeDeleter-Refusals
                 title: >-

@@ -1711,8 +1711,9 @@ public sealed class Scope : IDisposable, IResourceResolver
     /// <exception cref="PathException">Thrown for an input fault.</exception>
     /// <exception cref="PathAccessException">
     ///     Thrown for an access refusal (read-only scope, outside the roots, another mounted file system, a root or a
-    ///     folder that holds one as <see cref="PathFault.NotRegularFile"/>, and the file of a file root as
-    ///     <see cref="PathFault.Denied"/>).
+    ///     folder that holds one as <see cref="PathFault.NotRegularFile"/>, the file of a file root as
+    ///     <see cref="PathFault.Denied"/>, and, at <see cref="LinkMode.Block"/>, a link at the path or anywhere inside the
+    ///     tree as <see cref="PathFault.LinkRefused"/>).
     /// </exception>
     /// <exception cref="FileNotFoundException">Thrown when the entry does not exist.</exception>
     /// <exception cref="UnauthorizedAccessException">Thrown when the operating system denies a deletion.</exception>
@@ -1732,9 +1733,14 @@ public sealed class Scope : IDisposable, IResourceResolver
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The tree is deleted depth-first relative to open folder handles. A symbolic link or junction inside the tree
-    ///         (or at its root) is removed as the link: its target is never listed, entered, or deleted, which
-    ///         <see cref="Directory.Delete(string, bool)"/> cannot promise on Windows. A read-only file is removed too on
+    ///         The tree is deleted depth-first relative to open folder handles. At <see cref="LinkMode.Within"/> and
+    ///         <see cref="LinkMode.Follow"/> a symbolic link or junction inside the tree (or at its root) is removed as the
+    ///         link: its target is never listed, entered, or deleted, which <see cref="Directory.Delete(string, bool)"/>
+    ///         cannot promise on Windows. At <see cref="LinkMode.Block"/>, which never touches a link, a tree that holds a
+    ///         link anywhere inside it, at any depth, and a path that is itself a link are refused with
+    ///         <see cref="PathFault.LinkRefused"/> (decision C18), before anything is removed, so nothing is deleted and no
+    ///         target is touched; the link is named in the message and the fix is to remove it by other means or to use a
+    ///         scope at a lower level. A read-only file is removed too on
     ///         Windows. A folder on another mounted file system than its parent is never entered and is refused with
     ///         <see cref="PathFault.MountCrossing"/>. A missing entry inside the tree is not an error, so two concurrent
     ///         deletions do not fail each other; a missing path itself is <see cref="PathFault.NotFound"/>.

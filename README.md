@@ -73,6 +73,10 @@ file):
 | 2. I have links but stay under my roots | Removed, not its target | Refused unless `AllowHardLinks` |
 | 3. Trust nothing (default) | Refused (`Block` never touches one) | Refused unless `AllowHardLinks` |
 
+`DeleteTree` follows the same rule for a link anywhere inside the tree, at any depth, and for a path that is itself a
+link: at levels 1 and 2 the link is removed as a name and its target is never entered or touched, and at level 3 the
+deletion is refused with `LinkRefused` before anything is removed, so the whole tree is left as it was.
+
 `CreateFolder` at a name that is a link follows the level as a write does:
 
 | Level | `CreateFolder` at a name that is a link |
@@ -164,7 +168,8 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   and `DeleteTree` never follow a link
 - 🗂️ **Empty-Folder Deletion**: `DeleteEmptyFolder` removes a folder only if it is empty and not a link
 - 🚫 **Delete Never Touches a Link at Level 3**: `Delete` removes a link as the link at levels 1 and 2 and refuses it at
-  level 3
+  level 3; `DeleteTree` removes a link inside the tree as the link at levels 1 and 2 and at level 3 refuses a tree that
+  contains one, before anything is removed
 - 🔏 **Delete If Unchanged**: `DeleteIf` lets you inspect the opened file and deletes that same file only if you
   accept it
 - 🧽 **Crash Cleanup**: temporary files are named by a stable pattern (`Scope.IsTemporaryName`), and

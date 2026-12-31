@@ -898,6 +898,39 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates the decision on a link found inside a tree that is being deleted (decision C18): the block mode
+    ///     refuses it with LinkRefused, the hint naming the link below the top name and the message saying that the block
+    ///     mode never touches a link, with no link path (the link is not a component of the written path); the within and
+    ///     follow modes allow it; and only the block mode asks for the scan.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckLinkInTree_BlockRefusedNamingLinkWithinAndFollowAllowed()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
+        using var within = OpenOnTree(tree, LinkMode.Within, ["."]);
+        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
+
+        // Act
+        var refused = block.Evaluator.CheckLinkInTree("work", "a/b/link");
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, refused.Fault);
+        Assert.Null(refused.LinkPath);
+        Assert.Equal("work", refused.Input);
+        Assert.Contains("'a/b/link'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("never touches a link", refused.Message, StringComparison.Ordinal);
+        Assert.True(within.Evaluator.CheckLinkInTree("work", "a/b/link").IsAllowed);
+        Assert.True(follow.Evaluator.CheckLinkInTree("work", "a/b/link").IsAllowed);
+        Assert.True(block.Evaluator.RefusesLinkInTree);
+        Assert.False(within.Evaluator.RefusesLinkInTree);
+        Assert.False(follow.Evaluator.RefusesLinkInTree);
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckLinkInTree(null!, "x"));
+        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckLinkInTree("work", null!));
+    }
+
+    /// <summary>
     ///     Validates that the deny patterns decide the real path of an opened entry below its root: the entry, and
     ///     everything below a folder that matches, are denied; a sibling and the root itself are allowed.
     /// </summary>
