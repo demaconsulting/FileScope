@@ -1,9 +1,11 @@
 # Release Status and the Path to a Stable Version
 
-FileScope is stable. The first stable release was `0.1.0` (2026-12-15), and the versions before it were prereleases such
-as `0.1.0-beta.N`. The public API is frozen in `PublicAPI.Shipped.txt`: a breaking change to a shipped member needs a
-new major version, and additions are minor changes, as in `0.2.0`; an addition that changes no existing behavior can
-also ship in a patch release, as `0.2.1` did. `CHANGELOG.md` lists what each release, and the unreleased one, contains.
+FileScope is stable. The current release is `0.4.0` (2026-12-31); the first stable release was `0.1.0` (2026-12-15),
+and the versions before it were prereleases such as `0.1.0-beta.N`. The public API is frozen in
+`PublicAPI.Shipped.txt`: a breaking change to a shipped member needs a new major version, and additions are minor
+changes, as in `0.2.0` and `0.4.0`; an addition that changes no existing behavior can also ship in a patch release,
+as `0.2.1` did. The 0.4.0 additions joined the shipped baseline in 0.4.0, so the frozen public API is now the 0.4.0 API.
+`CHANGELOG.md` lists what each release contains.
 
 ## Consequence for Packages That Depend on FileScope
 
@@ -180,75 +182,76 @@ default arm. This is the case the policy below already announces, and the fix is
 that already has a default arm, is not affected, and the source and binary compatibility of every existing member is
 unchanged.
 
-**Behavior changes and additions in 0.4.0 (unreleased): nested roots, writes at link names, link targets, file roots,
+**Behavior changes and additions in 0.4.0 (2026-12-31): nested roots, writes at link names, link targets, file roots,
 `Delete`, `CreateFolder`, and `Move`.** The public API gains four members, `Scope.CreateFolder` and
 `Scope.TryCreateFolder` (issue 56, decision C15) and `Scope.Move` and `Scope.TryMove` (issue 57, decision C15), and the
-command-line helper `FileAccessCommandLine` (issue 60), added to `PublicAPI.Unshipped.txt` of every target framework; no
-`PathFault` value is added (a `Move` refusal uses the existing values). The new members are **not frozen until 0.4.0
-ships**: `PublicAPI.Shipped.txt` holds the API of the last release, and the declarations of these members move into it
-with the release. `Move` is new, so it changes no existing behavior. Seven numbered behaviors change below. The write,
-`Delete`, root, and link rules (items 1 to 6) leave the follow level unchanged, and none of them reaches anything
-outside the roots; the name validation of the *Name integrity* paragraph and the pattern and name handling of item (7)
-apply at **every** level, `follow` included. (1) A root inside another root of the same scope is reached through that
-root under the link mode and never opened by its own path (issue 54; decision C13): a root named through a link inside
-another root is refused when the scope is created, so `Scope.Contained` and `Scope.Create` throw where they used to
-succeed; name the real path. Only the outermost roots are opened by path, as you wrote them, so a link planted below an
-outer root is never opened or followed before the scope decides it (even one to a network share). A nested root on
-another mounted file system than the folder that contains it is now refused with `MountCrossing` (it used to be allowed
-as a held root), and a nested root is decided by every rule of a walk (under the Windows rules a short (8.3) name or a
-trailing dot or space on its way is refused with `ShortName` or `InvalidName` when the scope is created). Roots that are
-each other's container (each written through a link of the other) are refused at the link of the second (`LinkRefused`
-at `block`, `OutsideRoots` at `within`); name each by its real path. **A scope with more than one root refuses a root
-whose path cannot be traced** (a link on or above it to a network, device, or volume target, an empty or looping link,
-or a folder the process cannot search) with `InvalidOption`, naming the root, before any root is opened by path: name
-its real path, or use one root (a scope with a single root is opened as you wrote it, as before). (2) A write follows
-the scope's link mode at its final name (issue 55, decision C13): `block` refuses a symbolic link or junction at a
-written name (`LinkRefused`), `within` replaces the link's target when it lies under a folder root of a scope that is
-not read-only (and refuses any other target), and a hard-linked name is refused with `HardLinkRefused` in both contained
-modes unless `AllowHardLinks`. A tool that wrote through a `block` or `within` scope to a name that is a link, or to a
-hard-linked file, now gets a refusal, or a target replaced, where it used to get a replaced name; and replacing a target
-needs write access to the target's folder. (3) An absolute link target at `within` lands under the root whose folder it
-stands in, by file identity, not by comparing its text with the root's spelling: a link whose target is spelled through
-an alias of a root, with a short name, or in another form that names the root is now followed where 0.3.0 refused it
-with `OutsideRoots`, and a target must now be walkable by names (every folder on its path above the root searchable by
-the process; a folder that denies reading but allows searching is passed on Linux and macOS 13 and later, and still
-refuses on macOS before 13). (4) A file root grants the file it was created with, by file identity, not its name: a
-different file whose name differs only by case in a folder that tells case apart, and a file that replaced the root's
-file after the scope was created, are now `OutsideRoots` where they were read (a host that grants a file that is
-replaced while the scope lives creates the scope again or grants its folder). (5) **`Delete` acts on the name under the
-owner's rules G1 and G2 (decision C14):** at `block` a symbolic link or junction is refused with `LinkRefused`, naming
-it, and kept (0.1.0 to 0.3.0 removed it), and in both contained levels a hard-linked name is refused with
-`HardLinkRefused` unless `AllowHardLinks`, and then only that name is removed; a tool that removed a stale link from a
-`block` scope must use a scope at `within` or `follow`, or remove the link by other means, and a tool that deleted a
-hard-linked name sets `AllowHardLinks`. `within` and `follow` still remove a link itself, never its target, and
-`DeleteEmptyFolder` and `DeleteIf` do not change, except by the root rule of the next item; **`DeleteTree` at `block`
-now refuses a tree that contains a link at any depth, or a path that is itself a link, with `LinkRefused` before
-anything is deleted (decision C18)**, where 0.1.0 to 0.3.0 removed the link as a link (`within` and `follow` still do,
-and a tool that deletes such a tree through a `block` scope removes the link by other means first or uses a lower
-level), and **the top name of a `DeleteTree` is decided as `Delete` decides it**: a hard-linked file named at the top is
-refused with `HardLinkRefused` unless `AllowHardLinks`, while a hard-linked file inside the tree is removed as a name
-(threat model R33 (3) and R35 (2)); the entry a `Delete` or a `Move` acts on is now verified as the name is removed or
-renamed, so a name swapped after the decision is refused with `Changed` and nothing is removed or moved (threat model
-R30 and R32; the windows that remain for a root and a tree are R33 (1) and (2) and R35 (1)). (6) **A scope never
-destroys or moves a root (decision C16):** a folder that is a root or holds a nested root (or the folder of a file
-root's file) is refused by `DeleteTree` with `NotRegularFile` before anything is deleted, and the file of a file root is
-`Denied` for `Delete`, `DeleteIf`, `DeleteTree`, and a replacing write, also when a folder root of the same scope holds
-it (a host that granted a file both ways and wrote it through the folder root now gets `Denied`; it drops the file
-root). `Follow` and `Scope.Trusted()` write exactly as before (a link at the written name is replaced as a name, and a
-link to a folder on the way is followed like any path, so a level-1 write can land outside a folder you think of as your
-own); the owner decided on 2026-12-29 (comment on issue 55) that they keep replacing the name and never write through it
-at the final name. (7) **A pattern or a name that cannot be normalized no longer throws (issue 44), at every level,
-`follow` included:** `GlobPattern.Parse` and `PatternList` give `PathFault.InvalidPattern` (a `PathException`) for a
-pattern that holds an unpaired surrogate or U+FFFE, where they threw the runtime's `ArgumentException`; a name that
-cannot be normalized matches nothing, and a glob walk silently skips a listed entry with such a name; and on Windows a
-listing now reports the exact UTF-16 code units of a name (a lone surrogate used to be listed as U+FFFD). No `PathFault`
-and no public member is added (see `CHANGELOG.md`). **Decision C14 (2026-12-29)** also fixes which refusal is reported
-when several apply, for every operation (the gates, then the walk, then the final name, then the rules of the name's
-entry, then the operation's own check; one order, rule G7, in effect in this release). Its rules for `Move` (G2, G3, and
-G6) are in effect in this release: a move never follows a link, a moved link is not checked again, and a hard-linked
-name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
+command-line helper `FileAccessCommandLine` (issue 60); no `PathFault` value is added (a `Move` refusal uses the
+existing values). The 0.4.0 release moved their declarations from `PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt`
+for every target framework, so they join the shipped baseline in 0.4.0: the frozen public API is now the 0.4.0 API (the
+0.3.0 surface plus these additions), and `PublicAPI.Unshipped.txt` holds only its header (40 public types). `Move` is
+new, so it changes no existing behavior. Seven numbered behaviors change below. The write, `Delete`, root, and link
+rules (items 1 to 6) leave the follow level unchanged, and none of them reaches anything outside the roots; the name
+validation of the *Name integrity* paragraph and the pattern and name handling of item (7) apply at **every** level,
+`follow` included. (1) A root inside another root of the same scope is reached through that root under the link mode and
+never opened by its own path (issue 54; decision C13): a root named through a link inside another root is refused when
+the scope is created, so `Scope.Contained` and `Scope.Create` throw where they used to succeed; name the real path. Only
+the outermost roots are opened by path, as you wrote them, so a link planted below an outer root is never opened or
+followed before the scope decides it (even one to a network share). A nested root on another mounted file system than
+the folder that contains it is now refused with `MountCrossing` (it used to be allowed as a held root), and a nested
+root is decided by every rule of a walk (under the Windows rules a short (8.3) name or a trailing dot or space on its
+way is refused with `ShortName` or `InvalidName` when the scope is created). Roots that are each other's container (each
+written through a link of the other) are refused at the link of the second (`LinkRefused` at `block`, `OutsideRoots` at
+`within`); name each by its real path. **A scope with more than one root refuses a root whose path cannot be traced** (a
+link on or above it to a network, device, or volume target, an empty or looping link, or a folder the process cannot
+search) with `InvalidOption`, naming the root, before any root is opened by path: name its real path, or use one root (a
+scope with a single root is opened as you wrote it, as before). (2) A write follows the scope's link mode at its final
+name (issue 55, decision C13): `block` refuses a symbolic link or junction at a written name (`LinkRefused`), `within`
+replaces the link's target when it lies under a folder root of a scope that is not read-only (and refuses any other
+target), and a hard-linked name is refused with `HardLinkRefused` in both contained modes unless `AllowHardLinks`. A
+tool that wrote through a `block` or `within` scope to a name that is a link, or to a hard-linked file, now gets a
+refusal, or a target replaced, where it used to get a replaced name; and replacing a target needs write access to the
+target's folder. (3) An absolute link target at `within` lands under the root whose folder it stands in, by file
+identity, not by comparing its text with the root's spelling: a link whose target is spelled through an alias of a root,
+with a short name, or in another form that names the root is now followed where 0.3.0 refused it with `OutsideRoots`,
+and a target must now be walkable by names (every folder on its path above the root searchable by the process; a folder
+that denies reading but allows searching is passed on Linux and macOS 13 and later, and still refuses on macOS before
+13). (4) A file root grants the file it was created with, by file identity, not its name: a different file whose name
+differs only by case in a folder that tells case apart, and a file that replaced the root's file after the scope was
+created, are now `OutsideRoots` where they were read (a host that grants a file that is replaced while the scope lives
+creates the scope again or grants its folder). (5) **`Delete` acts on the name under the owner's rules G1 and G2
+(decision C14):** at `block` a symbolic link or junction is refused with `LinkRefused`, naming it, and kept (0.1.0 to
+0.3.0 removed it), and in both contained levels a hard-linked name is refused with `HardLinkRefused` unless
+`AllowHardLinks`, and then only that name is removed; a tool that removed a stale link from a `block` scope must use a
+scope at `within` or `follow`, or remove the link by other means, and a tool that deleted a hard-linked name sets
+`AllowHardLinks`. `within` and `follow` still remove a link itself, never its target, and `DeleteEmptyFolder` and
+`DeleteIf` do not change, except by the root rule of the next item; **`DeleteTree` at `block` now refuses a tree that
+contains a link at any depth, or a path that is itself a link, with `LinkRefused` before anything is deleted (decision
+C18)**, where 0.1.0 to 0.3.0 removed the link as a link (`within` and `follow` still do, and a tool that deletes such a
+tree through a `block` scope removes the link by other means first or uses a lower level), and **the top name of a
+`DeleteTree` is decided as `Delete` decides it**: a hard-linked file named at the top is refused with `HardLinkRefused`
+unless `AllowHardLinks`, while a hard-linked file inside the tree is removed as a name (threat model R33 (3) and R35
+(2)); the entry a `Delete` or a `Move` acts on is now verified as the name is removed or renamed, so a name swapped
+after the decision is refused with `Changed` and nothing is removed or moved (threat model R30 and R32; the windows that
+remain for a root and a tree are R33 (1) and (2) and R35 (1)). (6) **A scope never destroys or moves a root (decision
+C16):** a folder that is a root or holds a nested root (or the folder of a file root's file) is refused by `DeleteTree`
+with `NotRegularFile` before anything is deleted, and the file of a file root is `Denied` for `Delete`, `DeleteIf`,
+`DeleteTree`, and a replacing write, also when a folder root of the same scope holds it (a host that granted a file both
+ways and wrote it through the folder root now gets `Denied`; it drops the file root). `Follow` and `Scope.Trusted()`
+write exactly as before (a link at the written name is replaced as a name, and a link to a folder on the way is followed
+like any path, so a level-1 write can land outside a folder you think of as your own); the owner decided on 2026-12-29
+(comment on issue 55) that they keep replacing the name and never write through it at the final name. (7) **A pattern or
+a name that cannot be normalized no longer throws (issue 44), at every level, `follow` included:** `GlobPattern.Parse`
+and `PatternList` give `PathFault.InvalidPattern` (a `PathException`) for a pattern that holds an unpaired surrogate or
+U+FFFE, where they threw the runtime's `ArgumentException`; a name that cannot be normalized matches nothing, and a glob
+walk silently skips a listed entry with such a name; and on Windows a listing now reports the exact UTF-16 code units of
+a name (a lone surrogate used to be listed as U+FFFD). No `PathFault` and no public member is added (see
+`CHANGELOG.md`). **Decision C14 (2026-12-29)** also fixes which refusal is reported when several apply, for every
+operation (the gates, then the walk, then the final name, then the rules of the name's entry, then the operation's own
+check; one order, rule G7, in effect in this release). Its rules for `Move` (G2, G3, and G6) are in effect in this
+release: a move never follows a link, a moved link is not checked again, and a hard-linked name needs `AllowHardLinks`.
+`CHANGELOG.md` lists the changes per consumer.
 
-**Name integrity in 0.4.0 (unreleased; decision A1).** No public member changes (`PublicAPI.*.txt` and `PathFault` are
+**Name integrity in 0.4.0 (decision A1).** No public member changes (`PublicAPI.*.txt` and `PathFault` are
 untouched). Every name component of a path, of a link target, and of a listing is validated before the scope decides on
 it, and again before it is sent to the operating system: a component that is empty, holds NUL or a separator (on Windows
 also `:` or one of `* ? " < > |`), cannot be encoded (an unpaired surrogate on Linux and macOS), or is longer than 255
@@ -329,10 +332,10 @@ documentation.) The files keep one declaration per line, start with `#nullable e
 - **0.3.0 (2026-12-27)**: a file as a root of a contained scope (issue 51), a behavior addition with no API change: a
   root that used to fail with `NotFound` because it was a file now behaves as a folder root that contains only that
   file, read-only.
-- **0.4.0 (unreleased)**: additive public API and behavior changes. New public members `Scope.CreateFolder` and
+- **0.4.0 (stable, 2026-12-31)**: additive public API and behavior changes. New public members `Scope.CreateFolder` and
   `Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), and the command-line helper
-  `FileAccessCommandLine` (issue 60), in `PublicAPI.Unshipped.txt` of every target framework (no existing member changes
-  and no `PathFault` value is added).
+  `FileAccessCommandLine` (issue 60), moved to the shipped files at the release (no existing member changes and no
+  `PathFault` value is added), so the frozen public API is now the 0.4.0 API.
   Behavior changes: nested roots are reached through their outer root under the link mode and never opened by their own
   path (issue 54; a link planted below an outer root is never opened or followed before the scope decides it; a scope
   with more than one root refuses a root whose path cannot be traced with `InvalidOption`; a nested root on another
@@ -351,5 +354,4 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   0.4.0* above and `CHANGELOG.md`.
 
 `CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, 0.2.1, 0.3.0, and 0.4.0
-content; the
-generated build notes of each release list its changes in detail.
+content; the generated build notes of each release list its changes in detail.

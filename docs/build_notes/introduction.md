@@ -29,30 +29,31 @@ changes and improvements included in this release.
 ## Release Status
 
 FileScope `0.1.0` (2026-12-15) was the first stable release; the versions before it, `0.1.0-beta.N`, were prereleases,
-and the releases after it, starting with `0.2.0` (2026-12-19), are stable. A release that introduces public members adds
-them to the shipped baseline (a behavior-only release, such as 0.3.0, adds none), so the frozen public API of `0.2.0` is
-the 0.1.0 surface plus the 0.2.0 additions. Because FileScope is stable, a tool or library that depends on it is not
-blocked from stable versions by NuGet's prerelease-dependency rule (`NU5104`). The FileScope User Guide chapter *Release
-Status and the Path to a Stable Version* records the criteria that were met for the stable release. The checked-in
-`CHANGELOG.md` is the curated, user-facing record of each release (the API policy, platform support, known limitations,
-and adopter evidence); this report is the generated list of changes.
+and the releases after it, starting with `0.2.0` (2026-12-19), are stable; the current one is `0.4.0` (2026-12-31). A
+release that introduces public members adds them to the shipped baseline (a behavior-only release, such as 0.3.0, adds
+none), so the frozen public API of `0.4.0` is the 0.3.0 surface plus the 0.4.0 additions (`FileAccessCommandLine`,
+`Scope.CreateFolder`, `Scope.TryCreateFolder`, `Scope.Move`, and `Scope.TryMove`). Because FileScope is stable, a tool
+or library that depends on it is not blocked from stable versions by NuGet's prerelease-dependency rule (`NU5104`). The
+FileScope User Guide chapter *Release Status and the Path to a Stable Version* records the criteria that were met for
+the stable release. The checked-in `CHANGELOG.md` is the curated, user-facing record of each release (the API policy,
+platform support, known limitations, and adopter evidence); this report is the generated list of changes.
 
 ## Behavior Changes in 0.4.0
 
-Release 0.4.0 changes behavior of the contained scopes and adds four public members: a root inside another root is
-opened through that root under the link mode (issue 54), a write follows the scope's link mode at its final name, with
-the hard-link rule extended to written names (issue 55), `Delete` acts on the name under the owner's rules (decision
-C14, G1 and G2: at `Block` a link is refused, and a hard-linked name needs `AllowHardLinks`), `DeleteTree` at `Block`
-refuses a tree that contains a link, at any depth, before anything is removed (decision C18), `Scope.CreateFolder` and
-`Scope.TryCreateFolder` create a folder and its missing parents (issue 56), and `Scope.Move` and `Scope.TryMove` move or
-rename a file, a folder, or a link as a name, never following a link and never copying (issue 57), no operation of a
-scope deletes, replaces, or moves a root, the file of a file root, or a folder that holds a root (decision C16, by file
-identity), and `Delete` and `Move` verify the entry they decided on as they act (threat model R30 and R32); the follow
-level keeps its behavior (`Delete` still removes a link or a hard-linked name there). It also records the owner's
-decided rules for the remaining cases (decision C14): those for writes, `CreateNew`, `Delete`, `Move` (G3 and G6), and
-the order of faults are all implemented. The generated list above names the changes by pull request; the consumer-facing
-description of each change, what it breaks, and the fix are in the section *Behavior Changes in 0.4.0* of
-`CHANGELOG.md`.
+Release 0.4.0 (2026-12-31) changes behavior of the contained scopes and adds the public `FileAccessCommandLine` and four
+`Scope` members: a root inside another root is opened through that root under the link mode (issue 54), a write follows
+the scope's link mode at its final name, with the hard-link rule extended to written names (issue 55), `Delete` acts on
+the name under the owner's rules (decision C14, G1 and G2: at `Block` a link is refused, and a hard-linked name needs
+`AllowHardLinks`), `DeleteTree` at `Block` refuses a tree that contains a link, at any depth, before anything is removed
+(decision C18), `Scope.CreateFolder` and `Scope.TryCreateFolder` create a folder and its missing parents (issue 56), and
+`Scope.Move` and `Scope.TryMove` move or rename a file, a folder, or a link as a name, never following a link and never
+copying (issue 57), no operation of a scope deletes, replaces, or moves a root, the file of a file root, or a folder
+that holds a root (decision C16, by file identity), and `Delete` and `Move` verify the entry they decided on as they act
+(threat model R30 and R32); the follow level keeps its behavior (`Delete` still removes a link or a hard-linked name
+there). It also records the owner's decided rules for the remaining cases (decision C14): those for writes, `CreateNew`,
+`Delete`, `Move` (G3 and G6), and the order of faults are all implemented. The generated list above names the changes by
+pull request; the consumer-facing description of each change, what it breaks, and the fix are in the section *Behavior
+Changes in 0.4.0* of `CHANGELOG.md`.
 
 ## Audience
 
