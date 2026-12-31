@@ -295,6 +295,32 @@ public class DenyRulesTests
     public static readonly TheoryData<string> InvalidPatterns = ["secrets/\uD800", "**/\uDC00", "a\uFFFE"];
 
     /// <summary>
+    ///     Validates that a real path with no key says why: a segment with no normalized form is unnormalizable, a path
+    ///     shorter than the root is unreadable, and an ordinary path has a key.
+    /// </summary>
+    [Fact]
+    public void DenyRules_TryGetSegmentsBelow_UnnormalizableUnreadableAndKey_Distinguished()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        using var scope = tree.Open(LinkMode.Within);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var unnormalizable = DenyRules.TryGetSegmentsBelow(tree.R("docs/a\uD800b"), root, scope.Roots.Rules, out var none);
+        var unreadable = DenyRules.TryGetSegmentsBelow(Path.GetPathRoot(tree.Root)!, root, scope.Roots.Rules, out _);
+        var key = DenyRules.TryGetSegmentsBelow(tree.R("docs/x"), root, scope.Roots.Rules, out var below);
+
+        // Assert
+        Assert.Equal(BelowStatus.Unnormalizable, unnormalizable);
+        Assert.Empty(none);
+        Assert.Equal(BelowStatus.Unreadable, unreadable);
+        Assert.Equal(BelowStatus.Key, key);
+        Assert.Equal(["docs", "x"], below);
+    }
+
+    /// <summary>
     ///     Validates that deny patterns that are not valid are refused when the rules are created: a pattern with a lone
     ///     surrogate or U+FFFE is an InvalidPattern, not an ArgumentException (issue 44).
     /// </summary>

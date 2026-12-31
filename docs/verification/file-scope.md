@@ -743,13 +743,16 @@ refuses everything.
   `FileScope_PlainMatching_InvalidCodePointInName_MatchesNothingNeverThrows` - without deny patterns such a name
   (injected into a listing) matches no pattern and is not selected by a glob, and nothing throws;
   `FileScope_DenyPatterns_InvalidCodePointInEntryName_FailsClosedInListGlobScanAndMove` - with deny patterns such an
-  entry is left out of a listing and reported `Denied`, reported as a refused glob entry, and refuses a tree deletion
+  entry is left out of a listing and reported `Denied`, reported as a refused glob entry (both with the unnormalizable
+  hint in the diagnostic's message), and refuses a tree deletion
   and a folder move of its folder with `Denied` and the unnormalizable hint, changing nothing;
   `FileScope_DenyPatterns_InvalidCodePointInFinalName_DeniedBeforeAnyChange` - as a final name it is `Denied` for a
   write, an exclusive creation, a folder creation, a chain, a deletion, and a move, before anything is changed, while an
   ordinary new name works; `FileScope_DenyPatterns_InvalidCodePointNameOnDisk_DeniedFailClosed` (Windows; NTFS stores an
-  unpaired surrogate, so this is the real thing) - a real file and folder named so are `Denied` by a read, left out of a
-  listing, refused by a glob and a tree deletion, and without deny patterns match nothing and throw nothing.
+  unpaired surrogate, so this is the real thing) - a real file and folder named so are `Denied` with the unnormalizable
+  hint by a read of the final name, by a read and a listing through the folder (its real path has the name), left out
+  of a listing, refused by a glob and a tree deletion (each with the hint), and without deny patterns match nothing
+  and throw nothing.
 
 ### Reading Referenced Content
 

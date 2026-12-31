@@ -616,15 +616,16 @@ public sealed class Scope : IDisposable, IResourceResolver
         // The deny patterns decide each listed name on the folder's real path plus the name; a denied entry is reported,
         // not listed, and never silently omitted
         var deniedNames = _evaluator.DeniedListedNames(result.RealPath, names);
+        var deniedSet = deniedNames.Select(denied => denied.Name).ToHashSet(StringComparer.Ordinal);
         var report = new WalkReport(_roots.BaseDirectory, _roots.Rules);
-        foreach (var denied in deniedNames.Order(StringComparer.Ordinal))
+        foreach (var denied in deniedNames.OrderBy(denied => denied.Name, StringComparer.Ordinal))
         {
-            var display = report.Display(new ResolvedPath(resolved.Root, [.. resolved.Segments, denied], resolved.Rules));
-            report.Refused(display, PathDecision.Refuse(PathFault.Denied, display, DenyRules.DeniedHint));
+            var display = report.Display(new ResolvedPath(resolved.Root, [.. resolved.Segments, denied.Name], resolved.Rules));
+            report.Refused(display, PathDecision.Refuse(PathFault.Denied, display, denied.Hint));
         }
 
         var entries = names
-            .Where(entry => !deniedNames.Contains(entry.Name, StringComparer.Ordinal))
+            .Where(entry => !deniedSet.Contains(entry.Name))
             .OrderBy(entry => entry.Name, StringComparer.Ordinal)
             .Select(entry => new ScopedEntry(
                 new ResolvedPath(resolved.Root, [.. resolved.Segments, entry.Name], resolved.Rules).Text,

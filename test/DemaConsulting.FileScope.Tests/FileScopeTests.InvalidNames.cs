@@ -101,9 +101,13 @@ public partial class FileScopeTests
             Assert.Equal(["public.md", "secrets"], listing.Select(entry => entry.Name));
             Assert.Equal(["docs/" + name], listing.Diagnostics.Select(d => d.Path));
             Assert.All(listing.Diagnostics, d => Assert.Equal((PathDiagnosticKind.Refused, PathFault.Denied), (d.Kind, d.Fault)));
+            Assert.All(listing.Diagnostics, d => Assert.Contains(DenyRules.UnnormalizableHint, d.Message, StringComparison.Ordinal));
             Assert.Contains("docs/public.md", paths);
             Assert.DoesNotContain(paths, path => path.Contains(name, StringComparison.Ordinal));
-            Assert.Contains(glob.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied && d.Path == "docs/" + name);
+            Assert.Contains(
+                glob.Diagnostics,
+                d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied && d.Path == "docs/" + name &&
+                     d.Message.Contains(DenyRules.UnnormalizableHint, StringComparison.Ordinal));
             Assert.False(deleted || moved, label);
             Assert.Equal(PathFault.Denied, deleteDecision.Fault);
             Assert.Equal(PathFault.Denied, moveDecision.Fault);
@@ -160,7 +164,8 @@ public partial class FileScopeTests
 
     /// <summary>
     ///     Validates the real thing on NTFS, which can store an unpaired surrogate in a name: the real entry is refused with
-    ///     Denied wherever a deny scope meets it (a read, a listing, a glob, a tree deletion), the other entries work, and a
+    ///     Denied and the unnormalizable hint wherever a deny scope meets it (a read by its final name, a read and a listing
+    ///     through a folder whose real path has it, a listing, a glob, a tree deletion), the other entries work, and a
     ///     scope without deny patterns reads and globs without an exception. Skipped where the file system cannot hold such
     ///     a name (Linux and macOS encode names as UTF-8, which cannot spell it).
     /// </summary>
@@ -190,6 +195,9 @@ public partial class FileScopeTests
 
         // Act
         var read = denying.TryReadAllText("docs/" + lone, out var text, out var readDecision);
+        var inner = denying.TryReadAllText("docs/" + folderName + "/inner.txt", out var innerText, out var innerDecision);
+        var inside = denying.TryList("docs/" + folderName, out var insideListing, out var insideDecision);
+        var ordinary = denying.TryReadAllText("other/o.txt", out var ordinaryText, out _);
         var listing = denying.List("docs");
         var glob = denying.Glob(PatternList.Of("**/*"));
         var deleted = denying.TryDeleteTree("docs", out var deleteDecision);
@@ -200,13 +208,28 @@ public partial class FileScopeTests
         Assert.False(read);
         Assert.Null(text);
         Assert.Equal(PathFault.Denied, readDecision.Fault);
+        Assert.Equal(DenyRules.UnnormalizableHint, readDecision.Hint);
+
+        // Assert: an entry and a listing whose real path has the name are refused with the same hint (not the unprovable one)
+        Assert.False(inner || inside);
+        Assert.Null(innerText);
+        Assert.Null(insideListing);
+        Assert.Equal((PathFault.Denied, DenyRules.UnnormalizableHint), (innerDecision.Fault, innerDecision.Hint));
+        Assert.Equal((PathFault.Denied, DenyRules.UnnormalizableHint), (insideDecision.Fault, insideDecision.Hint));
+        Assert.True(ordinary);
+        Assert.Equal("O", ordinaryText);
         Assert.Equal(["public.md", "secrets"], listing.Select(entry => entry.Name));
         Assert.Equal(["docs/" + folderName, "docs/" + lone], listing.Diagnostics.Select(d => d.Path).Order(StringComparer.Ordinal));
+        Assert.All(listing.Diagnostics, d => Assert.Contains(DenyRules.UnnormalizableHint, d.Message, StringComparison.Ordinal));
         Assert.Contains("docs/public.md", glob.Matches.Select(match => match.RelativePath));
         Assert.DoesNotContain(glob.Matches, match => match.RelativePath.Contains("lone", StringComparison.Ordinal) || match.RelativePath.Contains("inner", StringComparison.Ordinal));
-        Assert.Contains(glob.Diagnostics, d => d.Fault == PathFault.Denied && d.Path == "docs/" + lone);
+        Assert.Contains(
+            glob.Diagnostics,
+            d => d.Fault == PathFault.Denied && d.Path == "docs/" + lone &&
+                 d.Message.Contains(DenyRules.UnnormalizableHint, StringComparison.Ordinal));
         Assert.False(deleted);
         Assert.Equal(PathFault.Denied, deleteDecision.Fault);
+        Assert.Equal(DenyRules.UnnormalizableHint, deleteDecision.Hint);
         Assert.True(File.Exists(tree.R("docs/" + lone)));
 
         // Assert: without deny patterns the names match nothing, and nothing throws

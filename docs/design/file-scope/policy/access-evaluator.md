@@ -160,9 +160,12 @@ while it removes. A scope without deny patterns or roots allows and returns an e
 `FileScope-Policy-AccessEvaluator-DenyListing`) - which of the names a listing returned are denied, for `Scope.List`:
 each name is matched as the folder's real path (from the folder's handle) plus the name, below the deepest root. A
 listed name is the name the file system stores, so it is not tested for the alias shape; a listed name with no
-normalized form (an unpaired surrogate or U+FFFE) cannot be matched and is denied (fail closed). When the real path is
-unknown, or lies under no root, or cannot be read into segments (including a segment with no normalized form), nothing
-can be proved free and **every** name is denied (fail closed). An empty list in a scope without deny patterns.
+normalized form (an unpaired surrogate or U+FFFE) cannot be matched and is denied (fail closed) with
+`UnnormalizableHint`. The result is a list of `DeniedName` (name and hint), so `Scope.TryList` reports each name with
+its own reason: `DeniedHint` for a pattern, `UnnormalizableHint` for such a name or a folder real path with such a
+segment, and `UnprovableHint` when the real path is unknown or lies under no root, and then **every** name is denied
+(fail closed). The real path of an opened entry (`CheckOpened`) and of a held folder (`KeyOfNames`) give the same two
+hints through `TryGetSegmentsBelow`. An empty list in a scope without deny patterns.
 
 **`CheckLocality(FileSystemLocality locality, string input)`** - the single decision point for file-system locality:
 allowed in the follow mode and for a `Local` file system; allowed and marked `PathDecision.ReducedGuarantees` in the

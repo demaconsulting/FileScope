@@ -69,11 +69,14 @@ the short (8.3) alias shape (`PathSyntax.IsShortNameShape`, which is independent
 short-name file system mounted on another operating system keeps the rule). *Where* a name is refused for it is the
 caller's decision (see *Short Names*).
 
-**`SegmentsBelow(string realPath, HeldRoot root, PathRules rules)`** (requirements `FileScope-Policy-DenyRules-Anchor`,
+**`SegmentsBelow(string realPath, HeldRoot root, PathRules rules)`** and **`TryGetSegmentsBelow(..., out below)`**
+(requirements `FileScope-Policy-DenyRules-Anchor`,
 `-AnyDepth`, `-RealPathLocation`, and `-OutsideRoot`) - the key of a real path: the real path is parsed, collapsed, and
 the segments after the root's real segments are prepared into form C. The root's own path gives an empty key. A path
 that cannot be parsed, that is shorter than the root, or that has a segment with no normalized form (an unpaired
-surrogate or U+FFFE) returns `null`, and the caller fails closed (`Denied`).
+surrogate or U+FFFE) has no key and the caller fails closed (`Denied`). `SegmentsBelow` returns `null` for all of
+these; `TryGetSegmentsBelow` returns a `BelowStatus` that keeps the reasons apart (`Key`, `Unreadable` for
+`UnprovableHint`, `Unnormalizable` for `UnnormalizableHint`), so each caller reports the true reason.
 
 **`ScanSubtree(primitives, folder, name, source, destination, input)`** (requirements
 `FileScope-Policy-DenyRules-Subtree`, `-SubtreeMove`, `-SubtreeLinks`, `-OtherMount`, `-UnreadableFolder`,

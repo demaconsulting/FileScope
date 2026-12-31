@@ -358,9 +358,13 @@ internal sealed class AccessEvaluator
     /// </remarks>
     /// <param name="realPath">The real path of the listed folder, as reported from its handle, or <see langword="null"/>.</param>
     /// <param name="entries">The entries the folder holds.</param>
-    /// <returns>The denied names; empty when the scope has no deny patterns.</returns>
+    /// <returns>
+    ///     The denied names, each with the hint of its refusal (<see cref="DenyRules.DeniedHint"/> for a pattern,
+    ///     <see cref="DenyRules.UnnormalizableHint"/> for a name or a real path with no normalized form,
+    ///     <see cref="DenyRules.UnprovableHint"/> for an unknown real path); empty when the scope has no deny patterns.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="entries"/> is null.</exception>
-    public IReadOnlyList<string> DeniedListedNames(string? realPath, IReadOnlyList<DirectoryEntry> entries)
+    public IReadOnlyList<DeniedName> DeniedListedNames(string? realPath, IReadOnlyList<DirectoryEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         if (!HasDenyRules || !Roots.IsContained)
@@ -369,18 +373,46 @@ internal sealed class AccessEvaluator
         }
 
         var root = realPath is null ? null : Roots.RootForRealPath(realPath);
-        var below = root is null ? null : DenyRules.SegmentsBelow(realPath!, root, Roots.Rules);
-        if (below is null)
+        IReadOnlyList<string> below = [];
+        var status = root is null ? BelowStatus.Unreadable : DenyRules.TryGetSegmentsBelow(realPath!, root, Roots.Rules, out below);
+        if (status != BelowStatus.Key)
         {
-            return entries.Select(entry => entry.Name).ToList();
+            var hint = HintOf(status);
+            return entries.Select(entry => new DeniedName(entry.Name, hint)).ToList();
         }
 
         // A name with no normalized form (an unpaired surrogate or U+FFFE) cannot be matched, so it is denied (fail closed)
+        var parent = below;
         return entries
-            .Where(entry => !PathKey.TryPrepare(entry.Name, out var prepared) || Deny.IsDenied([.. below, prepared]))
-            .Select(entry => entry.Name)
+            .Select(entry => (entry.Name, Hint: DeniedHintOf(parent, entry.Name)))
+            .Where(item => item.Hint is not null)
+            .Select(item => new DeniedName(item.Name, item.Hint!))
             .ToList();
     }
+
+    /// <summary>
+    ///     Decides whether a listed name is denied below a folder, and why.
+    /// </summary>
+    /// <param name="folder">The folder's key below its root.</param>
+    /// <param name="name">The listed name.</param>
+    /// <returns>The hint of the refusal, or <see langword="null"/> when the name is not denied.</returns>
+    private string? DeniedHintOf(IReadOnlyList<string> folder, string name)
+    {
+        if (!PathKey.TryPrepare(name, out var prepared))
+        {
+            return DenyRules.UnnormalizableHint;
+        }
+
+        return Deny.IsDenied([.. folder, prepared]) ? DenyRules.DeniedHint : null;
+    }
+
+    /// <summary>
+    ///     Returns the hint of the refusal of a real path that has no key.
+    /// </summary>
+    /// <param name="status">Why there is no key (not <see cref="BelowStatus.Key"/>).</param>
+    /// <returns><see cref="DenyRules.UnnormalizableHint"/> or <see cref="DenyRules.UnprovableHint"/>.</returns>
+    private static string HintOf(BelowStatus status) =>
+        status == BelowStatus.Unnormalizable ? DenyRules.UnnormalizableHint : DenyRules.UnprovableHint;
 
     /// <summary>
     ///     Decides whether a folder may be deleted as a tree, or moved, from what its subtree holds, before anything is
@@ -438,10 +470,10 @@ internal sealed class AccessEvaluator
             return (PathDecision.Refuse(PathFault.Changed, input), []);
         }
 
-        var below = DenyRules.SegmentsBelow(real, root, Roots.Rules);
-        if (below is null)
+        var status = DenyRules.TryGetSegmentsBelow(real, root, Roots.Rules, out var below);
+        if (status != BelowStatus.Key)
         {
-            return (PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnprovableHint), []);
+            return (PathDecision.Refuse(PathFault.Denied, input, HintOf(status)), []);
         }
 
         // A name with no normalized form (an unpaired surrogate or U+FFFE, which NTFS can store) cannot be matched in
@@ -920,10 +952,15 @@ internal sealed class AccessEvaluator
     private PathDecision CheckDeniedOpened(EntryFacts facts, string realPath, HeldRoot? realRoot, string input)
     {
         // An ambiguous real path cannot be matched
-        var below = realRoot is null ? null : DenyRules.SegmentsBelow(realPath, realRoot, Roots.Rules);
-        if (below is null)
+        if (realRoot is null)
         {
             return PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnprovableHint);
+        }
+
+        var status = DenyRules.TryGetSegmentsBelow(realPath, realRoot, Roots.Rules, out var below);
+        if (status != BelowStatus.Key)
+        {
+            return PathDecision.Refuse(PathFault.Denied, input, HintOf(status));
         }
 
         // The root itself has no name below it
@@ -1043,6 +1080,16 @@ internal sealed class AccessEvaluator
         return Spelling.Spelled;
     }
 }
+
+/// <summary>
+///     A name of a listing that the deny patterns of the scope refuse, with the reason.
+/// </summary>
+/// <param name="Name">The listed name.</param>
+/// <param name="Hint">
+///     The hint of the refusal: <see cref="DenyRules.DeniedHint"/>, <see cref="DenyRules.UnnormalizableHint"/>, or
+///     <see cref="DenyRules.UnprovableHint"/>.
+/// </param>
+internal readonly record struct DeniedName(string Name, string Hint);
 
 /// <summary>
 ///     Both ends of a move as the scope has them when it takes its last decision, before anything is created or renamed

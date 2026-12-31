@@ -379,8 +379,8 @@ sections:
               - id: FileScope-Policy-AccessEvaluator-DenyUnnormalizable
                 title: >-
                   When deny patterns are set the AccessEvaluator unit shall refuse with the Denied fault and the
-                  unnormalizable hint a final name, or a name in a chain of names, that has no Unicode normalization form
-                  (an unpaired surrogate or U+FFFE), and shall deny a listed name that has none, without throwing.
+                  unnormalizable hint a final name, or a name in a chain of names, or the real path of an opened entry, that has no Unicode normalization form
+                  (an unpaired surrogate or U+FFFE), and shall deny a listed name that has none with the same hint, without throwing.
                 justification: |
                   Decomposes FileScope-Policy-DenyPatterns (FileScope issue 44, decision C17, threat model R34). A name that
                   cannot be normalized cannot be matched, and matching it as it is could avoid a pattern that matches its
@@ -388,6 +388,7 @@ sections:
                   pattern.
                 tests:
                   - AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed
+                  - AccessEvaluator_CheckOpened_InvalidCodePointInRealPath_DeniedUnnormalizableHint
 
               - id: FileScope-Policy-AccessEvaluator-DenyListing
                 title: >-

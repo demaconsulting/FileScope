@@ -283,8 +283,10 @@ where the real path cannot settle it:
 
 - `AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed` - a lone high surrogate, a lone low
   surrogate, and U+FFFE, as a final name, in a chain of names, as a listed name, and in the real path of a listed
-  folder, are `Denied` with the unnormalizable hint (or listed as denied), never an exception; an ordinary name beside
-  them is allowed, and a scope without deny patterns lists nothing as denied.
+  folder, are `Denied` with the unnormalizable hint (a listed name is returned with that hint), never an exception; an
+  ordinary name beside them is allowed, and a scope without deny patterns lists nothing as denied.
+- `AccessEvaluator_CheckOpened_InvalidCodePointInRealPath_DeniedUnnormalizableHint` - the real path of an opened entry
+  with such a segment is `Denied` with the unnormalizable hint, not the unprovable one; an ordinary path is allowed.
 
 **FileScope-Policy-AccessEvaluator-DenyListing** - the names a listing returns (issue 58, decision C17):
 

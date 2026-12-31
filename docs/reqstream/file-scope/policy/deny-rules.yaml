@@ -50,6 +50,7 @@ sections:
                   that cannot be proved.
                 tests:
                   - DenyRules_SegmentsBelow_InvalidCodePointInSegment_NoKey
+                  - DenyRules_TryGetSegmentsBelow_UnnormalizableUnreadableAndKey_Distinguished
                   - DenyRules_ScanSubtree_InvalidCodePointInEntryName_DeniedUnnormalizable
 
               - id: FileScope-Policy-DenyRules-NullArguments

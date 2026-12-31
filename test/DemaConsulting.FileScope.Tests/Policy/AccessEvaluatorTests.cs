@@ -1237,9 +1237,34 @@ public class AccessEvaluatorTests
         Assert.Equal(PathFault.Denied, chain.Fault);
         Assert.Equal(DenyRules.UnnormalizableHint, chain.Hint);
         Assert.True(ordinary.IsAllowed);
-        Assert.Equal([name], listed);
-        Assert.Equal([name, "ok.txt"], realPath);
+        Assert.Equal([(name, DenyRules.UnnormalizableHint)], listed.Select(d => (d.Name, d.Hint)));
+        Assert.Equal(
+            [(name, DenyRules.UnnormalizableHint), ("ok.txt", DenyRules.UnnormalizableHint)],
+            realPath.Select(d => (d.Name, d.Hint)));
         Assert.Empty(plain.Evaluator.DeniedListedNames("/root/docs", entries));
+    }
+
+    /// <summary>
+    ///     Validates that the real path of an opened entry with a segment that has no normalized form is refused with
+    ///     Denied and the unnormalizable hint, not the unprovable one (issue 44), while a real path that cannot be told
+    ///     keeps the unprovable hint and an ordinary real path is allowed.
+    /// </summary>
+    /// <param name="name">A name with an invalid code point.</param>
+    [Theory]
+    [MemberData(nameof(InvalidNames))]
+    public void AccessEvaluator_CheckOpened_InvalidCodePointInRealPath_DeniedUnnormalizableHint(string name)
+    {
+        // Arrange
+        using var scope = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", ["**/*.pem"]);
+
+        // Act
+        var invalid = scope.CheckOpened(File1, "/root/docs/" + name, null, null, OpenIntent.ReadFile, "x");
+        var ordinary = scope.CheckOpened(File1, "/root/docs/ok.txt", null, null, OpenIntent.ReadFile, "x");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, invalid.Fault);
+        Assert.Equal(DenyRules.UnnormalizableHint, invalid.Hint);
+        Assert.True(ordinary.IsAllowed);
     }
 
     /// <summary>
@@ -1260,10 +1285,12 @@ public class AccessEvaluatorTests
         var outside = scope.Evaluator.DeniedListedNames("/elsewhere", entries);
 
         // Assert
-        Assert.Equal(["Secrets", "a.PEM"], inDocs);
-        Assert.Equal(["a.PEM"], inRoot);
-        Assert.Equal(["Secrets", "a.PEM", "SECRET~1", "ok.txt"], unknown);
-        Assert.Equal(["Secrets", "a.PEM", "SECRET~1", "ok.txt"], outside);
+        Assert.Equal(["Secrets", "a.PEM"], inDocs.Select(d => d.Name));
+        Assert.All(inDocs, d => Assert.Equal(DenyRules.DeniedHint, d.Hint));
+        Assert.Equal(["a.PEM"], inRoot.Select(d => d.Name));
+        Assert.Equal(["Secrets", "a.PEM", "SECRET~1", "ok.txt"], unknown.Select(d => d.Name));
+        Assert.Equal(["Secrets", "a.PEM", "SECRET~1", "ok.txt"], outside.Select(d => d.Name));
+        Assert.All([.. unknown, .. outside], d => Assert.Equal(DenyRules.UnprovableHint, d.Hint));
     }
 
     /// <summary>

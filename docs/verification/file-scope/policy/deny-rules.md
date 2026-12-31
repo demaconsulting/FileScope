@@ -63,6 +63,9 @@ glob that is matched as data, and one that could silently deny nothing is refuse
 
 - `DenyRules_SegmentsBelow_InvalidCodePointInSegment_NoKey` - a real path with a lone surrogate or U+FFFE in a segment
   yields no key, so the caller refuses it (fail closed), and nothing throws.
+- `DenyRules_TryGetSegmentsBelow_UnnormalizableUnreadableAndKey_Distinguished` - the status keeps the reasons apart: a
+  segment with no normalized form is `Unnormalizable`, a path shorter than the root is `Unreadable`, an ordinary path
+  has its key.
 - `DenyRules_ScanSubtree_InvalidCodePointInEntryName_DeniedUnnormalizable` - a scan whose listing holds such a name
   (injected through the primitives seam, so it runs on every platform) is `Denied` with the unnormalizable hint, and no
   handle is left open.
