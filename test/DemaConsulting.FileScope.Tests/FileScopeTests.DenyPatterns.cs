@@ -268,6 +268,74 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the deny-first rule of decision C14 (G7) for every operation: a name that the deny patterns refuse
+    ///     is Denied before it is refused as a link (a link whose own name is denied, <c>other/.git</c>, to an allowed
+    ///     folder), so a read, a listing, a write, a creation, every deletion, a tree deletion and a move are Denied at
+    ///     Block, where the walk or the name rule would otherwise refuse the link; at Within a read and a listing follow
+    ///     the link and decide on the real path of the target, which is allowed, while every change is Denied by the
+    ///     written name. Nothing is read, written, removed, or moved.
+    /// </summary>
+    [Fact]
+    public void FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation()
+    {
+        // Arrange: other/.git is a link (a junction on Windows) to the allowed folder other
+        using var tree = DenyTree();
+        tree.FolderLink("other/.git", tree.R("other"));
+        using var within = tree.OpenScope(LinkMode.Within, denyPatterns: TreeDenyPatterns);
+        using var block = tree.OpenScope(LinkMode.Block, denyPatterns: TreeDenyPatterns);
+
+        // Act
+        var blockRead = block.TryReadAllText("other/.git/o.txt", out var blockText, out var blockReadDecision);
+        var blockList = block.TryList("other/.git", out _, out var blockListDecision);
+        var withinRead = within.TryReadAllText("other/.git/o.txt", out var withinText, out var withinReadDecision);
+        var withinList = within.TryList("other/.git", out var listing, out var withinListDecision);
+
+        // Assert: the reads
+        Assert.False(blockRead || blockList);
+        Assert.Null(blockText);
+        AssertDenied(blockReadDecision, "block read");
+        AssertDenied(blockListDecision, "block list");
+        Assert.True(withinRead && withinList, withinReadDecision.Message + withinListDecision.Message);
+        Assert.Equal("O", withinText);
+        Assert.NotEmpty(listing!.Diagnostics);
+
+        // Act and assert: every change, at both levels, is Denied by the written name and changes nothing
+        foreach (var (label, scope) in new[] { ("within", within), ("block", block) })
+        {
+            AssertDenied(Decide((out PathDecision d) => scope.TryWriteAllText("other/.git", "X", out d)), label + " write");
+            AssertDenied(Decide((out PathDecision d) => scope.TryCreateNew("other/.git", out _, out d)), label + " create new");
+            AssertDenied(Decide((out PathDecision d) => scope.TryCreateFolder("other/.git", out _, out d)), label + " create folder");
+            AssertDenied(Decide((out PathDecision d) => scope.TryDelete("other/.git", out d)), label + " delete");
+            AssertDenied(Decide((out PathDecision d) => scope.TryDeleteIf("other/.git", _ => true, out _, out d)), label + " delete if");
+            AssertDenied(Decide((out PathDecision d) => scope.TryDeleteEmptyFolder("other/.git", out d)), label + " delete empty folder");
+            AssertDenied(Decide((out PathDecision d) => scope.TryDeleteTree("other/.git", out d)), label + " delete tree");
+            AssertDenied(Decide((out PathDecision d) => scope.TryMove("other/.git", "other/moved", false, out d)), label + " move source");
+            AssertDenied(Decide((out PathDecision d) => scope.TryMove("docs/public.md", "other/.git", true, out d)), label + " move destination");
+        }
+
+        Assert.True(Directory.Exists(tree.R("other/.git")));
+        Assert.True(File.Exists(tree.R("other/o.txt")));
+        Assert.Equal("PUBLIC", within.ReadAllText("docs/public.md"));
+    }
+
+    /// <summary>
+    ///     Runs an operation of a scope and returns its decision.
+    /// </summary>
+    /// <param name="operation">The operation, which reports its decision.</param>
+    /// <returns>The decision.</returns>
+    private static PathDecision Decide(DecisionOperation operation)
+    {
+        operation(out var decision);
+        return decision;
+    }
+
+    /// <summary>
+    ///     An operation of a scope that reports its decision.
+    /// </summary>
+    /// <param name="decision">The decision.</param>
+    private delegate bool DecisionOperation(out PathDecision decision);
+
+    /// <summary>
     ///     Validates that a write through a link to a denied target is refused at Within: a link to a file in a denied
     ///     folder, and a link to a denied name in an allowed folder, are both Denied and the target keeps its content. A
     ///     symbolic link to a file needs a privilege on Windows, where the test is skipped without it (a run that requires

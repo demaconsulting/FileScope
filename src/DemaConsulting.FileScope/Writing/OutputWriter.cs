@@ -1034,8 +1034,10 @@ internal sealed class OutputWriter
             ? StatChildOrDenied(destinationFolder, destinationGate.Segments[^1], destination)
             : null;
 
-        // The final-name rules come first, the source's and then the destination's, because they are what the other name
-        // operations decide and a missing name has none; then the operation's own checks
+        // The final-name rules of both names come first, the source's and then the destination's, because they are what
+        // the other name operations decide and a missing name has none; a missing source (NotFound) follows them, which is
+        // the one exception to the order of the entries (decision C14, G7: a move reads both names before it decides on
+        // either); then the operation's own checks
         var named = evaluator.CheckNameEntry(sourceEntry, source);
         if (!named.IsAllowed)
         {

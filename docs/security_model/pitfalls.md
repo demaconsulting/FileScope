@@ -39,6 +39,9 @@ holds and the caller's assumption does not. They are grouped by what the caller 
 
 - **Granting a file as a file root and writing it through a folder root.** A change to the file of a file root is
   `Denied` by identity even when a folder root of the same scope also contains it. Drop the file root.
+- **Naming a root that is a link to a share.** Naming a root authorizes opening it as written, so a root that is a link
+  to a network share contacts the share, and the scope then refuses it with `NetworkRefused` unless it accepts reduced
+  guarantees. The contact has already happened. Write the real path, or the UNC form, if that is not wanted.
 - **Naming a nested root through a link.** `--allow-root docs --allow-root docs/shared` is refused when the scope is
   created if `docs/shared` is reached through a link that the level refuses. Name the real path of the folder that the
   link leads to as its own root, or name no nested root.
@@ -57,6 +60,9 @@ holds and the caller's assumption does not. They are grouped by what the caller 
   `AllowHardLinks`, is another name whose content is the denied content (on macOS such an allowed name is `Denied`
   instead, because the real path of a hard-linked file cannot be matched, and so is any other hard-linked file when
   deny patterns are set).
+- **Reading `LinkRefused` as the only answer for a link.** A link whose own name a deny pattern refuses is `Denied`, not
+  `LinkRefused`, at `Block` (and a change at `Within`), because a denied name is decided first. A link whose own name is
+  allowed and whose target is denied is `LinkRefused` at `Block` and `Denied` at `Within`.
 - **Forwarding diagnostics.** A listing or a glob names the denied entries that it left out. A host that must not
   disclose those names must not pass the diagnostics on. A refusal also confirms that an entry exists: `Denied` is the
   same for a path that exists and one that does not, but a read of a missing name below a denied folder is `NotFound`,
@@ -77,9 +83,15 @@ holds and the caller's assumption does not. They are grouped by what the caller 
   copies and deletes.
 - **Moving or deleting a root.** A root, the file of a file root, or a folder that holds a root is never deleted,
   replaced, or moved by an operation of the scope, whatever the spelling.
-- **Opting in casually.** `AllowHardLinks` lets a hard link that may name a file outside every root be read, and
+- **Opting in casually.** `AllowHardLinks` lets a hard-linked name that an operation names directly (a read, a write,
+  a deletion, a move, or the top name of a `DeleteTree`) be used, although it may name a file outside every root, and
   `AcceptReducedGuarantees` uses a root that FileScope cannot verify. A host should not accept reduced guarantees for
-  untrusted content that relies on the guarantees that are lost.
+  untrusted content that relies on the guarantees that are lost. At `Follow` neither opt-in decides anything, and both
+  are ignored.
+- **Expecting `DeleteTree` to look for hard links.** A hard-linked file *inside* a tree that `DeleteTree` removes is
+  removed as a name, without `AllowHardLinks`: removing a name changes nothing of the file's other names, and no check
+  of every file of the tree could be complete. Only a hard-linked name at the top of the call is refused. A host that
+  must not remove such names keeps them out of the trees it deletes.
 
 ## Tests
 

@@ -60,7 +60,13 @@ no temporary file remains after success or failure, and every refusal carries th
     privilege needed) - an exclusive creation at a link to a folder, at a dangling folder link, and at a hard-linked
     file is refused with `Exists` in every mode, with and without hard links allowed; nothing is created and the outside
     file is unchanged.
-- `FileScope-Writing-OutputWriter-Precedence` (decision C14, rule G7; no privilege needed):
+- `FileScope-Writing-OutputWriter-Precedence` (decision C14, rule G7, the one order for every operation; no privilege
+  needed): the writer decides stage 4, the rules of the name's entry, from its metadata, after the parent walker's
+  gates, walk, and final name: a missing name and a kind that does not fit, a link at a name the operation acts on, a
+  hard-linked name unless hard links are allowed, and then the roots by identity (C16: the file of a file root is
+  `Denied`, a root or a folder that holds one `NotRegularFile`), for a deletion, a conditional deletion and a replacing
+  write alike; then stage 5, the operation's own checks (`Exists`); a move reads both names before it decides on either,
+  so the name rules of both ends come before a missing source:
   - `OutputWriter_Write_SeveralFaults_WalkThenFinalNameThenOperation` - with `root/esc` a folder link to the outside
     folder (whose `secret.txt` is also the hard-linked `root/hl.txt`), a write to `esc/secret.txt` is the walk's fault
     (`OutsideRoots` at Within, `LinkRefused` at Block) and not `HardLinkRefused`, a write to `hl.txt` is

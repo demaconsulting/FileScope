@@ -41,6 +41,8 @@ Each requirement is followed by the tests that verify it.
 
 - `Scope_Create_TrustedAndContainedFactories_DefaultsApplied` - a trusted scope follows links, has no roots, is
   writable, and reports race safety; a contained scope defaults to the block mode and captures its roots as real paths.
+  `AllowHardLinks` and `AcceptReducedGuarantees` have nothing to decide in the follow mode, where no boundary or
+  hard-link rule is applied, and are ignored there.
 - `Scope_Create_InvalidOptions_Refused` - a relative base, roots in the follow mode, no roots in a contained mode, an
   undefined link mode, a missing root, and null arguments are refused before any root is held.
 
@@ -189,7 +191,15 @@ Each requirement is followed by the tests that verify it.
   in both forms (`PathAccessException` from the throwing form), also for a missing source, as a gate before anything is
   read, so the file is kept and no destination folder is created.
 
-**FileScope-Policy-Scope-FaultPrecedence** (decision C14, rule G7; needs no privilege):
+**FileScope-Policy-Scope-FaultPrecedence** (decision C14, rule G7, the one order for every operation; needs no
+privilege). The Scope unit decides the first two stages itself: 1. the gates (the text of the path and its position
+under the roots, then for a change the read-only gate with `Denied`, before anything is walked; a move decides the gates
+of both paths before it walks either), and hands the rest to the walk: 2. the walk (the first fault wins; a link whose
+own name the deny patterns refuse is `Denied` before the level refuses it); 3. the final name of a change (the Windows
+name rules, the deny patterns, a link at the name); 4. the rules of the name's entry (a missing name or a kind that does
+not fit, a link, a hard-linked name, then the roots by identity); 5. the operation's own checks; a move reads both names
+before it decides on either, so the name rules of both ends come before a missing source (see
+`docs/design/introduction.md`, *Fault Precedence*):
 
 - `Scope_Write_SeveralFaults_TextThenReadOnlyGateThenWalkThenName` - with `root/esc` a folder link to the outside folder
   and `root/hl.txt` a hard-linked name: a read-only scope reports `OutsideRoots` for `../outside/new.txt` (the text of

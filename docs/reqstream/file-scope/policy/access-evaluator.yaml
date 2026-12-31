@@ -246,11 +246,17 @@ sections:
                   fault naming the path as the link, allow it at the within and follow levels, in the contained modes
                   refuse with the HardLinkRefused fault a file with more than one hard link unless hard links are allowed,
                   and allow a missing name, a single-link file, a folder, a special file, and in the follow mode every
-                  name.
+                  name; the name rules come after the operation's missing-name and kind refusals and before the decision
+                  of the roots by identity (FileScope-Policy-AccessEvaluator-RootEntry), and a name that a deny pattern
+                  matches is decided before them (FileScope-Policy-AccessEvaluator-DenyName), for every operation,
+                  including the top name of a tree deletion, which a hard-linked file refuses unless hard links are
+                  allowed, as a deletion does.
                 justification: |
-                  Decomposes FileScope-Policy-NameRules (decision C14, rules G1 and G2). The block level never touches a
-                  link, in any operation, and a hard-linked name can be a name of a file outside every root. A folder and a
+                  Decomposes FileScope-Policy-NameRules (decision C14, rules G1, G2 and G7). The block level never touches
+                  a link, in any operation, and a hard-linked name can be a name of a file outside every root. A folder and a
                   missing name are the operation's own refusals, so the decision is one place for every such operation.
+                  Hard-linked files inside a tree that a tree deletion removes are removed as names and are not decided
+                  here (FileScope-System-DeleteTreeHardLinkInside).
                 tests:
                   - AccessEvaluator_CheckNameEntry_LinkHardLinkAndOthers_DecidedPerMode
 
@@ -309,7 +315,8 @@ sections:
                   operation deletes, replaces, or moves is a root: refuse the file of a file root with the Denied fault,
                   and a folder that is a held root, or, for an entry removed or moved as a whole, that holds a root, with
                   the NotRegularFile fault; allow a free name, every other entry, and every entry in the follow mode; and
-                  refuse a null path.
+                  refuse a null path. The decision comes after the rules of the name's entry (the missing name, the link
+                  and the hard-linked name) and before the operation's own checks.
                 justification: |
                   Decomposes FileScope-Policy-RootsNeverChanged (decision C16). One function decides the owner rule that a
                   root is never changed for Move, Delete, DeleteIf, the replacing writes, and the tree deletion, so they
@@ -341,14 +348,17 @@ sections:
 
               - id: FileScope-Policy-AccessEvaluator-DenyOrder
                 title: >-
-                  In the contained modes the AccessEvaluator unit shall decide a deny pattern on an opened entry after the
-                  locality, changed-name, and outside-the-roots decisions that make its real path trustworthy and before
-                  the hard-link refusal and the block-mode spelling check, so that a denied entry is reported as Denied
-                  and not as hard-linked or renamed.
+                  In the contained modes the AccessEvaluator unit shall decide an opened entry in the order of rule G7:
+                  its kind, locality, a removed name or no real path, the real path under a root, then a deny pattern on
+                  the real path, then the hard-link refusal of an entry that is read, then the block-mode spelling check,
+                  so that a denied entry is reported as Denied and not as hard-linked or renamed; the deny decision of a
+                  link's own name belongs to the walk, which asks the evaluator for the name before it refuses the link
+                  (FileScope-Policy-PathWalker-DenyLinks).
                 justification: |
-                  Decomposes FileScope-Policy-FaultPrecedence (FileScope issue 58, decision C17). A deny pattern is not a
-                  gate: it needs the real path, which is trusted only after those decisions. Deciding it before the
-                  hard-link and spelling rules means a denied entry discloses nothing about its link count or its names.
+                  Decomposes FileScope-Policy-FaultPrecedence (FileScope issue 58, decision C17; decision C14, rule G7). A
+                  deny pattern is not a gate: it needs the real path, which is trusted only after the decisions before it.
+                  Deciding it before the hard-link and spelling rules means a denied entry discloses nothing about its
+                  link count or its names.
                 tests:
                   - AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst
 

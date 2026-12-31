@@ -4,7 +4,9 @@
 
 `TreeDeleter` (internal, `src/DemaConsulting.FileScope/Writing/TreeDeleter.cs`) deletes a file, a link, or a folder
 with everything below it, depth-first and relative to open folder handles, removing links as links and never entering
-one (the block mode, which never touches a link, refuses a tree that holds one instead, decision C18).
+one (the block mode, which never touches a link, refuses a tree that holds one instead, decision C18). Its top name
+follows the name rules of `Delete` (a link at `Block`, a hard-linked file without `AllowHardLinks`); the files inside
+the tree are removed as names.
 `Directory.Delete(path, recursive: true)` follows junctions on some platforms and fails on others; entering each
 folder by a no-follow open and removing each name beneath its parent keeps a link's target from ever being listed or
 touched.
@@ -26,17 +28,26 @@ The unit holds no other state and is thread-safe while the scope's root set is o
 **`DeleteTree(string path, bool refuseReduced)`**:
 
 1. `Parents.Reach(path, createMissing: false, refuseReduced)`; a refusal is returned, so with `refuseReduced` set and a
-   folder reached with reduced guarantees (`NetworkRefused`) nothing is removed.
-2. **The root rule (decision C16), before anything is removed**: the top name is read with `StatChild` (without
-   following a link; a denial of the metadata throws `UnauthorizedAccessException` naming the path as written) and
-   decided by `AccessEvaluator.CheckRootEntry(metadata, path, holdsRoot: true)`. A folder that is a root, or that holds
+   folder reached with reduced guarantees (`NetworkRefused`) nothing is removed. The reach decides the gates, the walk
+   (where a link whose own name is denied is already `Denied`), and the deny patterns on the final name, in the
+   canonical order G7 of the design's *Introduction* (decision C14, *Fault Precedence*).
+2. **The rules of the top name, as for `Delete` (decisions C14 G1 and G2, rule G7), before anything is removed**: the
+   top name is read with `StatChild` (without following a link; a denial of the metadata throws
+   `UnauthorizedAccessException` naming the path as written) and, when it exists, decided by
+   `AccessEvaluator.CheckNameEntry(metadata, path)` for **any** kind: a link at `Block` is `LinkRefused` (as `Delete`
+   refuses it, with the same message), and a hard-linked file in the contained modes is `HardLinkRefused` unless the
+   scope sets `AllowHardLinks`. `Follow` makes no hard-link decision and removes a link as a name. These name rules come
+   **before** the roots rule of step 3, so the hard link of the file of a file root is `HardLinkRefused` without the
+   opt-in and `Denied` with it. A missing name falls through to the `NotFound` of step 6. Files inside the tree are not
+   decided here: they are removed as names (threat model R33 (3), R35 (2)).
+3. **The root rule (decision C16), before anything is removed**: the same metadata is decided by
+   `AccessEvaluator.CheckRootEntry(metadata, path, holdsRoot: true)`. A folder that is a root, or that holds
    a root anywhere below it (`RootSet.HoldsRoot`: a nested folder root, or the folder that holds a file root's file), is
    refused with `NotRegularFile`, and the file of a file root with `Denied`; nothing is deleted first. The one call
    covers every nested root, because a folder holds a root whenever a root's held handle stands in it; a file, a link,
-   or a special file is never traced, so a deletion of those costs nothing more. A missing name falls through to the
-   `NotFound` of the next step. No folder inside the walk is decided again (a root moved into the tree after the
-   decision is the window of threat model R33; Windows pins every root).
-3. **The deny scan (decision C17), before anything is removed** (requirement `FileScope-Writing-TreeDeleter-DenyScan`):
+   or a special file is never traced, so a deletion of those costs nothing more. No folder inside the walk is decided
+   again (a root moved into the tree after the decision is the window of threat model R33; Windows pins every root).
+4. **The deny scan (decision C17), before anything is removed** (requirement `FileScope-Writing-TreeDeleter-DenyScan`):
    when the scope has deny patterns and the top name is a real folder,
    `AccessEvaluator.CheckSubtree(folder, name, path)` matches the folder's own key below its deepest root and, when a
    pattern could still match below it, scans its subtree (`DenyRules.ScanSubtree`: bounded to 2000 levels and 1,000,000
@@ -44,16 +55,20 @@ The unit holds no other state and is thread-safe while the scope's root set is o
    whose mount cannot be told, an entry of unknown kind that cannot be proved not to be a folder, or one that cannot be
    read). A tree that holds a denied entry, or whose subtree cannot be proved free of one, is refused with `Denied` up
    front and **nothing is deleted**; the call returns the key of the top folder. A top name that is a file or a link is
-   decided by the reach alone (the name check and the walk), and without deny patterns the step does nothing.
-4. **The link scan at `Block` (decision C18), before anything is removed** (requirements
+   decided by the reach and the name rules alone, and without deny patterns the step does nothing.
+5. **The link scan at `Block` (decision C18), before anything is removed** (requirements
    `FileScope-Writing-TreeDeleter-LinkAtName` and `-LinkInTree`): the block mode never touches a link. A top name that
-   is a link is decided by `AccessEvaluator.CheckNameEntry` as `Delete` decides it (`LinkRefused` naming the written
-   path, the same message), and a top name that is a real folder is scanned for a link by `CheckLinks` when
-   `AccessEvaluator.RefusesLinkInTree` is true. A link found anywhere is `LinkRefused`
-   (`AccessEvaluator.CheckLinkInTree`) and **nothing is deleted**. The step comes after the deny scan, so a link is
-   never named in a tree that holds a denied entry. `Within` and `Follow` skip the step and remove a link as a name.
-5. `DeleteName(folder, name, depth: 0, key)` on the verified parent; the result is the allowed decision (marked reduced
+   is a link was decided in step 2 (`LinkRefused` naming the written path), and a top name that is a real folder is
+   scanned for a link by `CheckLinks` when `AccessEvaluator.RefusesLinkInTree` is true. A link found anywhere is
+   `LinkRefused` (`AccessEvaluator.CheckLinkInTree`) and **nothing is deleted**. The step comes after the deny scan, so
+   a link is never named in a tree that holds a denied entry. `Within` and `Follow` skip the step and remove a link as a
+   name.
+6. `DeleteName(folder, name, depth: 0, key)` on the verified parent; the result is the allowed decision (marked reduced
    when reaching the folder was) or the refusal.
+
+The order of steps 1 to 5 is the canonical G7 (the walk, the deny patterns on the final name, the name's rules, the
+roots rule, then the operation's own scans: deny, then links at `Block`). One test pins it for the gates, the walk, the
+name rules, the roots rule, and the scans (`FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans`).
 
 **`CheckLinks(folder, name, input)`** opens the top folder with `OpenChild(ReadFolder)`, which never follows a link (a
 name that is no longer a real folder is `Changed`, a denied open throws `UnauthorizedAccessException`), and looks for a
@@ -106,9 +121,12 @@ entries inside the tree are touched, because nothing is followed.
 #### Error Handling
 
 Decisions are returned. `NotFound` is returned for a missing target or a missing folder on the way, `NotRegularFile` for
-a root or a folder that holds one and `Denied` for the file of a file root (before anything is removed, decision C16)
-and for a path that a deny pattern matches or a subtree that holds a denied entry or cannot be proved free of one
-(before anything is removed, decision C17; a denied entry that appears during the removal stops it), `LinkRefused` at
+a root or a folder that holds one and `Denied` for the file of a file root (before anything is removed, decision C16;
+decided after the rules of the top name) and for a path that a deny pattern matches, including a link at `Block` whose
+own name is denied, or a subtree that holds a denied entry or cannot be proved free of one (before anything is removed,
+decision C17; a denied entry that appears during the removal stops it), `HardLinkRefused` for a hard-linked file at the
+top name in the contained modes unless `AllowHardLinks`, as for `Delete` (decision C14, G2; a hard-linked file inside
+the tree is removed as a name), `LinkRefused` at
 `Block` for a path that is itself a link and for a tree that holds a link at any depth (before anything is removed,
 decision C18), `MountCrossing` for a folder on another mounted file system (at `Block` before anything is removed, by
 the link scan; otherwise entries before it may already be removed), and `Changed` for a tree that keeps changing or is

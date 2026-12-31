@@ -1,9 +1,15 @@
 # The Staircase Heatmap
 
-The heatmap is the one picture that holds the whole model. It has one row for every situation the model decides (an
-operation on a kind of entry, or the creation of a scope) and one column for each level: `Follow`, `Within`, and
-`Block`. Every cell says what FileScope does. The rows are ordered so that the *shape* of the picture proves the
-property that matters most, and a reader who learns to read the shape can check any new rule in seconds.
+The heatmap is the one picture that holds the whole model. It has one row for each situation that the model pins down:
+an operation on a kind of entry, or the creation of a scope. The operations covered are reading, listing, writing (in
+every form), `CreateNew`, `CreateFolder`, `Delete`, `DeleteIf`, `DeleteEmptyFolder`, `DeleteTree`, and `Move`, on the
+entries that make a difference (plain, link, hard link, root, denied, other mount, and so on), and the two opt-ins,
+`AllowHardLinks` and `AcceptReducedGuarantees`, only for the rows where they decide something. It is not a table of
+every operation against every situation: a combination without a row (for example an opt-in for `DeleteIf`, or a
+read-only scope for every kind of change) is decided by the same rules, but the picture does not claim it was run, and
+a new row is added where a decision is new. There is one column for each level: `Follow`, `Within`, and `Block`. Every
+cell says what FileScope does. The rows are ordered so that the *shape* of the picture proves the property that matters
+most, and a reader who learns to read the shape can check any new rule in seconds.
 
 ## How to Read It
 
@@ -50,36 +56,50 @@ patterns, which cannot be created at Follow.](heatmap-global-1.vl.json){#fig:sta
 
 @fig:staircase-1 shows tier 0. Nothing here depends on the level: a plain file is read, written, moved, and deleted
 alike, and what is refused (`Exists`, a read-only scope) is refused at every level, so the cells are rose, not strong
-red. The rows that start with `control` are the controls of the deny-pattern rows that come later: a name that no
+red. One row of this tier is about hard links: `DeleteTree` of a tree that holds a hard-linked file *inside* it removes
+the tree at every level, because the file is removed as a name and nothing of its other names is read, changed, or
+destroyed (threat model R33 (3), R35 (2)); only the name at the top of a `DeleteTree` follows `Delete` (tier 3). The
+rows that start with `control` are the controls of the deny-pattern rows that come later: a name that no
 pattern matches is allowed, so a pattern cannot pass by refusing everything. At `Follow` they are lilac, because a scope
 with deny patterns cannot be created at `Follow`.
 
-![The staircase, part 2 of 5: tiers 1 to 3, links that stay inside, links that escape, and hard links. Strong red
-appears first in the Block column for links that stay inside, then in the Within and Block columns for links that escape
-and for hard links.](heatmap-global-2.vl.json){#fig:staircase-2}
+![The staircase, part 2 of 5: tiers 1 and 2, links that stay inside and links that escape. Strong red appears first in
+the Block column for links that stay inside, then in the Within and Block columns for links that
+escape.](heatmap-global-2.vl.json){#fig:staircase-2}
 
 @fig:staircase-2 is where the staircase appears. The first block is tier 1, links that stay inside the roots: `Follow`
 and `Within` allow them and only `Block` refuses. In the second block (tier 2) the entry leaves the roots, so `Within`
-refuses as well; in the third (tier 3) a hard link is refused from `Within` on. The red region has grown to the left,
-and in no row does it have a hole.
+refuses as well. The red region has grown to the left, and in no row does it have a hole.
 
 Look at the last column of the tier 1 rows in this part: `Delete` of a link, a move of a link, and `DeleteTree` of a
 tree that holds a link, at any depth, are all `LinkRefused` at `Block`. That is the rule "`Block` never touches a link",
-seen as one column of red.
+seen as one column of red. Two rows of the tier show where deny comes first: a link whose own name a deny pattern
+refuses is `Denied` at `Block`, not `LinkRefused`, when it is read or listed (at `Within` the link is followed and the
+real path of its target decides, so the target's allowance is what is shown); the same name refused for a change is in
+tier 5.
 
-![The staircase, part 3 of 5: tier 4, the environment. Within and Block are red where the level
+![The staircase, part 3 of 5: tiers 3 and 4, hard links and the environment. Within and Block are red where the level
 decides.](heatmap-global-3.vl.json){#fig:staircase-3}
 
-@fig:staircase-3 shows the first entries that are not about links. Another mount and a network or FAT file system are
-refused from `Within` on (tier 4).
+@fig:staircase-3 shows the hard links (tier 3) and the first entries that are not about links. A hard link is refused
+from `Within` on, and that includes the name at the top of a `DeleteTree`, which is decided as `Delete` decides it.
+Another mount and a network or FAT file system are refused from `Within` on as well (tier 4).
 
 ![The staircase, part 4 of 5: tier 5, structure and state. Within and Block are red where the level decides; the n/a
-cells are lilac, as Follow has no roots.](heatmap-global-4.vl.json){#fig:staircase-4}
+cells are lilac, as Follow has no roots. A dagger marks the cell that differs on
+macOS.](heatmap-global-4.vl.json){#fig:staircase-4}
 
 @fig:staircase-4 shows the structure and state rows (tier 5), which are about roots, file roots, and deny patterns: a
 root is never moved or deleted by any operation, the file of a file root is never changed, and a denied entry is never
 read, written, or deleted. Most of them are `n/a` or a configuration error at `Follow` (lilac), and refused at `Within`
 and at `Block`.
+
+The three rows about "a link whose own name is denied" (write or create, delete, and move) are the decision that a
+denied name comes first: such a link is `Denied`, never `LinkRefused`, when it is written or created, deleted (also by
+`DeleteIf`, `DeleteEmptyFolder`, and `DeleteTree`), moved, or the destination of a move, at `Within` as well as at
+`Block`, because a change matches the written name before it looks at the link. The row "read through a link whose
+target is denied" is different, and stays so: the link's own name is allowed, so it is `Denied` at `Within`, where the
+target is followed and decided, and `LinkRefused` at `Block`, where the link is refused before its target is looked at.
 
 One row carries a dagger: "read the allowed name of a hard link to a denied file" is `HardLinkRefused` †. The deny
 patterns are decided first, on the real path, and that name is not denied, so the hard-link rule refuses it. On macOS
@@ -95,20 +115,25 @@ the entry out and reports it, as the tier 0 rows show. A control row shows that 
 real entry is read at every level. The rows about real entries run only where the volume keeps such a name (NTFS) and
 are skipped elsewhere; the others run everywhere.
 
-![The staircase, part 5 of 5: tier 6 with the opt-ins, and the spelling rows. The opted-in rows are allowed at every
-level except where a link is refused first, and each spelling row repeats the decision of the plain
-spelling.](heatmap-global-5.vl.json){#fig:staircase-5}
+![The staircase, part 5 of 5: tier 6 with the opt-ins, and the spelling rows. An opted-in row can still be refused by
+a policy or name rule that the opt-in does not touch: a link refusal at Block, and the short-name rule (ShortName) for
+the 8.3 alias on a FAT volume. Each spelling row repeats the decision of the plain spelling. A dagger marks a cell that
+differs on macOS.](heatmap-global-5.vl.json){#fig:staircase-5}
 
 @fig:staircase-5 holds the opted-in rows (tier 6) and the spellings. An opt-in is a second axis next to the level, so
 the rows of tier 6 are compared only with equal options: `Block` with `AllowHardLinks` allows a hard link that `Within`
-without it refuses, and that is not a break of the staircase. Even then, `Block` still refuses a link before it looks at
-the hard link: the row "link whose target is hard-linked" is written at the target at `Within` and `LinkRefused` at
-`Block`. The opted-in row for the allowed name of a hard link to a denied file is allowed at `Within` and `Block` (deny
-decides by name, so another name of denied content is read, the residual described with the deny patterns), with a
-dagger for macOS, where it is `Denied`: the real path cannot be matched, so the name is refused even though the caller
-opted in. The row for the 8.3 alias of a denied name on a FAT volume is the other opted-in deny row: a FAT volume is not
-local, so a contained scope has it only with `AcceptReducedGuarantees`, and there the alias-shaped name is `ShortName`
-at `Within` and `Block`, as it is under Windows rules, instead of being matched.
+without it refuses, and that is not a break of the staircase. An opt-in relaxes one rule and nothing else, so an
+opted-in row can still be refused by any policy or name rule that applies to it: the row of the 8.3 alias on a FAT
+volume is `ShortName` at both contained levels, and a link is still refused at `Block` before the hard link is looked
+at. The row "link whose target is hard-linked" is written at the target at `Within` and `LinkRefused` at `Block`. The
+opted-in rows for a hard-linked name also cover the name at the top of a `DeleteTree`, which `AllowHardLinks` lets
+through like a `Delete`; a hard-linked file inside the tree needs no opt-in (tier 0). The opted-in row for the allowed
+name of a hard link to a denied file is allowed at `Within` and `Block` (deny decides by name, so another name of
+denied content is read, the residual described with the deny patterns), with a dagger for macOS, where it is `Denied`:
+the real path cannot be matched, so the name is refused even though the caller opted in. The row for the 8.3 alias of a
+denied name on a FAT volume is the other opted-in deny row: a FAT volume is not local, so a contained scope has it only
+with `AcceptReducedGuarantees`, and there the alias-shaped name is `ShortName` at `Within` and `Block`, as it is under
+Windows rules, instead of being matched.
 
 ## The Shape of the Staircase
 

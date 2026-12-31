@@ -44,7 +44,8 @@ no gap between the inspection and the deletion, and another process can read it 
 `FileShare.Delete`. A file that another process already holds open for writing, or without sharing deletion, fails the
 call with a sharing violation (`IOException`, error 32) and is kept. On Linux and macOS there is no such sharing: a
 change during the inspection, or another file at the name just before the deletion, is refused with `Changed`, and the
-instant between that last check and the deletion is threat model R23. Covered: the Windows sharing, the refused change,
+instant between that last check and the deletion is threat model R23 (and R30 for `Delete`; R35 (1) for a tree deletion, R33
+(1) for a root swapped in). Covered: the Windows sharing, the refused change,
 and the refused replacement are tested on each platform.
 
 **Moving a file or folder.** `Scope.Move` opens the source relative to the held folder (without following a link) and
@@ -123,10 +124,10 @@ reduced guarantees. The source entry is named by its name, because a rename cann
 source, and a destination that `overwrite` replaces) are read again immediately before the rename and a difference is
 `Changed` with nothing moved (Windows checks the source on the handle that is renamed), and an entry swapped in the
 instant that remains between that read and the rename is moved as what it now is, inside the verified folder, and the
-check afterward reports `Changed` (threat model R23 and R32; R32 covers replacing an existing destination). Covered: on
-Linux (ext4 on WSL2, probed: the exclusive rename works for a file, a folder, and a symbolic link, and an existing
-destination, a dangling link included, is `EEXIST`) and in CI on Ubuntu; the macOS call follows the headers of XNU and
-**has not been run on a Mac by its author**, its test runs first in CI.
+check afterward reports `Changed` (threat model R23, R32, and R33 (1); R32 covers replacing an existing destination).
+Covered: on Linux (ext4 on WSL2, probed: the exclusive rename works for a file, a folder, and a symbolic link, and an
+existing destination, a dangling link included, is `EEXIST`) and in CI on Ubuntu; the macOS call follows the headers of
+XNU and **has not been run on a Mac by its author**, its test runs first in CI.
 
 **Cleaning up temporary files.** Linux and macOS have no share modes, so `DeleteStaleTemporaries` removes the temporary
 file of a write still in progress when it is older than the given age, and that write's commit then fails with an
@@ -168,15 +169,16 @@ APFS volume, or a case-sensitive Windows folder), whatever the platform's rule s
 a folder made case-sensitive with the Windows folder attribute for it, where that is permitted (the test skips
 otherwise); a case-sensitive macOS volume is documented only.
 
-**Folders that are only searchable.** With more than one folder root, or an absolute link target at `within`, FileScope
-walks the path to the roots by names (see *Concepts*, *Nested Roots*). A folder on that path that the process may search
-but not read (mode 711 for another user, `--x`) is passed: the walk opens it only to look names up in it, read links in
-it, and read its identity, so after the read is denied it retries with a search-only open (`O_PATH` on Linux; `O_SEARCH`
-on macOS 13 and later) and never lists or reads through that handle. **macOS before 13 has no search-only open, so there
-such a folder refuses the scope with `InvalidOption`** (a root that is a single folder is not walked and is not
-affected); grant the folder that holds the roots, or make the folders readable. Covered by tests that skip as root and
-before macOS 13: run on Ubuntu; the macOS open follows the headers of XNU (macOS 13 and later) and has not been run on a
-Mac by its author, so the same tests run on macOS in CI.
+**Folders that are only searchable.** With more than one root, or an absolute link target at `within`, FileScope walks
+the path to the roots by names (see *Concepts*, *Nested Roots*). A folder on that path that the process may search but
+not read (mode 711 for another user, `--x`) is passed: the walk opens it only to look names up in it, read links in it,
+and read its identity, so after the read is denied it retries with a search-only open (`O_PATH` on Linux; `O_SEARCH` on
+macOS 13 and later) and never lists or reads through that handle. **macOS before 13 has no search-only open, so there
+such a folder makes the root unwalkable: the scope is not refused, the root is opened as you wrote it, like any
+outermost root, and it is never treated as containing another root** (see *Concepts*, *Nested Roots*; a scope with a
+single root is not walked and is not affected). Covered by tests that skip as root and before macOS 13: run on Ubuntu;
+the macOS open follows the headers of XNU (macOS 13 and later) and has not been run on a Mac by its author, so the same
+tests run on macOS in CI.
 
 **macOS hard links.** The real path of a file with more than one hard link can name any of its links on macOS, so two
 hard links of one file may report the same `FinalPath` (and the answer can vary between runs). Compare identities with

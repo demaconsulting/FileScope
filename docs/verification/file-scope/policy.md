@@ -208,13 +208,22 @@ Each requirement is followed by the test that verifies it.
   `Denied` before anything is walked. The deny patterns of a move (both ends, and the anchor shift of a folder) are
   verified by *DenyPatterns* below and by the unit tests of *AccessEvaluator* and *DenyRules*.
 - **FileScope-Policy-FaultPrecedence** - `PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins`
-  (decision C14, rule G7; needs no privilege): through the evaluator and the walker together, with `root/esc` a folder
-  link to the outside folder and `root/hl.txt` a hard-linked name, a read-only evaluator is `Denied` for
-  `esc/secret.txt` without a walk (the gate), the walk of `esc/secret.txt` is `OutsideRoots` (Within) or `LinkRefused`
-  (Block), and the
-  hard-linked name, when the walk is clean, is `HardLinkRefused` only from the evaluator's rule of the final name. The
-  place of the deny step in this order is verified by *DenyPatterns* below and by
-  `AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst`.
+  (decision C14, rule G7, the one order for every operation; needs no privilege): the order is 1. the gates (the text of
+  the path, then for a change a read-only scope and a file root, `Denied`, then the file-system class of the root); 2.
+  the walk, one folder at a time, a link whose own name the deny patterns refuse being `Denied` before the level refuses
+  the link, and on each opened entry the kind, locality, a removed name, the real path under a root, the deny patterns
+  on the real path, the hard-link rule of a read, and the spelling; 3. the final name of a change (the Windows name
+  rules, the deny patterns, a link at the name); 4. the rules of the name's entry (a missing name or a kind that does
+  not fit, a link, a hard-linked name, then the roots by identity); 5. the operation's own checks; a move reads both
+  names before it decides on either, so the name rules of both ends come before a missing source (see
+  `docs/design/introduction.md`, *Fault Precedence*). The scenario: through the evaluator and the walker together, with
+  `root/esc` a folder link to the outside folder and `root/hl.txt` a hard-linked name, a read-only evaluator is `Denied`
+  for `esc/secret.txt` without a walk (the gate), the walk of `esc/secret.txt` is `OutsideRoots` (Within) or
+  `LinkRefused` (Block), and the hard-linked name, when the walk is clean, is `HardLinkRefused` only from the
+  evaluator's rule of the name. The place of the deny step in this order (on a link's own name, on the real path of each
+  opened entry before the hard-link rule, and on the final name) is verified by *DenyPatterns* below, by
+  `AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst`, and for every operation by the system
+  scenario `FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation`.
 - **FileScope-Policy-FileAccessOptions** - `PolicySubsystem_FileAccessOptions_ArgumentsToContainedScope`: a realistic
   argument array with the tool's own arguments and the two shared options is split with `IsOption` and `Consume`, the
   scope is created from the helper over a real tree, a file in the root is read, a path outside is refused with

@@ -618,6 +618,10 @@ internal static class SecurityMatrixExecutor
                     if (name == "roots-hard")
                     {
                         t.HardLink("hl-shared.txt", t.R("sub/shared.txt"));
+
+                        // A tree that holds a hard-linked file: DeleteTree removes it as a name, whatever its link count
+                        t.Write("hl-tree/a.txt", "A");
+                        t.HardLink("hl-tree/b.txt", t.R("hl-tree/a.txt"));
                     }
 
                     if (name == "roots-file-links")
@@ -630,7 +634,7 @@ internal static class SecurityMatrixExecutor
 
                     Roots = [t.Root, t.R("holder/inner"), t.R("empty-root"), t.R("sub/shared.txt"), t.O("secret.txt")];
                     break;
-                case "deny" or "deny-hard" or "deny-hard-alias" or "invalid-injected" or "invalid-disk" or "deny-fat":
+                case "deny" or "deny-links" or "deny-hard" or "deny-hard-alias" or "invalid-injected" or "invalid-disk" or "deny-fat":
                     t.Write("docs/public.md", "PUBLIC");
                     t.Write("docs/secrets/key.txt", "KEY");
                     t.Write("docs/secrets/nested/deep.txt", "DEEP");
@@ -639,6 +643,12 @@ internal static class SecurityMatrixExecutor
                     t.Write("src/.git/config", "GIT");
                     t.Write("other/o.txt", "O");
                     t.FolderLink("docs/innocent", t.R("docs/secrets"));
+                    if (name == "deny-links")
+                    {
+                        // A link whose own name is denied (**/.git) and whose target is allowed: the folder that holds it
+                        t.FolderLink("other/.git", t.R("other"));
+                    }
+
                     if (name == "deny-hard")
                     {
                         t.HardLink("docs/secrets/hl.txt", t.O("h.txt"));

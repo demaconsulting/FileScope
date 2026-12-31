@@ -69,8 +69,9 @@ this section says so and claims nothing more.
 - **The real path of a handle.** *FileScope:* it is read from `/proc/self/fd`. A Linux without `/proc` mounted cannot
   offer a contained scope unless reduced guarantees are accepted, and a path that ends with ` (deleted)` is refused as
   `Changed`.
-- **Names that are not valid UTF-8.** *General fact:* Linux and macOS encode names as UTF-8, which cannot spell an
-  unpaired surrogate. *FileScope:* a name whose bytes are not valid UTF-8 is still shown with U+FFFD
+- **Names that are not valid UTF-8.** *General fact:* a POSIX file name is a string of bytes, and only a convention
+  makes it UTF-8; .NET decodes it as UTF-8 and cannot round-trip an invalid sequence, and it cannot spell an unpaired
+  surrogate in the first place. *FileScope:* a name whose bytes are not valid UTF-8 is still shown with U+FFFD
   by .NET and cannot be opened by that name; this is a residual of the runtime that the design does not decide, so no
   claim is made about it here. The rule for names with no normalization form (see Windows) is tested on these platforms
   with names injected into a listing, and the cells about real entries are skipped.

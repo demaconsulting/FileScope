@@ -42,8 +42,9 @@ The options behave as follows:
 - `--allow-root` can be repeated. Alone, it implies `within`; with `block` it is valid; with an explicit
   `--file-access follow`, in either order, it is an error. The last mode value decides, so `--allow-root docs
   --file-access follow --file-access within` is valid.
-- A relative `--allow-root` is resolved against the working directory. A root inside another root is opened through it
-  under the link mode, so `--allow-root docs --allow-root docs/shared` is refused when the run starts if `docs/shared`
+- A relative `--allow-root` is resolved against the working directory. A root inside another root is reached through it
+  under the link mode and never opened by its own path, so `--allow-root docs --allow-root docs/shared` is refused when
+  the run starts if `docs/shared`
   is reached through a link that the mode refuses, however either root is spelled (name the real path; see *Concepts*,
   *Nested Roots*).
 - A file named by `--allow-root` allows exactly that file and is always read-only: a write through it is refused with

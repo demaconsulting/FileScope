@@ -316,6 +316,21 @@ rows:
       within: {allow: deleted}
       block: {allow: deleted}
 
+  # A hard-linked file inside a tree that DeleteTree removes is removed as a name, by design (threat model R33 (3), R35 (2)):
+  # removing a name reads, changes and destroys nothing of any other name of the file, and a stat of every file of the tree
+  # would refuse the trees that are really deleted. Only the top name follows Delete (row delete-tree-hard-linked).
+  - id: delete-tree-hard-link-inside
+    tier: 0
+    group: gate
+    title: DeleteTree of a tree that holds a hard-linked file
+    oracle: [G2]
+    scenario: {tree: roots-hard, op: delete-tree, path: hl-tree}
+    requires: [hard-link]
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {allow: deleted}
+
   - id: file-root-sibling-control
     tier: 0
     group: gate
@@ -449,6 +464,32 @@ rows:
       follow: {allow: link-removed}
       within: {allow: link-removed}
       block: {refuse: LinkRefused}
+
+  # The target decides where the link's own name is denied: Within follows the link and decides on the real path of what it
+  # opens, Block meets the link and the deny rule of its name comes first (Denied, not LinkRefused; rows deny-link-name-*)
+  - id: deny-link-name-read
+    tier: 1
+    group: read
+    title: read via a link whose own name is denied
+    oracle: [G7a]
+    scenario: {tree: deny-links, op: read, path: other/.git/o.txt}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: allowed}
+      block: {refuse: Denied}
+
+  - id: deny-link-name-list
+    tier: 1
+    group: read
+    title: list a link whose own name is denied
+    oracle: [G7a]
+    scenario: {tree: deny-links, op: list, path: other/.git}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: listed-reported}
+      block: {refuse: Denied}
 
   - id: move-link
     tier: 1
@@ -673,6 +714,18 @@ rows:
     requires: [hard-link]
     cells:
       follow: {allow: moved}
+      within: {refuse: HardLinkRefused}
+      block: {refuse: HardLinkRefused}
+
+  - id: delete-tree-hard-linked
+    tier: 3
+    group: name
+    title: DeleteTree of a hard-linked name
+    oracle: [G2]
+    scenario: {op: delete-tree, final: hard}
+    requires: [hard-link]
+    cells:
+      follow: {allow: deleted}
       within: {refuse: HardLinkRefused}
       block: {refuse: HardLinkRefused}
 
@@ -1102,6 +1155,55 @@ rows:
       within: {refuse: Denied}
       block: {refuse: LinkRefused}
 
+  # Decision C14 (G7): a name that the deny patterns refuse is Denied before any other reason about that name. A link
+  # whose own name is denied is Denied wherever the walk or the final name meets it, so a change is Denied at both
+  # contained levels (the written name is matched first), and at Block a read or a listing is Denied too, where the link
+  # would be refused as a link. At Within a read follows the link and decides on the real path of what it opens, so the
+  # link's own name is never matched there and the target decides (the rows of tier 1).
+  - id: deny-link-name-write
+    tier: 5
+    group: gate
+    title: write or create at a link with a denied name
+    oracle: [G7a]
+    scenario: {tree: deny-links, op: write, path: other/.git}
+    variants:
+      - {op: create-new}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-link-name-delete
+    tier: 5
+    group: gate
+    title: delete or DeleteTree a link with a denied name
+    oracle: [G7a]
+    scenario: {tree: deny-links, op: delete, path: other/.git}
+    variants:
+      - {op: delete-if}
+      - {op: delete-tree}
+      - {op: delete-empty}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-link-name-move
+    tier: 5
+    group: gate
+    title: move a link with a denied name, or onto one
+    oracle: [G7a]
+    scenario: {tree: deny-links, op: move, path: other/.git, to: other/moved}
+    variants:
+      - {path: docs/public.md, to: other/.git, overwrite: true}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
   - id: deny-hard-linked
     tier: 5
     group: gate
@@ -1319,6 +1421,20 @@ rows:
     group: name
     title: Delete a hard-linked name + AHL
     scenario: {op: delete, final: hard}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [option-row]
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {allow: deleted}
+
+  - id: delete-tree-hard-linked-ahl
+    tier: 6
+    group: name
+    title: DeleteTree of a hard-linked name + AHL
+    oracle: [G2a]
+    scenario: {op: delete-tree, final: hard}
     options: [allow-hard-links]
     requires: [hard-link]
     markers: [option-row]

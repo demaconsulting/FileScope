@@ -1,8 +1,8 @@
 # Principles
 
-Four principles carry the model. Each is a rule that every operation obeys, not a feature of one operation, and each has
-a place in the tests (section 8). A fifth rule, that a deny pattern only narrows, is stated at the end because it is a
-consequence of the first.
+Six principles carry the model. Each is a rule that every operation obeys, not a feature of one operation, and each has
+a place in the tests (section 8). The fifth, that a deny pattern only narrows, is stated near the end because it is a
+consequence of the first, and the sixth says which reason is given when several rules refuse.
 
 ## Path Text Is Never a Security Decision
 
@@ -16,7 +16,10 @@ and real path** instead:
 - **Creating, writing, deleting, and moving** walk the folders one at a time from a root, holding each folder open, and
   then act on the final name relative to the held folder. A folder replaced by a link during the walk is detected.
 - **Which root is inside which** is decided by walking the path of each root name by name and comparing file identities,
-  never by comparing the text of two roots.
+  never by comparing the text of two roots. Naming a root authorizes opening it as written (a root that is a link to a
+  share contacts the share), but a root inside another root is never opened by its own path: it is reached by a walk
+  from the held handle of its outer root, so a link planted below the outer root is decided by the link mode before
+  anything it names is opened.
 - **Where an absolute link target lands** is decided the same way: the target is walked by names from its file-system
   root and lands under the open root whose folder it first stands in. A case variant, an alias, or a sibling folder
   whose name merely starts like a root's name changes nothing.
@@ -79,7 +82,9 @@ FUSE file system. FileScope never lets a caller *believe* it has a guarantee tha
 No operation of a scope deletes, replaces, or moves **a root, the file of a file root, or a folder that holds a root**
 (a nested root anywhere below it, or the folder that holds a file root's file). The rule is decided by file identity,
 never by path text, so every spelling, alias, link, case or short-name variant, and every hard link of the file of a
-file root is found. It is decided **before anything is changed**:
+file root that is named directly is found (a hard-linked name inside a tree that `DeleteTree` removes is removed as a
+name, and the name of the file of a file root stays; section 3). It is decided **before anything is changed**; the race
+windows of section 8 (R23, R30, R32, R33, R17) apply to the entry that is swapped in after the decision:
 
 - `DeleteTree` of a root or of a folder that holds a nested root is `NotRegularFile`, and nothing is deleted first.
 - `Delete`, `DeleteIf`, a replacing write, `DeleteTree`, and `Move` of the file of a file root are `Denied`, also when a
@@ -94,11 +99,14 @@ thing the other decisions stand on. Follow has no roots, so the rule has nothing
 
 A deny pattern can only refuse. It is decided on the real path of the opened entry and on the exact name an operation
 will use, applies to every operation alike (reads, listings, writes, deletions, both ends of a move, and a tree
-deletion), and cannot grant more than the roots do. A denied entry that is also a link at `Block` is `LinkRefused`,
-because the walk meets the link first, and a denied hard-linked file is `Denied` rather than `HardLinkRefused`, because
-the deny rule discloses less. The order is the same on every platform, deny and then the hard-link rule; where the real
-path of a hard-linked file is ambiguous (macOS) the deny step fails closed, so the allowed name of a hard link to a
-denied file is `Denied` there and `HardLinkRefused` elsewhere. Both refuse.
+deletion), and cannot grant more than the roots do. A denied name that is also a link at `Block` is `Denied`, not
+`LinkRefused`: the deny rule is decided first at the name, for a read, a listing, a change, and a move alike, and it
+discloses less than the refusal of a link. At `Within` the link is followed and the real path of what it opens is
+decided, so a read never matches the link's own name; a link whose own name is allowed and whose target is denied is
+`LinkRefused` at `Block` and `Denied` at `Within`. A denied hard-linked file is `Denied` rather than `HardLinkRefused`,
+for the same reason. The order is the same on every platform, deny and then the hard-link rule; where the real path of
+a hard-linked file is ambiguous (macOS) the deny step fails closed, so the allowed name of a hard link to a denied file
+is `Denied` there and `HardLinkRefused` elsewhere. Both refuse.
 
 ## One Reason per Refusal
 

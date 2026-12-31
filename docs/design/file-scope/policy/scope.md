@@ -71,12 +71,18 @@ public bool TryMove(string source, string destination, bool overwrite, out PathD
    requirement `FileScope-Policy-Scope-DenyCreate`):** non-empty patterns in the follow mode are refused with
    `InvalidOption` (hint: deny patterns apply only to the within and block modes, because they are anchored to the
    roots), and the patterns are compiled with `DenyRules.Create` (invalid ones are `InvalidPattern`), both **before any
-   root is opened**, so a refusal leaks no handle.
+   root is opened**, so a refusal leaks no handle. **`AllowHardLinks` and `AcceptReducedGuarantees` are ignored at the
+   follow mode**: there is nothing to decide (the trusted scope has no roots, no hard-link rule, and no classification
+   of the file system), so they are not refused, and nothing is read from them.
 2. In a contained mode, require every `RaceSafe` operation of the primitives; without them throw `PathException` with
    `Unsupported` unless `AcceptReducedGuarantees` is set, in which case use `ManagedPrimitives`.
-3. Open the `RootSet` (base, roots, and mode rules; real paths; held handles; locality classification). A root is an
+3. Open the `RootSet` (base, roots, and mode rules; the placing of the roots by a walk that follows no link, so a root
+   inside another root is never opened by its path; real paths; held handles; locality classification). A root is an
    existing folder or an existing regular file (a file root is a folder root that contains only that file: see
-   *RootSet*); a root that does not exist, or is neither, is refused with `NotFound`.
+   *RootSet*); a root that does not exist, or is neither, is refused with `NotFound`. Naming a root authorizes opening
+   it as written: an outermost root that is a link to a share contacts the share, which step 4 then refuses with
+   `NetworkRefused` unless reduced guarantees are accepted, but the open has happened; a host that does not want that
+   writes the real path, or the UNC form.
 4. In a contained mode without the opt-in, refuse the first root that is not local with `PathAccessException`
    (`NetworkRefused`, the root as given), closing every root first.
 5. Build the evaluator (hard links, read-only, the compiled deny rules) and the walker, and pass the options' durability
@@ -183,15 +189,16 @@ from the path, so hard links are not recognized there.
 
 **Changes** - the private cores `TryWrite`, `TryCreate`, `TryReplace`, `TryRemove`, `TryRemoveEmptyFolder`,
 `TryRemoveIf`, `TryRemoveStale`, `TryOpenAtomic`, `TryRemoveTree`, `TryMakeFolder`, and `TryRelocate` refuse a read-only
-scope with
-`Denied` (after the
-lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter` or `TreeDeleter` with a `refuseReduced`
-flag. The read-only refusal is a gate (decision C14, rule G7, the Policy design's *Fault Precedence*): it follows the
+scope with `Denied` (after the lexical decision, `CheckChange`) before any I/O and delegate to `OutputWriter` or
+`TreeDeleter` with a `refuseReduced` flag. The read-only refusal is a gate (decision C14, rule G7: step 1 of the
+canonical order in the design's *Introduction*, copied into the Policy design's *Fault Precedence*): it follows the
 path's own text and position under the roots, which need no scope state, and comes before any walk, so a link on the way
 or at the name, or a hard-linked name, never changes it; `Check(path, ScopeAccess.Write)` decides these gates and
-nothing that needs a walk. A write-through target is a root of this scope under a scope that is not read-only (rule
-G4). `TryWriteFile`, `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`,
-`TryCreateFolder`, `TryMove`,
+nothing that needs a walk. After the gates the order is the walk (a link whose own name is denied is `Denied` there,
+before a link is refused), the final name (the Windows name rules, the deny patterns, a link at the name), the rules of
+the name's entry (a missing name, a link, a hard-linked file, the roots), and the operation's own checks. A
+write-through target is a root of this scope under a scope that is not read-only (rule G4). `TryWriteFile`,
+`TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`, `TryCreateFolder`, `TryMove`,
 `TryDelete`, `TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteStaleTemporaries`, `TryOpenWriteAtomic`, and
 `TryDeleteTree` pass `false`.
 
@@ -204,7 +211,8 @@ exception (`Exists` is a `PathException`; the link, root, and access refusals ar
 
 **Delete** (requirement `FileScope-Policy-Scope-Write`) - `TryDelete` runs `TryRemove`: `CheckChange`, then
 `OutputWriter.Delete(path, refuseReduced)`, which decides the name before it removes it (decision C14, rules G1 and G2):
-a link at `Block` is `LinkRefused`, naming it, and a hard-linked name is `HardLinkRefused` unless `AllowHardLinks`, in
+a link at `Block` is `LinkRefused`, naming it (`Denied` when its own name is denied, decided first), and a hard-linked
+name is `HardLinkRefused` unless `AllowHardLinks`, in
 the contained modes; a link at `Within` and `Follow` is removed, never its target.
 
 **Move** (requirement `FileScope-Policy-Scope-Move`, issue 57, decision C15) - `TryMove` runs `TryRelocate`, which
@@ -274,7 +282,9 @@ that opens the destination for writing in place; `CreateOrReplace` replaces it a
 link, or a folder with everything below it is removed without following links, a missing path is `NotFound`, a read-only
 scope refuses it with `Denied`, and in the contained modes the path must be below a root (a root itself is refused).
 `DeleteTree` throws the refusal's exception and passes `refuseReduced` set to `RefusesUnreported`; at `Block` a path
-that is itself a link, or a folder that holds a link at any depth, is refused with `LinkRefused` (decision C18);
+that is itself a link, or a folder that holds a link at any depth, is refused with `LinkRefused` (decision C18); the top
+name follows the name rules of `Delete` (a hard-linked file at it is `HardLinkRefused` unless `AllowHardLinks`, decided
+before the root rule; hard-linked files inside the tree are removed as names);
 `Delete` still removes one file or link and refuses a folder, and `DeleteEmptyFolder` removes an empty folder.
 
 **Throwing forms** - `OpenRead`, `List`, and `GetInfo` call their `TryX` form and throw `decision.ToException()` on a

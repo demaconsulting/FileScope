@@ -185,46 +185,63 @@ is added (a `Move` refusal and a deny refusal use the existing values). The new 
 ships**: `PublicAPI.Shipped.txt` still holds the 0.2.0 API, and the declarations move into it with the release. `Move`
 is new, so it changes no existing behavior. `DenyPatterns` is additive too: its default is empty and a scope without
 patterns behaves exactly as before; the only refusal it adds for existing code is that a scope that sets patterns at
-`LinkMode.Follow` fails when it is created. Six behaviors change, all on the contained (`within` and `block`) levels and
-none reaching anything outside the roots; the follow level is unchanged. (1) A root inside another root of the same
-scope is opened through that root under the link mode (issue 54): a root named through a link inside another root is
-refused when the scope is created, so `Scope.Contained` and `Scope.Create` throw where they used to succeed; name the
-real path. (2) A write follows the scope's link mode at its final name (issue 55, decision C13): `block` refuses a
-symbolic link or junction at a written name (`LinkRefused`), `within` replaces the link's target when it lies under a
-folder root of a scope that is not read-only (and refuses any other target), and a hard-linked name is refused with
-`HardLinkRefused` in both contained modes unless `AllowHardLinks`. A tool that wrote through a `block` or `within` scope
-to a name that is a link, or to a hard-linked file, now gets a refusal, or a target replaced, where it used to get a
-replaced name; and replacing a target needs write access to the target's folder. (3) An absolute link target at `within`
-lands under the root whose folder it stands in, by file identity, not by comparing its text with the root's spelling: a
-link whose target is spelled through an alias of a root, with a short name, or in another form that names the root is
-now followed where 0.3.0 refused it with `OutsideRoots`, and a target must now be walkable by names (every folder on its
-path above the root searchable by the process; a folder that denies reading but allows searching is passed on Linux and
-macOS 13 and later, and still refuses on macOS before 13). (4) A file root grants the file it was created with, by file
-identity, not its name: a different file whose name differs only by case in a folder that tells case apart, and a file
-that replaced the root's file after the scope was created, are now `OutsideRoots` where they were read (a host that
-grants a file that is replaced while the scope lives creates the scope again or grants its folder). (5) **`Delete` acts
-on the name under the owner's rules G1 and G2 (decision C14):** at `block` a symbolic link or junction is refused with
-`LinkRefused`, naming it, and kept (0.1.0 to 0.3.0 removed it), and in both contained levels a hard-linked name is
-refused with `HardLinkRefused` unless `AllowHardLinks`, and then only that name is removed; a tool that removed a stale
-link from a `block` scope must use a scope at `within` or `follow`, or remove the link by other means, and a tool that
-deleted a hard-linked name sets `AllowHardLinks`. `within` and `follow` still remove a link itself, never its target,
-and `DeleteEmptyFolder` and `DeleteIf` do not change, except by the root rule of the next item; **`DeleteTree` at
-`block` now refuses a tree that contains a link at any depth, or a path that is itself a link, with `LinkRefused` before
-anything is deleted (decision C18)**, where 0.1.0 to 0.3.0 removed the link as a link (`within` and `follow` still do,
-and a tool that deletes such a tree through a `block` scope removes the link by other means first or uses a lower
-level); the entry a `Delete` or a `Move` acts on is now verified as the name is removed or renamed, so a name swapped
-after the decision is refused with `Changed` and nothing is removed or moved (threat model R30 and R32). (6) **A scope
-never destroys or moves a root (decision C16):** a folder that is a root or holds a nested root (or the folder of a file
-root's file) is refused by `DeleteTree` with `NotRegularFile` before anything is deleted, and the file of a file root is
-`Denied` for `Delete`, `DeleteIf`, `DeleteTree`, and a replacing write, also when a folder root of the same scope holds
-it (a host that granted a file both ways and wrote it through the folder root now gets `Denied`; it drops the file
-root). `Follow` and `Scope.Trusted()` write exactly as before (a link at the written name is replaced as a name, and a
-link to a folder on the way is followed like any path, so a level-1 write can land outside a folder you think of as your
-own); the owner decided on 2026-12-29 (comment on issue 55) that they keep replacing the name and never write through it
-at the final name. **Decision C14 (2026-12-29)** also fixes which refusal is reported when several apply (the gates,
-then the first fault of the walk, then the rule of the final name, then the operation's own check; implemented in this
-release). Its rules for `Move` (G2, G3, and G6) are in effect in this release: a move never follows a link, a moved link
-is not checked again, and a hard-linked name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
+`LinkMode.Follow` fails when it is created. Seven behaviors change, all on the contained (`within` and `block`) levels
+and none reaching anything outside the roots; the follow level is unchanged. (1) A root inside another root of the same
+scope is reached through that root under the link mode and never opened by its own path (issue 54; decision C13): a root
+named through a link inside another root is refused when the scope is created, so `Scope.Contained` and `Scope.Create`
+throw where they used to succeed; name the real path. Only the outermost roots are opened by path, as you wrote them, so
+a link planted below an outer root is never opened or followed before the scope decides it (even one to a network
+share); a scope with more than one root treats a root whose path cannot be walked by names (a link on or above it to a
+network, device, or volume target, a loop, or a folder the process cannot search) as an outermost root and opens it as
+you wrote it, as 0.3.0 did, and it is never a container of another root; no refusal is added for it, and a link on a
+root's path to a network, device, or volume target is never followed by the walk that decides nesting. (2) A write
+follows the scope's link mode at its final name (issue 55, decision C13): `block`
+refuses a symbolic link or junction at a written name (`LinkRefused`), `within` replaces the link's target when it lies
+under a folder root of a scope that is not read-only (and refuses any other target), and a hard-linked name is refused
+with `HardLinkRefused` in both contained modes unless `AllowHardLinks`. A tool that wrote through a `block` or `within`
+scope to a name that is a link, or to a hard-linked file, now gets a refusal, or a target replaced, where it used to get
+a replaced name; and replacing a target needs write access to the target's folder. (3) An absolute link target at
+`within` lands under the root whose folder it stands in, by file identity, not by comparing its text with the root's
+spelling: a link whose target is spelled through an alias of a root, with a short name, or in another form that names
+the root is now followed where 0.3.0 refused it with `OutsideRoots`, and a target must now be walkable by names (every
+folder on its path above the root searchable by the process; a folder that denies reading but allows searching is passed
+on Linux and macOS 13 and later, and still refuses on macOS before 13). (4) A file root grants the file it was created
+with, by file identity, not its name: a different file whose name differs only by case in a folder that tells case
+apart, and a file that replaced the root's file after the scope was created, are now `OutsideRoots` where they were read
+(a host that grants a file that is replaced while the scope lives creates the scope again or grants its folder). (5)
+**`Delete` acts on the name under the owner's rules G1 and G2 (decision C14):** at `block` a symbolic link or junction
+is refused with `LinkRefused`, naming it, and kept (0.1.0 to 0.3.0 removed it), and in both contained levels a
+hard-linked name is refused with `HardLinkRefused` unless `AllowHardLinks`, and then only that name is removed; a tool
+that removed a stale link from a `block` scope must use a scope at `within` or `follow`, or remove the link by other
+means, and a tool that deleted a hard-linked name sets `AllowHardLinks`. `within` and `follow` still remove a link
+itself, never its target, and `DeleteEmptyFolder` and `DeleteIf` do not change, except by the root rule of the next
+item; **`DeleteTree` at `block` now refuses a tree that contains a link at any depth, or a path that is itself a link,
+with `LinkRefused` before anything is deleted (decision C18)**, where 0.1.0 to 0.3.0 removed the link as a link
+(`within` and `follow` still do, and a tool that deletes such a tree through a `block` scope removes the link by other
+means first or uses a lower level), and **the top name of a `DeleteTree` is decided as `Delete` decides it**: a
+hard-linked file named at the top is refused with `HardLinkRefused` unless `AllowHardLinks`, while a hard-linked file
+inside the tree is removed as a name (threat model R33 (3) and R35 (2)); the entry a `Delete` or a `Move` acts on is now
+verified as the name is removed or renamed, so a name swapped after the decision is refused with `Changed` and nothing
+is removed or moved (threat model R30 and R32; the windows that remain for a root and a tree are R33 (1) and (2) and R35
+(1)). (6) **A scope never destroys or moves a root (decision C16):** a folder that is a root or holds a nested root (or
+the folder of a file root's file) is refused by `DeleteTree` with `NotRegularFile` before anything is deleted, and the
+file of a file root is `Denied` for `Delete`, `DeleteIf`, `DeleteTree`, and a replacing write, also when a folder root
+of the same scope holds it (a host that granted a file both ways and wrote it through the folder root now gets `Denied`;
+it drops the file root). `Follow` and `Scope.Trusted()` write exactly as before (a link at the written name is replaced
+as a name, and a link to a folder on the way is followed like any path, so a level-1 write can land outside a folder you
+think of as your own); the owner decided on 2026-12-29 (comment on issue 55) that they keep replacing the name and never
+write through it at the final name. (7) **A pattern or a name that cannot be normalized no longer throws (issue 44):**
+`GlobPattern.Parse`, `PatternList`, and the deny patterns of a scope give `PathFault.InvalidPattern` (a `PathException`)
+for a pattern that holds an unpaired surrogate or U+FFFE, where they threw the runtime's `ArgumentException`; in a scope
+that has deny patterns a name that cannot be normalized is `Denied` (it cannot be proved free of the patterns), and
+plain matching treats such a name as matching nothing; and on Windows a listing now reports the exact UTF-16 code units
+of a name (a lone surrogate used to be listed as U+FFFD). No `PathFault` and no public member is added (see
+`CHANGELOG.md`). **Decision C14 (2026-12-29)** also fixes which refusal is reported when several apply, for every
+operation (the gates, then the first fault of the walk, then the final name, then the rules of the name's entry, then
+the operation's own check; one order, rule G7, in effect in this release), and a name that a deny pattern refuses is
+`Denied` before it is refused as a link, at the walk and at the name, for every operation. Its rules for `Move` (G2, G3,
+and G6) are in effect in this release: a move never follows a link, a moved link is not checked again, and a hard-linked
+name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
 
 **Planned (not in the API, not frozen):** `Scope.ReplaceInPlace`, `ConfigLocator`, `VariableExpander`, and
 `ConfigSearchStop`. (`ScopeOptions.DenyPatterns` was planned and is now an unreleased 0.4.0 addition, see above.) The
@@ -295,13 +312,21 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   change: a root that used to fail with `NotFound` because it was a file now behaves as a folder root that contains only
   that file, read-only. The release moves the 0.2.1 declarations to the shipped files.
 - **0.4.0 (unreleased)**: additive public API and behavior changes. New public members `Scope.CreateFolder` and
-  `Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), and the command-line helper
-  `FileAccessCommandLine` (issue 60), in `PublicAPI.Unshipped.txt` of
-  every target framework (no existing member changes and no `PathFault` value is added). Behavior changes: nested roots
-  are opened through their outer root under the link mode (issue 54), a write follows the scope's link mode at its final
-  name in `within` and `block` (issue 55), `Delete` decides a link and a hard-linked name (decision C14, rules G1 and
-  G2), and a scope never deletes, replaces, or moves a root (decision C16); `Delete` and `Move` also verify the entry
-  they decided on as they act; the follow level is unchanged. See *Behavior changes in 0.4.0* above and `CHANGELOG.md`.
+  `Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), `ScopeOptions.DenyPatterns` and
+  `ScopedListing.Diagnostics` (issue 58, decision C17), and the command-line helper `FileAccessCommandLine` (issue 60),
+  in `PublicAPI.Unshipped.txt` of every target framework (no existing member changes and no `PathFault` value is added).
+  Behavior changes: nested roots are reached through their outer root under the link mode and never opened by their own
+  path (issue 54; a link planted below an outer root is never opened or followed before the scope decides it), a write
+  follows the scope's link mode at its final name in `within` and `block` (issue 55), `Delete` decides a link and a
+  hard-linked name (decision C14, rules G1 and G2), `DeleteTree` at `block` refuses a tree that holds a link (decision
+  C18) and decides its top name as `Delete` does (a hard-linked file named at the top is refused unless
+  `AllowHardLinks`; one inside the tree is removed as a name), a scope never deletes, replaces, or moves a root
+  (decision C16), a name that a deny pattern refuses is `Denied` before it is refused as a link, one fault order serves
+  every operation (rule G7), and a pattern or a name that cannot be normalized is `InvalidPattern` or `Denied` and no
+  longer throws (issue 44); `Delete` and `Move` also verify the entry they decided on as they act, and the legacy
+  `--file-access` values (`any`, `roots`, `no-symlinks`) are refused by `FileAccessCommandLine` with a message that
+  points to the command-line contract (*Command-Line Contract*); the follow level is unchanged. See *Behavior changes in
+  0.4.0* above and `CHANGELOG.md`.
 
 `CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, 0.2.1, and 0.4.0 content; the
 generated build notes of each release list its changes in detail.

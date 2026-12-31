@@ -357,27 +357,40 @@ A refusal of `Reach` is returned before `InspectDestination`, `CreateTemporary`,
 `DeleteChild`, `DeleteEmptyFolder`, or the predicate of `DeleteIf` runs, so with `refuseReduced` set a change through a
 folder reached with reduced guarantees creates, replaces, and removes nothing.
 
-**Fault order** (requirement `FileScope-Writing-OutputWriter-Precedence`, decision C14 rule G7; see the Policy design,
-*Fault Precedence*). Every operation decides in the same order, and the first fault is the one reported: the gates and
-the walk of `Reach` or `ReachWriteTarget` (a refused folder on the way, a file root, a reduction the caller cannot
-report), then the rule of the final name (a link at the name, then in `InspectDestination` a hard-linked name with
-`HardLinkRefused` and a folder or special file with `NotRegularFile`), then the operation's own check (`Exists` for
-`CreateNew` and `CreateFolder`, `NotEmpty` for `DeleteEmptyFolder`). `Delete` reads the name once after the walk: a
-missing name (`NotFound`) and a folder (`NotRegularFile`) first, then the name rules of `CheckNameEntry` (`LinkRefused`
-at `Block`, `HardLinkRefused`), then the root rule of `CheckRootEntry` (`Denied` for the file of a file root, decision
-C16), then the removal. `DeleteIf` decides the root rule on the opened entry, after the open decision and before the
-predicate runs, and a replacing write decides it in `InspectDestination` after the name rules and before any
-temporary file is created. `Move` decides the gates of both paths, then the walk of the source
-and of the destination, then the name rules of the source and of the existing destination, then its own checks
-(`NotFound`, the mounts, the roots, a folder into itself, `Exists`) and `CheckMoveEnds` (the deny patterns on both ends
-and a folder's subtree), and only then creates
-folders and renames (requirement `FileScope-Writing-OutputWriter-Move`). The deny patterns also decide earlier, per
-name, in the reach: a denied folder on the way is the walk's `Denied`, and each final name (and the chain of folders to
-be created) is decided by `CheckDeniedName` after the Windows name rules and before any change, so a denied name is
-`Denied` also when it does not exist (`Delete` of a denied missing name is `Denied`, not `NotFound`). A link on the way
-and a hard-linked name beyond it is the link's
-fault; a link at the name whose target is hard-linked is the link's fault at `Block` and `HardLinkRefused` at `Within`;
-an existing entry in a refused folder is the folder's fault, not `Exists`.
+**Fault order** (requirement `FileScope-Writing-OutputWriter-Precedence`, decision C14 rule G7). The order is the
+canonical G7 of the design's *Introduction* (decision C14, *Fault Precedence*; copied verbatim into the Policy design's
+*Fault Precedence*); the one-line form: **the reported fault is the first of the gates, the walk, the final name of a
+change, the rules of the name's entry, and the operation's own checks, and the order decides only which reason is
+given, never whether an operation is allowed.** This unit carries it for every operation it performs:
+
+1. **Gates** and
+2. **the walk**, decided by `Reach`, `ReachGated`, or `ReachWriteTarget` (a refused folder on the way, a link whose own
+   name the deny patterns refuse, which is `Denied` and never `LinkRefused`, a file root, a reduction the caller cannot
+   report);
+3. **the final name of a change**, decided in the reach: the Windows name rules, then `CheckDeniedName` on the final
+   name (a denied name is `Denied` also when it does not exist: `Delete` of a denied missing name is `Denied`, not
+   `NotFound`), then a link at the name (`ReachWriteTarget`);
+4. **the rules of the name's entry**, from its metadata, in this order: a missing name (`NotFound`) and a folder or
+   special file where a file is meant (`NotRegularFile`); then `AccessEvaluator.CheckNameEntry` (`LinkRefused` at
+   `Block` for a link the operation acts on as a name, then `HardLinkRefused` in the contained modes unless
+   `AllowHardLinks`: `Delete`, `DeleteIf`, `Move` source and existing destination, and in `InspectDestination` a write);
+   then `AccessEvaluator.CheckRootEntry` (decision C16: `Denied` for the file of a file root). `Delete` reads the name
+   once after the walk; `DeleteIf` decides the root rule on the opened entry, after the open decision and before the
+   predicate runs; a replacing write decides the name rules and then the root rule in `InspectDestination`, before any
+   temporary file is created. **One exception, stated and kept: `Move` reads both names before it decides on either**,
+   so the name rules of both ends (the source's, then an existing destination's) come before a missing source
+   (`NotFound`): a move whose source is missing and whose existing destination is hard-linked is `HardLinkRefused`, not
+   `NotFound`;
+5. **the operation's own checks**: `Exists` for `CreateNew` and `CreateFolder` over a file, `NotEmpty` for
+   `DeleteEmptyFolder`, and for `Move` in this order the mounts, the roots (C16), a folder that is another mount point,
+   a folder into itself, the existing destination (`Exists`), then `CheckMoveEnds` (the deny patterns on both ends and a
+   folder's subtree), and only then the creation of folders and the rename (requirement
+   `FileScope-Writing-OutputWriter-Move`); `CreateFolder` re-checks the deny patterns right before it creates.
+
+A link on the way and a hard-linked name beyond it is the link's fault; a link at the name whose target is hard-linked
+is the link's fault at `Block` and `HardLinkRefused` at `Within`; a denied name that is also a link at `Block` is
+`Denied`; an existing entry in a refused folder is the folder's fault, not `Exists`. `DeleteTree`, which this unit
+does not perform, applies the same order in `TreeDeleter` (its top name's rules before the roots rule).
 
 **`IsTemporaryName(string name)`** (internal static, requirement `FileScope-Writing-OutputWriter-TemporaryName`, issue
 32) is true exactly when the name is 20 characters long, starts with `TemporaryPrefix`, ends with `TemporarySuffix`

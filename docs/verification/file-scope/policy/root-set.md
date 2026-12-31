@@ -35,13 +35,37 @@ safety is reported only for race-safe primitives over local roots.
 
 Each requirement is followed by the tests that verify it.
 
-**FileScope-Policy-RootSet-RealPath** - a root given through a link is captured as the real path of its folder:
+**FileScope-Policy-RootSet-RealPath** - a root that is not inside another root is opened by its path as the host wrote
+it, and captured as the real path of its folder:
 
 - `RootSet_Open_RootThroughLink_CapturesRealPath` - a root named through a folder link to the tree's root folder keeps
   the link as `RequestedPath`, reports the target folder as `RealPath`, and is contained with race safety.
 
-**FileScope-Policy-RootSet-Nested** - a root inside another root is opened through it under the link mode, and a link on
-the way refuses the creation (the tree has `root/vendor` as a link to the outside folder, which holds `styles`):
+**FileScope-Policy-RootSet-Place** - a root is placed by a walk that follows no link, and only the outermost roots are
+opened by path (decision C13, threat model R27). The tests record, through the fault-injecting primitives seam, every
+path passed to the open by path (`OpenRoot`) and every link read, and check what they are not:
+
+- `RootSet_Open_NestedRootBelowALink_NeverOpenedByPath` (every operating system; Block and Within, the nested root given
+  before and after the outer root, the nested root a folder, a file, and a missing name below `root/vendor`, a link to
+  the outside folder) - the root is refused (`LinkRefused`, `OutsideRoots`, or `NotFound`), the only paths opened by
+  path are the file-system root and the outer root as written, at Block the link is never read, no handle under the
+  outside folder is opened, and no handle is left open.
+- `RootSet_Open_NestedRootBelowALinkAndOuterAlias_OnlyTheOuterIsOpenedByPath` - with the outer root written as an alias
+  link to `root` and the inner root by `root`'s real path below the planted link, in both orders: `LinkRefused`, and
+  only the alias (the host's own path) and the file-system root are opened by path.
+- `RootSet_Open_NestedRootWithoutLink_ReachedByAWalkNotByPath` - a nested folder root and a nested file root without a
+  link are held, the file root keeps its leaf name, and the only paths opened by path are the outer root and the
+  file-system root, in both orders.
+- `RootSet_Open_LinkToANetworkShare_NeverOpenedByPath` (Windows only: no other platform stores a network target; the
+  requirement links it with a `windows@` prefix) - with a hook that reads the links on a root's path as links to
+  `\\attacker\share`, an outermost root that is itself such a link is opened as written (it is the host's own input),
+  a root below another root is refused (a nested refusal, never opened by path), and nothing but the file-system root
+  and the host's own outer roots is opened by path, in both modes.
+- `RootSet_Open_RootPathRetargetedAfterPlacing_RefusedChanged` - see **FileScope-Policy-RootSet-NestedUntraceable**.
+
+**FileScope-Policy-RootSet-Nested** - a root inside another root is reached through it under the link mode, never by its
+path, and a link on the way refuses the creation (the tree has `root/vendor` as a link to the outside folder, which
+holds `styles`):
 
 - `RootSet_Open_NestedRootThroughLink_CreationRefused` (every operating system; a junction on Windows, a symbolic link
   elsewhere; in each of Block and Within, with the nested root given before and after the outer root) - the root
@@ -57,6 +81,10 @@ the way refuses the creation (the tree has `root/vendor` as a link to the outsid
 - `RootSet_Open_NestedRootWithoutLinks_OpenedThroughOuterInGivenOrder` - without links, in both modes and both root
   orders, the roots are held in the order given with their real paths, identities, local classification, and race
   safety, and a path below the nested root selects it.
+- `RootSet_Open_NestedRootBelowALink_NeverOpenedByPath`,
+  `RootSet_Open_NestedRootBelowALinkAndOuterAlias_OnlyTheOuterIsOpenedByPath`, and
+  `RootSet_Open_NestedRootWithoutLink_ReachedByAWalkNotByPath` - the nested root is reached by a walk from the held
+  folder of its outer root and never by path (see **FileScope-Policy-RootSet-Place**).
 
 **FileScope-Policy-RootSet-NestedIdentity** - which root is inside which is decided by the file system, never by
 spelling (each test builds a tree whose `root` holds a link, `vendor` or `sub/deep`, to the outside folder, and a link
@@ -90,22 +118,37 @@ outside `root` that reaches it from another side):
   (`base/alias` to `root`), a root written by `root`'s real path is nested: a link planted below it is refused in both
   modes and both orders, and a plain subfolder opens and keeps the order given.
 
-**FileScope-Policy-RootSet-NestedCycle** - roots with no root to be opened through fail closed:
+**FileScope-Policy-RootSet-NestedCycle** - roots that are each other's container are decided by the first given, and a
+root inside a file root does not exist:
 
-- `RootSet_Open_RootsContainedInEachOther_RefusedInvalidOption` - two roots that are each other's container (two links
-  to each other's folder) have no root to be opened through: `InvalidOption`, with the fix in the message and no handle
-  left open, in both orders.
+- `RootSet_Open_RootsContainedInEachOther_FirstGivenIsTheHostsOwnPath` (at Block, both orders) - two roots that are each
+  other's container (two links to each other's folder): the root given first is the host's own path (its link is read
+  and walked by names), the other is inside it and is reached by a contained walk, which refuses it at its link, so the
+  scope is refused with `LinkRefused` naming the root given second, with the fix in the message and no handle left open
+  (at Within the same walk refuses it with `OutsideRoots`). Before the change the scope was refused `InvalidOption`,
+  whichever order was given.
 - `RootSet_Open_RootInsideFileRoot_RefusedNotFound` - a path below a file root does not exist (a file contains nothing):
   `NotFound`, and no handle is left open.
 
-**FileScope-Policy-RootSet-NestedUntraceable** - a path that cannot be walked by names fails closed:
+**FileScope-Policy-RootSet-NestedUntraceable** - a path that cannot be walked by names is the host's own path and is
+opened as written (an outermost root, never a container; threat model R27):
 
-- `RootSet_Open_RootPathThatCannotBeWalked_RefusedInvalidOption` - with the fault-injecting primitives, a folder on the
-  way that cannot be opened (access denied) and a link whose target is empty (cannot be followed by names) each refuse
-  the root with `InvalidOption`, the message says the path must be walked name by name, and no handle is left open.
-- `RootSet_Open_RootPathRetargetedAfterLearning_RefusedChanged` - a link on a root's path is retargeted by a hook just
-  before the walk by names reads it, so the walk ends in another folder than the one learned: `Changed`, and no handle
-  is left open.
+- `RootSet_Open_RootPathThatCannotBeWalked_OutermostOpenedAsWritten` - with the fault-injecting primitives, a folder on
+  the way that cannot be opened (access denied) and a link whose target is empty (cannot be followed by names) each give
+  a held outermost root that was opened by path as written, not a refusal; a root named missing below the link is still
+  `NotFound`, and no handle is left open.
+- `RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk` (both modes, both root orders, an absolute and a
+  relative stored target; the macOS `/tmp` case) - with a link above the outer root, the outer root is opened by path
+  as written and the root inside it by a contained walk, and nothing else is opened by path.
+- `RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused` (both modes) - a link that is the
+  parent of an outermost root keeps working, the roots are held, and a link planted below the outer root is still
+  refused before it is opened.
+- `RootSet_Open_RootPathRetargetedAfterPlacing_RefusedChanged` - a link on a root's path is retargeted by a hook just
+  before the root is opened by path, so the open reaches another folder than the one the placement found: `Changed`,
+  and no handle is left open.
+- `RootSet_Open_LinkToANetworkShare_NeverOpenedByPath` (Windows only; see **FileScope-Policy-RootSet-Place**) - a root
+  that is itself a link read as a link to a share is opened as written; below an outer root it is refused and never
+  followed.
 
 **FileScope-Policy-RootSet-NestedFileRoot** - a file root inside another root is opened through it:
 
@@ -169,7 +212,8 @@ like a folder root that contains only that file:
 - `RootSet_Open_RootsBelowSearchOnlyFolder_OpenedAndLandedByNames` (Ubuntu; macOS 13 and later; skipped on Windows, as
   root, and before macOS 13) - two roots below a folder with mode 311 (for its owner `-wx`: the permissions 711 gives
   another user) are opened in both contained modes, and an absolute target through the folder lands under the second
-  root with the names below it; before the change opening them threw `InvalidOption`.
+  root with the names below it; before the change opening them threw `InvalidOption`. A search-only folder that cannot
+  be passed (macOS before 13) makes a root unwalkable, which is opened as written and not refused.
 
 **FileScope-Policy-RootSet-FileRootExact** - a file root matches exactly its own path:
 

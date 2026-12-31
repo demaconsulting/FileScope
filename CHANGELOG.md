@@ -92,7 +92,8 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
   - **Fault order (G7).** Deny is not a gate, because it needs the real path. A read-only scope is `Denied` first (same
     fault). At the end of a walk the opened entry is judged after the locality, `Changed`, and `OutsideRoots` checks and
     **before the hard-link refusal and the block-mode spelling check**, so a denied hard-linked file is `Denied`; a
-    denied name that is also a link at `Block` is `LinkRefused` (the walk meets the link first). The final name of a
+    denied name that is also a link at `Block` is `Denied` too, for every operation (a link whose own name a deny
+    pattern refuses is decided before the level refuses the link; see *Release-gate changes* below). The final name of a
     change is judged after `InvalidName` and `ReservedName` and before anything is created, removed, or read at the
     name, **whether or not it exists** (a denied name is never `NotFound` or `Exists`, for a write, a creation, a
     deletion, or a move; a read of a missing name is `NotFound`, and the missing folders on the way of a missing path
@@ -338,11 +339,12 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
   to name the real
   path** of the nested root (the message says so). A nested root reached without a link behaves as before. Roots that
   are not nested are opened as before (the path the host wrote is trusted). **With more than one folder root the path of
-  each root is walked by names, so every folder on it must be searchable by the process and a link on it must lead to a
-  path that can be walked by names** (a link to a network, device, or volume target is refused with `InvalidOption`; a
-  folder that the process may search but not read, such as mode 711 for another user, is passed with a search-only
-  open on Linux and on macOS 13 and later, and still refuses the scope on macOS before 13, see the next but one
-  bullet); a
+  each root is walked by names to tell which roots lie inside another**; a folder that the process may search but not
+  read, such as mode 711 for another user, is passed with a search-only open on Linux and on macOS 13 and later. A root
+  whose path cannot be walked by names (a link on or above it to a network, device, or volume target, an empty target or
+  a loop, or a folder the process cannot search, such as a search-only folder on macOS before 13) is **not refused**: it
+  is the host's own path, so it is opened as written, like any outermost root, and it is never a container of another
+  root (see the next but one bullet); a
   scope with a single folder root is not walked and is unchanged.
 - **A nested root on another mounted file system is refused with `MountCrossing`.** A folder that is itself a root used
   to be allowed to be on another mount than the folder that contains it; a nested root is no longer such an exception
@@ -352,8 +354,10 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
   name on its way is refused with `ShortName` (and a trailing dot or space with `InvalidName`); a nested file root whose
   own name is a link is refused at `Block` when the scope is created (a file root that is not nested is decided when it
   is used).
-- **Roots that cannot be opened through another root are refused with `InvalidOption`:** roots that are each other's
-  container, and a root whose path cannot be walked by names. Name each root by its real path. A root named inside a
+- **Roots that are each other's container are refused at the link of the second:** the one given first is the host's own
+  path and the other is refused with `LinkRefused` at `Block` or `OutsideRoots` at `Within`; name each root by its real
+  path. A root whose path cannot be walked by names is not refused (see above): it is opened as written, as 0.3.0 did,
+  and it is not a container of another root. A root named inside a
   file root does not exist and is refused with `NotFound`. A root that changes while the scope is being created is
   refused with `Changed`.
 - **An absolute link target lands under a root by file identity, not by text (follow-up to issue 54).** In 0.3.0, at
@@ -406,9 +410,9 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
   `InvalidOption` (and a link target spelled exactly as a root, at `Within`, with `OutsideRoots`). The walk only looks
   names up in these folders, reads links in them, and reads their identity, so when reading is denied it now opens them
   for search only (`O_PATH` on Linux, `O_SEARCH` on macOS 13 and later) and passes. The handle is used only for those
-  steps, never to list or read, and no identity, mount, or link rule changes. **macOS before 13 has no search-only open
-  and keeps the refusal** (`InvalidOption`; name each root by a path the process can read, or grant the folder that
-  holds them); Windows is unaffected.
+  steps, never to list or read, and no identity, mount, or link rule changes. **macOS before 13 has no search-only open:
+  a root below such a folder is not refused but opened as written, and it cannot contain another root** (an absolute
+  link target through the folder still lands nowhere and is refused with `OutsideRoots`); Windows is unaffected.
 - **A write follows the scope's link mode at the final name (issue 55, decision C13).** A write (`WriteFile`,
   `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace`) at a name that is a symbolic link or junction used
   to replace the name at every level. In the contained modes:
@@ -470,6 +474,64 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
       through a link at the **final name**, but a link to a folder **on the way** is followed like any path, so a write
       to `linked-folder/out.pdf` lands wherever the link leads. Behavior unchanged; the guarantees text (README, design,
       threat model R29, user guide) now says "at the final name" exactly.
+
+- **Release-gate changes in 0.4.0 (gate review of the unreleased code; threat model R27, R33, R35).** The items below
+  adjust unreleased 0.4.0 behavior and add no public member and no `PathFault` value.
+  - **Nested roots are never opened by their path (issue 54 follow-up, decision C13; closes the Windows SMB credential
+    leak).** A root inside another root was opened by its path first to learn what it was, so a link planted below an
+    outer root, to `\\attacker\share`, was opened (and the share contacted) before the scope decided anything; on Linux
+    and macOS the open side effects of following a link (a device, a FIFO, a userspace file system, an automount of the
+    final component) happened too. Now every root of a scope with more than one root is **placed** by a walk from the
+    file-system root that follows no link (the identities of the folders it stands in are read from handles), only the
+    **outermost roots are opened by path**, exactly as the host wrote them (a root that is itself a link, to a share for
+    instance, is trusted host input and followed, as before: naming a root authorizes opening it as written), and a
+    nested root is reached by a contained walk from the held handle of its outer root under the link mode, which also
+    tells whether it is a file or a folder: a link below an outer root is refused (`Block`, before it is read) or
+    followed only to a target under an open root (`Within`) before anything behind it is touched. A link on a root's
+    path that leads to a network, device, or volume target is never followed by the walk that places roots; such a root
+    (like one whose path cannot be walked by names for another reason) is the host's own input and is **not refused**:
+    it is an outermost root, opened as written, as in 0.3.0, and it is never a container of another root. **Behavior
+    changes (all fail closed, none public):** two roots that are each other's container no longer fail with
+    `InvalidOption`: the one given first is the host's own path and the other is refused at its link (`LinkRefused` at
+    `Block`, `OutsideRoots` at `Within`); and the walk by names now runs for every scope with more than one root, also
+    when the others are file roots or duplicates (a root whose path cannot be walked by names is opened as written in
+    those scopes too). The only `InvalidOption` left in placement is the safety bound when the folders on the paths of
+    the roots keep changing. **Residual (R27):** an outer root named only through an alias or link of the host's own,
+    with a planted link on another root's path that has fewer names before it than the alias, has that link's target
+    read and walked by names (never opened by path) before the outer root is known; on POSIX that walk could trigger an
+    automount on an intermediate component (not tested on a running automount setup, unverified); the strict walk also
+    opens plain folders below an outer root before it is known when that root is itself reached through a link. Also, a
+    root whose own path cannot be walked by names cannot be recognized as a container, so a second root inside it that
+    is reached through the same untraceable link above it is also opened as written, and a link planted between the two
+    is followed.
+  - **Deny first (decision C14, rule G7): a denied link name is `Denied` everywhere.** A link whose own name the deny
+    patterns refuse is `Denied` at `Block` (where it used to be `LinkRefused`, because the walk or the name rule met the
+    link first) for a read, a listing, a write, a creation, every deletion, `DeleteTree`, and a move alike; at `Within`
+    a read and a listing follow the link and decide on the real path of the target, and a change is `Denied` by its
+    written name. A link whose name is allowed and whose target is denied is unchanged (`LinkRefused` at `Block`,
+    `Denied` at `Within`).
+  - **One canonical fault order (G7) for every operation.** The order of faults is now one text, in the design, the
+    requirements, the verification, and the user guide: the gates, the walk (deny on a link's own name before the level
+    refuses it), the final name (name rules, deny, link), the rules of the name's entry (missing name and kind, link,
+    hard link, then the roots by identity), and the operation's own checks (including the deny scan and then the link
+    scan of `DeleteTree`), with the one stated exception that `Move` reads both names before it decides on either, so
+    the name rules of both ends come before a missing source. `FileScope-System-FaultPrecedence` is widened from a
+    write, an exclusive creation, and a move to every operation. `DeleteTree` now follows the order: the name rules of
+    its top name come before the rule of the roots.
+  - **`DeleteTree` follows `Delete` for a hard-linked name at its top (decision C14, rule G2).** A file with more than
+    one hard link named at the top of a `DeleteTree` is refused with `HardLinkRefused` in the contained modes unless
+    `AllowHardLinks` (then only that name is removed), as `Delete` refuses it (before, only a link at the top name was
+    decided as `Delete` decides it); the name rules come before the rule of the roots, so the hard link of the file of a
+    file root is `HardLinkRefused` without the allowance and `Denied` with it. `Follow` is unchanged. **Hard-linked
+    files inside the tree are removed as names, by design, without `AllowHardLinks`** (R33 (3), R35 (2)): removing a
+    name changes nothing of any other name of the file, and a per-file scan would refuse the trees people really delete
+    (package stores, hard-linked backups, build caches) and could not be complete.
+  - **Documentation fixes.** The Security Model and the user guide cite the residuals R33 (2) to (4) and R35 (2) to (4)
+    where they cite R23, R30, R32, and R34; `FileScope-System-DenyPatternsLinks` states what a hard link to a denied
+    file gives (`Denied` for the denied name; `HardLinkRefused` for the allowed name, `Denied` on macOS where the name
+    cannot be told); `AllowHardLinks` and `AcceptReducedGuarantees` are documented as ignored at `Follow`; the SysML2
+    model states the roots rule (C16) for `Delete`, `DeleteIf`, and replacing writes; and `stability.md` lists issue 44
+    and the complete 0.4.0 summary.
 
 Effect on the consumers of FileScope (the follow level keeps its behavior in this release, so a consumer that uses only
 `Scope.Trusted()` is unaffected by the write and `Delete` changes; `Move` is new and affects none):
