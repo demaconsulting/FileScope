@@ -136,9 +136,11 @@ internal sealed class TreeWalker
         }
 
         var entry = frame.Entries[frame.Index++];
+
+        // A name with no normalized form (an unpaired surrogate or U+FFFE, which NTFS can store) cannot be matched in
+        // normalization form C, so no pattern selects it and it is neither selected nor entered
         if (!PathKey.TryPrepare(entry.Name, out _))
         {
-            SkipUnnormalizable(frame.Folder, entry.Name);
             return;
         }
 
@@ -162,28 +164,6 @@ internal sealed class TreeWalker
         {
             _report.Unreadable(display, ex);
         }
-    }
-
-    /// <summary>
-    ///     Passes over a listed entry whose name has no normalized form (an unpaired surrogate or U+FFFE, which NTFS can
-    ///     store).
-    /// </summary>
-    /// <remarks>
-    ///     Such a name cannot be matched in normalization form C, so no pattern selects it and it is neither selected nor
-    ///     entered. When the scope has deny patterns, no pattern can be proved not to match it, so it is reported as refused
-    ///     with <see cref="PathFault.Denied"/> (fail closed) and is never opened.
-    /// </remarks>
-    /// <param name="folder">The folder that holds the entry.</param>
-    /// <param name="name">The entry's name.</param>
-    private void SkipUnnormalizable(Folder folder, string name)
-    {
-        if (!_walker.Evaluator.HasDenyRules)
-        {
-            return;
-        }
-
-        var display = _report.Display(new ResolvedPath(folder.Path.Root, [.. folder.Path.Segments, name], _walker.Roots.Rules));
-        _report.Refused(display, PathDecision.Refuse(PathFault.Denied, display, DenyRules.UnnormalizableHint));
     }
 
     /// <summary>

@@ -400,34 +400,4 @@ public class TraversalSubsystemTests
             Assert.False(below.ReducedGuarantees, label);
         }
     }
-
-    /// <summary>
-    ///     Validates the Traversal subsystem with deny patterns through the public scope: a glob matches what is not denied
-    ///     and reports every denied folder and file as a Refused diagnostic, and the diagnostics are sorted
-    ///     deterministically (by path, then kind) however many entries are denied.
-    /// </summary>
-    [Fact]
-    public void TraversalSubsystem_Glob_DeniedEntriesReportedAsRefusedDiagnostics()
-    {
-        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
-        {
-            // Arrange
-            using var tree = new TestTree();
-            tree.Write("a/ok.txt");
-            tree.Write("a/.git/config");
-            tree.Write("b/.git/config");
-            tree.Write("b/key.pem");
-            tree.Write("b/fine.txt");
-            using var scope = tree.OpenScope(mode, denyPatterns: ["**/.git", "**/*.pem"]);
-
-            // Act
-            var result = scope.Glob(PatternList.Of("**/*"));
-
-            // Assert
-            var denied = result.Diagnostics.Where(d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied).Select(d => d.Path).ToList();
-            Assert.Equal(["a/ok.txt", "b/fine.txt"], result.Matches.Select(match => match.RelativePath));
-            Assert.Equal(["a/.git", "b/.git", "b/key.pem"], denied);
-            Assert.Equal(denied.Order(StringComparer.Ordinal), denied);
-        }
-    }
 }

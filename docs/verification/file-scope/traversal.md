@@ -99,10 +99,3 @@ reported in the test output.
   glob that meets it below its base and a glob whose literal base enters it both report a `Refused` diagnostic with
   `MountCrossing` and match nothing below it, in within and block mode with and without reduced guarantees; `mnt` is
   never listed.
-
-**FileScope-Traversal-DeniedEntries** (issue 58, decision C17):
-
-- `TraversalSubsystem_Glob_DeniedEntriesReportedAsRefusedDiagnostics` - through the public scope with deny patterns, a
-  glob matches what is not denied and reports every denied folder and file as a `Refused` diagnostic with `Denied`
-  (nothing is silently omitted), and the diagnostics are sorted deterministically (by path, then kind) however many
-  entries are denied.

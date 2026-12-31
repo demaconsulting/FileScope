@@ -228,35 +228,4 @@ public class GlobEnumeratorTests
             alone.Diagnostics.Where(d => d.Path == "Docs/api/*.md").Select(d => (d.Kind, d.Fault)),
             both.Diagnostics.Where(d => d.Path == "Docs/api/*.md").Select(d => (d.Kind, d.Fault)));
     }
-
-    /// <summary>
-    ///     Validates that a glob under deny patterns reports a denied file and a denied literal as Refused diagnostics
-    ///     with Denied and does not match or call them missing, while the files that are not denied are matched.
-    /// </summary>
-    [Fact]
-    public void GlobEnumerator_DeniedFile_RefusedDiagnosticNotMatch()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        tree.Write("docs/a.md");
-        tree.Write("docs/key.pem");
-        tree.Write("docs/secrets/s.md");
-        using var scope = tree.Open(LinkMode.Within, denyPatterns: ["**/*.pem", "docs/secrets/**"]);
-
-        // Act
-        var wildcard = scope.Glob(PatternList.Of("docs/**/*.*"));
-        var literal = scope.Glob(PatternList.Of("docs/key.pem"));
-        var inFolder = scope.Glob(PatternList.Of("docs/secrets/s.md"));
-
-        // Assert
-        Assert.Equal(["docs/a.md"], wildcard.Matched(tree));
-        Assert.Contains(wildcard.Diagnostics, d => d.Path == "docs/key.pem" && d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
-        Assert.Contains(wildcard.Diagnostics, d => d.Path == "docs/secrets" && d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
-        Assert.Empty(literal.Matches);
-        Assert.Empty(literal.MissingLiterals);
-        Assert.Contains(literal.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
-        Assert.Empty(inFolder.Matches);
-        Assert.Empty(inFolder.MissingLiterals);
-        Assert.Contains(inFolder.Diagnostics, d => d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
-    }
 }

@@ -51,6 +51,14 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_Reach_RootOutsideAndFinalNameHazards_Refused` - the root itself is `NotRegularFile`, a path outside
     the roots is `OutsideRoots` before any folder is created, and on Windows `f.txt.` is `InvalidName` and `CON` and
     `x/nul.txt` are `ReservedName` in the follow and within modes, with no folder created.
+  - `ParentWalker_Reach_ProposedName_CreatingRefusedLookupAllowed` (Windows) - a final name with a tab, a folder to be
+    created with a tab, and the same folder below a folder that is also missing are `InvalidName` when `createMissing`
+    is set, in every link mode, and nothing is created; the same final name is allowed when only looked up.
+  - `FileScope_ProposedName_ControlCharacter_InvalidNameByEveryCreateAndRenameForm` (Windows, system test) - every
+    create and rename form of the scope (`WriteAllText`, `WriteFile`, `Write`, `CreateNew`, `CreateOrReplace`,
+    `OpenWriteAtomic`, `CreateFolder`, `Move` with and without overwrite, and each `Try` form) refuses the name as the
+    final name and as a folder on the way, in every link mode: the `Try` form returns `InvalidName`, the other throws
+    a `PathException` with it, and nothing is created. Without the change the `Try` forms threw.
 - `FileScope-Writing-ParentWalker-Precedence` (decision C14, rule G7, the one order for every operation; the walker
   decides stages 1 to 3: the gates, the walk, and the final name; the rules of the name's entry, stage 4, are the
   caller's, after the reach):
@@ -121,21 +129,3 @@ is checked), every refusal carries the expected fault, no folder is created outs
     the folders are created; it is not called when the parent exists; a refusal from it (`Exists` here) ends the reach
     with no folder and creates nothing; and it is not called when a link on the way ends the walk first
     (`LinkRefused`), so nothing is created outside either.
-- `FileScope-Writing-ParentWalker-DenyName` (issue 58, decision C17; deny is decided after the name rules and before
-  anything is changed):
-  - `ParentWalker_Reach_DeniedFinalName_RefusedBeforeAnyChange` - a denied final name is refused with `Denied` after the
-    name rules and before anything is changed, whether or not it exists, with its folder closed; a name that is not
-    denied, and every name in a scope without patterns, is reached.
-  - `ParentWalker_Reach_DeniedAncestorFolder_WalkFault` - a denied folder above the final name is refused by the walk
-    with
-    `Denied` whatever the name is, for a name that exists and one that does not, before the name rules.
-- `FileScope-Writing-ParentWalker-DenyChain`:
-  - `ParentWalker_CreateMissing_DeniedChain_NoFolderCreated` - the whole chain of folders still to be created, with the
-    final name, is decided once before the first folder is created: a denied name below a missing folder creates no
-    folder, the chain below a denied missing folder is refused, and the step before the first creation never runs for a
-    refused chain.
-- `FileScope-Writing-ParentWalker-DenyTarget`:
-  - `ParentWalker_ReachWriteTarget_DeniedTarget_RefusedViaLink` - a write target reached through a link (Within) is
-    decided as a name below the target's folder: a denied target name is `Denied`, a link whose target folder is denied
-    is refused by the walk, and a target that is not denied is returned (a symbolic link to a file needs a privilege on
-    Windows, where the test is skipped without it and failed instead where the run requires links).

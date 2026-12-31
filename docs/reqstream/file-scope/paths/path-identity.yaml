@@ -33,6 +33,6 @@ sections:
                 justification: |
                   NTFS can store such a name and a caller can write one; the runtime refuses to normalize it with an
                   exception that no API of the library documents (FileScope issue 44). Callers choose what it means (a
-                  pattern is refused, a match is false, a deny decision refuses it), which needs a non-throwing answer.
+                  pattern is refused, a match is false), which needs a non-throwing answer.
                 tests:
                   - PathIdentity_TryNormalize_InvalidCodePoints_ReportedNeverThrown

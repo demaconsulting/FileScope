@@ -27,8 +27,7 @@ can change a result.
    pattern still decides), open its text with `PathWalker.TryOpen(text, Facts)`: a regular file is matched (in the
    contained modes after the scope's full decision, including the hard-link refusal); `NotFound` adds it to
    `MissingLiterals` with a `MissingLiteral` diagnostic; another refusal is `Refused`; an operating-system error is
-   `Unreadable`; a folder selects nothing. A literal whose real path a deny pattern matches is `Refused` with `Denied`
-   (decision C17), never matched and never reported as missing.
+   `Unreadable`; a folder selects nothing.
 3. **Bases** - take the literal bases of the wildcard includes, ordered by depth and then in ordinal order, and drop
    each base that lies under one already kept by path identity (the operating system's rule, the same rule the anchored
    matcher uses for base segments, so the outer walk covers it, and pruning still applies each pattern's own

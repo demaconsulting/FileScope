@@ -110,3 +110,16 @@ sections:
                   target untouched.
                 tests:
                   - "ubuntu@LinuxPrimitives_MoveName_Renameat2NoReplace_MovesFreeNamesRefusesExisting"
+
+              - id: FileScope-Primitives-LinuxPrimitives-KernelResolveNames
+                title: >-
+                  On Linux the LinuxPrimitives unit shall not give the kernel's whole-path resolve a relative path with an
+                  empty, '.', '..', invalid, or over-long component, a leading separator, or an empty path, and shall
+                  defer such a path to the component walk, which checks each name, and shall check the name given to a
+                  metadata lookup like any other name.
+                justification: |
+                  The kernel resolves every component of the string; a component that was not decided on, or one it
+                  would read as another name, must never reach it. Deferring keeps the walk, which refuses the invalid
+                  name, the one decision.
+                tests:
+                  - "ubuntu@PosixPrimitives_TryKernelResolve_InvalidComponent_Defers"

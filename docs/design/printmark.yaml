@@ -23,10 +23,10 @@ parts:
       - file-scope/paths/path-errors.md
       - file-scope/paths/fs-path.md
       - file-scope/paths/portable-name.md
+      - file-scope/paths/native-component.md
       - file-scope/policy.md
       - file-scope/policy/root-set.md
       - file-scope/policy/access-evaluator.md
-      - file-scope/policy/deny-rules.md
       - file-scope/policy/path-walker.md
       - file-scope/policy/scope-options.md
       - file-scope/policy/file-access-command-line.md

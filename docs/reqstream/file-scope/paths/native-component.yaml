@@ -1,0 +1,110 @@
+---
+# Software Unit Requirements for NativeComponent
+#
+# These requirements describe the design-level behavior of the NativeComponent unit of the Paths
+# subsystem; each decomposes a subsystem requirement that lists it as a child.
+
+sections:
+  - title: FileScope Requirements
+    sections:
+      - title: Paths Requirements
+        sections:
+          - title: NativeComponent Requirements
+            requirements:
+              - id: FileScope-Paths-NativeComponent-Structure
+                title: >-
+                  The NativeComponent unit shall refuse a name component that is empty, '.', '..', contains NUL or a
+                  separator ('/' on every platform, '\' on Windows), or on Windows contains ':' or one of '* ? " < > |',
+                  reporting InvalidName, and shall accept a '\' in a Linux or macOS name as ordinary data.
+                justification: |
+                  A component that is not one name, or that a native call would cut at a NUL or split at a separator,
+                  makes the call act on another entry than the one a decision was made on (the name decided is not the
+                  name acted on). The rule is lexical and shared, so the policy and every primitive refuse the same
+                  names.
+                tests:
+                  - NativeComponent_Check_EmptyDotAndDotDot_InvalidName
+                  - NativeComponent_Check_EmbeddedNul_InvalidName
+                  - NativeComponent_Check_Separators_PerRules
+                  - NativeComponent_Check_WindowsColonAndWildcards_InvalidName
+                  - NativeComponent_Check_OrdinaryNames_None
+                  - NativeComponent_Check_Null_ThrowsArgumentNull
+                  - NativeComponent_Require_ValidReturnsSameInstance_InvalidThrowsPathExceptionWithFault
+
+              - id: FileScope-Paths-NativeComponent-Length
+                title: >-
+                  The NativeComponent unit shall refuse with TooLong a name component longer than 255 UTF-16 code units
+                  under the Windows rules and longer than 255 UTF-8 bytes under the Linux and macOS rules, counting a
+                  supplementary character as two code units or four bytes, and shall accept a component of exactly 255.
+                justification: |
+                  A Windows native string holds a 16-bit byte length, so a name of 32,779 code units wrapped to 22 and
+                  named an existing file the caller never named; a longer-than-limit name is refused instead of being
+                  cut, wrapped, or truncated.
+                tests:
+                  - NativeComponent_Check_WindowsLength_255Accepted_256TooLong
+                  - NativeComponent_Check_WrappingLength_TooLong
+                  - NativeComponent_Check_PosixLength_CountsUtf8Bytes
+
+              - id: FileScope-Paths-NativeComponent-Encoding
+                title: >-
+                  The NativeComponent unit shall refuse with InvalidName a Linux or macOS name component that holds an
+                  unpaired surrogate, because it cannot be encoded as UTF-8 without another name being substituted, and
+                  shall accept an unpaired surrogate in an existing Windows name, which NTFS can store, sending the code
+                  units as they are.
+                justification: |
+                  The marshaller replaces an unpaired surrogate with U+FFFD, a different and legitimate-looking name;
+                  Windows file systems store the code units as they are (issue 44), so the same text is a real name
+                  there.
+                tests:
+                  - NativeComponent_Check_PosixLoneSurrogate_InvalidName
+                  - NativeComponent_Check_WindowsLoneSurrogate_AcceptedForExistingName
+                  - NativeComponent_TryGetUtf8Length_CountsBytes_LoneSurrogateFails
+
+              - id: FileScope-Paths-NativeComponent-NewName
+                title: >-
+                  The NativeComponent unit shall apply a stricter rule to a Windows name that is proposed for creation or
+                  as the destination of a rename: no character below U+0020 and no trailing dot or space, reporting
+                  InvalidName, while an existing Windows name that ends with a dot or space, or holds a control
+                  character, is accepted.
+                justification: |
+                  Win32 path handling removes a trailing dot or space silently, so a proposed name of that shape would
+                  create another name than the one decided on; every NT call is literal, so a stored name of that shape
+                  is still reached as it is.
+                tests:
+                  - NativeComponent_Check_NewWindowsName_TrailingDotSpaceAndControlCharacters_InvalidName
+                  - NativeComponent_Check_ExistingWindowsName_TrailingDotAndControlCharacter_Accepted
+                  - NativeComponent_Check_NewPosixName_SameAsExisting
+
+              - id: FileScope-Paths-NativeComponent-RelativePath
+                title: >-
+                  The NativeComponent unit shall check a relative path that is sent to the kernel as one string by
+                  checking every component as an existing name and refusing an empty path, a leading separator, an empty
+                  component, and a '.' or '..' component.
+                justification: |
+                  The kernel's whole-path resolve resolves every component of the string; if one was not decided on, the
+                  kernel acts on another path. The component walk, which checks each name, decides instead.
+                tests:
+                  - NativeComponent_CheckRelativePath_ValidatesEveryComponent
+
+              - id: FileScope-Paths-NativeComponent-FullPath
+                title: >-
+                  The NativeComponent unit shall check a fully qualified path that is sent to the operating system as one
+                  string: not empty, no NUL, on Windows no extended or device prefix already present and a length that
+                  fits the extended form, on Linux and macOS valid UTF-8 text.
+                justification: |
+                  A NUL ends a native string early, so the call opens a shorter path than the one that was checked; an
+                  unpaired surrogate is replaced by another character; the primitives add the extended prefix
+                  themselves.
+                tests:
+                  - NativeComponent_CheckFullPath_NulPrefixLengthAndEncoding
+                  - NativeComponent_RequireFullPath_ValidReturnsSameInstance_InvalidThrows
+
+              - id: FileScope-Paths-NativeComponent-CheckedLength
+                title: >-
+                  The NativeComponent unit shall provide the byte length of a name for a Windows UNICODE_STRING as a
+                  checked 16-bit value, refusing with TooLong a name of more than 32,767 code units, and shall never
+                  convert a length by an unchecked cast.
+                justification: |
+                  An unchecked cast of 65,558 bytes to 16 bits gives 22, which is how a name of 32,779 code units
+                  reached a file named by its first 11 code units.
+                tests:
+                  - NativeComponent_ToUnicodeStringBytes_32767UnitsOk_32768UnitsTooLong_NeverWraps

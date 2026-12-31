@@ -49,8 +49,9 @@ shared walker are the same without it. The differences are in how much policy si
   names directly (a hard-linked file inside a tree that `DeleteTree` removes is removed as a name).
 - **A platform that cannot give the guarantees.** `os.Root` documents a weaker behavior on some platforms. FileScope
   refuses a contained scope there unless the caller accepts reduced guarantees, and every result then says so.
-- **Withholding part of a root.** The sources cited here do not discuss it. FileScope has deny patterns, decided on the
-  real path of the opened entry.
+- **Withholding part of a root.** The sources cited here do not discuss it, and FileScope does not do it either: a root
+  grants everything below it. Name-level policy, such as excluding `.git`, belongs to the consumer, for example
+  AgentKit; FileScope does one thing, safe file access.
 - **What a refusal says.** In the others it is an error of the language (in `cap-std`, a permission-denied error). In
   FileScope it is a decision with one stable fault, the same in the throwing and the `Try` form.
 - **Roots as a boundary.** The sources cited here do not discuss it. In FileScope no operation deletes, replaces, or

@@ -296,8 +296,8 @@ public partial class FileScopeTests
     ///     Validates the order of the faults of DeleteTree (decision C14, G7, the same order as every other operation): a
     ///     read-only scope is Denied before anything is walked, a link on the way is the walk's fault, a missing name is
     ///     NotFound, the name rules of the top name (a link at Block, a hard-linked file) come before the rule of the roots,
-    ///     the rule of the roots (NotRegularFile) before the scans of the tree, and the deny scan before the scan for a link
-    ///     (a tree that holds both a denied entry and a link is Denied, the link is not named). A refusal removes nothing.
+    ///     the rule of the roots (NotRegularFile) before the scan of the tree for a link (LinkRefused). A refusal removes
+    ///     nothing.
     /// </summary>
     [Fact]
     public void FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans()
@@ -310,10 +310,10 @@ public partial class FileScopeTests
         tree.Write("hl.txt", "H");
         tree.HardLink("second.txt", tree.R("hl.txt"));
         tree.Write("holder/inner/x.txt");
-        tree.Write("mixed/secrets/k.txt", "K");
+        tree.Write("mixed/sub/k.txt", "K");
         tree.FolderLink("mixed/link", tree.Outside);
         using var readOnly = tree.OpenScope(LinkMode.Block, readOnly: true);
-        using var block = tree.OpenScopeRoots(LinkMode.Block, [tree.Root, tree.R("holder/inner")], denyPatterns: ["mixed/secrets/**"]);
+        using var block = tree.OpenScopeRoots(LinkMode.Block, [tree.Root, tree.R("holder/inner")]);
 
         // Act
         var gate = readOnly.TryDeleteTree("lnk", out var gateDecision);
@@ -322,10 +322,10 @@ public partial class FileScopeTests
         var linkName = block.TryDeleteTree("lnk", out var linkDecision);
         var hardName = block.TryDeleteTree("hl.txt", out var hardDecision);
         var holder = block.TryDeleteTree("holder", out var holderDecision);
-        var deniedBeforeLink = block.TryDeleteTree("mixed", out var mixedDecision);
+        var linkInTree = block.TryDeleteTree("mixed", out var mixedDecision);
 
         // Assert
-        Assert.False(gate || walk || missing || linkName || hardName || holder || deniedBeforeLink);
+        Assert.False(gate || walk || missing || linkName || hardName || holder || linkInTree);
         Assert.Equal(PathFault.Denied, gateDecision.Fault);
         Assert.Equal(PathFault.LinkRefused, walkDecision.Fault);
         Assert.Equal("way", walkDecision.LinkPath);
@@ -333,8 +333,8 @@ public partial class FileScopeTests
         Assert.Equal(PathFault.LinkRefused, linkDecision.Fault);
         Assert.Equal(PathFault.HardLinkRefused, hardDecision.Fault);
         Assert.Equal(PathFault.NotRegularFile, holderDecision.Fault);
-        Assert.Equal(PathFault.Denied, mixedDecision.Fault);
-        Assert.True(File.Exists(tree.R("mixed/secrets/k.txt")));
+        Assert.Equal(PathFault.LinkRefused, mixedDecision.Fault);
+        Assert.True(File.Exists(tree.R("mixed/sub/k.txt")));
         Assert.True(Directory.Exists(tree.R("mixed/link")));
         Assert.True(File.Exists(tree.R("hl.txt")));
         Assert.True(File.Exists(tree.R("holder/inner/x.txt")));
@@ -515,20 +515,16 @@ public partial class FileScopeTests
     }
 
     /// <summary>
-    ///     Validates the order of the refusals of DeleteTree at Block around decision C18: a denied entry in the tree is
-    ///     refused with Denied before a link in it is looked at (a link is never named in a tree that holds a denied
-    ///     entry), a root the tree holds with NotRegularFile before either, a tree that holds a link and a folder that
-    ///     cannot be listed with LinkRefused when the scope has no deny patterns and with Denied when it has, and a tree
-    ///     with such a folder and no link with an access denial (skipped where the process can list a folder it was
-    ///     denied); nothing is deleted in any case.
+    ///     Validates the order of the refusals of DeleteTree at Block around decision C18: a root the tree holds is refused
+    ///     with NotRegularFile before a link in it is looked at, a tree that holds a link and a folder that cannot be
+    ///     listed is refused with LinkRefused, and a tree with such a folder and no link with an access denial (skipped
+    ///     where the process can list a folder it was denied); nothing is deleted in any case.
     /// </summary>
     [Fact]
     public void FileScope_DeleteTree_LinkInTree_BlockFaultOrderAndUnreadableFolderFailsClosed()
     {
         // Arrange
         using var tree = new TestTree();
-        tree.Write("denied/.git/HEAD");
-        tree.FolderLink("denied/link", tree.Outside);
         tree.Write("holder/nested/n.txt");
         tree.FolderLink("holder/link", tree.Outside);
         tree.Write("locked/a/f.txt");
@@ -537,31 +533,23 @@ public partial class FileScopeTests
         tree.Write("nolink/a/f.txt");
         tree.Write("nolink/locked/g.txt");
         var outsideBefore = tree.OutsideSnapshot();
-        using var denying = tree.OpenScopeRoots(LinkMode.Block, [tree.Root, tree.R("holder/nested")], denyPatterns: ["**/.git"]);
         using var plain = tree.OpenScopeRoots(LinkMode.Block, [tree.Root, tree.R("holder/nested")]);
 
         // Act
-        var deniedTree = denying.TryDeleteTree("denied", out var deniedDecision);
         var holderTree = plain.TryDeleteTree("holder", out var holderDecision);
         PathDecision unreadablePlain;
-        PathDecision unreadableDenying;
         using (tree.MakeUnreadable("locked/locked"))
         using (tree.MakeUnreadable("nolink/locked"))
         {
             Assert.SkipWhen(TestTree.CanList(tree.R("locked/locked")), "the process can list a folder it was denied (privileged, or the file system enforces no access control)");
             plain.TryDeleteTree("locked", out unreadablePlain);
-            denying.TryDeleteTree("locked", out unreadableDenying);
             Assert.Throws<UnauthorizedAccessException>(() => plain.TryDeleteTree("nolink", out _));
         }
 
         // Assert
-        Assert.False(deniedTree);
-        Assert.Equal(PathFault.Denied, deniedDecision.Fault);
         Assert.False(holderTree);
         Assert.Equal(PathFault.NotRegularFile, holderDecision.Fault);
         Assert.Equal(PathFault.LinkRefused, unreadablePlain.Fault);
-        Assert.Equal(PathFault.Denied, unreadableDenying.Fault);
-        Assert.True(File.Exists(tree.R("denied/.git/HEAD")));
         Assert.True(File.Exists(tree.R("holder/nested/n.txt")));
         Assert.True(File.Exists(tree.R("locked/a/f.txt")));
         Assert.True(File.Exists(tree.R("locked/locked/g.txt")));

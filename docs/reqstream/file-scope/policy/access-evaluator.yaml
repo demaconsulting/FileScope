@@ -247,8 +247,7 @@ sections:
                   refuse with the HardLinkRefused fault a file with more than one hard link unless hard links are allowed,
                   and allow a missing name, a single-link file, a folder, a special file, and in the follow mode every
                   name; the name rules come after the operation's missing-name and kind refusals and before the decision
-                  of the roots by identity (FileScope-Policy-AccessEvaluator-RootEntry), and a name that a deny pattern
-                  matches is decided before them (FileScope-Policy-AccessEvaluator-DenyName), for every operation,
+                  of the roots by identity (FileScope-Policy-AccessEvaluator-RootEntry), for every operation,
                   including the top name of a tree deletion, which a hard-linked file refuses unless hard links are
                   allowed, as a deletion does.
                 justification: |
@@ -273,42 +272,6 @@ sections:
                 tests:
                   - AccessEvaluator_CheckLinkInTree_BlockRefusedNamingLinkWithinAndFollowAllowed
 
-              - id: FileScope-Policy-AccessEvaluator-FolderCreation
-                title: >-
-                  The AccessEvaluator unit shall decide the creation of a folder at one place, after the name is known to
-                  be free and immediately before the folder is created, by reading the real path of the held folder again
-                  and refusing with the Denied fault a name that a deny pattern of the scope matches there (so a folder
-                  renamed since the walk is caught), allowing every name when the scope has no deny patterns, and refuse a
-                  null path.
-                justification: |
-                  Decomposes FileScope-Policy-CreateFolder (issues 56 and 58). The decision of the name on the real path of
-                  the folder is made once on the walk; the last look before the creation closes the window in which an
-                  ancestor of the folder was renamed, so a denied folder is never created.
-                tests:
-                  - AccessEvaluator_CheckFolderCreation_DeniedName_RefusedBeforeCreate
-
-              - id: FileScope-Policy-AccessEvaluator-MoveEnds
-                title: >-
-                  The AccessEvaluator unit shall decide a move from both of its ends at one place, after the move is
-                  otherwise decided and before anything is created or renamed: refuse with the Denied fault a source, or a
-                  destination as it will be after the move (the folders still to be created included), that a deny pattern
-                  of the scope matches, each decided on the real path of its folder below its own root; for a folder
-                  source also refuse with the Denied fault a move after which, or before which, an entry in its subtree
-                  is denied (the anchor shift), and a subtree that cannot be proved free of denied entries (another
-                  mount, an unreadable folder, or more than the bounded levels or entries); allow every pair of ends when
-                  the scope has no deny patterns; and refuse a null description of the ends.
-                justification: |
-                  Decomposes FileScope-Policy-Move (issues 57 and 58). Moving is how a denied entry would be made allowed
-                  or an allowed one denied, so both ends are decided; the patterns are anchored to the root, so moving a
-                  folder changes what a pattern matches inside it, and its contents are scanned as they stand and as they
-                  will be. The name rules of a move are not here: they come first, per name, from the shared name-entry
-                  decision (FileScope-Policy-AccessEvaluator-NameEntry).
-                tests:
-                  - AccessEvaluator_CheckMoveEnds_SourceAndDestinationEnds_Denied
-                  - AccessEvaluator_CheckMoveEnds_FolderAnchorShift_RefusedWhenSubtreeHoldsDenied
-                  - AccessEvaluator_CheckMoveEnds_SubtreeCannotBeScanned_Denied
-                  - AccessEvaluator_CheckMoveEnds_NoPatterns_AllowsEveryPairOfEnds
-
               - id: FileScope-Policy-AccessEvaluator-RootEntry
                 title: >-
                   The AccessEvaluator unit shall decide, by file identity and never by path text, whether an entry that an
@@ -325,115 +288,19 @@ sections:
                 tests:
                   - AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity
 
-              - id: FileScope-Policy-AccessEvaluator-DenyOpened
+              - id: FileScope-Policy-AccessEvaluator-NameContract
                 title: >-
-                  In the contained modes the AccessEvaluator unit shall refuse with the Denied fault an opened entry whose
-                  real path below the deepest root that holds it, or whose folder above it, a deny pattern of the scope
-                  matches, ignoring case and comparing in Unicode normalization form C, for every intent and for the one leaf name of a file root;
-                  never deny a root itself; refuse with the Denied fault, when deny patterns are set, a hard-linked file
-                  whose real path is ambiguous on macOS; and decide exactly as before when the scope has no deny patterns.
+                  The AccessEvaluator unit shall check every component of a written path against the native name
+                  contract in every link mode, after the form and alternate-stream checks and before any name hazard
+                  decision, refusing a component over the limit with TooLong and any other violation with InvalidName
+                  (on Linux and macOS a name that is not valid text, an unpaired surrogate, included; on Windows such a
+                  name satisfies the contract), skipping '.' and '..', and give the same plain contract fault for a
+                  single name in every mode.
                 justification: |
-                  Decomposes FileScope-Policy-DenyPatterns and FileScope-Policy-AccessRules (FileScope issue 58, decision
-                  C17). The real path of the handle is the entry as the file system knows it, so no spelling the caller
-                  wrote can avoid the pattern. The deepest root is the anchor, as it is for every other root decision, so
-                  a pattern is written per anchor. A path that cannot be told, because macOS may report another link's
-                  path for a hard-linked file, fails closed rather than allow what it could not decide.
+                  A decision on a name that the operating system would truncate or read as another name decides on the
+                  wrong entry (decision A1, finding C1), in a follow scope as much as in a contained one. A name that
+                  has no normalized form (issue 44) is refused by the contract where the platform cannot store it and
+                  is legal where it can, so the name decided is always the name acted on.
                 tests:
-                  - AccessEvaluator_CheckOpened_DenyPattern_RealPathBelowRoot_Denied
-                  - AccessEvaluator_CheckOpened_CaseVariantRealPath_Denied
-                  - AccessEvaluator_CheckOpened_NestedRoot_AnchoredToDeepestRoot
-                  - AccessEvaluator_CheckOpened_FileRoot_LeafNameDenied
-                  - AccessEvaluator_CheckOpened_AmbiguousHardLinkPathWithDenyPatterns_FailsClosed
-                  - AccessEvaluator_CheckOpened_NoPatterns_IdenticalToToday
-
-              - id: FileScope-Policy-AccessEvaluator-DenyOrder
-                title: >-
-                  In the contained modes the AccessEvaluator unit shall decide an opened entry in the order of rule G7:
-                  its kind, locality, a removed name or no real path, the real path under a root, then a deny pattern on
-                  the real path, then the hard-link refusal of an entry that is read, then the block-mode spelling check,
-                  so that a denied entry is reported as Denied and not as hard-linked or renamed; the deny decision of a
-                  link's own name belongs to the walk, which asks the evaluator for the name before it refuses the link
-                  (FileScope-Policy-PathWalker-DenyLinks).
-                justification: |
-                  Decomposes FileScope-Policy-FaultPrecedence (FileScope issue 58, decision C17; decision C14, rule G7). A
-                  deny pattern is not a gate: it needs the real path, which is trusted only after the decisions before it.
-                  Deciding it before the hard-link and spelling rules means a denied entry discloses nothing about its
-                  link count or its names.
-                tests:
-                  - AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst
-
-              - id: FileScope-Policy-AccessEvaluator-DenyName
-                title: >-
-                  The AccessEvaluator unit shall decide the final name or the chain of folders and name that an operation
-                  is about to use, whether or not it exists, by the real path of the held folder it is made in plus the
-                  names: refuse with the Denied fault a name that a deny pattern of the scope matches, or that lies below
-                  a folder one matches, before any change is made; and allow every name when the scope has no deny
-                  patterns.
-                justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A name that does not exist
-                  yet has no handle, so the real path of the folder that will hold it is read from the held handle and the
-                  names are appended; the decision does not depend on the entry existing, so a refusal is the same for a
-                  name that is there and one that is not and no probe can tell them apart at the final name.
-                tests:
-                  - AccessEvaluator_CheckDeniedName_NewNameAndChain_DecidedOnRealPathOfFolder
-
-              - id: FileScope-Policy-AccessEvaluator-DenyAliases
-                title: >-
-                  When deny patterns are set the AccessEvaluator unit shall refuse with the ShortName fault a name shaped
-                  like a short (8.3) alias where an alias could reach a denied entry: a segment of the real path of an
-                  opened entry on a file system that is not local under non-Windows rules, and a name taken from text (a
-                  written final name or a link target's final name) under Windows rules or in a folder that is not local;
-                  and leave a name that is not shaped like an alias, and any name on a local file system under
-                  non-Windows rules, to the pattern match; the FAT family (vfat and msdos on Linux, msdos on macOS) shall be
-                  such a file system, recognized by the file-system type the primitives detect and never by the text of
-                  the path.
-                justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 38, issue 58, decision C17). Where the real path
-                  is the on-disk long name, an alias is matched as the name it is. Where the system echoes the spelling that
-                  was looked up (FAT, network, and userspace file systems), or where a name comes from text that no walk
-                  resolved, the shape is the only evidence of an alias, so it is refused rather than guessed at; the cost is
-                  a false refusal of an ordinary name of that shape on such a file system. A FAT volume is never classified
-                  local, so the refusal covers it without a test of the path.
-                tests:
-                  - AccessEvaluator_CheckOpened_AliasShapeOnNonLocalFileSystem_ShortName
-                  - AccessEvaluator_CheckDeniedName_AliasShapedText_ShortNameUnderWindowsRulesAndNonLocal
-                  - AccessEvaluator_CheckDeniedName_FatFileSystemUnderPosixRules_AliasShapedNameShortName
-
-              - id: FileScope-Policy-AccessEvaluator-DenyUnnormalizable
-                title: >-
-                  When deny patterns are set the AccessEvaluator unit shall refuse with the Denied fault and the
-                  unnormalizable hint a final name, or a name in a chain of names, or the real path of an opened entry, that has no Unicode normalization form
-                  (an unpaired surrogate or U+FFFE), and shall deny a listed name that has none with the same hint, without throwing.
-                justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 44, decision C17, threat model R34). A name that
-                  cannot be normalized cannot be matched, and matching it as it is could avoid a pattern that matches its
-                  normalized spelling, so it fails closed with the fault of every name that cannot be proved free of a
-                  pattern.
-                tests:
-                  - AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed
-                  - AccessEvaluator_CheckOpened_InvalidCodePointInRealPath_DeniedUnnormalizableHint
-
-              - id: FileScope-Policy-AccessEvaluator-DenyListing
-                title: >-
-                  The AccessEvaluator unit shall decide the names of a listed folder by its real path plus each name and
-                  return the names that a deny pattern of the scope matches, without an alias check of a stored name, and
-                  when the real path of the folder is unknown deny every name of its listing.
-                justification: |
-                  Decomposes FileScope-Policy-Listing (FileScope issue 58, decision C17). A listing is withheld entry by
-                  entry and the withholding is reported. A listed name is the stored name, so it needs no alias check; a
-                  folder whose real path cannot be told cannot be shown to hold only allowed names, so it fails closed.
-                tests:
-                  - AccessEvaluator_DeniedListedNames_RealPathPlusName_UnknownPathFailsClosed
-
-              - id: FileScope-Policy-AccessEvaluator-DenySubtree
-                title: >-
-                  The AccessEvaluator unit shall decide whether the subtree of a folder holds an entry that a deny
-                  pattern of the scope matches, as the entries are now, and return the key of the folder below its root
-                  for a caller that re-checks entries while it works, refusing with the Denied fault a folder that holds
-                  one or whose subtree cannot be proved free of them.
-                justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A tree deletion must decide
-                  up front, before it removes anything, whether it would remove a denied entry; this decision is shared with
-                  the move's contents scan so the two agree.
-                tests:
-                  - AccessEvaluator_CheckSubtree_HoldsDeniedEntry_RefusedWithKey
+                  - AccessEvaluator_CheckWritten_ComponentContract_RefusedInEveryMode
+                  - AccessEvaluator_CheckName_NameWithoutTextForm_PlainContractFault

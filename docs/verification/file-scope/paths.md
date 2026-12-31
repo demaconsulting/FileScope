@@ -71,3 +71,6 @@ variables) arrive with their implementation.
   prefix through the second surviving segment is `docs/./shared` under the POSIX rules and `C:\work\shared` under the
   Windows rules; a link refusal built from it carries it in the decision, names it in the message, and the exception of
   the throwing form carries the same link path and message and round-trips to the same decision.
+- `PathsSubsystem_NativeComponent_RefusedNames_CarryCatalogFaultMessageAndHint` (`FileScope-Paths-NativeComponent`) - a
+  name over the limit and a name with a separator are refused with `TooLong` and `InvalidName`, each as a
+  `PathException` that carries the input, the exact catalog message of its fault, and a hint.

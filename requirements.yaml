@@ -16,6 +16,7 @@ includes:
   - docs/reqstream/file-scope/paths/path-errors.yaml
   - docs/reqstream/file-scope/paths/fs-path.yaml
   - docs/reqstream/file-scope/paths/portable-name.yaml
+  - docs/reqstream/file-scope/paths/native-component.yaml
   - docs/reqstream/file-scope/primitives.yaml
   - docs/reqstream/file-scope/primitives/file-system-primitives.yaml
   - docs/reqstream/file-scope/primitives/posix-primitives.yaml
@@ -31,7 +32,6 @@ includes:
   - docs/reqstream/file-scope/policy/scope-options.yaml
   - docs/reqstream/file-scope/policy/scope.yaml
   - docs/reqstream/file-scope/policy/file-access-command-line.yaml
-  - docs/reqstream/file-scope/policy/deny-rules.yaml
   - docs/reqstream/file-scope/resources.yaml
   - docs/reqstream/file-scope/resources/reference-syntax.yaml
   - docs/reqstream/file-scope/resources/content-location.yaml

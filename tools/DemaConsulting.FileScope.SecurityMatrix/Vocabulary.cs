@@ -30,8 +30,8 @@ internal static class Vocabulary
     /// <summary>The named fixtures.</summary>
     public static readonly IReadOnlySet<string> Trees = new HashSet<string>
     {
-        "plain", "names", "mounts", "other-volume", "roots", "roots-hard", "roots-file-links", "deny", "deny-links", "deny-hard", "deny-hard-alias",
-        "invalid-injected", "invalid-disk", "deny-fat", "scope-nested-link-in",
+        "plain", "names", "mounts", "other-volume", "roots", "roots-hard", "roots-file-links",
+        "invalid-disk", "scope-nested-link-in",
         "scope-nested-link-out", "root-on-network", "file-root-only",
     };
 
@@ -50,7 +50,7 @@ internal static class Vocabulary
     /// <summary>The faults of a name rule: a spelling refused by its form before anything is looked up.</summary>
     public static readonly IReadOnlySet<string> NameRuleFaults = new HashSet<string>
     {
-        "InvalidName", "AlternateStream", "ShortName", "ReservedName",
+        "InvalidName", "AlternateStream", "ShortName", "ReservedName", "TooLong",
     };
 
     /// <summary>A cell that is no access decision because the call or the scope is a configuration error.</summary>

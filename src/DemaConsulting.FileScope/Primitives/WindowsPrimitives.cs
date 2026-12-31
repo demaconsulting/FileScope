@@ -190,6 +190,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>A folder in the path does not exist (ERROR_PATH_NOT_FOUND).</summary>
     private const int ErrorPathNotFound = 3;
 
+    /// <summary>A name in the path is not valid for the Win32 file API (ERROR_INVALID_NAME).</summary>
+    private const int ErrorInvalidName = 123;
     /// <summary>Access is denied (ERROR_ACCESS_DENIED).</summary>
     private const int ErrorAccessDenied = 5;
 
@@ -198,6 +200,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
     /// <summary>The name does not exist (STATUS_OBJECT_NAME_NOT_FOUND).</summary>
     private const int StatusObjectNameNotFound = unchecked((int)0xC0000034);
+
+    /// <summary>The name is not valid for the file system (STATUS_OBJECT_NAME_INVALID).</summary>
+    private const int StatusObjectNameInvalid = unchecked((int)0xC0000033);
 
     /// <summary>A path component does not exist (STATUS_OBJECT_PATH_NOT_FOUND).</summary>
     private const int StatusObjectPathNotFound = unchecked((int)0xC000003A);
@@ -222,6 +227,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
     /// <summary>The size of the listing buffer.</summary>
     private const int ListBufferSize = 64 * 1024;
+
+    /// <summary>The size of the buffer that receives reparse data (MAXIMUM_REPARSE_DATA_BUFFER_SIZE).</summary>
+    private const int MaxReparseBytes = 16 * 1024;
 
     /// <summary>The longest path GetFinalPathNameByHandleW reports, in characters.</summary>
     private const int MaxPathChars = 32768;
@@ -293,6 +301,10 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     {
         ArgumentNullException.ThrowIfNull(fullyQualifiedPath);
 
+        // The path is sent as one NUL-terminated string: a NUL, an extended prefix already present, or a length beyond
+        // the limit of the extended form would make the call open another path than the one that was decided on
+        NativeComponent.RequireFullPath(fullyQualifiedPath, PathRules.Windows);
+
         // The extended-length form passes the normalized path to the file system without Win32 rewriting
         var name = fullyQualifiedPath.StartsWith(@"\\", StringComparison.Ordinal)
             ? @"\\?\UNC\" + fullyQualifiedPath[2..]
@@ -301,9 +313,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         if (raw == -1)
         {
             var error = Marshal.GetLastPInvokeError();
+            // A name that the Win32 file API cannot spell (ERROR_INVALID_NAME, for example a control character) names no
+            // entry this call can open: it is a missing entry, so a path walk answers NotFound and a change that would
+            // create the name is refused by the proposed-name rule, instead of this call throwing an I/O error
             throw error switch
             {
-                ErrorFileNotFound or ErrorPathNotFound =>
+                ErrorFileNotFound or ErrorPathNotFound or ErrorInvalidName =>
                     new FileNotFoundException($"'{fullyQualifiedPath}' does not exist.", fullyQualifiedPath),
                 ErrorAccessDenied => new UnauthorizedAccessException($"Access to '{fullyQualifiedPath}' is denied."),
                 _ => new IOException($"Opening '{fullyQualifiedPath}' failed with error {error}.", error),
@@ -318,8 +333,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     {
         ArgumentNullException.ThrowIfNull(folder);
 
-        // An empty name relative to a folder opens the folder itself
-        var status = OpenRelative(folder, string.Empty, GenericRead | Synchronize, FileDirectoryFile | FileSynchronousIoNonAlert, out var raw);
+        // An empty name relative to a folder opens the folder itself: the one call that takes no caller-supplied name, so
+        // it bypasses the name contract (NativeComponent) by construction
+        var status = OpenSelf(folder, GenericRead | Synchronize, FileDirectoryFile | FileSynchronousIoNonAlert, out var raw);
         ThrowIfFailed(status, "reopen");
         return new FsHandle(raw);
     }
@@ -338,7 +354,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        NativeComponent.Require(name, PathRules.Windows, NameUse.Existing);
 
         // Open the single name relative to the held folder, opening a reparse point itself; an entry whose facts are
         // all that is read is opened for its attributes only, which no sharing mode refuses, so a file that another
@@ -438,7 +454,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public string? ReadLink(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        NativeComponent.Require(name, PathRules.Windows, NameUse.Existing);
 
         var status = OpenRelative(folder, name, GenericRead | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
         if (IsGone(status))
@@ -527,8 +543,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         string? fileSystemName = null;
         if (handle.Use(h => WindowsNative.GetVolumeInformationByHandle(h, 0, 0, out _, out _, out _, name, FileSystemNameChars)) != 0)
         {
+            // A name with no terminator is cut off: it is left unknown, which can only make the classification less than local
             var end = Array.IndexOf(name, '\0');
-            fileSystemName = new string(name, 0, end < 0 ? name.Length : end);
+            fileSystemName = end < 0 ? null : new string(name, 0, end);
         }
 
         // FILE_FS_DEVICE_INFORMATION: DeviceType u32 @0, Characteristics u32 @4
@@ -643,7 +660,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        NativeComponent.Require(name, PathRules.Windows, NameUse.New);
 
         var status = OpenRelative(
             folder,
@@ -652,7 +669,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             FileNonDirectoryFile | FileOpenReparsePoint | FileSynchronousIoNonAlert,
             out var raw,
             FileCreate,
-            FileAttributeNormal);
+            FileAttributeNormal,
+            use: NameUse.New);
         var outcome = CreateOutcome(status, name);
         return outcome == ChangeStatus.Done ? new CreateResult(new FsHandle(raw), outcome) : new CreateResult(null, outcome);
     }
@@ -661,7 +679,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public ChangeStatus CreateFolder(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        NativeComponent.Require(name, PathRules.Windows, NameUse.New);
 
         var status = OpenRelative(
             folder,
@@ -670,7 +688,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             FileDirectoryFile | FileOpenReparsePoint | FileSynchronousIoNonAlert,
             out var raw,
             FileCreate,
-            FileAttributeNormal);
+            FileAttributeNormal,
+            use: NameUse.New);
         var outcome = CreateOutcome(status, name);
         if (outcome == ChangeStatus.Done)
         {
@@ -698,8 +717,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(sourceName);
-        ArgumentNullException.ThrowIfNull(destinationName);
+        NativeComponent.Require(sourceName, PathRules.Windows, NameUse.Existing);
+        NativeComponent.Require(destinationName, PathRules.Windows, NameUse.New);
 
         var status = SetRenameInformation(folder, source, destinationName, FileRenameInformationEx, FileRenameReplaceIfExists | FileRenamePosixSemantics);
         if (status is StatusInvalidInfoClass or StatusInvalidParameter or StatusNotSupported)
@@ -740,10 +759,10 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         ChildMetadata? replacing)
     {
         ArgumentNullException.ThrowIfNull(sourceFolder);
-        ArgumentNullException.ThrowIfNull(sourceName);
         ArgumentNullException.ThrowIfNull(destinationFolder);
-        ArgumentNullException.ThrowIfNull(destinationName);
         ArgumentNullException.ThrowIfNull(expectedSource);
+        NativeComponent.Require(sourceName, PathRules.Windows, NameUse.Existing);
+        NativeComponent.Require(destinationName, PathRules.Windows, NameUse.New);
 
         var opened = OpenRelative(
             sourceFolder,
@@ -846,6 +865,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <returns>True when the entry has the folder attribute; false for any other entry and for a missing name.</returns>
     private static bool HoldsFolder(FsHandle folder, string name)
     {
+        NativeComponent.Require(name, PathRules.Windows, NameUse.Existing);
         var status = OpenRelative(folder, name, FileReadAttributes | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
         if (status < 0)
         {
@@ -943,9 +963,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(expected);
+        NativeComponent.Require(name, PathRules.Windows, NameUse.Existing);
 
         var disposition = SetDeleteDisposition(entry, FileDispositionDelete | FileDispositionPosixSemantics);
         if (disposition is StatusAccessDenied or StatusCannotDelete)
@@ -991,7 +1011,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     private ChangeStatus DeleteEntry(FsHandle folder, string name, DeleteMode mode, ChildMetadata? expected)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        NativeComponent.Require(name, PathRules.Windows, NameUse.Existing);
 
         // An empty-folder deletion also passes FILE_DIRECTORY_FILE, which NTFS checks before the share access, so a file
         // (also one another handle holds without delete sharing) or a symbolic link to a file is never opened with
@@ -1147,7 +1167,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     public ChildMetadata? StatChild(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        NativeComponent.Require(name, PathRules.Windows, NameUse.Existing);
 
         var status = OpenRelative(folder, name, FileReadAttributes | Synchronize, FileOpenReparsePoint | FileSynchronousIoNonAlert, out var raw);
         if (IsGone(status))
@@ -1215,13 +1235,19 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         // FILE_RENAME_INFORMATION: Flags or ReplaceIfExists u32 @0, RootDirectory (pointer-aligned) @ptr,
         // FileNameLength u32 @2*ptr, FileName @2*ptr+4; the buffer is at least the structure's size
         var pointer = IntPtr.Size;
+
+        // Last line of the contract: the destination is validated again here, and its byte length is checked, so the
+        // length written to the structure is exactly the name that was decided on (never a truncated or wrapped one)
+        NativeComponent.Require(destinationName, PathRules.Windows, NameUse.New);
+        var nameLength = (int)NativeComponent.ToUnicodeStringBytes(destinationName);
+
         // The name's UTF-16 code units as they are: an unpaired surrogate must not become U+FFFD (a different name)
-        var name = new byte[destinationName.Length * 2];
+        var name = new byte[nameLength];
         Buffer.BlockCopy(destinationName.ToCharArray(), 0, name, 0, name.Length);
-        var nameOffset = (2 * pointer) + 4;
-        var buffer = new byte[Math.Max(nameOffset + name.Length, (2 * pointer) + 8)];
+        var nameOffset = checked((2 * pointer) + 4);
+        var buffer = new byte[Math.Max(checked(nameOffset + name.Length), (2 * pointer) + 8)];
         BitConverter.TryWriteBytes(buffer.AsSpan(0, 4), flags);
-        BitConverter.TryWriteBytes(buffer.AsSpan(2 * pointer, 4), (uint)name.Length);
+        BitConverter.TryWriteBytes(buffer.AsSpan(2 * pointer, 4), checked((uint)name.Length));
         name.CopyTo(buffer, nameOffset);
         return folder.Use(directory => source.Use(file =>
         {
@@ -1308,15 +1334,23 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <remarks>
     ///     NTFS stores any sequence of UTF-16 code units, including an unpaired surrogate. <see cref="Encoding.Unicode"/>
     ///     would replace one with U+FFFD, which lists an entry under a name it does not have (the name cannot be opened,
-    ///     and a deny pattern would be matched against the substitute), so the code units are copied as they are and a
+    ///     and a glob would be matched against the substitute), so the code units are copied as they are and a
     ///     consumer that must match the name refuses one that has no normalized form (issue 44).
     /// </remarks>
     /// <param name="buffer">The buffer.</param>
     /// <param name="offset">The byte offset of the name.</param>
     /// <param name="length">The length of the name in bytes.</param>
     /// <returns>The name.</returns>
+    /// <exception cref="IOException">Thrown when the name does not lie inside the buffer or its length is odd.</exception>
     private static string ReadName(byte[] buffer, int offset, int length)
     {
+        // The length comes from the buffer itself: a name that does not lie inside it is a malformed listing, never a
+        // name to decide on
+        if (length < 0 || (length & 1) != 0 || offset < 0 || offset > buffer.Length || length > buffer.Length - offset)
+        {
+            throw new IOException("The folder listing holds a name that does not lie inside its buffer.");
+        }
+
         var chars = new char[length / 2];
         Buffer.BlockCopy(buffer, offset, chars, 0, chars.Length * 2);
         return new string(chars);
@@ -1327,11 +1361,18 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// </summary>
     /// <param name="buffer">The buffer filled by GetFileInformationByHandleEx.</param>
     /// <param name="entries">The list to append to.</param>
-    private static void ParseListing(byte[] buffer, List<DirectoryEntry> entries)
+    /// <exception cref="IOException">Thrown when a record or a name does not lie inside the buffer.</exception>
+    internal static void ParseListing(byte[] buffer, List<DirectoryEntry> entries)
     {
         var offset = 0;
         while (true)
         {
+            // Every fixed field of a record lies inside the buffer before it is read
+            if (offset < 0 || offset > buffer.Length - 68)
+            {
+                throw new IOException("The folder listing holds a record that does not lie inside its buffer.");
+            }
+
             // FILE_FULL_DIR_INFO: NextEntryOffset @0, FileAttributes @56, FileNameLength @60, EaSize @64, FileName @68.
             // MS-FSCC 2.4.17: EaSize holds the reparse tag when FILE_ATTRIBUTE_REPARSE_POINT is set (and the EA length
             // otherwise), which is also where FindFirstFile gets dwReserved0; IsLink reads the tag only in that case
@@ -1350,6 +1391,11 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
                 return;
             }
 
+            if (next < 0)
+            {
+                throw new IOException("The folder listing holds a record that does not lie inside its buffer.");
+            }
+
             offset += next;
         }
     }
@@ -1357,15 +1403,23 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>
     ///     Opens a name relative to a folder handle with NtCreateFile.
     /// </summary>
+    /// <remarks>
+    ///     The name is validated first (<see cref="NativeComponent"/>), so no name reaches the native call that the
+    ///     policy could not have decided on: an over-long, empty, dotted, NUL-bearing, or separator-bearing name is
+    ///     refused with a <see cref="PathException"/> and nothing is opened. The opened folder itself is
+    ///     <see cref="OpenSelf"/>.
+    /// </remarks>
     /// <param name="folder">The folder handle (the RootDirectory of the object attributes).</param>
-    /// <param name="name">A single name, or empty for the folder itself.</param>
+    /// <param name="name">A single name.</param>
     /// <param name="access">The requested access.</param>
     /// <param name="options">The create options.</param>
     /// <param name="raw">The opened handle when the status is a success.</param>
     /// <param name="disposition">The create disposition: FILE_OPEN (the default) or FILE_CREATE.</param>
     /// <param name="fileAttributes">The attributes of a created entry (zero when opening).</param>
     /// <param name="share">The share access: the pinning <see cref="HoldShare"/> unless the caller asks for less.</param>
+    /// <param name="use">Whether the name exists (the default) or is proposed, which decides the strictness of the rule.</param>
     /// <returns>The NTSTATUS of the call.</returns>
+    /// <exception cref="PathException">Thrown when the name does not satisfy <see cref="NativeComponent.Check"/>.</exception>
     private static int OpenRelative(
         FsHandle folder,
         string name,
@@ -1374,19 +1428,67 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         out nint raw,
         uint disposition = FileOpen,
         uint fileAttributes = 0,
-        uint share = HoldShare)
+        uint share = HoldShare,
+        NameUse use = NameUse.Existing)
     {
-        // UNICODE_STRING naming one component, in unmanaged memory so its address is stable during the call
-        var characters = Marshal.StringToHGlobalUni(name);
+        NativeComponent.Require(name, PathRules.Windows, use);
+        return OpenUnicode(folder, name, access, options, out raw, disposition, fileAttributes, share);
+    }
+
+    /// <summary>
+    ///     Opens the folder itself by an empty name relative to its own handle.
+    /// </summary>
+    /// <remarks>
+    ///     No caller supplies the name of this call, so it has nothing to validate; it is the one place that sends an
+    ///     empty name to <c>NtCreateFile</c>.
+    /// </remarks>
+    /// <param name="folder">The folder handle.</param>
+    /// <param name="access">The requested access.</param>
+    /// <param name="options">The create options.</param>
+    /// <param name="raw">The opened handle when the status is a success.</param>
+    /// <returns>The NTSTATUS of the call.</returns>
+    private static int OpenSelf(FsHandle folder, uint access, uint options, out nint raw) =>
+        OpenUnicode(folder, string.Empty, access, options, out raw, FileOpen, 0, HoldShare);
+
+    /// <summary>
+    ///     Calls NtCreateFile with a name that has been validated, or is empty by construction.
+    /// </summary>
+    /// <param name="folder">The folder handle (the RootDirectory of the object attributes).</param>
+    /// <param name="name">A validated single name, or empty for the folder itself.</param>
+    /// <param name="access">The requested access.</param>
+    /// <param name="options">The create options.</param>
+    /// <param name="raw">The opened handle when the status is a success.</param>
+    /// <param name="disposition">The create disposition.</param>
+    /// <param name="fileAttributes">The attributes of a created entry.</param>
+    /// <param name="share">The share access.</param>
+    /// <returns>The NTSTATUS of the call.</returns>
+    /// <exception cref="PathException">Thrown with <see cref="PathFault.TooLong"/> when the byte length does not fit.</exception>
+    private static int OpenUnicode(
+        FsHandle folder,
+        string name,
+        uint access,
+        uint options,
+        out nint raw,
+        uint disposition,
+        uint fileAttributes,
+        uint share)
+    {
+        // The byte length is checked, never cast: a 16-bit length that wrapped would name another entry
+        var bytes = NativeComponent.ToUnicodeStringBytes(name);
+
+        // UNICODE_STRING naming one component, in unmanaged memory so its address is stable during the call; the code
+        // units are copied as they are (an unpaired surrogate is a legal name), and the buffer is never zero-sized
+        var characters = Marshal.AllocHGlobal(Math.Max((int)bytes, 2));
         var unicode = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
         nint opened = 0;
         try
         {
+            Marshal.Copy(name.ToCharArray(), 0, characters, name.Length);
             Marshal.StructureToPtr(
                 new UnicodeString
                 {
-                    Length = (ushort)(name.Length * 2),
-                    MaximumLength = (ushort)(name.Length * 2),
+                    Length = bytes,
+                    MaximumLength = bytes,
                     Buffer = characters,
                 },
                 unicode,
@@ -1416,12 +1518,15 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
-    ///     Decides whether an NTSTATUS means the name no longer exists (or is being deleted).
+    ///     Decides whether an NTSTATUS means the name no longer exists (or is being deleted), or cannot be the name of any
+    ///     entry (a name that the file system refuses to spell, for example one with a control character, so nothing is
+    ///     stored under it).
     /// </summary>
     /// <param name="status">The NTSTATUS of an open.</param>
-    /// <returns>True for the not-found and delete-pending statuses.</returns>
+    /// <returns>True for the not-found, invalid-name, and delete-pending statuses.</returns>
     private static bool IsGone(int status) =>
-        status is StatusObjectNameNotFound or StatusObjectPathNotFound or StatusNoSuchFile or StatusDeletePending;
+        status is StatusObjectNameNotFound or StatusObjectPathNotFound or StatusNoSuchFile or StatusDeletePending
+            or StatusObjectNameInvalid;
 
     /// <summary>
     ///     Throws for a failed NTSTATUS.
@@ -1472,11 +1577,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     ///     The substitute name (for example '\??\C:\target' or '..\target'), or null when the entry is no longer a
     ///     reparse point or is a name surrogate other than a symbolic link or junction.
     /// </returns>
-    /// <exception cref="IOException">Thrown when the reparse data cannot be read for any other reason.</exception>
+    /// <exception cref="IOException">Thrown when the reparse data cannot be read, or does not lie inside the bytes returned.</exception>
     private static string? ReadReparseTarget(FsHandle handle, string name)
     {
-        var buffer = new byte[16 * 1024];
-        var ok = handle.Use(h => WindowsNative.DeviceIoControl(h, FsctlGetReparsePoint, null, 0, buffer, (uint)buffer.Length, out _, 0));
+        var buffer = new byte[MaxReparseBytes];
+        uint returned = 0;
+        var ok = handle.Use(h => WindowsNative.DeviceIoControl(h, FsctlGetReparsePoint, null, 0, buffer, (uint)buffer.Length, out returned, 0));
         if (ok == 0)
         {
             // The reparse point was removed through the shared write access: the name is no longer a link
@@ -1489,17 +1595,59 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
             throw new IOException($"Reading the link target of '{name}' failed with error {error}.", error);
         }
 
+        return ParseReparseTarget(buffer, (int)Math.Min(returned, (uint)buffer.Length));
+    }
+
+    /// <summary>
+    ///     Reads the substitute name of a symbolic link or junction from the reparse data the system returned.
+    /// </summary>
+    /// <remarks>
+    ///     The offset and length are read from the buffer, so they are bounded by the bytes returned before they are
+    ///     used, the length must be a whole number of UTF-16 code units, and the code units are copied as they are
+    ///     (<see cref="Encoding.Unicode"/> would replace an unpaired surrogate with U+FFFD, another name).
+    /// </remarks>
+    /// <param name="buffer">The reparse data buffer.</param>
+    /// <param name="returned">The number of bytes of <paramref name="buffer"/> the system filled.</param>
+    /// <returns>
+    ///     The substitute name (for example '\??\C:\target' or '..\target'), or null for a tag that is neither a symbolic
+    ///     link nor a junction.
+    /// </returns>
+    /// <exception cref="IOException">Thrown when the data does not lie inside the bytes returned.</exception>
+    internal static string? ParseReparseTarget(byte[] buffer, int returned)
+    {
         // REPARSE_DATA_BUFFER: tag @0, substitute offset @8, substitute length @10; path buffer @20 for symbolic
         // links (after their flags) and @16 for junctions
+        if (returned < 4 || returned > buffer.Length)
+        {
+            throw new IOException("The reparse data is shorter than its tag.");
+        }
+
         var tag = BitConverter.ToUInt32(buffer, 0);
+        var pathStart = tag switch
+        {
+            ReparseTagSymlink => 20,
+            ReparseTagMountPoint => 16,
+            _ => 0,
+        };
+        if (pathStart == 0)
+        {
+            return null;
+        }
+
+        if (returned < pathStart)
+        {
+            throw new IOException("The reparse data is shorter than its header.");
+        }
         var offset = BitConverter.ToUInt16(buffer, 8);
         var length = BitConverter.ToUInt16(buffer, 10);
-        return tag switch
+        if ((length & 1) != 0 || pathStart + offset + length > returned)
         {
-            ReparseTagSymlink => Encoding.Unicode.GetString(buffer, 20 + offset, length),
-            ReparseTagMountPoint => Encoding.Unicode.GetString(buffer, 16 + offset, length),
-            _ => null,
-        };
+            throw new IOException("The reparse data holds a link target that does not lie inside the bytes returned.");
+        }
+
+        var chars = new char[length / 2];
+        Buffer.BlockCopy(buffer, pathStart + offset, chars, 0, length);
+        return new string(chars);
     }
 
     /// <summary>

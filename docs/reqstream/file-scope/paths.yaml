@@ -2,8 +2,9 @@
 # Subsystem Requirements for Paths
 #
 # The Paths subsystem owns the lexical path model of FileScope: classification, normalization,
-# joining, resolution against a base, identity comparison, portable names, and the fault codes of
-# invalid input. Configuration discovery and variable expansion are added with their implementation.
+# joining, resolution against a base, identity comparison, portable names, the contract of a native
+# name component, and the fault codes of invalid input. Configuration discovery and variable
+# expansion are added with their implementation.
 
 sections:
   - title: FileScope Requirements
@@ -229,3 +230,25 @@ sections:
               - FileScope-Paths-PathSyntax-SegmentPrefix
             tests:
               - PathsSubsystem_LinkComponent_DecisionAndException_CarryLinkPath
+
+          - id: FileScope-Paths-NativeComponent
+            title: >-
+              The Paths subsystem shall define the one contract of a single native name component: a name is refused
+              unless it is one component of valid length and encoding for the platform it is sent to, a proposed name
+              unless it is also stable under Windows path handling, and a path that is sent as one string unless every
+              component and the string itself satisfy the same rules, so that the name a decision is made on is the name
+              the operating system acts on.
+            justification: |
+              Decomposes FileScope-System-NameIntegrity (decision A1): the rule is lexical and has no I/O, so it
+              belongs with the other lexical rules, where the policy and every primitive can apply the same function
+              and report the same faults.
+            children:
+              - FileScope-Paths-NativeComponent-Structure
+              - FileScope-Paths-NativeComponent-Length
+              - FileScope-Paths-NativeComponent-Encoding
+              - FileScope-Paths-NativeComponent-NewName
+              - FileScope-Paths-NativeComponent-RelativePath
+              - FileScope-Paths-NativeComponent-FullPath
+              - FileScope-Paths-NativeComponent-CheckedLength
+            tests:
+              - PathsSubsystem_NativeComponent_RefusedNames_CarryCatalogFaultMessageAndHint

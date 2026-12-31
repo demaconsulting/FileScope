@@ -37,7 +37,7 @@ message, and no hint. `PathDecision` and `PathAccessException` also carry `LinkP
 through the catalog (the caller's hint, else the default fix of the fault) and build the message with
 `PathMessages.Format`. The overloads with an `innerException` keep an operating-system error as the cause and use the
 hint exactly as given. The constructors are public so that a host or adapter that applies its own refusal (for example
-an agent-host deny rule) can raise the same types with the same one-line message, and so that consumers' tests can
+an agent-host name policy) can raise the same types with the same one-line message, and so that consumers' tests can
 construct a refusal.
 
 `ToDecision()` returns a refused `PathDecision` with the same fault, input, message, and hint. It is `internal`: the

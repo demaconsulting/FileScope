@@ -32,10 +32,9 @@ sections:
                   (an unpaired surrogate or U+FFFE) as matching no pattern and as no literal segment of a pattern, and
                   never throw for it, in matching, in the walk queries, and in a pattern list.
                 justification: |
-                  Plain matching without deny patterns must be defined and consistent for such a name (FileScope issue
+                  Plain matching must be defined and consistent for such a name (FileScope issue
                   44): it is not a path a pattern can select, which agrees with the existing answer of false for text that
-                  cannot be normalized lexically. Where a decision rests on the name (a deny pattern), the caller refuses
-                  it instead (decision C17, threat model R34).
+                  cannot be normalized lexically.
                 tests:
                   - GlobPattern_IsMatch_InvalidCodePointInName_FalseNeverThrows
                   - GlobPattern_NamesLiteralSegment_InvalidCodePointInName_FalseNeverThrows

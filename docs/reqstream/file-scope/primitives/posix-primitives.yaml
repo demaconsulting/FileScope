@@ -293,3 +293,42 @@ sections:
                   - "macos@PosixPrimitives_DeleteName_StaleOrMatchingExpected_ChangedNothingRemovedOrRemoved"
                   - "ubuntu@PosixPrimitives_DeleteName_UnlinkRefused_ChangedUnlessNameStillHoldsEntry"
                   - "macos@PosixPrimitives_DeleteName_UnlinkRefused_ChangedUnlessNameStillHoldsEntry"
+
+              - id: FileScope-Primitives-PosixPrimitives-NameContract
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall validate every name it is given against the native
+                  name contract before any system call, refusing with a PathException an empty name, '.', '..', a name
+                  with a separator or NUL, a name with an unpaired surrogate (InvalidName), and a name of more than 255
+                  UTF-8 bytes (TooLong), and a full path with a NUL or an unpaired surrogate, and shall accept a name of
+                  exactly 255 bytes and a name with supplementary characters.
+                justification: |
+                  The marshaller cuts a string at a NUL and replaces an unpaired surrogate with U+FFFD, so a call would act
+                  on another name than the one the policy decided on (decision A1); the kernel's own length check cannot
+                  see either. Every call that takes a name validates it first, including the internal removal and create
+                  steps.
+                tests:
+                  - "ubuntu@PosixPrimitives_NameCalls_InvalidNames_RefusedAndNothingChanged"
+                  - "macos@PosixPrimitives_NameCalls_InvalidNames_RefusedAndNothingChanged"
+                  - "ubuntu@PosixPrimitives_Name255BytesAndSupplementary_RoundTrip"
+                  - "macos@PosixPrimitives_Name255BytesAndSupplementary_RoundTrip"
+
+              - id: FileScope-Primitives-PosixPrimitives-StrictNames
+                title: >-
+                  On Linux and macOS the PosixPrimitives unit shall decode a name or path the file system returns without
+                  substituting any character: valid UTF-8 as it is, and each byte of an invalid sequence as the unpaired
+                  surrogate U+DC00 plus the byte, so that such a name has no normalized form, is matched by no pattern,
+                  and is refused when it is sent back to the kernel; shall read the name of a directory entry only within
+                  the size of its field and refuse a field without a terminator (and read no other cut-off string, such as
+                  a path the system reports, as if it were whole); and shall read a link target of at most
+                  4,096 bytes whole and report a longer one as an I/O error instead of a truncated target.
+                justification: |
+                  A decoder that replaces invalid bytes with U+FFFD lists an entry under a name it does not have, which
+                  the kernel cannot find (finding C3 of decision A1);
+                  readlinkat truncates silently, and a truncated target is another path. A scan for a terminator that
+                  tests the byte before the bound reads one byte past a field that has none.
+                tests:
+                  - PosixPrimitives_DecodeName_ValidAndInvalidUtf8_EachInvalidByteEscapedNeverReplaced
+                  - PosixPrimitives_ReadNativeName_FieldWithoutTerminator_RefusedWithoutReadingPastTheField
+                  - "ubuntu@PosixPrimitives_ListNames_InvalidUtf8Name_ListedAsUnpairedSurrogateAndNeverSentBack"
+                  - "ubuntu@PosixPrimitives_ReadLink_LongestTargetOfPlatform_ReadWhole"
+                  - "macos@PosixPrimitives_ReadLink_LongestTargetOfPlatform_ReadWhole"

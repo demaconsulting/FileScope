@@ -81,15 +81,8 @@ closed; and each diagnostic has the expected kind, path, and fault.
   it, and is not marked reduced; the follow mode matches the files below `mnt`. Before the fix (this pull request)
   they were matched in every mode.
 
-**FileScope-Traversal-TreeWalker-Denied** (issue 58, decision C17):
-
-- `TreeWalker_Walk_DeniedFolderAndFile_NotListedReportedRefused` - under deny patterns a walk does not list below a
-  denied folder, does not match a denied file, and reports each as a `Refused` diagnostic with `Denied`, in both
-  contained modes, while the entries that are not denied are matched.
-
 **FileScope-Traversal-TreeWalker-Unnormalizable** (issue 44):
 
-- `TreeWalker_Walk_InvalidCodePointInEntryName_PassedOverOrRefusedWhenDenyPatternsSet` - a name with a lone surrogate or
-  U+FFFE injected into a listing is not matched and never opened, passed over without a diagnostic when the scope has no
-  deny patterns, and reported as `Refused` with `Denied` when it has some, while the other entries are matched and no
-  handle is left open.
+- `TreeWalker_Walk_InvalidCodePointInEntryName_SilentlyPassedOver` - a name with a lone surrogate or U+FFFE injected
+  into a listing is not matched and never opened, and is passed over without a diagnostic, while the other entries are
+  matched and no handle is left open.

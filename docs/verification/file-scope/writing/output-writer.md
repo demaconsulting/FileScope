@@ -334,20 +334,3 @@ no temporary file remains after success or failure, and every refusal carries th
   - `OutputWriter_DeleteEmptyFolderAndDeleteIf_LinkAtName_LinkPathIsPath` - an empty-folder deletion and a conditional
     deletion that find a link at the name refuse it in every link mode naming the path itself as the link, with the hint
     to use `Delete`.
-- `FileScope-Writing-OutputWriter-DenyChanges` (issue 58, decision C17; the name is refused before any temporary file or
-  folder is made):
-  - `OutputWriter_WriteFile_DeniedName_NothingCreatedPreviousKept` - a write to a denied name is `Denied` for a
-    replacement, an atomic stream, a replacing stream, and a write below a missing denied folder; the folder holds
-    nothing new afterwards (no temporary file or folder) and the previous content is kept.
-  - `OutputWriter_Delete_DeniedMissingName_DeniedNotNotFound` - a name operation on a denied name is `Denied` whether or
-    not the name exists (no existence oracle at the final name): the deletion of a missing denied name is `Denied` and
-    not `NotFound`, the entry of a denied name is never read or removed, a folder deletion and a creation of a folder or
-    file at a denied name create or remove nothing, and a missing name that is not denied is `NotFound`.
-- `FileScope-Writing-OutputWriter-DenyMove`:
-  - `OutputWriter_Move_DeniedEnds_NothingCreatedNothingMoved` - a move is `Denied` before any folder is created or
-    anything is renamed, at both ends and for the chain of folders still to be created; a folder move whose subtree
-    holds a denied entry is refused with the folder left where it was; a move between allowed names is made.
-- `FileScope-Writing-OutputWriter-DenyCleanup`:
-  - `OutputWriter_DeleteStaleTemporaries_DeniedCandidateSkipped_DeniedFolderRefused` - the cleanup of stale temporary
-    files skips a candidate whose real path a pattern matches (and never removes it) while removing the others, and
-    cleaning a denied folder is `Denied`.

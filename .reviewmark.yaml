@@ -84,8 +84,8 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.Move.cs"  # integration tests (Move)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.RootProtection.cs"  # integration tests (roots are never changed)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.FileAccessOptions.cs"  # integration tests (file-access options)
-      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.DenyPatterns.cs"  # integration tests (deny patterns)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.InvalidNames.cs"  # integration tests (names with no normalized form)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.OverlongNames.cs"  # integration tests (overlong names)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.SecurityMatrix.cs"  # integration tests (security matrix, every cell)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.SecurityMatrixChecks.cs"  # integration tests (matrix check and heatmap generator)
   # FileScope-Design Review (one per system)
@@ -299,6 +299,19 @@ reviews:
       - "src/DemaConsulting.FileScope/Paths/PortableName.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Paths/PortableNameTests.cs"  # unit tests
 
+  # FileScope-Paths-NativeComponent Review (one per unit)
+  - id: FileScope-Paths-NativeComponent
+    title: Review that FileScope NativeComponent Implementation is Correct
+    context:
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
+    paths:
+      - "docs/reqstream/file-scope/paths/native-component.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/native-component.md"  # unit design
+      - "docs/verification/file-scope/paths/native-component.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/NativeComponent.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/NativeComponentTests.cs"  # unit tests
+
   # FileScope-Primitives-FileSystemPrimitives Review (one per unit)
   - id: FileScope-Primitives-FileSystemPrimitives
     title: Review that FileScope FileSystemPrimitives Implementation is Correct
@@ -415,19 +428,6 @@ reviews:
       - "docs/verification/file-scope/policy/access-evaluator.md"  # unit verification
       - "src/DemaConsulting.FileScope/Policy/AccessEvaluator.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Policy/AccessEvaluatorTests.cs"  # unit tests
-
-  # FileScope-Policy-DenyRules Review (one per unit)
-  - id: FileScope-Policy-DenyRules
-    title: Review that FileScope DenyRules Implementation is Correct
-    context:
-      - "docs/design/file-scope/policy.md"
-      - "docs/reqstream/file-scope/policy.yaml"
-    paths:
-      - "docs/reqstream/file-scope/policy/deny-rules.yaml"  # unit requirements
-      - "docs/design/file-scope/policy/deny-rules.md"  # unit design
-      - "docs/verification/file-scope/policy/deny-rules.md"  # unit verification
-      - "src/DemaConsulting.FileScope/Policy/DenyRules.cs"  # unit source
-      - "test/DemaConsulting.FileScope.Tests/Policy/DenyRulesTests.cs"  # unit tests
 
   # FileScope-Policy-PathWalker Review (one per unit)
   - id: FileScope-Policy-PathWalker

@@ -10,18 +10,21 @@ A release that adds the shared file-access command-line helper `FileAccessComman
 contained scope opens its roots (issue 54), where an absolute link target lands, what a write does at a name that is a
 link (issue 55), and what `Delete` does with a link or a hard-linked name, and `DeleteTree` with a tree that contains a
 link, at the block level (rules G1 and G2 of decision C14, and decision C18), and that adds `Scope.CreateFolder` and
-`Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), and deny patterns
-(`ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics`, issue 58). The public API gains those six members and the
-type `FileAccessCommandLine` (`PublicAPI.Unshipped.txt` of every target framework; `PublicAPI.Shipped.txt` is untouched)
-and no `PathFault` value is added; what changes besides is which scopes are created, and what a write or a deletion in a
-contained scope does at a symbolic link, a junction, or a hard-linked name. **The follow level (`Scope.Trusted()` and
+`Scope.TryCreateFolder` (issue 56) and `Scope.Move` and `Scope.TryMove` (issue 57). The public API gains those four
+members and the type `FileAccessCommandLine` (`PublicAPI.Unshipped.txt` of every target framework;
+`PublicAPI.Shipped.txt` is untouched) and no `PathFault` value is added; what changes besides is which scopes are
+created, and what a write or a deletion in a contained scope does at a symbolic link, a junction, or a hard-linked name.
+**The follow level (`Scope.Trusted()` and
 `LinkMode.Follow`) keeps its behavior in this release**: a link at a written name is replaced as a name, exactly as
 before, and `Delete` still removes a link or a hard-linked name there. The owner decided on 2026-12-29 (comment on
 issue 55) that Follow keeps "replace the name, never write through" at the final name; a link to a folder on the way is
 followed like any path there (rule G9 below). `Move` is new, so it changes no existing behavior; its rules, the owner's
-G3 and G6, are in effect (see below). The deny patterns are additive too (an empty list denies nothing). Two further
-rules are in this release: **no operation of a scope deletes, replaces, or moves a root** (decision C16, below), and
-`Delete` and `Move` verify the entry they decided on as they act (*Race re-checks*, below).
+G3 and G6, are in effect (see below). Two further rules are in this release: **no operation of a scope deletes,
+replaces, or moves a root** (decision C16, below), and `Delete` and `Move` verify the entry they decided on as they act
+(*Race re-checks*, below).
+
+Deny patterns are not a FileScope feature. FileScope does one thing, safe file access. Name-level policy such as
+excluding `.git` belongs to the consumer, for example AgentKit.
 
 ### Additions in 0.4.0
 
@@ -70,98 +73,50 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
 
 ### Behavior Changes in 0.4.0
 
-- **New: deny patterns, `ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics` (issue 58, decision C17; threat
-  model R21 and R34).** A scope in a contained mode can withhold parts of a root. `DenyPatterns` is an
-  `IReadOnlyList<string>` of FileScope globs (case ignored on every platform, braces on, `!` not offered), empty by
-  default, copied when it is set and compared by value in order like `Roots`. **A deny pattern can only refuse.** It is
-  anchored to the **deepest root** that grants the access (a pattern is written for the root that holds the entry), an
-  entry is denied when its path **or any folder above it** matches (so `docs/secrets/**` denies `docs/secrets` itself
-  and everything below it, also names that do not exist yet), and **the root itself is never denied**. The patterns are
-  matched on the **real path of the opened entry**, never on the spelling the caller wrote, so a case variant, a short
-  (8.3) name, a link, an `\\?\` prefix, a trailing dot or space, and an alternate data stream cannot avoid one; a name
-  that an operation will use without opening it is matched below the real path of the folder that was opened. It applies
-  to every operation alike: reads, metadata and existence queries, listings, globs, writes, creations, deletions, both
-  ends of a move, and the targets of writes through links. **No `PathFault` and no flag is new**: a denied path is
-  `PathFault.Denied`, whose documentation now reads "a write in a read-only scope, a change through a file root, or a
-  path a deny pattern matches".
-  - **Follow refuses them.** A scope at `LinkMode.Follow` with patterns is refused when it is created with
-    `PathFault.InvalidOption`, before any root is opened, because level 1 has no boundary (as for roots). An empty or
-    malformed pattern, a rooted or drive pattern, a pattern with a leading `..`, and a pattern that names no entry are
-    refused with `PathFault.InvalidPattern` (none could match below a root, so it would silently deny nothing); a null
-    element is an `ArgumentNullException`.
-  - **Fault order (G7).** Deny is not a gate, because it needs the real path. A read-only scope is `Denied` first (same
-    fault). At the end of a walk the opened entry is judged after the locality, `Changed`, and `OutsideRoots` checks and
-    **before the hard-link refusal and the block-mode spelling check**, so a denied hard-linked file is `Denied`; a
-    denied name that is also a link at `Block` is `Denied` too, for every operation (a link whose own name a deny
-    pattern refuses is decided before the level refuses the link; see *Release-gate changes* below). The final name of a
-    change is judged after `InvalidName` and `ReservedName` and before anything is created, removed, or read at the
-    name, **whether or not it exists** (a denied name is never `NotFound` or `Exists`, for a write, a creation, a
-    deletion, or a move; a read of a missing name is `NotFound`, and the missing folders on the way of a missing path
-    are `NotFound`, a residual of R34); the whole chain of folders still to be created is judged once, before the first
-    folder is created. `Scope.Check` stays lexical and does not decide deny patterns.
-  - **`Move`, `DeleteTree`, and `CreateFolder`.** `Move` judges both ends as they will be after the move (the source,
-    and the destination including the folders still to be created), after the own checks and before any folder is
-    created. A **folder** source is scanned before and after the move for the anchor shift (`docs/secrets/**` stops
-    matching when `docs` moves to `pub` and starts matching when `tmp/docs` moves to `docs`): the move is refused if
-    an entry in it is, or would become, denied. `DeleteTree` scans the tree after the root rule and before the first
-    removal, so a tree that holds a denied entry is refused with `Denied` **and nothing is deleted**, and it judges each
-    entry again while removing it, so a denied entry that appeared after the scan is never removed (a race can still
-    leave a partial deletion). The scans are bounded (2000 levels, 1,000,000 entries); a folder that exceeds a bound,
-    is on another mounted file system, or cannot be read is refused with `Denied` (fail closed), and a subtree that no
-    pattern could match below is not scanned. `CreateFolder` judges the name, also for a folder that already exists,
-    and reads the held folder's real path again immediately before it creates a folder.
-  - **Listings and globs report what they leave out.** `Scope.List` leaves a denied entry out of the listing and
-    reports it in the new `ScopedListing.Diagnostics`: one `Refused` diagnostic with `Fault = Denied` for each, sorted
-    ordinal by name (empty when nothing was left out). A denied folder is refused as a whole, and so is a folder whose
-    real path is not known (fail closed). `Scope.Glob` already reported a refused folder or file as a diagnostic and
-    now reports a denied one the same way. A diagnostic names the denied entry, so a host that must not disclose the
-    names must not forward the diagnostics.
-  - **Spellings and file systems (issue 38).** On Windows the real path is the on-disk long name in the on-disk case for
-    any spelling (measured), so an alias resolves to the long name; a name used without being opened is text and is
-    refused with `ShortName` when it has the short-name shape. On Linux and macOS a volume that ignores case or finds
-    entries by alias can echo the spelling that was looked up (measured on a Windows volume mounted in WSL), which is
-    why the match ignores case and Unicode form, and an alias-shaped name in the real path is refused with `ShortName`
-    on a file system that is not a known local one. On macOS a hard-linked file whose real path is ambiguous is refused
-    with `Denied` when patterns are set. Listed names are stored names and are not checked for the alias shape.
-  - **Replacing the AgentKit interim filter.** AgentKit matches a single name at any depth (`.git`) and also judges the
-    root's own name; FileScope matches root-anchored relative paths and never judges the root, so `.git` becomes
-    `**/.git`. AgentKit reads braces literally, where FileScope expands `{a,b}` as alternatives.
-  - **Consumer impact:** none today. The members are new and the default is empty, so a scope without patterns behaves
-    exactly as before, and no consumer of FileScope sets them yet; a scope that sets patterns at `Follow` is refused
-    when it is created. A host that must keep a subtree unreadable should still keep a secret outside every root.
-  - **Residual risks (threat model R34 and R21).** The same content under another name (a hard link under
-    `AllowHardLinks`, a different anchor of a nested root); a spelling that avoids the match on a volume that is not a
-    known local file system (Unicode folding wider than ordinal ignoring case, an alias without the short-name shape);
-    races (an ancestor renamed after the check, an entry added after the move scan); a refusal confirms that the path
-    exists and is denied, and a diagnostic names the denied entry; macOS (the FAT driver and the `F_GETPATH` real path)
-    is not verified.
+- **Fixed (security): the name that a decision is made on is now the name that is acted on (decision A1; release gate
+  finding C1).** On Windows a name component was sent to the operating system with a 16-bit length that an unchecked
+  cast wrapped, so a name of 32,779 UTF-16 code units that started with the name of an existing file named that file
+  itself: a write, a replacement, a deletion, and a move acted on a file other than the name that the policy had
+  decided on. **Every name component is now validated before a policy decision uses it, and again at every primitive
+  before a native call**, by one internal contract (`NativeComponent`): a component that is empty, `.`, `..`, holds NUL
+  or a separator (on Windows also `:` or one of `* ? " < > |`), is not valid text for the platform (an unpaired
+  surrogate on Linux and macOS, which the marshaller would have replaced with U+FFFD, another name; on Windows an
+  unpaired surrogate is a legal NTFS name and is sent as it is), or is longer than 255 UTF-16 code units (Windows) or
+  255 UTF-8 bytes (Linux and macOS) is refused with `InvalidName` or `TooLong`, in every link mode, by the non-throwing
+  and the throwing forms alike. A proposed Windows name (to be created, or the destination of a rename) may not end with
+  a dot or space or hold a control character, which Win32 path handling would have rewritten; the policy decides that
+  with the reach of the change, before anything is created, so every create and rename form (each `Try` form
+  included) returns the decision and none throws from the primitive. The directory-entry name reader checks the size of
+  the field before each byte it reads, and a path or file-system name the system reports without a terminator is not
+  used. **No `PathFault`, flag,
+  or public member is new.** Related fixes in the same pass: the length and offset fields of a Windows listing record
+  and reparse buffer are bounded by the bytes the system returned, and the code units of a name or link target are
+  copied as they are; on
+  Linux and macOS a name or path that the file system returns is decoded without substitution (each byte of an invalid
+  sequence becomes the unpaired surrogate U+DC00 plus the byte, so such a name is listed as it is, fails closed where it
+  is matched, and is refused when sent back, instead of being looked up as another name), and a link target longer than
+  4,096 bytes is an error rather than a truncated target; the kernel's whole-path resolve is never given a path with an
+  invalid component; `LinkCreator.TrySetJunction` refuses a target that does not fit the 16 KiB reparse buffer instead
+  of wrapping 16-bit lengths. The security matrix has one new row, `spell-write-overlong-name` (Windows), and no
+  other cell changes. **Visible differences:** a path with a component of more than 255 UTF-16 code units (Windows) or
+  255 UTF-8 bytes (Linux and macOS) is now refused with `TooLong` before any access (it failed with an operating-system
+  error or acted on another name before); a `DeleteTree` that meets a name of bytes that are not valid UTF-8 on Linux or
+  macOS now stops with a `PathException` (`InvalidName`) at that entry, because the name cannot be sent to the kernel
+  unchanged, where it reported the folder as not empty.
 
 - **Fixed: a pattern or a name with an unpaired surrogate or U+FFFE no longer throws `ArgumentException` (issue 44).**
   Names are compared in Unicode normalization form C, which .NET refuses for a lone high or low surrogate and for
-  U+FFFE; NTFS can store such a name, and a caller can write one. `GlobPattern.Parse` (and `PatternList`, and the deny
-  patterns of a scope) threw the runtime's `ArgumentException`, which no member documents, and a deny decision on a real
-  name could throw the same way. No `PathFault` and no public member is added. **A pattern** that contains one is now
-  `InvalidPattern` (a `PathException`), naming the position; the rule is the same on every platform, and a valid
-  surrogate pair and U+FFFF are still accepted. **Plain matching** (no deny patterns) treats such a name as matching
+  U+FFFE; NTFS can store such a name, and a caller can write one. `GlobPattern.Parse` (and `PatternList`) threw the
+  runtime's `ArgumentException`, which no member documents. No `PathFault` and no public member is added. **A pattern**
+  that contains one is now `InvalidPattern` (a `PathException`), naming the position; the rule is the same on every
+  platform, and a valid surrogate pair and U+FFFF are still accepted. **Matching** treats such a name as matching
   nothing: `GlobPattern.IsMatch` is false (as it already was for any text that cannot be normalized), a glob walk does
   not select or enter the entry and reports nothing, and `PathIdentity.Comparer` (macOS rule) compares it as it is.
-  **With deny patterns the decision fails closed**: a name that cannot be matched cannot be proved free of the patterns,
-  so it is `Denied` (the same fault as every other name that cannot be proved, with a hint of its own) as a final name
-  of a write, a creation, a deletion, or a move; when met by the scan of a folder move or a tree deletion (nothing is
-  changed); and as an opened entry whose real path has one; a listing leaves it out and reports it in `Diagnostics`, and
-  a glob reports it as a `Refused` diagnostic and never opens it. The audit of every normalization call in the library
-  found these places and no other that could throw. **Windows listing fix:** the primitives listed an NTFS name by
-  decoding its UTF-16 with a replacement fallback, so a lone surrogate showed as U+FFFD (an entry under a name it does
-  not have, which could not be opened); names are now listed and renamed as their exact code units. Linux and macOS
-  cannot store such a name (a name that is not valid UTF-8 still shows with U+FFFD, a runtime limit that is unchanged).
-  See threat model R34, item 7.
-- **Checked: FAT short names and deny patterns (issue 38) are resolved; no behavior changes.** The feared gap, a FAT
-  volume that reports as local so an alias such as `LONGFI~1.TXT` reaches a denied long name, does not exist: the Linux
-  `f_type` of vfat and msdos (0x4D44) and the macOS type `msdos` are classified from the detected file-system type as
-  not local, deny patterns are refused at `Follow` and for `Scope.Trusted()`, and the alias-shape refusal (`ShortName`)
-  applies to every file system that is not local, which treats FAT like Windows. New tests pin the classification and
-  the refusal end to end through the locality seam. The macOS FAT driver is still not verified on a Mac (threat model
-  R21, R34).
+  The audit of every normalization call in the library found these places and no other that could throw. **Windows
+  listing fix:** the primitives listed an NTFS name by decoding its UTF-16 with a replacement fallback, so a lone
+  surrogate showed as U+FFFD (an entry under a name it does not have, which could not be opened); names are now listed
+  and renamed as their exact code units. Linux and macOS cannot store such a name (a name that is not valid UTF-8 still
+  shows with U+FFFD, a runtime limit that is unchanged).
 - **Tested: every write form follows the link mode at the final name (issue 55, decision C13).** The behavior is
   unchanged; `WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace` (the non-throwing forms) are
   now each verified at all three levels through the public API.
@@ -193,10 +148,10 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
   link, a junction, or a file link), and a path that is itself a link (as `Delete` refuses it: the same fault and
   message). The message names the first link found below the top folder, `LinkPath` is `null` for it (a link inside the
   tree is not a component of the written path), the whole tree and every link target stay exactly as they were, and a
-  link target is never listed or touched. The scan comes after the root rule (C16) and the deny scan (C17), so a tree
-  that holds a denied entry is still `Denied` and a link is not named in it; a folder the scan cannot look into (on
-  another mounted file system or one whose mount cannot be told, deeper than 2000 levels, or not readable, including an
-  entry of unknown kind that cannot be opened) is refused with the fault the removal would have given (`MountCrossing`,
+  link target is never listed or touched. The scan comes after the root rule (C16); a folder the scan cannot look into
+  (on another mounted file system or one whose mount cannot be told, deeper than 2000 levels, or not readable,
+  including an entry of unknown kind that cannot be opened) is refused with the fault the removal would have given
+  (`MountCrossing`,
   `Changed`, or an access denial), also before anything is removed, but only when no link is found in the rest of the
   tree (a link is reported first). **This reverses what 0.1.0 to 0.3.0 did** (`DeleteTree` removed a link inside the
   tree, or at its root, as the link at every level, and G1 left `Block` open as a separate question). `Within` and
@@ -251,8 +206,7 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
   parent of each created folder is flushed (Linux and macOS). The throwing form refuses, before any change, a creation
   reached with reduced guarantees in a scope that reports race safety (`NetworkRefused`); the `Try` form performs and
   marks it. It uses the fixed order of faults (G7) and adds no fault. `ScratchDirectory.CreateFolder` is unrelated (a
-  fixture helper that returns a path). The deny patterns of a scope (issue 58, below) refuse a denied folder at the one
-  place where the creation is decided, also a folder that already exists, and nothing is created.
+  fixture helper that returns a path).
 - **New: `Scope.Move` and `Scope.TryMove` (issue 57, decision C15).** `Move(source, destination, overwrite = false)`
   moves or renames a file, a folder, or a link, and creates the missing folders of the destination; `TryMove(source,
   destination, overwrite, out decision)` returns the decision instead of throwing. One method serves files, folders, and
@@ -306,8 +260,7 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
     Linux (ext4 on WSL2) and Windows (NTFS) behavior was probed on real file systems.
   - **Fault order** is the fixed order of decision C14 (G7): the gates for both paths, the walk of the source and then
     the destination folders (the first fault wins), the rules of the names, then the move's own checks (a missing source
-    is `NotFound`, then mounts, roots, a folder into itself, and the existing destination). The deny patterns of a scope
-    (issue 58, above) refuse a denied source or destination at the seam (`AccessEvaluator.CheckMoveEnds`). The throwing
+    is `NotFound`, then mounts, roots, a folder into itself, and the existing destination). The throwing
     form refuses, before anything is created or moved, a move reached with reduced guarantees in a scope that reports
     race safety (`NetworkRefused`); the `Try` form performs and marks it.
   - **Residual risk (threat model R32).** On Linux and macOS the source is named by its entry, because a rename cannot
@@ -504,17 +457,10 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
     root whose own path cannot be walked by names cannot be recognized as a container, so a second root inside it that
     is reached through the same untraceable link above it is also opened as written, and a link planted between the two
     is followed.
-  - **Deny first (decision C14, rule G7): a denied link name is `Denied` everywhere.** A link whose own name the deny
-    patterns refuse is `Denied` at `Block` (where it used to be `LinkRefused`, because the walk or the name rule met the
-    link first) for a read, a listing, a write, a creation, every deletion, `DeleteTree`, and a move alike; at `Within`
-    a read and a listing follow the link and decide on the real path of the target, and a change is `Denied` by its
-    written name. A link whose name is allowed and whose target is denied is unchanged (`LinkRefused` at `Block`,
-    `Denied` at `Within`).
   - **One canonical fault order (G7) for every operation.** The order of faults is now one text, in the design, the
-    requirements, the verification, and the user guide: the gates, the walk (deny on a link's own name before the level
-    refuses it), the final name (name rules, deny, link), the rules of the name's entry (missing name and kind, link,
-    hard link, then the roots by identity), and the operation's own checks (including the deny scan and then the link
-    scan of `DeleteTree`), with the one stated exception that `Move` reads both names before it decides on either, so
+    requirements, the verification, and the user guide: the gates, the walk, the final name, the rules of the name's
+    entry (link, hard link, then the roots by identity), and the operation's own checks (including the link scan of
+    `DeleteTree`), with the one stated exception that `Move` reads both names before it decides on either, so
     the name rules of both ends come before a missing source. `FileScope-System-FaultPrecedence` is widened from a
     write, an exclusive creation, and a move to every operation. `DeleteTree` now follows the order: the name rules of
     its top name come before the rule of the roots.
@@ -527,11 +473,9 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
     name changes nothing of any other name of the file, and a per-file scan would refuse the trees people really delete
     (package stores, hard-linked backups, build caches) and could not be complete.
   - **Documentation fixes.** The Security Model and the user guide cite the residuals R33 (2) to (4) and R35 (2) to (4)
-    where they cite R23, R30, R32, and R34; `FileScope-System-DenyPatternsLinks` states what a hard link to a denied
-    file gives (`Denied` for the denied name; `HardLinkRefused` for the allowed name, `Denied` on macOS where the name
-    cannot be told); `AllowHardLinks` and `AcceptReducedGuarantees` are documented as ignored at `Follow`; the SysML2
-    model states the roots rule (C16) for `Delete`, `DeleteIf`, and replacing writes; and `stability.md` lists issue 44
-    and the complete 0.4.0 summary.
+    where they cite R23, R30, and R32; `AllowHardLinks` and `AcceptReducedGuarantees` are documented as ignored at
+    `Follow`; the SysML2 model states the roots rule (C16) for `Delete`, `DeleteIf`, and replacing writes; and
+    `stability.md` lists issue 44 and the complete 0.4.0 summary.
 
 Effect on the consumers of FileScope (the follow level keeps its behavior in this release, so a consumer that uses only
 `Scope.Trusted()` is unaffected by the write and `Delete` changes; `Move` is new and affects none):

@@ -126,6 +126,17 @@ symbolic link source; any existing destination, a dangling symbolic link include
 file, fails with `EEXIST`; a folder moved into its own subtree fails with `EINVAL`; and plain `renameat` over a symbolic
 link name replaces the name and leaves the link's target untouched.
 
+#### Name Contract
+
+`TryKernelResolve` gives the kernel's `openat2` the whole relative path as one string, so it first calls
+`NativeComponent.CheckRelativePath` and returns `KernelResult.Defer` for a violation (an empty path, a leading
+separator, an empty, `.`, or `..` component, or a component that is invalid or over 255 bytes); the component walk,
+which checks each name, then decides and refuses. `StatAt` validates the name like every other name call of the shared
+base. The `open_how` size argument of `openat2` is a structure size, not a path length. The `AT_EMPTY_PATH` query of
+`statx` sends an empty path by design and takes no caller-supplied name. The real path read from `/proc/self/fd` is
+decoded with `DecodeName`, so a name of bytes that are not valid UTF-8 is reported with unpaired surrogates, which fail
+closed where the real path is used as a key.
+
 #### Error Handling
 
 The probes never throw; a failed probe only removes a capability. The fast path never throws for a resolution error: it
@@ -139,6 +150,7 @@ created.
 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
+- *NativeComponent* (`CheckRelativePath`) from the Paths subsystem
 - The Linux C library through source-generated `LibraryImport`: `syscall` (for `openat2`, `statx`, and `renameat2`),
   `fstat` and
   `fstatat` and their older versioned forms, `fstatfs`, and the shared POSIX entry points

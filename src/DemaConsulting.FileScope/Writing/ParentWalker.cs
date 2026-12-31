@@ -76,10 +76,7 @@ internal sealed class ParentWalker
     ///     name must not end with a dot or a space under Windows rules
     ///     (<see cref="PathFault.InvalidName"/>, because Windows would strip it and write another file), and must not be a
     ///     reserved device name under Windows rules (<see cref="PathFault.ReservedName"/>, because Windows would open the
-    ///     device). Then the deny patterns (<see cref="AccessEvaluator.CheckDeniedName"/>) decide the final name, as the real
-    ///     path of the held folder plus the name, also before any change and whether or not the name exists; for a path
-    ///     with missing folders they decide the whole chain to be created plus the final name once, before the first
-    ///     folder is created. A denied folder above is refused earlier, by the walk, whatever the name is.
+    ///     device).
     /// </remarks>
     /// <param name="path">The target path as the caller wrote it. Must not be null.</param>
     /// <param name="createMissing">True to create missing folders on the way.</param>
@@ -170,7 +167,7 @@ internal sealed class ParentWalker
     /// <param name="beforeCreate">
     ///     Called once with the deepest folder that exists, verified and open, and the names below it that lead to the
     ///     target (the folders still to be created, then the final name), just before the first missing folder would
-    ///     be created and after every fault of the walk, the final-name rule, and the deny patterns were decided; it
+    ///     be created and after every fault of the walk and the final-name rule were decided; it
     ///     returns an allowed decision to go on or a refusal, which ends the reach with nothing created. Not called when
     ///     no folder has to be created. For an operation that must decide everything before it changes anything (a move).
     /// </param>
@@ -217,20 +214,11 @@ internal sealed class ParentWalker
             }
 
             // Then the final-name rule, before any change is made at the name
-            var nameFault = FinalNameFault(name);
+            var nameFault = FinalNameFault(name, createMissing);
             if (nameFault != PathFault.None)
             {
                 direct.Handle!.Dispose();
                 return ParentResult.Refused(PathDecision.Refuse(nameFault, path));
-            }
-
-            // Then the deny patterns on the name, as the real path of the held folder plus the name (G7 step 3): before
-            // anything is changed or the name's metadata is read, whether or not the name exists
-            var denied = CheckDenied(direct.Handle!, [name], path);
-            if (!denied.IsAllowed)
-            {
-                direct.Handle!.Dispose();
-                return ParentResult.Refused(denied);
             }
 
             return new ParentResult(direct.Handle, name, direct.Decision) { Root = root, Requested = segments };
@@ -324,23 +312,14 @@ internal sealed class ParentWalker
             // The target is walked like any path: a reduction that the caller cannot report, met on the way, comes
             // before the final-name rule of the target's name
             var reduced = target.Decision.ReducedGuarantees || parent.Decision.ReducedGuarantees;
-            var nameFault = FinalNameFault(target.Name);
+            var nameFault = FinalNameFault(target.Name, proposed: true);
             if (!(refuseReduced && reduced) && nameFault == PathFault.None)
             {
-                // The target's folder was decided on its real path by the walk; the target's name is decided on that real
-                // path plus the name, so a write through a link to a denied name is refused
-                var denied = CheckDenied(target.Folder!, [target.Name], path);
-                if (denied.IsAllowed)
+                return new ParentResult(target.Folder, target.Name, target.Decision.WithReducedGuarantees(reduced))
                 {
-                    return new ParentResult(target.Folder, target.Name, target.Decision.WithReducedGuarantees(reduced))
-                    {
-                        Root = target.Root,
-                        ViaLink = true,
-                    };
-                }
-
-                target.Folder!.Dispose();
-                return ParentResult.Refused(denied);
+                    Root = target.Root,
+                    ViaLink = true,
+                };
             }
 
             target.Folder!.Dispose();
@@ -432,42 +411,34 @@ internal sealed class ParentWalker
         refuseReduced && root is not null && Walker.StartsReduced(root);
 
     /// <summary>
-    ///     Decides whether names below a verified folder are denied by the scope's deny patterns, closing the folder when
-    ///     the decision cannot be taken.
-    /// </summary>
-    /// <remarks>
-    ///     The rule of the final name (G7 step 3): it asks <see cref="AccessEvaluator.CheckDeniedName"/>, which matches the
-    ///     real path of the held folder plus the names, so the decision never rests on the caller's text. It decides
-    ///     nothing in a scope without deny patterns.
-    /// </remarks>
-    /// <param name="folder">The verified folder that holds the first name.</param>
-    /// <param name="names">The names below the folder, in order.</param>
-    /// <param name="input">The path as the caller wrote it.</param>
-    /// <returns>The decision.</returns>
-    /// <exception cref="IOException">Thrown for operating-system errors that are not decisions; the folder is closed first.</exception>
-    private PathDecision CheckDenied(FsHandle folder, IReadOnlyList<string> names, string input)
-    {
-        try
-        {
-            return Walker.Evaluator.CheckDeniedName(folder, names, input);
-        }
-        catch
-        {
-            folder.Dispose();
-            throw;
-        }
-    }
-
-    /// <summary>
     ///     Decides whether a final name of a change is refused under the scope's lexical rules.
     /// </summary>
+    /// <remarks>
+    ///     A name that the change creates (a created or replaced file, a created folder, a move destination) is checked
+    ///     as a proposed name (<see cref="NameUse.New"/>), the rule of the create and rename primitives: the decision
+    ///     here is the same as the one the primitive would make, so the operation returns a decision and never throws
+    ///     because the primitive refuses the name later. The name of an entry that exists (a deletion, a move source) is
+    ///     already checked as an existing one by the walk.
+    /// </remarks>
     /// <param name="name">The final name.</param>
+    /// <param name="proposed">True when the change creates or replaces the entry with this name.</param>
     /// <returns>
-    ///     <see cref="PathFault.InvalidName"/> for a trailing dot or space and <see cref="PathFault.ReservedName"/> for a
-    ///     reserved device name under Windows rules; <see cref="PathFault.None"/> otherwise.
+    ///     The fault of the native name contract for a proposed name (<see cref="PathFault.InvalidName"/> or
+    ///     <see cref="PathFault.TooLong"/>), <see cref="PathFault.InvalidName"/> for a trailing dot or space and
+    ///     <see cref="PathFault.ReservedName"/> for a reserved device name under Windows rules;
+    ///     <see cref="PathFault.None"/> otherwise.
     /// </returns>
-    private PathFault FinalNameFault(string name)
+    private PathFault FinalNameFault(string name, bool proposed)
     {
+        if (proposed)
+        {
+            var contract = NativeComponent.Check(name, Roots.Rules, NameUse.New);
+            if (contract != PathFault.None)
+            {
+                return contract;
+            }
+        }
+
         if (!Roots.Rules.IsWindows)
         {
             return PathFault.None;
@@ -479,6 +450,26 @@ internal sealed class ParentWalker
         }
 
         return PortableName.IsReserved(name) ? PathFault.ReservedName : PathFault.None;
+    }
+
+    /// <summary>
+    ///     Decides whether a folder that a change is about to create is refused as a proposed name by the native name
+    ///     contract.
+    /// </summary>
+    /// <param name="names">The names of the folders to be created, from the first.</param>
+    /// <returns>The fault of the first name that violates the contract; <see cref="PathFault.None"/> otherwise.</returns>
+    private PathFault ProposedFolderNameFault(IEnumerable<string> names)
+    {
+        foreach (var name in names)
+        {
+            var fault = NativeComponent.Check(name, Roots.Rules, NameUse.New);
+            if (fault != PathFault.None)
+            {
+                return fault;
+            }
+        }
+
+        return PathFault.None;
     }
 
     /// <summary>
@@ -539,9 +530,8 @@ internal sealed class ParentWalker
 
         var current = start.Handle;
         var reduced = start.Decision.ReducedGuarantees;
-        var nameFault = FinalNameFault(name);
+        var nameFault = FinalNameFault(name, proposed: true);
         var notify = beforeCreate;
-        var chainChecked = false;
         try
         {
             for (var depth = 1; depth <= parents.Count; depth++)
@@ -552,26 +542,21 @@ internal sealed class ParentWalker
                 var next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                 if (!next.Decision.IsAllowed && next.Decision.Fault == PathFault.NotFound)
                 {
-                    // The walk to here met no fault: the final-name rule comes before the first change
+                    // The walk to here met no fault: the name rule comes before the first change, for the final name and
+                    // for every folder about to be created (each is a proposed name that the create primitive checks)
+                    if (nameFault == PathFault.None)
+                    {
+                        nameFault = ProposedFolderNameFault(parents.Skip(depth - 1));
+                    }
+
                     if (nameFault != PathFault.None)
                     {
                         return ParentResult.Refused(PathDecision.Refuse(nameFault, input));
                     }
 
-                    // Then the deny patterns, once, on the whole chain still to be created plus the final name, so a denied
-                    // name creates no folder at all
+                    // The caller's own decision, with everything else decided: nothing has been created yet. The names are
+                    // the folders still to be created, then the final name
                     var chain = parents.Skip(depth - 1).Append(name).ToList();
-                    if (!chainChecked)
-                    {
-                        chainChecked = true;
-                        var denied = CheckDenied(current!, chain, input);
-                        if (!denied.IsAllowed)
-                        {
-                            return ParentResult.Refused(denied);
-                        }
-                    }
-
-                    // The caller's own decision, with everything else decided: nothing has been created yet
                     var proceed = notify?.Invoke(current!, chain);
                     notify = null;
                     if (proceed is { IsAllowed: false } refused)
@@ -617,21 +602,12 @@ internal sealed class ParentWalker
                 current = next.Handle;
             }
 
-            // A reach that created nothing (the folders appeared in between) ends with the final-name rule too, and with the
-            // deny patterns on the final name, unless the chain was already decided before a creation
+            // A reach that created nothing (the folders appeared in between) ends with the final-name rule too
             if (nameFault != PathFault.None)
             {
                 return ParentResult.Refused(PathDecision.Refuse(nameFault, input));
             }
 
-            if (!chainChecked)
-            {
-                var denied = CheckDenied(current!, [name], input);
-                if (!denied.IsAllowed)
-                {
-                    return ParentResult.Refused(denied);
-                }
-            }
             // Ownership of the last folder passes to the caller
             var parent = current;
             current = null;

@@ -83,11 +83,11 @@ internal static class SecurityMatrixRun
         ["lone-surrogate-names"] = new(() => ProbeTree(KeepsLoneSurrogateNames) ? null : "the scratch volume does not keep a name with an unpaired surrogate (only NTFS does)"),
     };
 
-    /// <summary>The answers of the platform to the conditions that a cell may state a different outcome for (on), by condition.</summary>
-    private static readonly Dictionary<string, Lazy<bool>> PlatformConditions = new()
-    {
-        ["hard-link-paths-ambiguous"] = new(() => FileSystemPrimitives.ForCurrentPlatform().HardLinkPathsAmbiguous),
-    };
+    /// <summary>
+    ///     The answers of the platform to the conditions that a cell may state a different outcome for (on), by condition;
+    ///     the matrix defines none at present.
+    /// </summary>
+    private static readonly Dictionary<string, Lazy<bool>> PlatformConditions = new();
 
     /// <summary>
     ///     Gets the loaded matrix.

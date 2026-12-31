@@ -49,20 +49,18 @@ gates of both paths before it walks either (see below):
    the result is returned with its decision, which carries the reduced-guarantee marker of the walk.
 5. **The final-name rule**, after the walk and before any change: under Windows rules a trailing dot or space is
    `InvalidName` and a reserved device name (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip
-   the dot or open a device. A refused folder on the way is therefore reported before a name rule, and no folder is
-   created for a name that is refused. Then the **deny patterns** decide the final name
-   (requirement `FileScope-Writing-ParentWalker-DenyName`, decision C17): `CheckDenied` asks
-   `AccessEvaluator.CheckDeniedName(parentFolder, [name], input)`, which reads the real path of the held parent and
-   matches it plus the name, so the decision never rests on the caller's text and does not depend on the name existing;
-   the parent is closed on a refusal, so nothing is changed and no handle leaks. A scope without deny patterns decides
-   nothing.
+   the dot or open a device. A name that the change creates (the final name when `createMissing` is set, as in every
+   write and in the destination of a move, and every folder that step 6 is about to create) is also a proposed name
+   (`NativeComponent.Check` with `NameUse.New`): the create and rename primitives refuse a name that only an existing
+   entry may have (a control character on Windows), so the policy decides it first and the operation returns a
+   decision instead of throwing from the primitive. A refused folder on the way is therefore reported before a name
+   rule, and no folder is created for a name that is refused.
 6. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
    or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its parent
    and then opened again through the walker, so whatever has the name by then is decided under the link mode (a link
    swapped in after the creation is refused in block mode and must land under a root in within mode). The final-name
-   rule of step 5, name rules and deny patterns, is applied just before the first creation, once, and the deny patterns
-   decide the **whole chain** still to be created plus the final name together (requirement
-   `FileScope-Writing-ParentWalker-DenyChain`), so a denied name creates no folder at all. If the folders appear in
+   rule of step 5 is applied just before the first creation, once, so a refused name creates no folder at all. If the
+   folders appear in
    between and nothing has to be created, the same decision is made on the final name at the end of the reach. `Exists`
    from `CreateFolder` (a concurrent creation, or a file) is followed by the same reopening, which refuses a non-folder
    with `NotFound`. After a `Done` creation, and only with `Durability.Durable`, the parent the folder was created in is
@@ -76,13 +74,11 @@ gates of both paths before it walks either (see below):
    it.
 
 **Fault order.** The order of `Reach` is the canonical G7 of the design's *Introduction* (decision C14, *Fault
-Precedence*; the one-line form: gates, the walk, the final name's text and deny, the name's entry, the operation's own
+Precedence*; the one-line form: gates, the walk, the final name's text, the name's entry, the operation's own
 checks; the reported fault is the first in that order, and the order decides only which reason is given). `Gate` is its
-step 1; the walk of step 4 is its step 2, where a link whose own name the deny patterns refuse is already `Denied` (the
-walker checks the held folder and the link's name before it refuses a link at `Block`), so a denied link name is never
-`LinkRefused`; steps 5 and 6 of `Reach` are its steps 3.1 and 3.2 (the Windows name rules, then the deny patterns on
-the final name, before the name's metadata is read); a link at the final name (3.3) is decided by `ReachWriteTarget`
-below, after them; the name's entry and the roots (step 4 of the canonical list) are decided by the caller after the
+step 1; the walk of step 4 is its step 2; step 5 of `Reach` is its step 3.1 (the Windows name rules, before the name's
+metadata is read); a link at the final name (3.2) is decided by `ReachWriteTarget`
+below, after it; the name's entry and the roots (step 4 of the canonical list) are decided by the caller after the
 reach (`AccessEvaluator.CheckNameEntry`, then `CheckRootEntry`).
 
 **`Gate(string path, bool refuseReduced)`** (requirement `FileScope-Writing-ParentWalker-Gate`, issue 57) decides
@@ -99,8 +95,8 @@ rule G7, *Fault Precedence*).
 allowed, and returns what `Reach` returns. The optional `beforeCreate` callback is for an operation that must decide
 everything before it changes anything: it is called once, with the deepest folder that exists (verified and open) and
 the names below it that lead to the target (the folders still to be created, then the final name), just before the first
-missing folder would be created and after every fault of the walk, the final-name rule of step 5, and the deny patterns
-were decided; an allowed decision lets the creation go on, and a refusal ends the reach with that refusal and nothing
+missing folder would be created and after every fault of the walk and the final-name rule of step 5 were decided; an
+allowed decision lets the creation go on, and a refusal ends the reach with that refusal and nothing
 created. It is not called when no folder has to be created, so the caller decides in that case from the result. `Move`
 uses it, so a move refused by a decision creates no folder (a failure of the rename itself can leave the folders the
 reach created).
@@ -130,11 +126,7 @@ replaces, following the scope's link mode when the final name is a link:
    5 of `Reach`: a trailing dot or space is `InvalidName`, a reserved device name `ReservedName`, under the Windows
    rules), and with `refuseReduced` a result that ran with reduced guarantees (the link's folder or the target walk) is
    refused with `RefuseUnreported` before any change; a reduction that the caller cannot report, met on the walk, comes
-   first, then the name rule, as for a written path. Then the deny patterns decide the target (requirement
-   `FileScope-Writing-ParentWalker-DenyTarget`): the target's folder was decided on its real path by the walk, and
-   `CheckDeniedName(targetFolder, [targetName], path)` decides the target's name, so a write through a link to a denied
-   target is `Denied`, and a target name with the short-name shape is `ShortName` under Windows rules (a name from a
-   link's text is never resolved to a long real path); a denied link *name* was refused by the reach of step 1.
+   first, then the name rule, as for a written path.
 5. Return a `ParentResult` for the target with the `Root` it was reached under and `ViaLink` set (so a caller such as
    `CreateFolder` knows the name is a link's target and creates nothing through it); `Requested` is empty, because the
    writes do not open the final name with `OpenChild`.
@@ -170,7 +162,7 @@ not return is closed, also on exceptions.
 #### Dependencies
 
 - **Policy** - `PathWalker` (`CheckPath`, `Resolve`, `ResolveParent`, `StatName`, `OpenFollowing`), and through it
-  `RootSet` and `AccessEvaluator` (`CheckDeniedName`, the deny patterns on a final name);
+  `RootSet` and `AccessEvaluator`;
   `Durability` (ScopeOptions), which decides whether the parent of every created folder is flushed.
 - **Paths** - `ResolvedPath`, `PathDecision`, `PathFault`, `PortableName.IsReserved`.
 - **Primitives** - `CreateFolder`, `FlushFolder`, `StatChild`, and `FsHandle`.

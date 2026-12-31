@@ -1,8 +1,7 @@
 # Principles
 
-Six principles carry the model. Each is a rule that every operation obeys, not a feature of one operation, and each has
-a place in the tests (section 8). The fifth, that a deny pattern only narrows, is stated near the end because it is a
-consequence of the first, and the sixth says which reason is given when several rules refuse.
+Five principles carry the model. Each is a rule that every operation obeys, not a feature of one operation, and each has
+a place in the tests (section 8). The fifth says which reason is given when several rules refuse.
 
 ## Path Text Is Never a Security Decision
 
@@ -24,8 +23,7 @@ and real path** instead:
   root and lands under the open root whose folder it first stands in. A case variant, an alias, or a sibling folder
   whose name merely starts like a root's name changes nothing.
 - **What a file root grants** is the file that had its identity when the scope was created, never whatever has its name.
-- **Roots and deny patterns** are decided on identity and on the real path of the opened entry, so no spelling avoids
-  them.
+- **Roots** are decided on identity and on the real path of the opened entry, so no spelling avoids them.
 
 What remains of path text in the policy is lexical, and each use is safe for one reason: it only adds a refusal, or it
 chooses among the roots for the caller's own written path (after which every name is opened relative to the held handle
@@ -43,22 +41,19 @@ allowance that turns out to be wrong costs the guarantee. Examples of the same r
   mount is `MountCrossing`.
 - A root whose place cannot be traced by names makes `DeleteTree` of any folder refuse, because the folder might hold
   it.
-- A deny scan that cannot be completed (a folder on another mount or whose mount cannot be told, an entry of unknown
-  kind that cannot be opened, an unreadable folder, or a tree that exceeds the bound) refuses with `Denied`, and a real
-  path that cannot be matched is denied rather than allowed. A move, and a tree deletion, treat a folder whose mount
-  cannot be told as being on another mount (`MountCrossing`).
-- A name with no Unicode normalization form (an unpaired surrogate or U+FFFE) cannot be matched against a deny pattern,
-  so where deny patterns are set it is refused with `Denied` and never matched as it is: as a final name before
-  anything is changed, as a real entry, and as an entry that a move or a tree deletion meets. A listing leaves it out
-  and reports it.
+- A move, and a tree deletion, treat a folder whose mount cannot be told as being on another mount (`MountCrossing`).
+- A name that cannot be sent to the system exactly as it was decided is refused before any call, and is never
+  shortened, wrapped, or replaced by another character: a name that is too long is `TooLong`, and on Linux and macOS a
+  name that is not valid UTF-8 text (an unpaired surrogate, for example) is `InvalidName`. The name that was decided is
+  the name that is acted on.
 - A file whose name was removed, or whose location could not be confirmed, after it was opened is `Changed`.
 - A move that the system cannot make without replacing a name fails and moves nothing, rather than checking and then
   renaming.
 - A `DeleteTree` that cannot look into every folder for a link at `Block` (another mount, a mount that cannot be told,
   an entry of unknown kind that cannot be opened, an unreadable folder) fails before it removes anything.
 
-The price is a false refusal now and then, for example a legitimate `LONGFI~1.TXT` where deny patterns are set on a file
-system that is not local. The design accepts that price and documents it.
+The price is a false refusal now and then, for example a legitimate `LONGFI~1.TXT` written in a contained scope, which
+has the shape of a generated 8.3 alias. The design accepts that price and documents it.
 
 ## No Silent Reduced Guarantees
 
@@ -94,19 +89,6 @@ windows of section 8 (R23, R30, R32, R33, R17) apply to the entry that is swappe
 
 The reason is that a scope holds its roots as its boundary. An operation that could remove or move one would remove the
 thing the other decisions stand on. Follow has no roots, so the rule has nothing to decide there.
-
-## A Deny Pattern Only Narrows
-
-A deny pattern can only refuse. It is decided on the real path of the opened entry and on the exact name an operation
-will use, applies to every operation alike (reads, listings, writes, deletions, both ends of a move, and a tree
-deletion), and cannot grant more than the roots do. A denied name that is also a link at `Block` is `Denied`, not
-`LinkRefused`: the deny rule is decided first at the name, for a read, a listing, a change, and a move alike, and it
-discloses less than the refusal of a link. At `Within` the link is followed and the real path of what it opens is
-decided, so a read never matches the link's own name; a link whose own name is allowed and whose target is denied is
-`LinkRefused` at `Block` and `Denied` at `Within`. A denied hard-linked file is `Denied` rather than `HardLinkRefused`,
-for the same reason. The order is the same on every platform, deny and then the hard-link rule; where the real path of
-a hard-linked file is ambiguous (macOS) the deny step fails closed, so the allowed name of a hard link to a denied file
-is `Denied` there and `HardLinkRefused` elsewhere. Both refuse.
 
 ## One Reason per Refusal
 

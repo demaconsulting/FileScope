@@ -150,6 +150,29 @@ internal static partial class LinkFactory
     }
 
     /// <summary>
+    ///     Tries to create a folder whose name is the given raw bytes (Linux and macOS), so a test can hold a name that is
+    ///     not valid UTF-8, which no .NET API can spell.
+    /// </summary>
+    /// <param name="parent">The existing folder that will hold the new folder.</param>
+    /// <param name="name">The name as raw bytes, without a terminator.</param>
+    /// <returns>True when created; false on Windows, or when the file system refuses such a name.</returns>
+    public static bool TryCreateFolderWithRawName(string parent, byte[] name)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        var prefix = System.Text.Encoding.UTF8.GetBytes(parent + "/");
+        var path = new byte[prefix.Length + name.Length + 1];
+        prefix.CopyTo(path, 0);
+        name.CopyTo(path, prefix.Length);
+
+        // Mode 0777, reduced by the umask
+        return Native.MkDir(path, 0x1FF) == 0;
+    }
+
+    /// <summary>
     ///     Exchanges two names atomically (Linux renameat2 RENAME_EXCHANGE, macOS renamex_np RENAME_SWAP).
     /// </summary>
     /// <param name="first">The first path.</param>
@@ -277,6 +300,14 @@ internal static partial class LinkFactory
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static partial int DeviceIoControl(nint handle, uint code, [In] byte[] input, uint inputSize, [Out] byte[]? output, uint outputSize, out uint returned, nint overlapped);
+
+        /// <summary>Creates a folder from a raw, NUL-terminated byte path (mkdir).</summary>
+        /// <param name="path">The path bytes, ending with a NUL.</param>
+        /// <param name="mode">The mode.</param>
+        /// <returns>Zero, or -1.</returns>
+        [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int MkDir([In] byte[] path, uint mode);
 
         /// <summary>Creates a hard link (link).</summary>
         /// <param name="existing">The existing file.</param>

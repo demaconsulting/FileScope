@@ -35,9 +35,9 @@ At `Follow`:
 - A link to a folder **on the way** is followed like any path. A write to `linked-folder/out.pdf` lands wherever the
   link leads. This is the documented weakness of level 1: "a write never goes through a link" holds for the final name
   only. Levels `Within` and `Block` exist for a caller that needs more.
-- Roots, deny patterns, and the `AllowHardLinks` and `AcceptReducedGuarantees` opt-ins have nothing to decide. Roots and
-  deny patterns are refused with `InvalidOption`, because a scope must never silently ignore them; the two opt-ins are
-  ignored, because there is no hard-link or reduced-guarantee rule at this level to relax.
+- Roots and the `AllowHardLinks` and `AcceptReducedGuarantees` opt-ins have nothing to decide. Roots are refused with
+  `InvalidOption`, because a scope must never silently ignore them; the two opt-ins are ignored, because there is no
+  hard-link or reduced-guarantee rule at this level to relax.
 
 ## Within: I Have Links but Stay Under My Roots
 
@@ -61,9 +61,7 @@ so nothing below it can leave. At `Within`:
 `Block` is the default for a contained scope and the level for an agent host. It follows no link. **`Block` never
 touches a link, in any operation**, and that includes the operations that would only remove or move the link itself:
 
-- A link in a path, at the final name, or at either end of a move is `LinkRefused`, unless the deny patterns refuse the
-  name of the link itself: such a link is `Denied` for every operation, because a name that is denied is decided first
-  (section 8).
+- A link in a path, at the final name, or at either end of a move is `LinkRefused`.
 - `Delete` of a link is `LinkRefused`. This reverses the older behavior that removed the link itself at every level, and
   a tool that must remove a stale link at `Block` uses a lower level or removes it by other means.
 - **`DeleteTree` at `Block` refuses a tree that contains a link**, at any depth, and a path that is itself a link, with
@@ -112,8 +110,6 @@ dimension, so the color says what happens and never how strict it is.
 | `DeleteTree` of a tree holding a link | Deleted | Deleted | `LinkRefused` |
 | Read a hard-linked file | Allowed | `HardLinkRefused` | `HardLinkRefused` |
 | `DeleteTree` of a hard-linked name (not one inside the tree) | Deleted | `HardLinkRefused` | `HardLinkRefused` |
-| Read a link whose own name a deny pattern refuses (target allowed) | n/a | Followed | `Denied` |
-| Write at a link whose own name a deny pattern refuses | n/a | `Denied` | `Denied` |
 | An entry on another local mount | Allowed | `MountCrossing` | `MountCrossing` |
 | An entry on a network or unknown file system | Allowed | `NetworkRefused` | `NetworkRefused` |
 | A path that leaves the roots with `..` | Allowed | `OutsideRoots` | `OutsideRoots` |

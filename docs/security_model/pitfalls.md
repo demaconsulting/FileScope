@@ -15,14 +15,14 @@ holds and the caller's assumption does not. They are grouped by what the caller 
   between levels sees the same call do different things, and that difference is by design.
 - **Forgetting to dispose a contained scope.** A contained scope holds its roots open, and on Windows a held folder
   cannot be renamed or deleted by another process until the scope is disposed. A trusted scope holds nothing.
-- **Setting a mode that the scope refuses.** Roots and deny patterns at `Follow` are `InvalidOption`. Set them only when
-  the level is contained.
+- **Setting a mode that the scope refuses.** Roots at `Follow` are `InvalidOption`. Set them only when the level is
+  contained.
 
 ## Paths and Spellings
 
 - **Treating `Scope.Check` as a promise.** `Scope.Check` is the lexical pre-filter: it refuses a path that is under no
-  root as written. A link, a hard link, a mount, or a deny pattern is found only when the entry is opened, so an allowed
-  check can still be followed by a refusal.
+  root as written. A link, a hard link, or a mount is found only when the entry is opened, so an allowed check can still
+  be followed by a refusal.
 - **Reusing a path after checking it.** A file system changes while a program runs. Do not check, then open by the same
   text: call the operation, use its result (the opened file, the listing), and handle the refusal.
 - **Mixing host paths and content paths.** A path typed on the command line is trusted and belongs to a trusted scope. A
@@ -47,31 +47,18 @@ holds and the caller's assumption does not. They are grouped by what the caller 
   link leads to as its own root, or name no nested root.
 - **Expecting a mount to be part of a root.** Another file system mounted inside a root is `MountCrossing`. Grant the
   mounted folder as a root of its own, outside the other root.
-- **Granting a folder that holds secrets.** A root grants everything below it. Keep a secret outside every root, because
-  a deny pattern is a narrowing rule and not a vault.
+- **Granting a folder that holds secrets.** A root grants everything below it, and a scope cannot withhold part of one.
+  Keep a secret outside every root. Name-level policy, such as excluding `.git`, belongs to the consumer.
 
-## Deny Patterns and Diagnostics
+## Globs and Names That Are Not Valid Text
 
-- **Writing a pattern as a name.** A deny pattern is a path relative to a root, not a single name: `.git` denies only a
-  `.git` at the root, and `**/.git` denies one at any depth. With nested roots a pattern is written for the deepest root
-  that contains the entry, so a pattern written for the outer root does not withhold an entry reached below a nested
-  root.
-- **Forgetting that a name has other names.** A deny pattern denies a *name*. A hard link to a denied file, made with
-  `AllowHardLinks`, is another name whose content is the denied content (on macOS such an allowed name is `Denied`
-  instead, because the real path of a hard-linked file cannot be matched, and so is any other hard-linked file when
-  deny patterns are set).
-- **Reading `LinkRefused` as the only answer for a link.** A link whose own name a deny pattern refuses is `Denied`, not
-  `LinkRefused`, at `Block` (and a change at `Within`), because a denied name is decided first. A link whose own name is
-  allowed and whose target is denied is `LinkRefused` at `Block` and `Denied` at `Within`.
-- **Forwarding diagnostics.** A listing or a glob names the denied entries that it left out. A host that must not
-  disclose those names must not pass the diagnostics on. A refusal also confirms that an entry exists: `Denied` is the
-  same for a path that exists and one that does not, but a read of a missing name below a denied folder is `NotFound`,
-  because only the end of a walk is decided on its real path.
-- **Expecting a pattern to match a name that is not valid Unicode.** A name with an unpaired surrogate or U+FFFE (NTFS
-  can store one) has no normalized form, so no pattern can be proved not to match it. Where deny patterns are set it is
-  `Denied` instead of matched (as a final name, as a real entry, and as an entry that a move or a tree deletion meets),
-  a listing leaves it out and reports it, and a pattern that contains such a code point is `InvalidPattern`. Where no
-  deny pattern is set it is an ordinary name that matches no pattern.
+- **Expecting a glob to select a name with no normalized form.** A name with an unpaired surrogate or U+FFFE (NTFS can
+  store one) has no Unicode normalization form, so no pattern can match it: a glob walk passes it over without opening
+  it and without a diagnostic, and it is neither selected nor entered. A pattern that contains such a code point is
+  `InvalidPattern`. A read of such a real entry by its path is an ordinary read, decided like any other.
+- **Expecting a name to be repaired.** On Linux and macOS a name that is not valid UTF-8 text is `InvalidName` when it
+  is sent back to the system, and a name that is too long is `TooLong`; neither is shortened or replaced with another
+  character, because the name that was decided must be the name that is acted on.
 
 ## Deletion, Moves, and Opt-Ins
 

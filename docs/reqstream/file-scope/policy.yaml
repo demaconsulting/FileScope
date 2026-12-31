@@ -1,7 +1,7 @@
 ---
 # Subsystem Requirements for Policy
 #
-# The Policy subsystem owns scopes: base folder, roots, link mode, deny patterns, and the race-safe access decision, and
+# The Policy subsystem owns scopes: base folder, roots, link mode, read-only access, and the race-safe access decision, and
 # the shared command-line options that select them (FileAccessCommandLine).
 
 sections:
@@ -397,44 +397,33 @@ sections:
               The Policy subsystem shall create a folder through the scope: refuse a read-only scope and a file root with
               the Denied fault before anything is walked, decide a link at the name or on the way by the link mode as a
               write does, accept a root spelled directly and a folder that exists as a success that creates nothing, offer
-              a throwing form that returns whether the folder was created and a decision-returning form, and refuse
-              at one place, before the folder is created, a name that a deny pattern of the scope refuses.
+              a throwing form that returns whether the folder was created and a decision-returning form.
             justification: |
               Decomposes FileScope-System-CreateFolder and FileScope-System-CreateFolderLinks (issue 56, decision C15).
               The facade is the only public entry to the creation, and the rules are the walk's and the write's, so a
-              folder cannot be created where a write could not put one. The deny patterns are decided on the real path
-              of the folder that will hold the new one, so a folder is not created in or below a denied folder
-              (FileScope-Policy-DenyPatterns).
+              folder cannot be created where a write could not put one.
             children:
               - FileScope-Policy-Scope-CreateFolder
-              - FileScope-Policy-AccessEvaluator-FolderCreation
             tests:
               - PolicySubsystem_CreateFolder_LinkModesRootAndReadOnly_Decided
-              - PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether
 
           - id: FileScope-Policy-Move
             title: >-
               The Policy subsystem shall move a file, a folder, or a link through the scope as a name operation that
               never follows a link: refuse a read-only scope and a file root with the Denied fault, decide a link or a
               hard-linked name at either end by the name rules, decide a root, a folder that holds a root, and the file
-              of a file root by identity, offer a throwing form and a decision-returning form, and decide the move from
-              both of its ends at one place where the deny patterns of a scope refuse it with the Denied fault.
+              of a file root by identity, and offer a throwing form and a decision-returning form.
             justification: |
-              Decomposes FileScope-System-Move, FileScope-System-MoveLinks, FileScope-System-MoveHardLinks,
-              FileScope-System-MoveRoots, and FileScope-System-DenyPatternsMoves (issues 57 and 58, decisions C15 and
-              C17). The facade is the only public entry to the move, and
+              Decomposes FileScope-System-Move, FileScope-System-MoveLinks, FileScope-System-MoveHardLinks, and
+              FileScope-System-MoveRoots (issue 57, decision C15). The facade is the only public entry to the move, and
               the rules are the walk's, the write's, and the name rules', so a move cannot do what no other operation
               could. The roots are decided by identity, computed at the time of the move from where each root's held
-              handle stands, and a place that cannot be told fails closed. A move is decided against the deny patterns
-              at both ends, and for a folder on its contents too, because moving a folder changes what a pattern
-              anchored to the root matches inside it.
+              handle stands, and a place that cannot be told fails closed.
             children:
               - FileScope-Policy-Scope-Move
-              - FileScope-Policy-AccessEvaluator-MoveEnds
               - FileScope-Policy-RootSet-HoldsRoot
             tests:
               - PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether
-              - PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether
 
           - id: FileScope-Policy-RootsNeverChanged
             title: >-
@@ -521,95 +510,24 @@ sections:
           - id: FileScope-Policy-AccessRules
             title: >-
               The Policy subsystem shall refuse a write, a creation, or a deletion with the Denied fault when the scope
-              allows only reading, and in the within and block modes refuse with the Denied fault every operation on a
-              path that a deny pattern of the scope matches (FileScope-Policy-DenyPatterns).
+              allows only reading.
             justification: |
-              Decomposes FileScope-System-AccessRules. The read-only rule and the deny patterns are both access rules
-              that only refuse; the deny patterns are the options and decisions of FileScope-Policy-DenyPatterns.
+              Decomposes FileScope-System-AccessRules. The read-only rule is an access rule that only refuses.
             children:
               - FileScope-Policy-AccessEvaluator-ReadOnly
               - FileScope-Policy-Scope-ReadOnly
               - FileScope-Policy-Scope-CheckAccess
-              - FileScope-Policy-AccessEvaluator-DenyOpened
             tests:
               - PolicySubsystem_AccessRules_ReadOnlyRefusesChanges
-              - PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether
-
-          - id: FileScope-Policy-DenyPatterns
-            title: >-
-              In the within and block modes the Policy subsystem shall refuse with the Denied fault every opened entry,
-              every folder a change is made in, and every final name an operation uses whose real path below the
-              granting root, or the real path of a folder above it, a deny pattern of the scope matches, deciding on the
-              real path of the held folder and never on a spelling, at the end of the walk and at the final name and
-              never as a gate; refuse an alias-shaped name where an alias could reach a denied entry with the ShortName
-              fault; refuse deny patterns at the follow level with the InvalidOption fault and an invalid pattern with
-              the InvalidPattern fault, before any root is opened; and keep the lexical check free of the decision.
-            justification: |
-              Decomposes FileScope-System-DenyPatterns, FileScope-System-DenyPatternsLinks, FileScope-System-DenyPatternsMoves,
-              and FileScope-System-DenyPatternsAliases (FileScope issue 58, decision C17, threat model R21 and R34). A deny
-              pattern needs the real path of what was reached, and a gate decides before any file system access, so the
-              decision is made where the walk has the real path (the end of the walk, after the checks that make the real
-              path trustworthy, and before the hard-link rule and the spelling check, so a denied entry discloses less) and
-              where an operation names an entry the walk did not open (the final name, before any change and before the
-              entry's metadata is read). A denied name is refused whether or not it exists, so the refusal does not tell
-              whether the entry is there. Check promises no file-system access, so it stays lexical and an allowed check is
-              not a promise. The patterns are validated when the scope is created, where no handle is open to leak, so a
-              pattern that could never match a path below a root cannot silently fail to protect it.
-            children:
-              - FileScope-Policy-ScopeOptions-DenyPatterns
-              - FileScope-Policy-Scope-DenyCreate
-              - FileScope-Policy-Scope-DenyCheck
-              - FileScope-Policy-Scope-DenyRaces
-              - FileScope-Policy-AccessEvaluator-DenyOpened
-              - FileScope-Policy-AccessEvaluator-DenyName
-              - FileScope-Policy-AccessEvaluator-DenyAliases
-              - FileScope-Policy-AccessEvaluator-DenyUnnormalizable
-              - FileScope-Policy-AccessEvaluator-DenyOrder
-              - FileScope-Policy-AccessEvaluator-DenySubtree
-              - FileScope-Policy-PathWalker-DenyReal
-              - FileScope-Policy-PathWalker-DenyLinks
-              - FileScope-Policy-DenyRules-Syntax
-              - FileScope-Policy-DenyRules-InvalidPattern
-              - FileScope-Policy-DenyRules-Unnormalizable
-              - FileScope-Policy-DenyRules-NullArguments
-              - FileScope-Policy-DenyRules-NoPatterns
-              - FileScope-Policy-DenyRules-PrefixRule
-              - FileScope-Policy-DenyRules-FolderPattern
-              - FileScope-Policy-DenyRules-RootNotDenied
-              - FileScope-Policy-DenyRules-EntryAlone
-              - FileScope-Policy-DenyRules-Case
-              - FileScope-Policy-DenyRules-Normalization
-              - FileScope-Policy-DenyRules-Aliases
-              - FileScope-Policy-DenyRules-Anchor
-              - FileScope-Policy-DenyRules-AnyDepth
-              - FileScope-Policy-DenyRules-RealPathLocation
-              - FileScope-Policy-DenyRules-OutsideRoot
-              - FileScope-Policy-DenyRules-Subtree
-              - FileScope-Policy-DenyRules-SubtreeMove
-              - FileScope-Policy-DenyRules-SubtreeLinks
-              - FileScope-Policy-DenyRules-Pruning
-              - FileScope-Policy-DenyRules-OtherMount
-              - FileScope-Policy-DenyRules-UnknownMount
-              - FileScope-Policy-DenyRules-UnclassifiedEntry
-              - FileScope-Policy-DenyRules-SpecialFile
-              - FileScope-Policy-DenyRules-UnreadableFolder
-              - FileScope-Policy-DenyRules-EntryLimit
-              - FileScope-Policy-DenyRules-DepthLimit
-              - FileScope-Policy-DenyRules-Changed
-              - FileScope-Policy-DenyRules-HandlesClosed
-
-            tests:
-              - PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether
 
           - id: FileScope-Policy-FaultPrecedence
             title: >-
               The Policy subsystem shall decide the gates of any operation before it walks anything (the text of the
               path, which includes an alternate data stream, and at the contained levels a short name, a trailing dot
               or space, a network form and a path outside the roots; then, for a change, a read-only scope and a file
-              root with the Denied fault), report the first fault met on the walk, where at each name a link whose own
-              name a deny pattern matches is Denied before the level refuses the link and a path that a deny pattern
-              matches is Denied on the real path of each opened entry before the hard-link rule, then decide the final
-              name of a change (the Windows name rules, the deny patterns, a link at the name), then the rules of the
+              root with the Denied fault), report the first fault met on the walk, where each opened entry is decided
+              in a fixed order that ends with the hard-link rule, then decide the final name of a change (the native
+              name contract, the Windows name rules, a link at the name), then the rules of the
               name's entry (a missing name or a kind that does not fit, a link, a hard-linked name, and the roots by
               identity), and keep Check, which walks nothing, to the gates; a move decides the name rules of both of its
               ends before a missing source.
@@ -617,19 +535,13 @@ sections:
               Decomposes FileScope-System-FaultPrecedence (FileScope issue 55; decision C14, rule G7). A gate needs no
               file system, so a refused scope or root is reported whatever the path holds, and the rules of a name are
               judged only for a path the walk reached; Check promises no file-system access, so it reports the gates and
-              allows what only the walk or the name would refuse. A deny pattern is not a gate, because it needs the
-              real path: it is decided at the link of the walk, at the end of the walk, and at the final name, always
-              before the hard-link rule and before the rule of a link, so a denied entry is reported as denied and not as
-              a link or as hard-linked, for every operation (FileScope issue 58, decision C17). A move reads both names
+              allows what only the walk or the name would refuse. A move reads both names
               before it decides on either, which the order of its oracle pins, and the name rules of its two ends come
               before a missing source.
             children:
               - FileScope-Policy-Scope-FaultPrecedence
-              - FileScope-Policy-AccessEvaluator-DenyOrder
-              - FileScope-Policy-PathWalker-DenyLinks
             tests:
               - PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins
-              - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation
 
           - id: FileScope-Policy-TryForms
             title: >-
@@ -658,19 +570,17 @@ sections:
           - id: FileScope-Policy-Listing
             title: >-
               The Policy subsystem shall list a folder from its handle opened and decided on under the link mode,
-              reporting links as links without resolving them, sorted by ordinal name, and, when a deny pattern of the
-              scope matches a listed entry, omit the entry and report it as a Refused diagnostic with the Denied fault,
-              sorted by ordinal name, and refuse the listing of a denied folder as a whole.
+              reporting links as links without resolving them, sorted by ordinal name, and including an entry whose name
+              has no normalized form.
             justification: |
-              Decomposes FileScope-System-ContainedListing and FileScope-System-DenyPatternsListings. A denied entry is
-              withheld and the withholding is reported, never an absence (FileScope issue 58, decision C17).
+              Decomposes FileScope-System-ContainedListing and FileScope-System-InvalidCodePoints. A listing reports what
+              the folder holds; a name that no pattern can match is still an entry of the folder.
             children:
               - FileScope-Policy-Scope-List
-              - FileScope-Policy-AccessEvaluator-DenyListing
             tests:
               - PolicySubsystem_Listing_OpenedFolderListedWithoutFollowing
               - PolicySubsystem_Listing_EntryOnOtherFileSystem_RefusedUnlessAccepted
-              - PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether
+              - FileScope_List_InvalidCodePointInEntryName_ListedWhileGlobMatchesNothing
 
           - id: FileScope-Policy-Metadata
             title: >-
@@ -819,3 +729,19 @@ sections:
               - FileScope-Policy-FileAccessCommandLine-NoReducedGuarantees
             tests:
               - PolicySubsystem_FileAccessOptions_NetworkAndHardLink_RefusedWithoutOptIn
+
+          - id: FileScope-Policy-NameContract
+            title: >-
+              The Policy subsystem shall check every name component of a written path, of a link target it walks, and of
+              a listed child against the native name contract before the name is looked up, decided on, or acted on, in
+              every link mode, and refuse a violation with the TooLong or InvalidName fault, so that no decision is made
+              on a name the operating system would not act on as written.
+            justification: |
+              Decomposes FileScope-System-NameIntegrity (decision A1): the policy is the first place a name is used, so
+              the contract is applied here as well as at the primitives, and the fault the caller sees is a decision, not
+              an exception from the operating-system layer.
+            children:
+              - FileScope-Policy-AccessEvaluator-NameContract
+              - FileScope-Policy-PathWalker-NameContract
+            tests:
+              - PolicySubsystem_NameContract_EveryLinkMode_OverlongAndInvalidNamesRefusedBeforeAnyChange

@@ -22,4 +22,7 @@ package FileScope_WindowsPrimitives {
 
     // The Windows lexical rules it reports.
     dependency WindowsPrimitives to FileScope_PathSyntax::PathSyntax;
+
+    // The native name contract it enforces before every native call.
+    dependency WindowsPrimitives to FileScope_NativeComponent::NativeComponent;
 }

@@ -51,3 +51,6 @@ no scratch folder created by a test remains after it.
     unchanged (a folder is not turned into a junction) and no folder is created.
   - `LinkCreator_FindLinkAncestor_LinkBetweenRootAndPath_ReturnsLinkNull_WhenNone` - the first link between the root and
     a path is returned, the link itself and the root are not examined, and a path through plain folders returns null.
+  - `LinkCreator_TrySetJunction_OversizedTarget_RefusedNoWrap` (Windows) - a junction target whose reparse buffer would
+    exceed 16 KiB, or whose length a 16-bit field would wrap, is refused with a reason and the folder stays an ordinary
+    folder.

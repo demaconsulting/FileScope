@@ -9,7 +9,7 @@ package FileScope_TreeWalker {
     private import SoftwareItemMetadata::*;
 
     part def TreeWalker {
-        doc /* Walks a folder tree from held handles, opening each listed name relative to its folder without following, pruning, applying the link mode, deciding on every opened entry, not listing below or matching an entry that the deny patterns refuse, and reporting what it could not do, a denied entry included, as a Refused diagnostic (decision C17). */
+        doc /* Walks a folder tree from held handles, opening each listed name relative to its folder without following, pruning, applying the link mode, deciding on every opened entry, silently passing over a listed entry whose name has no normalized form, and reporting what it could not do as a Refused diagnostic. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Traversal/TreeWalker.cs");

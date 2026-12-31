@@ -15,10 +15,10 @@ in the fault-injecting test seam described in the introduction, and in the fail-
 primitives that report no race-safe operations. The fixture trees, link factories, the seams, and the race harness are
 local test support in `test/DemaConsulting.FileScope.Tests/Support/`.
 
-System tests reside in `FileScopeTests.cs` and, for the glob, resource, file-root, file-access, deny-pattern, and
+System tests reside in `FileScopeTests.cs` and, for the glob, resource, file-root, file-access, name, and
 security-matrix scenarios, its partials `FileScopeTests.Glob.cs`, `FileScopeTests.Resources.cs`,
-`FileScopeTests.FileRoots.cs`, `FileScopeTests.FileAccessOptions.cs`, `FileScopeTests.DenyPatterns.cs`, and
-`FileScopeTests.SecurityMatrix.cs` in the `DemaConsulting.FileScope.Tests`
+`FileScopeTests.FileRoots.cs`, `FileScopeTests.FileAccessOptions.cs`, `FileScopeTests.InvalidNames.cs`,
+`FileScopeTests.OverlongNames.cs`, and `FileScopeTests.SecurityMatrix.cs` in the `DemaConsulting.FileScope.Tests`
 project; test names use the prefix `FileScope`.
 
 ## Test Environment
@@ -245,6 +245,16 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
   scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and
   `FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile` (Linux and macOS).
+- **NameIntegrity** (decision A1, release gate finding C1):
+  `FileScope_OverlongName_WithExistingPrefix_TooLongAndPrefixFileUntouched` - with a file `secrets.txt`, a name of
+  32,779 code units that starts with `secrets.txt` is refused with `TooLong` by every operation (write, create,
+  replace, folder creation, three deletions, three moves, open, read, and existence) in every link mode; the predicate
+  of a conditional deletion never runs, the existing file keeps its content, and nothing else is created. On Windows
+  before the fix the write, the replace, and the delete reached the existing file, because the 16-bit native length
+  wrapped the name to `secrets.txt`. The matrix row `spell-write-overlong-name` records the same cell for the write,
+  create, and folder operations (an overlong name is refused with `TooLong` at every level and an existing entry named
+  by its prefix is untouched, on every platform; see *SecurityMatrixOverlongName*), and the portable matrix cells prove
+  that no recorded decision changed (`FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision`).
 - **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported` (creating a block scope on
   primitives without race-safe operations throws `Unsupported`), and
   `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety` (with the opt-in the scope is created, reports no
@@ -312,7 +322,7 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `TryMove` performs the move and marks the decision reduced.
 - **AccessRules**: `FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied` - a read-only within scope reads a
   file, refuses a write with `Denied` and leaves the file unchanged, and `Check` reports the same decisions for read
-  and write access. The deny patterns of an access rule are verified by the scenarios of *Deny Patterns* below.
+  and write access.
 - **ContainedListing**: `FileScope_ContainedList_LinkToOutside_ReportedNotFollowed` - in the within and block modes a
   folder is listed with a link to the outside reported as `Link`, no outside name appears, and listing through the
   link is refused. `FileScope_ContainedList_UnknownEntryTypesProcUnderRoot_RefusedOrMarked` (Ubuntu) and
@@ -458,17 +468,15 @@ safety only, and report their outcome counts.
   scenarios below pin, from `docs/design/introduction.md` (C14, *Fault Precedence*), is: **1. Gates** (no folder is
   opened; a move decides the gates of both paths before it walks either): the text of the path, a read-only scope and a
   file root for a change (`Denied`), then the file-system class of the root when the caller cannot report a reduction;
-  **2. the walk**, one folder at a time, the first fault winning: at each name a link whose own name the deny patterns
-  refuse is `Denied` before the level refuses it, then a link refused by the level, a mount crossing, a missing folder,
-  and on each opened entry the kind, locality, a removed name, the real path under a root, the deny patterns on the real
-  path, the hard-link rule of a read, and the spelling at Block; **3. the final name of a change**: the Windows name
-  rules, the deny patterns on the final name, then a link at the name; **4. the rules of the name's entry**, from its
-  metadata: a missing name and a kind that does not fit, a link the operation acts on as a name, a hard-linked name, and
-  then the roots by identity (C16); **5. the operation's own checks** (`Exists`, `NotEmpty`, for a move the mounts, the
-  roots, a folder moved into itself, an existing destination and then the deny patterns of both ends, and for
-  `DeleteTree` the scan for a denied entry and then, at Block, the scan for a link). The one exception: `Move` reads
-  both names before it decides on either, so the name rules of both ends come before a missing source. The order decides
-  only which reason is given, never whether an operation is allowed.
+  **2. the walk**, one folder at a time, the first fault winning: at each name a link refused by the level, a mount
+  crossing, a missing folder, and on each opened entry the kind, locality, a removed name, the real path under a root,
+  the hard-link rule of a read, and the spelling at Block; **3. the final name of a change**: the native name contract
+  (`InvalidName`, `TooLong`) and the Windows name rules, then a link at the name; **4. the rules of the name's entry**,
+  from its metadata: a missing name and a kind that does not fit, a link the operation acts on as a name, a hard-linked
+  name, and then the roots by identity (C16); **5. the operation's own checks** (`Exists`, `NotEmpty`, for a move the
+  mounts, the roots, a folder moved into itself, and an existing destination, and for `DeleteTree` at Block the scan
+  for a link). The one exception: `Move` reads both names before it decides on either, so the name rules of both ends
+  come before a missing source. The order decides only which reason is given, never whether an operation is allowed.
   `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder link to the outside and a hard-linked
   name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for a path outside the roots, from the
   text of the path), a link on the way is the link's fault (`OutsideRoots` at Within, `LinkRefused` at Block) before the
@@ -478,8 +486,7 @@ safety only, and report their outcome counts.
   Windows. For a move, `FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks` pins the same order for two paths (see
   *MoveFaultOrder*); `FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules` pins it for `Delete` (see
   *DeleteEntry*); `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` pins it for `DeleteTree` (see
-  *DeleteTree*); and `FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation` pins the
-  deny step for every operation (see *DenyPatternsLinks*).
+  *DeleteTree*).
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry** and **DeleteNameRules** (decision C14, rules G1 and G2; the symbolic-link test is skipped without the
@@ -515,11 +522,10 @@ safety only, and report their outcome counts.
   the link and the outside are intact, and Within and Follow remove the link as a name;
   `FileScope_DeleteTree_TreeWithoutLink_DeletedAtEveryLevel` - a guard that passes before and after: a tree with no
   link, deep and wide, is deleted at every level including Block, and a sibling that holds a link is untouched;
-  `FileScope_DeleteTree_LinkInTree_BlockFaultOrderAndUnreadableFolderFailsClosed` - a denied entry in the tree is
-  `Denied` before a link is looked at, a nested root is `NotRegularFile` first, a tree with a link and a folder that
-  cannot be listed is `LinkRefused` (and `Denied` when the scope has deny patterns, as it always was), and the same tree
-  with no link fails with an access denial, in every case with nothing deleted (skipped where the process can list a
-  folder it was denied); `FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed`
+  `FileScope_DeleteTree_LinkInTree_BlockFaultOrderAndUnreadableFolderFailsClosed` - a nested root is `NotRegularFile`
+  before a link in the tree is looked at, a tree with a link and a folder that cannot be listed is `LinkRefused`, and
+  the same tree with no link fails with an access denial, in every case with nothing deleted (skipped where the process
+  can list a folder it was denied); `FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed`
   (**DeleteTreeHardLinkAtName**) - the top name of a tree deletion follows `Delete`: a hard-linked file named at the top
   is `HardLinkRefused` at Within and Block with the fault and message of `Delete` of another name of it and nothing
   removed, is removed as a name at Follow, and is removed at every level when the scope allows hard links, the other
@@ -533,8 +539,8 @@ safety only, and report their outcome counts.
   `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` - the order of rule G7 for `DeleteTree` at Block: a
   read-only scope is `Denied` before anything is walked, a link on the way is the walk's fault naming it, a missing name
   is `NotFound`, a link at the top name is `LinkRefused` and a hard-linked file `HardLinkRefused` (the name rules)
-  before a folder that holds a root is `NotRegularFile` (the roots), and a tree that holds both a denied entry and a
-  link is `Denied` (the deny scan before the scan for a link), with every file and link kept.
+  before a folder that holds a root is `NotRegularFile` (the roots), and a tree that holds a link is `LinkRefused` (the
+  scan for a link, last), with every file and link kept.
 - **RootsNeverChanged** (decision C16, threat model R33; `FileScopeTests.RootProtection.cs`; every test runs at Within
   and Block over `w` (a folder root), `w/a/nested` (a nested folder root, so `w/a` holds a root), and `w/f/leaf.txt` (a
   file root, so `w/f` holds one); only the symbolic-link test needs a privilege on Windows):
@@ -740,106 +746,25 @@ safety only, and report their outcome counts.
   kind it cannot is reported with a reason and is not one the run requires (so a run with `FILESCOPE_REQUIRE_LINKS=1`
   fails for a supported kind the machine cannot create); a link that would leave the workspace throws `PathException`.
 
-### Deny Patterns
+### Invalid Names
 
-The scenarios below are in `FileScopeTests.DenyPatterns.cs`. Each one builds a real temporary tree whose `root` folder
-holds a denied folder (and, where needed, a denied file) and a sibling that is not denied, opens a contained scope with
-`ScopeOptions.DenyPatterns`, and asserts the fault (`Denied` unless another is named) and that nothing was read,
-created, changed, moved, or deleted, by comparing the tree and the content of the denied files with what they were
-before the call. A sibling that is not denied is the control wherever a refusal could otherwise come from a scope that
-refuses everything.
+The scenarios below are in `FileScopeTests.InvalidNames.cs`; the overlong-name scenario of *NameIntegrity* above is in
+`FileScopeTests.OverlongNames.cs`. Each one asserts the fault and that nothing was read, created, changed, moved, or
+deleted by comparing the tree with what it was before the call, and the listing scenarios inject the name through the
+primitives seam so that they run on every platform.
 
-- **DenyPatterns**: `FileScope_DenyPatterns_AtFollow_ThrowsInvalidOption` - the follow mode has no boundary to anchor
-  patterns to, so a scope with deny patterns is refused with `InvalidOption` at creation, while the same options
-  without patterns create the trusted scope;
-  `FileScope_DenyPatterns_EveryOperation_DeniedAtWithinAndBlock` - at Within and at Block the reads and queries, the
-  listing of a denied folder, every write and creation (also of a new name below a denied folder), every deletion (the
-  predicate of a conditional deletion never runs), and both ends of a move are `Denied`, with nothing created, changed,
-  moved, or deleted, and the sibling works (this scenario is also evidence for *AccessRules*);
-  `FileScope_DenyPatterns_DeniedAncestor_DeniesEverythingBelowIncludingNewNames` - a pattern that matches a folder
-  denies everything below it, including names that do not exist yet: a write, a creation, a folder creation, and a move
-  into a missing chain below a denied folder, whether the denied folder exists or not, are refused before any folder is
-  created;
-  `FileScope_DenyPatterns_NestedRoots_AnchoredToDeepestRoot` - with a nested root, a pattern is anchored to the deepest
-  root that grants the access, so the outer-anchored spelling does not match below the inner root and the inner-anchored
-  one does;
-  `FileScope_DenyPatterns_NoPatterns_BehaviorUnchanged` - the control: without deny patterns the operations that a
-  pattern refuses are allowed in every link mode, so the default path is untouched.
-- **DenyPatternsLinks**: `FileScope_DenyPatterns_LinkIntoDeniedFolder_DeniedAtWithin_LinkRefusedAtBlock` - a link into a
-  denied folder is decided on its target's real path: at Within the read, the listing, and the write through the link
-  are `Denied` and nothing behind the link is read or written, and at Block the link itself (its own name allowed) is
-  `LinkRefused` before anything behind it is looked at;
-  `FileScope_DenyPatterns_WriteThroughLinkToDeniedTarget_DeniedAtWithin` - a write through a link to a file in a denied
-  folder, and through a link to a denied name in an allowed folder, is `Denied` and the target keeps its content (a
-  symbolic link to a file needs a privilege on Windows, where the scenario is skipped without it and failed instead
-  where the run requires links);
-  `FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation` (decision C14, rule G7:
-  deny first, needs no privilege on Windows, which uses a junction) - with `other/.git` a link to the allowed folder
-  `other` and `.git` denied, a read and a listing are `Denied` at Block, where the walk would otherwise refuse the link
-  (`LinkRefused`), and at Within follow the link and decide on the real path of the target, which is allowed; every
-  change (a write, an exclusive creation, a folder creation, `Delete`, `DeleteIf`, `DeleteEmptyFolder`, `DeleteTree`,
-  and a move with the name as the source and as the destination) is `Denied` by its written name at both levels, and
-  nothing is read, written, removed, or moved; `FileScope_DenyPatterns_HardLinkIntoDeniedFile_RefusedByDefault` - the
-  documented residual: the allowed name of a hard link to a denied file is `HardLinkRefused` by default, so the file
-  is not read under another name (`Denied` where the real path of a hard-linked file may name any of its links, on
-  macOS, also with `AllowHardLinks`), and with `AllowHardLinks` the other name reads the file where the name is told
-  (deny decides by name) while the denied name itself stays `Denied`.
-- **DenyPatternsMoves**: `FileScope_DenyPatterns_MoveIntoAndOutOfDeniedArea_Denied` - a file moved into a denied area
-  (also one that does not exist yet) and a file or a folder moved out of one are `Denied`, and nothing is created or
-  moved; `FileScope_DenyPatterns_FolderMove_AnchorShift_RefusedWhenSubtreeHoldsDenied` - a root-anchored pattern stops
-  matching when an ancestor moves (`docs` to `pub` would make `pub/secrets`) and starts matching when a folder moves
-  under a name (`tmp/docs` to `docs`), so both moves are refused while the subtree holds a denied entry, a folder that
-  no pattern could match below is moved, and the refused folder stays where it was;
-  `FileScope_DenyPatterns_FolderMove_NameAnchoredPatternSurvivesMove` - a name-anchored pattern survives a move: a file
-  moves between allowed folders, a folder that holds the denied name anywhere below it cannot move, and the denied name
-  cannot be renamed away; `FileScope_DenyPatterns_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted` - a tree
-  deletion is refused up front when the subtree holds a denied entry at any depth and nothing is deleted (not even
-  the entries that are not denied), while a tree without one is deleted;
-  `FileScope_DenyPatterns_UnreadableSubfolder_DeleteTreeAndMoveRefusedNothingChanged` - a tree deletion and a move of
-  a folder whose subtree holds a folder that cannot be listed (skipped when the process can list it anyway) are
-  refused with `Denied` and change nothing.
-- **DenyPatternsListings**: `FileScope_DenyPatterns_ListingAndGlob_DeniedEntriesReportedAsDiagnostics` - a listing
-  leaves a denied entry out and names it in `ScopedListing.Diagnostics` as `Refused` with `Denied`, and a glob neither
-  matches nor lists below a denied folder and names the folder or the file in its diagnostics, so nothing is silently
-  omitted.
-- **DenyPatternsAliases**: `FileScope_DenyPatterns_CaseVariants_Denied` - every case variant of the folder, the file,
-  and the pattern's own spelling is denied at Within and Block on every platform (on a case-sensitive file system the
-  variants are other, equally denied names);
-  `FileScope_DenyPatterns_Windows_ShortNameAliasOfDeniedName_Refused` (Windows; skipped where
-  8.3 names are disabled on the volume) - a written alias of a denied name is `ShortName` at the lexical gate, and a
-  junction whose target text is the alias of the denied folder is decided on the long real path and is `Denied`
-  (`LinkRefused` at Block); `FileScope_DenyPatterns_Windows_ShortNameAliasInLinkTarget_Refused` (Windows; needs a
-  symbolic link to a file and 8.3 names) - a link whose target's final name is the alias of a denied name is `ShortName`
-  at Within (the name is text and is never resolved to a real path, so only its shape can be judged) and
-  `LinkRefused` at Block, and the target keeps its content;
-  `FileScope_DenyPatterns_Windows_ExtendedPrefixTrailingDotSpaceAndStream_CannotAvoidDeny` (Windows) - the `\\?\` prefix
-  of a denied path is `Denied` (the same entry, decided on its real path), a trailing dot or space is `InvalidName`, an
-  alternate data stream is `AlternateStream`, and the content is never read through any of them;
-  `FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName` (Ubuntu and macOS; skipped on Windows,
-  where the lexical gate refuses every written alias shape first) - on a file system that is not local (accepted only
-  with reduced guarantees) a name shaped like a short alias is `ShortName` where an alias could name a denied entry,
-  while the same name on a local file system is an ordinary name;
-  `FileScope_DenyPatterns_FatFileSystem_AliasOfDeniedName_RefusedAsShortNameLikeWindows` (Ubuntu and macOS; skipped on
-  Windows) - issue 38: with the localities that the Linux and macOS classifiers report for a FAT volume (`f_type` 0x4D44
-  and the type name `msdos`, asserted not to be `Local`) the alias `LONGFI~1.TXT` of a denied long name is `ShortName`
-  for a write, an exclusive creation, a deletion, and a move, the long name stays `Denied`, an ordinary name works, and
-  the alias-shaped name on a local file system is an ordinary name; nothing is created or changed.
 - **InvalidCodePoints** (issue 44): `FileScope_InvalidCodePointPattern_EveryEntryPoint_InvalidPattern` - a lone high
-  surrogate, a lone low surrogate, and U+FFFE in a pattern are `InvalidPattern` from `GlobPattern.Parse`, from a pattern
-  list used for a glob, and from the deny patterns of a scope;
-  `FileScope_PlainMatching_InvalidCodePointInName_MatchesNothingNeverThrows` - without deny patterns such a name
-  (injected into a listing) matches no pattern and is not selected by a glob, and nothing throws;
-  `FileScope_DenyPatterns_InvalidCodePointInEntryName_FailsClosedInListGlobScanAndMove` - with deny patterns such an
-  entry is left out of a listing and reported `Denied`, reported as a refused glob entry (both with the unnormalizable
-  hint in the diagnostic's message), and refuses a tree deletion
-  and a folder move of its folder with `Denied` and the unnormalizable hint, changing nothing;
-  `FileScope_DenyPatterns_InvalidCodePointInFinalName_DeniedBeforeAnyChange` - as a final name it is `Denied` for a
-  write, an exclusive creation, a folder creation, a chain, a deletion, and a move, before anything is changed, while an
-  ordinary new name works; `FileScope_DenyPatterns_InvalidCodePointNameOnDisk_DeniedFailClosed` (Windows; NTFS stores an
-  unpaired surrogate, so this is the real thing) - a real file and folder named so are `Denied` with the unnormalizable
-  hint by a read of the final name, by a read and a listing through the folder (its real path has the name), left out
-  of a listing, refused by a glob and a tree deletion (each with the hint), and without deny patterns match nothing
-  and throw nothing.
+  surrogate, a lone low surrogate, and U+FFFE in a pattern are `InvalidPattern` from `GlobPattern.Parse` and from a
+  pattern list used for a glob, and nothing else is thrown;
+  `FileScope_PlainMatching_InvalidCodePointInName_MatchesNothingNeverThrows` - such a name (injected into a listing)
+  matches no pattern and is not selected by a glob, which reports no diagnostic for it, and nothing throws;
+  `FileScope_List_InvalidCodePointInEntryName_ListedWhileGlobMatchesNothing` - in every link mode a listing returns
+  every entry of the folder, including the one whose name has no normalized form, while a glob over the same folder
+  matches nothing for it and reports no diagnostic;
+  `FileScope_InvalidCodePointInFinalName_RefusedWithInvalidNameBeforeAnyChange` (Ubuntu and macOS; skipped on Windows,
+  where NTFS can store an unpaired surrogate and the name is legal) - a written final name with an unpaired surrogate
+  is `InvalidName` for a write, an exclusive creation, a folder creation, a chain, a deletion, and a move, in every
+  link mode, before anything is changed, while an ordinary new name works.
 
 ### Security Matrix
 
@@ -877,21 +802,17 @@ fact skips as a whole only when no cell of its group could run and only after ev
   (`ShortName`, skipped where 8.3 names are disabled); and
   `FileScope_SecurityMatrix_CaseInsensitiveCells_GiveTheRecordedDecision` (Windows and macOS, skipped where the volume
   tells names apart by case) the case variants.
-- **SecurityMatrixUnnormalizableNames** (issue 44): the deny-pattern rows about a name with no Unicode normalization
-  form, in `docs/security_model/security-matrix.yaml`. The rows that need no particular file system run in
-  `FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision`: a final name with an unpaired surrogate or U+FFFE is
-  `Denied` at `Within` and `Block` for a write, a chain, an exclusive creation, a folder creation, a deletion, and a
-  move (and a configuration error at `Follow`, which takes no deny patterns), a listing that holds such an entry
-  (injected through the primitives seam) leaves it out and reports it, and a tree deletion or a folder move of that
-  folder is `Denied` and changes nothing. `FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision`
-  (Windows; NTFS stores an unpaired surrogate, skipped where the volume does not keep one) runs the real entries: a read
-  of the file, a read and a listing through the folder, and a tree deletion are `Denied`, a listing of the folder
-  reports the names, and the control row reads the same entries at all three levels where no deny pattern is set.
-- **SecurityMatrixFatAlias** (issue 38): the row `deny-fat-alias-arg`, run by
-  `FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision` - with a file system that is not local (the
-  locality is injected through the primitives seam, as the classification of a FAT volume gives it) and
-  `AcceptReducedGuarantees`, the 8.3 alias of a denied name is `ShortName` at `Within` and `Block` for a write, an
-  exclusive creation, a deletion, and a move, and nothing is created.
+- **SecurityMatrixUnnormalizableNames** (issue 44): the row `read-name-without-normalized-form` (tier 5), about a name
+  with no Unicode normalization form, in `docs/security_model/security-matrix.yaml`. It needs a volume that keeps an
+  unpaired surrogate in a name (NTFS), so `FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision`
+  runs it and skips where the volume does not keep one: a read of a real file and of a file in a real folder whose names
+  have an unpaired surrogate is allowed at every level, because such a name is no reason to refuse an entry that the
+  file system holds (it only matches no glob pattern).
+- **SecurityMatrixOverlongName** (decision A1): the spelling `spell-write-overlong-name`, run by
+  `FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision` - 32,768 characters appended to the name of the
+  existing file of the base row `write-plain-replaced` is refused with `TooLong` at every level and by every form of a
+  write, the existing file named by the prefix is untouched, and nothing is created; the row needs no particular
+  platform.
 - **LevelsMonotonicStricterLevel**: `FileScope_SecurityMatrix_ObservedDecisions_NeverLooserAtAStricterLevel` - on the
   observed decisions of the cells that ran, in every row once a level refuses every stricter level that ran refuses.
 - **LevelsMonotonicTiers**: `FileScope_SecurityMatrix_ObservedTiers_FirstRefusingLevelNeverStricterDownTheTiers` - going

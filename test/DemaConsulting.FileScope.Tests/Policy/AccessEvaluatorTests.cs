@@ -30,6 +30,78 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a written path with a component that does not satisfy the native name contract is refused in
+    ///     every mode, before any other decision uses it: an over-long name is TooLong (a name that the native call
+    ///     would truncate to another name must never reach it), and a name with a character that the rules of the
+    ///     platform never allow, or an unpaired surrogate on Linux and macOS, is InvalidName.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWritten_ComponentContract_RefusedInEveryMode()
+    {
+        // Arrange: Windows rules and POSIX rules, every link mode
+        var overlongWindows = "secrets.txt" + new string('x', 32768);
+        using var windowsFollow = Open(LinkMode.Follow, PathRules.Windows, @"C:\root");
+        using var windowsWithin = Open(LinkMode.Within, PathRules.Windows, @"C:\root");
+        using var windowsBlock = Open(LinkMode.Block, PathRules.Windows, @"C:\root");
+        using var posixFollow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var posixWithin = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var posixBlock = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var windows = new[] { windowsFollow, windowsWithin, windowsBlock };
+        var posix = new[] { posixFollow, posixWithin, posixBlock };
+
+        // Act / Assert
+        Assert.Multiple(windows.SelectMany(scope => new (string Path, PathFault Fault)[]
+        {
+            ("docs\\" + overlongWindows, PathFault.TooLong),
+            ("docs/" + new string('a', 256), PathFault.TooLong),
+            ("docs/a*b", PathFault.InvalidName),
+            ("docs/a?b.txt", PathFault.InvalidName),
+            ("docs/a<b", PathFault.InvalidName),
+        }.Select(c => (Action)(() =>
+            Assert.True(c.Fault == Check(scope, c.Path).Fault, c.Path.Length > 40 ? c.Path[..40] : c.Path))))
+            .Concat(posix.SelectMany(scope => new (string Path, PathFault Fault)[]
+            {
+                ("docs/" + new string('a', 256), PathFault.TooLong),
+                ("docs/" + new string('\u00E9', 128), PathFault.TooLong),
+                ("docs/a\uD800b", PathFault.InvalidName),
+            }.Select(c => (Action)(() => Assert.Equal(c.Fault, Check(scope, c.Path).Fault)))))
+            .ToArray());
+
+        // Assert: a name at the limit, and '.' and '..' components, are not refused by the contract
+        Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/" + new string('a', 255)).IsAllowed));
+        Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/./a/../b").IsAllowed));
+    }
+    /// <summary>
+    ///     Validates that a name that has no valid text form is refused with the plain contract fault, whatever the
+    ///     scope holds: under POSIX rules an unpaired surrogate (how bytes that are not valid UTF-8 are listed) is
+    ///     InvalidName, an over-long name is TooLong, and a NUL is InvalidName; under Windows rules, which store any
+    ///     sequence of code units, an unpaired surrogate satisfies the contract; an ordinary name is allowed.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckName_NameWithoutTextForm_PlainContractFault()
+    {
+        // Arrange: POSIX rules and Windows rules
+        using var posix = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var windows = Open(LinkMode.Within, PathRules.Windows, @"C:\root");
+
+        // Act
+        var unpaired = posix.Evaluator.CheckName("a\uD800b", "docs/a?b");
+        var overlong = posix.Evaluator.CheckName(new string('a', 256), "docs/long");
+        var nul = posix.Evaluator.CheckName("a\0b", "docs/nul");
+        var fine = posix.Evaluator.CheckName("a.txt", "docs/a.txt");
+        var windowsUnpaired = windows.Evaluator.CheckName("a\uD800b", "docs/a?b");
+
+        // Assert
+        Assert.Equal(PathFault.InvalidName, unpaired.Fault);
+        Assert.Equal(PathFault.TooLong, overlong.Fault);
+        Assert.Equal(PathFault.InvalidName, nul.Fault);
+        Assert.True(fine.IsAllowed);
+        Assert.True(windowsUnpaired.IsAllowed);
+        Assert.Throws<ArgumentNullException>(() => posix.Evaluator.CheckName(null!, "x"));
+        Assert.Throws<ArgumentNullException>(() => posix.Evaluator.CheckName("x", null!));
+    }
+
+    /// <summary>
     ///     Validates that short names and trailing dots or spaces are refused in the contained modes only.
     /// </summary>
     [Fact]
@@ -931,590 +1003,6 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
-    ///     Validates that the deny patterns decide the real path of an opened entry below its root: the entry, and
-    ///     everything below a folder that matches, are denied; a sibling and the root itself are allowed.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_DenyPattern_RealPathBelowRoot_Denied()
-    {
-        // Arrange
-        var folder = new EntryFacts(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
-        using var scope = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", ["secrets/**", "**/.git"]);
-
-        // Act
-        var entry = scope.CheckOpened(File1, "/root/secrets/key.pem", null, null, OpenIntent.ReadFile, "secrets/key.pem");
-        var deep = scope.CheckOpened(File1, "/root/secrets/a/b/c.txt", null, null, OpenIntent.ReadFile, "x");
-        var folderItself = scope.CheckOpened(folder, "/root/secrets", null, null, OpenIntent.ReadFolder, "secrets");
-        var nameAnchored = scope.CheckOpened(File1, "/root/a/b/.git/config", null, null, OpenIntent.ReadFile, "x");
-        var sibling = scope.CheckOpened(File1, "/root/pub/key.pem", null, null, OpenIntent.ReadFile, "pub/key.pem");
-        var root = scope.CheckOpened(folder, "/root", null, null, OpenIntent.ReadFolder, ".");
-
-        // Assert
-        Assert.All(
-            new[] { entry, deep, folderItself, nameAnchored },
-            decision =>
-            {
-                Assert.Equal(PathFault.Denied, decision.Fault);
-                Assert.False(decision.IsAllowed);
-            });
-        Assert.True(sibling.IsAllowed);
-        Assert.True(root.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates that case cannot avoid a pattern: a real path that differs from the pattern only by case, as a
-    ///     case-insensitive Linux or macOS volume reports the spelling looked up, and a decomposed Unicode spelling are
-    ///     denied.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_CaseVariantRealPath_Denied()
-    {
-        // Arrange
-        using var scope = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", ["secrets/**", "caf\u00e9/**"]);
-
-        // Act / Assert
-        foreach (var real in new[] { "/root/SECRETS/Key.PEM", "/root/Secrets", "/root/sEcReTs/a/b", "/root/cafe\u0301/x", "/root/CAF\u00c9/x" })
-        {
-            Assert.Equal(PathFault.Denied, scope.CheckOpened(File1, real, null, null, OpenIntent.ReadFile, "x").Fault);
-        }
-
-        Assert.True(scope.CheckOpened(File1, "/root/secret/key", null, null, OpenIntent.ReadFile, "x").IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates the place of the deny step: after the real path is known to be under a root and before the hard-link
-    ///     refusal and the block-mode spelling check, so a denied entry that is also hard-linked or renamed is Denied, not
-    ///     HardLinkRefused or Changed, and an entry outside every root is still OutsideRoots.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst()
-    {
-        // Arrange: the same evaluators with and without the pattern
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
-        using var denying = OpenScripted(primitives, LinkMode.Block, "/root", ["secrets/**"]);
-        using var plain = OpenScripted(primitives, LinkMode.Block, "/root", []);
-        var linked = File1 with { LinkCount = 2 };
-
-        // Act
-        var hardLinkedPlain = plain.CheckOpened(linked, "/root/secrets/f", null, null, OpenIntent.ReadFile, "f");
-        var hardLinkedDenied = denying.CheckOpened(linked, "/root/secrets/f", null, null, OpenIntent.ReadFile, "f");
-        var renamedPlain = plain.CheckOpened(File1, "/root/secrets/f", plain.Roots.Roots[0], ["pub", "f"], OpenIntent.ReadFile, "pub/f");
-        var renamedDenied = denying.CheckOpened(File1, "/root/secrets/f", denying.Roots.Roots[0], ["pub", "f"], OpenIntent.ReadFile, "pub/f");
-        var outside = denying.CheckOpened(File1, "/elsewhere/secrets/f", null, null, OpenIntent.ReadFile, "f");
-
-        // Assert
-        Assert.Equal(PathFault.HardLinkRefused, hardLinkedPlain.Fault);
-        Assert.Equal(PathFault.Denied, hardLinkedDenied.Fault);
-        Assert.Equal(PathFault.Changed, renamedPlain.Fault);
-        Assert.Equal(PathFault.Denied, renamedDenied.Fault);
-        Assert.Equal(PathFault.OutsideRoots, outside.Fault);
-    }
-
-    /// <summary>
-    ///     Validates that the pattern is anchored to the deepest root that contains the real path: with a nested root, the
-    ///     outer-anchored spelling does not match below the inner root and the inner-anchored one does.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_NestedRoot_AnchoredToDeepestRoot()
-    {
-        // Arrange: root and root/docs are both roots
-        using var tree = new TestTree();
-        tree.Write("docs/secrets/key.txt");
-        using var outer = OpenDenying(tree, LinkMode.Within, [".", "docs"], ["docs/secrets/**"]);
-        using var inner = OpenDenying(tree, LinkMode.Within, [".", "docs"], ["secrets/**"]);
-        var real = tree.R("docs/secrets/key.txt");
-
-        // Act
-        var outerAnchored = outer.CheckOpened(File1, real, null, null, OpenIntent.ReadFile, "x");
-        var innerAnchored = inner.CheckOpened(File1, real, null, null, OpenIntent.ReadFile, "x");
-        var outerFile = outer.CheckOpened(File1, tree.R("docs/secrets/key.txt"), null, null, OpenIntent.ReadFile, "x");
-
-        // Assert
-        Assert.True(outerAnchored.IsAllowed);
-        Assert.Equal(PathFault.Denied, innerAnchored.Fault);
-        Assert.True(outerFile.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates that the key of an entry reached through a file root is its leaf name, which a pattern can deny.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_FileRoot_LeafNameDenied()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        tree.Write("README.md");
-        using var denying = OpenDenying(tree, LinkMode.Within, ["README.md"], ["readme.md"]);
-        using var other = OpenDenying(tree, LinkMode.Within, ["README.md"], ["license.*"]);
-        var leaf = denying.Roots.Roots[0];
-        var facts = new EntryFacts(EntryKind.File, 1, leaf.LeafIdentity!.Value, FileSystemLocality.Local);
-
-        // Act
-        var denied = denying.CheckOpened(facts, tree.R("README.md"), leaf, ["README.md"], OpenIntent.ReadFile, "README.md");
-        var allowed = other.CheckOpened(facts, tree.R("README.md"), other.Roots.Roots[0], ["README.md"], OpenIntent.ReadFile, "README.md");
-
-        // Assert
-        Assert.Equal(PathFault.Denied, denied.Fault);
-        Assert.True(allowed.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates that, where the real path of a hard-linked file may name another link (macOS), the deny rules cannot
-    ///     be decided and a hard-linked file is denied (fail closed), while without deny patterns the walk alone decides.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_AmbiguousHardLinkPathWithDenyPatterns_FailsClosed()
-    {
-        // Arrange: hard links are allowed, so only the deny rules could refuse the file
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix, HardLinkPathsAmbiguous = true };
-        using var denying = OpenScripted(primitives, LinkMode.Within, "/root", ["secrets/**"], allowHardLinks: true);
-        using var plain = OpenScripted(primitives, LinkMode.Within, "/root", [], allowHardLinks: true);
-        var linked = File1 with { LinkCount = 2 };
-
-        // Act
-        var denied = denying.CheckOpened(linked, "/outside/f", null, null, OpenIntent.ReadFile, "f");
-        var walkOnly = plain.CheckOpened(linked, "/outside/f", null, null, OpenIntent.ReadFile, "f");
-        var single = denying.CheckOpened(File1, "/root/pub/f", null, null, OpenIntent.ReadFile, "f");
-
-        // Assert
-        Assert.Equal(PathFault.Denied, denied.Fault);
-        Assert.True(walkOnly.IsAllowed);
-        Assert.True(single.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates the alias rule for a real path read from a handle on a file system that is not local (a scope accepts
-    ///     one only with reduced guarantees), where the path may be echoed as looked up: a segment shaped like a short
-    ///     (8.3) alias is refused with ShortName, on any operating system; the same name on a local file system is an
-    ///     ordinary name, and under Windows rules, whose handles report the long name, no segment is judged by its shape.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_AliasShapeOnNonLocalFileSystem_ShortName()
-    {
-        // Arrange
-        var network = File1 with { Locality = FileSystemLocality.Network };
-        using var posix = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", ["secrets/**"], acceptReduced: true);
-        using var windows = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Windows }, LinkMode.Within, @"C:\root", ["secrets/**"], acceptReduced: true);
-
-        // Act
-        var alias = posix.CheckOpened(network, "/root/SECRET~1/f.txt", null, null, OpenIntent.ReadFile, "x");
-        var ordinary = posix.CheckOpened(network, "/root/pub/f.txt", null, null, OpenIntent.ReadFile, "x");
-        var local = posix.CheckOpened(File1, "/root/SECRET~1/f.txt", null, null, OpenIntent.ReadFile, "x");
-        var denied = posix.CheckOpened(network, "/root/secrets/f.txt", null, null, OpenIntent.ReadFile, "x");
-        var windowsHandle = windows.CheckOpened(network, @"C:\root\SECRET~1\f.txt", null, null, OpenIntent.ReadFile, "x");
-
-        // Assert
-        Assert.Equal(PathFault.ShortName, alias.Fault);
-        Assert.True(ordinary.IsAllowed);
-        Assert.True(local.IsAllowed);
-        Assert.Equal(PathFault.Denied, denied.Fault);
-        Assert.True(windowsHandle.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates that a scope without deny patterns decides an opened entry exactly as before: the same real paths
-    ///     the patterns refuse are allowed, and the evaluator reports no deny rules.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckOpened_NoPatterns_IdenticalToToday()
-    {
-        // Arrange
-        using var scope = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", []);
-
-        // Act / Assert
-        Assert.False(scope.Evaluator.HasDenyRules);
-        Assert.True(scope.Evaluator.Deny.IsEmpty);
-        Assert.True(scope.CheckOpened(File1, "/root/secrets/key.pem", null, null, OpenIntent.ReadFile, "x").IsAllowed);
-        Assert.True(scope.CheckOpened(File1, "/root/SECRET~1/key.pem", null, null, OpenIntent.ReadFile, "x").IsAllowed);
-        Assert.Empty(scope.Evaluator.DeniedListedNames("/root", [new DirectoryEntry("secrets", EntryKind.Folder)]));
-    }
-
-    /// <summary>
-    ///     Validates the decision on the names an operation will use below a held folder: the real path of the folder plus
-    ///     the names is matched, a name is denied whether or not it exists, a chain of names is decided together, and a
-    ///     scope without deny patterns decides nothing.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckDeniedName_NewNameAndChain_DecidedOnRealPathOfFolder()
-    {
-        // Arrange: root/docs exists; docs/secrets does not
-        using var tree = new TestTree();
-        tree.Folder("docs");
-        using var denying = OpenDenying(tree, LinkMode.Within, ["."], ["docs/secrets/**", "**/*.pem"]);
-        using var plain = OpenDenying(tree, LinkMode.Within, ["."], []);
-        using var docs = denying.Roots.Primitives.OpenRoot(tree.R("docs"));
-
-        // Act
-        var missingDenied = denying.Evaluator.CheckDeniedName(docs, ["secrets"], "docs/secrets");
-        var chain = denying.Evaluator.CheckDeniedName(docs, ["secrets", "new", "f.txt"], "docs/secrets/new/f.txt");
-        var byName = denying.Evaluator.CheckDeniedName(docs, ["key.PEM"], "docs/key.PEM");
-        var allowed = denying.Evaluator.CheckDeniedName(docs, ["fresh", "f.txt"], "docs/fresh/f.txt");
-        var noPatterns = plain.Evaluator.CheckDeniedName(docs, ["secrets"], "docs/secrets");
-
-        // Assert
-        Assert.Equal(PathFault.Denied, missingDenied.Fault);
-        Assert.Equal(PathFault.Denied, chain.Fault);
-        Assert.Equal(PathFault.Denied, byName.Fault);
-        Assert.True(allowed.IsAllowed);
-        Assert.True(noPatterns.IsAllowed);
-        Assert.Throws<ArgumentNullException>(() => denying.Evaluator.CheckDeniedName(null!, ["a"], "a"));
-    }
-
-    /// <summary>
-    ///     Validates the alias rule for a name that is text: under Windows rules, and on a file system that is not local,
-    ///     a name shaped like a short (8.3) alias is refused with ShortName, because it could name a denied entry and is
-    ///     never resolved to a real path; on a local POSIX file system it is an ordinary name.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckDeniedName_AliasShapedText_ShortNameUnderWindowsRulesAndNonLocal()
-    {
-        // Arrange
-        var windowsPrimitives = new ScriptedPrimitives { Rules = PathRules.Windows };
-        var posixPrimitives = new ScriptedPrimitives { Rules = PathRules.Posix };
-        var nonLocalPrimitives = new ScriptedPrimitives { Rules = PathRules.Posix };
-        nonLocalPrimitives.Facts["/root/docs"] = File1 with { Kind = EntryKind.Folder, Locality = FileSystemLocality.Network };
-        using var windows = OpenScripted(windowsPrimitives, LinkMode.Within, @"C:\root", ["**/*.pem"]);
-        using var posix = OpenScripted(posixPrimitives, LinkMode.Within, "/root", ["**/*.pem"]);
-        using var nonLocal = OpenScripted(nonLocalPrimitives, LinkMode.Within, "/root", ["**/*.pem"], acceptReduced: true);
-        windowsPrimitives.Existing.Add(@"C:\root\docs");
-        posixPrimitives.Existing.Add("/root/docs");
-        nonLocalPrimitives.Existing.Add("/root/docs");
-        using var windowsDocs = windows.Roots.Primitives.OpenRoot(@"C:\root\docs");
-        using var posixDocs = posix.Roots.Primitives.OpenRoot("/root/docs");
-        using var nonLocalDocs = nonLocal.Roots.Primitives.OpenRoot("/root/docs");
-
-        // Act
-        var onWindows = windows.Evaluator.CheckDeniedName(windowsDocs, ["LONGKE~1.TXT"], "x");
-        var onPosix = posix.Evaluator.CheckDeniedName(posixDocs, ["LONGKE~1.TXT"], "x");
-        var onNonLocal = nonLocal.Evaluator.CheckDeniedName(nonLocalDocs, ["LONGKE~1.TXT"], "x");
-        var ordinaryOnNonLocal = nonLocal.Evaluator.CheckDeniedName(nonLocalDocs, ["plain.txt"], "x");
-
-        // Assert
-        Assert.Equal(PathFault.ShortName, onWindows.Fault);
-        Assert.True(onPosix.IsAllowed);
-        Assert.Equal(PathFault.ShortName, onNonLocal.Fault);
-        Assert.True(ordinaryOnNonLocal.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates the alias rule on a FAT file system under POSIX rules (issue 38): a FAT volume (vfat or msdos on
-    ///     Linux, msdos on macOS) finds an entry by its short alias as well as by its long name, and is classified by the
-    ///     primitives' own type detection, never as local, so a name shaped like an alias is refused with ShortName where
-    ///     deny patterns are set, while the same name on a local ext4 or APFS volume is an ordinary name. The decision
-    ///     comes from the detected type, never from the text of the path.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckDeniedName_FatFileSystemUnderPosixRules_AliasShapedNameShortName()
-    {
-        // Arrange: the localities that the Linux and macOS classifiers report for the FAT family and for local volumes
-        var vfat = LinuxPrimitives.ClassifyFileSystemType(0x4D44UL);
-        var msdos = MacPrimitives.ClassifyFileSystem("msdos", 0x00001000, 0);
-        var ext4 = LinuxPrimitives.ClassifyFileSystemType(0xEF53UL);
-        var apfs = MacPrimitives.ClassifyFileSystem("apfs", 0x00001000, 0);
-        Assert.Equal(FileSystemLocality.Local, ext4);
-        Assert.Equal(FileSystemLocality.Local, apfs);
-        Assert.NotEqual(FileSystemLocality.Local, vfat);
-        Assert.NotEqual(FileSystemLocality.Local, msdos);
-        var outcomes = new List<string>();
-
-        foreach (var locality in new[] { vfat, msdos, ext4, apfs })
-        {
-            var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
-            primitives.Facts["/root/docs"] = File1 with { Kind = EntryKind.Folder, Locality = locality };
-            using var scope = OpenScripted(primitives, LinkMode.Within, "/root", ["docs/LongFileName.txt"], acceptReduced: true);
-            primitives.Existing.Add("/root/docs");
-            using var docs = scope.Roots.Primitives.OpenRoot("/root/docs");
-
-            // Act
-            var alias = scope.Evaluator.CheckDeniedName(docs, ["LONGFI~1.TXT"], "docs/LONGFI~1.TXT");
-            var longName = scope.Evaluator.CheckDeniedName(docs, ["LongFileName.txt"], "docs/LongFileName.txt");
-            outcomes.Add($"{alias.Fault}/{longName.Fault}");
-        }
-
-        // Assert: the alias is refused on FAT (its long name is denied by the pattern), and is an ordinary name elsewhere
-        Assert.Equal(["ShortName/Denied", "ShortName/Denied", "None/Denied", "None/Denied"], outcomes);
-    }
-
-    /// <summary>Names with a code point that has no normalized form, built in code (an attribute cannot hold an unpaired surrogate).</summary>
-    public static readonly TheoryData<string> InvalidNames = ["a\uD800b", "a\uDC00b", "a\uFFFEb"];
-
-    /// <summary>
-    ///     Validates that a name with a code point that has no normalized form (a lone surrogate or U+FFFE, which NTFS
-    ///     can store) is refused with Denied and the unnormalizable hint where deny patterns are set, whether it is the
-    ///     final name, one of a chain, or a listed name, and never throws; a scope without patterns decides nothing
-    ///     (issue 44).
-    /// </summary>
-    /// <param name="name">A name with an invalid code point.</param>
-    [Theory]
-    [MemberData(nameof(InvalidNames))]
-    public void AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed(string name)
-    {
-        // Arrange
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Posix };
-        using var denying = OpenScripted(primitives, LinkMode.Within, "/root", ["**/*.pem"]);
-        using var plain = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", []);
-        primitives.Existing.Add("/root/docs");
-        using var docs = denying.Roots.Primitives.OpenRoot("/root/docs");
-        DirectoryEntry[] entries = [new(name, EntryKind.File), new("ok.txt", EntryKind.File)];
-
-        // Act
-        var final = denying.Evaluator.CheckDeniedName(docs, [name], "docs/x");
-        var chain = denying.Evaluator.CheckDeniedName(docs, ["ok", name, "f.txt"], "docs/ok/x/f.txt");
-        var ordinary = denying.Evaluator.CheckDeniedName(docs, ["ok.txt"], "docs/ok.txt");
-        var listed = denying.Evaluator.DeniedListedNames("/root/docs", entries);
-        var realPath = denying.Evaluator.DeniedListedNames("/root/" + name, entries);
-
-        // Assert
-        Assert.Equal(PathFault.Denied, final.Fault);
-        Assert.Equal(DenyRules.UnnormalizableHint, final.Hint);
-        Assert.Equal(PathFault.Denied, chain.Fault);
-        Assert.Equal(DenyRules.UnnormalizableHint, chain.Hint);
-        Assert.True(ordinary.IsAllowed);
-        Assert.Equal([(name, DenyRules.UnnormalizableHint)], listed.Select(d => (d.Name, d.Hint)));
-        Assert.Equal(
-            [(name, DenyRules.UnnormalizableHint), ("ok.txt", DenyRules.UnnormalizableHint)],
-            realPath.Select(d => (d.Name, d.Hint)));
-        Assert.Empty(plain.Evaluator.DeniedListedNames("/root/docs", entries));
-    }
-
-    /// <summary>
-    ///     Validates that the real path of an opened entry with a segment that has no normalized form is refused with
-    ///     Denied and the unnormalizable hint, not the unprovable one (issue 44), while a real path that cannot be told
-    ///     keeps the unprovable hint and an ordinary real path is allowed.
-    /// </summary>
-    /// <param name="name">A name with an invalid code point.</param>
-    [Theory]
-    [MemberData(nameof(InvalidNames))]
-    public void AccessEvaluator_CheckOpened_InvalidCodePointInRealPath_DeniedUnnormalizableHint(string name)
-    {
-        // Arrange
-        using var scope = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", ["**/*.pem"]);
-
-        // Act
-        var invalid = scope.CheckOpened(File1, "/root/docs/" + name, null, null, OpenIntent.ReadFile, "x");
-        var ordinary = scope.CheckOpened(File1, "/root/docs/ok.txt", null, null, OpenIntent.ReadFile, "x");
-
-        // Assert
-        Assert.Equal(PathFault.Denied, invalid.Fault);
-        Assert.Equal(DenyRules.UnnormalizableHint, invalid.Hint);
-        Assert.True(ordinary.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates that listed names are decided on the folder's real path plus the name (no alias test, because a listed
-    ///     name is the stored one), and that an unknown real path fails closed with every name denied.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_DeniedListedNames_RealPathPlusName_UnknownPathFailsClosed()
-    {
-        // Arrange
-        using var scope = OpenScripted(new ScriptedPrimitives { Rules = PathRules.Posix }, LinkMode.Within, "/root", ["docs/secrets/**", "**/*.pem"]);
-        DirectoryEntry[] entries = [new("Secrets", EntryKind.Folder), new("a.PEM", EntryKind.File), new("SECRET~1", EntryKind.Folder), new("ok.txt", EntryKind.File)];
-
-        // Act
-        var inDocs = scope.Evaluator.DeniedListedNames("/root/docs", entries);
-        var inRoot = scope.Evaluator.DeniedListedNames("/root", entries);
-        var unknown = scope.Evaluator.DeniedListedNames(null, entries);
-        var outside = scope.Evaluator.DeniedListedNames("/elsewhere", entries);
-
-        // Assert
-        Assert.Equal(["Secrets", "a.PEM"], inDocs.Select(d => d.Name));
-        Assert.All(inDocs, d => Assert.Equal(DenyRules.DeniedHint, d.Hint));
-        Assert.Equal(["a.PEM"], inRoot.Select(d => d.Name));
-        Assert.Equal(["Secrets", "a.PEM", "SECRET~1", "ok.txt"], unknown.Select(d => d.Name));
-        Assert.Equal(["Secrets", "a.PEM", "SECRET~1", "ok.txt"], outside.Select(d => d.Name));
-        Assert.All([.. unknown, .. outside], d => Assert.Equal(DenyRules.UnprovableHint, d.Hint));
-    }
-
-    /// <summary>
-    ///     Validates the decision where a folder is created, immediately before it is created: the real path of the held
-    ///     folder is read again, a denied name is refused with Denied, a name that is not denied and a scope without
-    ///     patterns are allowed, and a null argument is refused.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckFolderCreation_DeniedName_RefusedBeforeCreate()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        tree.Folder("docs");
-        using var denying = OpenDenying(tree, LinkMode.Block, ["."], ["docs/secrets/**"]);
-        using var plain = OpenDenying(tree, LinkMode.Block, ["."], []);
-        using var docs = denying.Roots.Primitives.OpenRoot(tree.R("docs"));
-
-        // Act
-        var denied = denying.Evaluator.CheckFolderCreation(docs, "Secrets", "docs/Secrets");
-        var allowed = denying.Evaluator.CheckFolderCreation(docs, "new", "docs/new");
-        var noPatterns = plain.Evaluator.CheckFolderCreation(docs, "secrets", "docs/secrets");
-
-        // Assert
-        Assert.Equal(PathFault.Denied, denied.Fault);
-        Assert.True(allowed.IsAllowed);
-        Assert.True(noPatterns.IsAllowed);
-        Assert.Throws<ArgumentNullException>(() => denying.Evaluator.CheckFolderCreation(null!, "a", "a"));
-        Assert.Throws<ArgumentNullException>(() => denying.Evaluator.CheckFolderCreation(docs, null!, "a"));
-        Assert.Throws<ArgumentNullException>(() => denying.Evaluator.CheckFolderCreation(docs, "a", null!));
-    }
-
-    /// <summary>
-    ///     Validates that a subtree scan of a tree deletion refuses a folder that holds a denied entry at any depth, allows
-    ///     one that holds none (and one that no pattern could match below, which is never listed), and returns the folder's
-    ///     key.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckSubtree_HoldsDeniedEntry_RefusedWithKey()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        tree.Write("deep/a/b/.git/HEAD");
-        tree.Write("clean/a/b/f.txt");
-        tree.Write("docs/pub.md");
-        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-        using var denying = OpenDenying(tree, LinkMode.Within, ["."], ["**/.git", "docs/secrets/**"], primitives);
-        using var plain = OpenDenying(tree, LinkMode.Within, ["."], []);
-        using var rootFolder = denying.Roots.Primitives.OpenRoot(tree.Root);
-
-        // Act
-        var (deep, deepKey) = denying.Evaluator.CheckSubtree(rootFolder, "deep", "deep");
-        var (clean, cleanKey) = denying.Evaluator.CheckSubtree(rootFolder, "clean", "clean");
-        var (docs, docsKey) = denying.Evaluator.CheckSubtree(rootFolder, "docs", "docs");
-        var (none, noneKey) = plain.Evaluator.CheckSubtree(rootFolder, "deep", "deep");
-
-        // Assert
-        Assert.Equal(PathFault.Denied, deep.Fault);
-        Assert.Equal(["deep"], deepKey);
-        Assert.True(clean.IsAllowed);
-        Assert.Equal(["clean"], cleanKey);
-        Assert.True(docs.IsAllowed);
-        Assert.Equal(["docs"], docsKey);
-        Assert.True(none.IsAllowed);
-        Assert.Empty(noneKey);
-    }
-
-    /// <summary>
-    ///     Validates the decision on the source end of a move: a denied source name is never moved out (moving is how a
-    ///     denied entry would be un-denied), and the destination end as it will be after the move, including folders that
-    ///     do not exist yet, is denied when a pattern matches it or a folder above it.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckMoveEnds_SourceAndDestinationEnds_Denied()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        tree.Write("docs/secrets/key.txt");
-        tree.Write("docs/public.md");
-        using var scope = OpenDenying(tree, LinkMode.Within, ["."], ["docs/secrets/**"]);
-        using var docs = scope.Roots.Primitives.OpenRoot(tree.R("docs"));
-        using var secrets = scope.Roots.Primitives.OpenRoot(tree.R("docs/secrets"));
-
-        // Act
-        var sourceDenied = scope.Evaluator.CheckMoveEnds(Ends("docs/secrets/key.txt", secrets, "key.txt", EntryKind.File, "docs/k.txt", docs, "k.txt"));
-        var destinationDenied = scope.Evaluator.CheckMoveEnds(Ends("docs/public.md", docs, "public.md", EntryKind.File, "docs/secrets/p.md", docs, "secrets", "p.md"));
-        var newChainDenied = scope.Evaluator.CheckMoveEnds(Ends("docs/public.md", docs, "public.md", EntryKind.File, "docs/secrets/a/b/p.md", docs, "SECRETS", "a", "b", "p.md"));
-        var allowed = scope.Evaluator.CheckMoveEnds(Ends("docs/public.md", docs, "public.md", EntryKind.File, "docs/new/p.md", docs, "new", "p.md"));
-
-        // Assert
-        Assert.Equal(PathFault.Denied, sourceDenied.Fault);
-        Assert.Equal(PathFault.Denied, destinationDenied.Fault);
-        Assert.Equal(PathFault.Denied, newChainDenied.Fault);
-        Assert.True(allowed.IsAllowed);
-    }
-
-    /// <summary>
-    ///     Validates the anchor shift of a folder move: a root-anchored pattern stops matching when an ancestor moves
-    ///     ('docs' to 'pub' would un-deny docs/secrets) and starts matching when a folder is moved under a name ('tmp/vault'
-    ///     to 'vault'), so both are refused when the subtree holds an entry the pattern matches at either place, while a
-    ///     name-anchored pattern survives a move and a folder that no pattern could match below is not even listed.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckMoveEnds_FolderAnchorShift_RefusedWhenSubtreeHoldsDenied()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        tree.Write("docs/secrets/key.txt");
-        tree.Write("tmp/vault/secrets/x.txt");
-        tree.Write("lib/inner/.git/HEAD");
-        tree.Write("lib/plain/p.txt");
-        tree.Write("other/o.txt");
-        tree.Folder("tmp/cache");
-        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-        var anchoredPrimitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-        using var scope = OpenDenying(tree, LinkMode.Within, ["."], ["docs/secrets/**", "vault/secrets/**", "**/.git"], primitives);
-        using var anchoredOnly = OpenDenying(tree, LinkMode.Within, ["."], ["docs/secrets/**"], anchoredPrimitives);
-        using var rootFolder = scope.Roots.Primitives.OpenRoot(tree.Root);
-        using var tmp = scope.Roots.Primitives.OpenRoot(tree.R("tmp"));
-        using var lib = scope.Roots.Primitives.OpenRoot(tree.R("lib"));
-
-        // Act
-        var away = scope.Evaluator.CheckMoveEnds(Ends("docs", rootFolder, "docs", EntryKind.Folder, "pub", rootFolder, "pub"));
-        var under = scope.Evaluator.CheckMoveEnds(Ends("tmp/vault", tmp, "vault", EntryKind.Folder, "vault", rootFolder, "vault"));
-        var holdsName = scope.Evaluator.CheckMoveEnds(Ends("lib/inner", lib, "inner", EntryKind.Folder, "inner", rootFolder, "inner"));
-        var plain = scope.Evaluator.CheckMoveEnds(Ends("lib/plain", lib, "plain", EntryKind.Folder, "plain2", rootFolder, "plain2"));
-        var file = scope.Evaluator.CheckMoveEnds(Ends("tmp/cache", tmp, "cache", EntryKind.File, "cache2", rootFolder, "cache2"));
-        var free = anchoredOnly.Evaluator.CheckMoveEnds(Ends("other", rootFolder, "other", EntryKind.Folder, "other2", rootFolder, "other2"));
-
-        // Assert
-        Assert.Equal(PathFault.Denied, away.Fault);
-        Assert.Equal(PathFault.Denied, under.Fault);
-        Assert.Equal(PathFault.Denied, holdsName.Fault);
-        Assert.True(plain.IsAllowed);
-        Assert.True(file.IsAllowed);
-        Assert.True(free.IsAllowed);
-        Assert.DoesNotContain(tree.R("other"), anchoredPrimitives.ListedRealPaths);
-        Assert.Empty(anchoredPrimitives.ListedRealPaths);
-    }
-
-    /// <summary>
-    ///     Validates that a subtree that cannot be proved free of denied names is refused (fail closed): a folder below
-    ///     the source that is on another mount.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckMoveEnds_SubtreeCannotBeScanned_Denied()
-    {
-        // Arrange: pub is reported on another mount than the root; a listing that nests without end exceeds the bound
-        Assert.SkipWhen((FileSystemPrimitives.ForCurrentPlatform().Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
-        using var tree = new TestTree();
-        tree.Write("src/inner/f.txt");
-        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
-        {
-            MapMountId = FaultInjectingPrimitives.OtherMountAt(tree.R("src/inner")),
-        };
-        using var scope = OpenDenying(tree, LinkMode.Within, ["."], ["**/.git"], primitives);
-        using var rootFolder = scope.Roots.Primitives.OpenRoot(tree.Root);
-
-        // Act
-        var otherMount = scope.Evaluator.CheckMoveEnds(Ends("src", rootFolder, "src", EntryKind.Folder, "src2", rootFolder, "src2"));
-
-        // Assert
-        Assert.Equal(PathFault.Denied, otherMount.Fault);
-        Assert.Contains("cannot be proved", otherMount.Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    ///     Validates that a scope without deny patterns allows every pair of ends in every link mode (with and without an
-    ///     existing destination, overwriting or not), carries the ends it was given, and refuses a null.
-    /// </summary>
-    [Fact]
-    public void AccessEvaluator_CheckMoveEnds_NoPatterns_AllowsEveryPairOfEnds()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        using var block = OpenOnTree(tree, LinkMode.Block, ["."]);
-        using var follow = new DisposableEvaluator(new AccessEvaluator(RootSet.Open(FileSystemPrimitives.ForCurrentPlatform(), tree.Root, [], LinkMode.Follow, false)));
-        using var rootFolder = block.Roots.Primitives.OpenRoot(tree.Root);
-        var file = new ChildMetadata(EntryKind.File, new FileIdentity(1, 1), null, 1);
-        var link = new ChildMetadata(EntryKind.Link, new FileIdentity(1, 2), null, 1);
-        var free = new MoveEnds("a.txt", "b.txt", null, ["a.txt"], file, null, ["b.txt"], null, false, rootFolder, "a.txt", rootFolder, ["b.txt"]);
-        var replacing = new MoveEnds("a.txt", "b.txt", null, ["a.txt"], link, null, ["b.txt"], file, true, rootFolder, "a.txt", rootFolder, ["b.txt"]);
-
-        // Act / Assert
-        Assert.True(block.Evaluator.CheckMoveEnds(free).IsAllowed);
-        Assert.True(block.Evaluator.CheckMoveEnds(replacing).IsAllowed);
-        Assert.True(follow.Evaluator.CheckMoveEnds(free).IsAllowed);
-        Assert.True(follow.Evaluator.CheckMoveEnds(replacing).IsAllowed);
-        Assert.Throws<ArgumentNullException>(() => block.Evaluator.CheckMoveEnds(null!));
-    }
-
-    /// <summary>
     ///     Validates the change decision for a target whose root is known (a target reached through a link): a file root
     ///     is refused with Denied and the hint to add a folder root, a folder root and the follow mode (no root) are
     ///     allowed, and a read-only scope refuses every root.
@@ -1544,85 +1032,6 @@ public class AccessEvaluatorTests
         Assert.Equal(PathFault.Denied, readOnly.CheckChangeUnder("link", folderRoot).Fault);
         Assert.Equal(PathFault.Denied, readOnly.CheckChangeUnder("link", null).Fault);
     }
-
-    /// <summary>
-    ///     Opens an evaluator over real roots of a tree with deny patterns.
-    /// </summary>
-    /// <param name="tree">The tree; its root is the base folder.</param>
-    /// <param name="mode">The link mode.</param>
-    /// <param name="roots">The roots, files or folders.</param>
-    /// <param name="patterns">The deny patterns.</param>
-    /// <param name="primitives">The primitives, or <see langword="null"/> for the platform primitives.</param>
-    /// <param name="allowHardLinks">True to allow hard-linked files.</param>
-    /// <returns>The evaluator over the real roots; dispose it to close the roots.</returns>
-    private static DisposableEvaluator OpenDenying(
-        TestTree tree,
-        LinkMode mode,
-        string[] roots,
-        string[] patterns,
-        IFileSystemPrimitives? primitives = null,
-        bool allowHardLinks = false)
-    {
-        var set = RootSet.Open(primitives ?? FileSystemPrimitives.ForCurrentPlatform(), tree.Root, roots, mode, false);
-        return new DisposableEvaluator(new AccessEvaluator(set, allowHardLinks, deny: DenyRules.Create(patterns, set.Rules)));
-    }
-
-    /// <summary>
-    ///     Opens an evaluator over scripted primitives with one root and deny patterns.
-    /// </summary>
-    /// <param name="primitives">The scripted primitives.</param>
-    /// <param name="mode">The link mode.</param>
-    /// <param name="root">The root, which is also the base.</param>
-    /// <param name="patterns">The deny patterns.</param>
-    /// <param name="allowHardLinks">True to allow hard-linked files.</param>
-    /// <param name="acceptReduced">True to accept reduced guarantees.</param>
-    /// <returns>The evaluator over the scripted roots; dispose it to close the roots.</returns>
-    private static DisposableEvaluator OpenScripted(
-        ScriptedPrimitives primitives,
-        LinkMode mode,
-        string root,
-        string[] patterns,
-        bool allowHardLinks = false,
-        bool acceptReduced = false)
-    {
-        primitives.Existing.Add(root);
-        var set = RootSet.Open(primitives, root, [root], mode, acceptReduced);
-        return new DisposableEvaluator(new AccessEvaluator(set, allowHardLinks, deny: DenyRules.Create(patterns, set.Rules)));
-    }
-
-    /// <summary>
-    ///     Builds both ends of a move over real folders.
-    /// </summary>
-    /// <param name="source">The source as written.</param>
-    /// <param name="sourceFolder">The folder that holds the source.</param>
-    /// <param name="sourceName">The source's name.</param>
-    /// <param name="kind">The kind of the source entry.</param>
-    /// <param name="destination">The destination as written.</param>
-    /// <param name="destinationFolder">The destination's folder, or the deepest existing folder on its way.</param>
-    /// <param name="destinationNames">The names below the destination folder.</param>
-    /// <returns>The ends.</returns>
-    private static MoveEnds Ends(
-        string source,
-        FsHandle sourceFolder,
-        string sourceName,
-        EntryKind kind,
-        string destination,
-        FsHandle destinationFolder,
-        params string[] destinationNames) =>
-        new(
-            source,
-            destination,
-            null,
-            [sourceName],
-            new ChildMetadata(kind, new FileIdentity(1, 1), null, 1),
-            null,
-            destinationNames,
-            null,
-            false,
-            sourceFolder,
-            sourceName,
-            destinationFolder,
-            destinationNames);
 
     /// <summary>
     ///     Opens an evaluator over real roots of a tree.

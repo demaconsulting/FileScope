@@ -26,6 +26,12 @@ internal static partial class LinkCreator
     /// <summary>The junction reparse tag (IO_REPARSE_TAG_MOUNT_POINT).</summary>
     private const uint ReparseTagMountPoint = 0xA0000003;
 
+    /// <summary>The size of the header that precedes the path buffer of a mount-point reparse buffer, in bytes.</summary>
+    private const int MountPointHeaderBytes = 16;
+
+    /// <summary>The largest reparse data buffer (MAXIMUM_REPARSE_DATA_BUFFER_SIZE), in bytes.</summary>
+    private const int MaxReparseBytes = 16 * 1024;
+
     /// <summary>Write access (GENERIC_WRITE).</summary>
     private const uint GenericWrite = 0x40000000;
 
@@ -152,16 +158,25 @@ internal static partial class LinkCreator
         // REPARSE_DATA_BUFFER for a mount point: substitute name '\??\target' and print name 'target'
         var substitute = System.Text.Encoding.Unicode.GetBytes(@"\??\" + target);
         var print = System.Text.Encoding.Unicode.GetBytes(target);
-        var pathLength = substitute.Length + 2 + print.Length + 2;
-        var buffer = new byte[16 + pathLength];
+
+        // Every length below is a 16-bit field of a buffer that is at most MAXIMUM_REPARSE_DATA_BUFFER_SIZE: a target
+        // that does not fit is refused, never cast, so no field can wrap and describe another target than the one given
+        var pathLength = (long)substitute.Length + 2 + print.Length + 2;
+        if (MountPointHeaderBytes + pathLength > MaxReparseBytes)
+        {
+            reason = $"The junction target '{target}' is too long: a reparse point holds at most {MaxReparseBytes} bytes.";
+            return false;
+        }
+
+        var buffer = new byte[checked((int)(MountPointHeaderBytes + pathLength))];
         BitConverter.GetBytes(ReparseTagMountPoint).CopyTo(buffer, 0);
-        BitConverter.GetBytes((ushort)(8 + pathLength)).CopyTo(buffer, 4);
+        BitConverter.GetBytes(checked((ushort)(8 + pathLength))).CopyTo(buffer, 4);
         BitConverter.GetBytes((ushort)0).CopyTo(buffer, 8);
-        BitConverter.GetBytes((ushort)substitute.Length).CopyTo(buffer, 10);
-        BitConverter.GetBytes((ushort)(substitute.Length + 2)).CopyTo(buffer, 12);
-        BitConverter.GetBytes((ushort)print.Length).CopyTo(buffer, 14);
-        substitute.CopyTo(buffer, 16);
-        print.CopyTo(buffer, 16 + substitute.Length + 2);
+        BitConverter.GetBytes(checked((ushort)substitute.Length)).CopyTo(buffer, 10);
+        BitConverter.GetBytes(checked((ushort)(substitute.Length + 2))).CopyTo(buffer, 12);
+        BitConverter.GetBytes(checked((ushort)print.Length)).CopyTo(buffer, 14);
+        substitute.CopyTo(buffer, MountPointHeaderBytes);
+        print.CopyTo(buffer, MountPointHeaderBytes + substitute.Length + 2);
 
         try
         {

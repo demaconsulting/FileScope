@@ -34,13 +34,13 @@ candidate, and the release notes in `CHANGELOG.md` are complete.
   section is released and dated 2026-12-15.
 
 The planned items below are **not provided** by any beta and are not part of the frozen API. They are additive and do
-not block a stable release, and the stable releases `0.1.0`, `0.2.0`, and `0.2.1` do not provide them either: deny
-patterns (`ScopeOptions.DenyPatterns`, new in the unreleased `0.4.0`, see below), in-place rewriting with change
-detection (`Scope.ReplaceInPlace`), `ConfigLocator`, and `VariableExpander`. (The shared command-line options,
-`FileAccessCommandLine`, are added in 0.4.0.) They are added in later releases without changing the existing API. The
-two that are security controls left residual risks in 0.1.0, 0.2.0, and 0.2.1: FileScope could not exclude a subtree
-inside a root (deny patterns, added in the unreleased 0.4.0), and it does not detect a file that changes between a
-tool's read and its write. The threat model states both (R21 and R22) and what a host or tool must do meanwhile.
+not block a stable release, and the stable releases `0.1.0`, `0.2.0`, and `0.2.1` do not provide them either: in-place
+rewriting with change detection (`Scope.ReplaceInPlace`), `ConfigLocator`, and `VariableExpander`. (The shared
+command-line options, `FileAccessCommandLine`, are added in 0.4.0.) They are added in later releases without changing
+the existing API. The one that is a security control left a residual risk in 0.1.0, 0.2.0, and 0.2.1: FileScope does not
+detect a file that changes between a tool's read and its write. The threat model states it (R22) and what a host or tool
+must do meanwhile. FileScope does not exclude a subtree inside a root: name-level policy such as excluding `.git`
+belongs to the consumer.
 
 ## Adopter Matrix and Pass Criteria
 
@@ -177,15 +177,12 @@ that already has a default arm, is not affected, and the source and binary compa
 unchanged.
 
 **Behavior changes and additions in 0.4.0 (unreleased): nested roots, writes at link names, link targets, file roots,
-`Delete`, `CreateFolder`, `Move`, and deny patterns.** The public API gains six members, `Scope.CreateFolder` and
-`Scope.TryCreateFolder` (issue 56, decision C15), `Scope.Move` and `Scope.TryMove` (issue 57, decision C15),
-`ScopeOptions.DenyPatterns`, and `ScopedListing.Diagnostics` (issue 58, decision C17), and the command-line helper
-`FileAccessCommandLine` (issue 60), added to `PublicAPI.Unshipped.txt` of every target framework; no `PathFault` value
-is added (a `Move` refusal and a deny refusal use the existing values). The new members are **not frozen until 0.4.0
+`Delete`, `CreateFolder`, and `Move`.** The public API gains four members, `Scope.CreateFolder` and
+`Scope.TryCreateFolder` (issue 56, decision C15) and `Scope.Move` and `Scope.TryMove` (issue 57, decision C15), and the
+command-line helper `FileAccessCommandLine` (issue 60), added to `PublicAPI.Unshipped.txt` of every target framework; no
+`PathFault` value is added (a `Move` refusal uses the existing values). The new members are **not frozen until 0.4.0
 ships**: `PublicAPI.Shipped.txt` still holds the 0.2.0 API, and the declarations move into it with the release. `Move`
-is new, so it changes no existing behavior. `DenyPatterns` is additive too: its default is empty and a scope without
-patterns behaves exactly as before; the only refusal it adds for existing code is that a scope that sets patterns at
-`LinkMode.Follow` fails when it is created. Seven behaviors change, all on the contained (`within` and `block`) levels
+is new, so it changes no existing behavior. Seven behaviors change, all on the contained (`within` and `block`) levels
 and none reaching anything outside the roots; the follow level is unchanged. (1) A root inside another root of the same
 scope is reached through that root under the link mode and never opened by its own path (issue 54; decision C13): a root
 named through a link inside another root is refused when the scope is created, so `Scope.Contained` and `Scope.Create`
@@ -231,20 +228,29 @@ it drops the file root). `Follow` and `Scope.Trusted()` write exactly as before 
 as a name, and a link to a folder on the way is followed like any path, so a level-1 write can land outside a folder you
 think of as your own); the owner decided on 2026-12-29 (comment on issue 55) that they keep replacing the name and never
 write through it at the final name. (7) **A pattern or a name that cannot be normalized no longer throws (issue 44):**
-`GlobPattern.Parse`, `PatternList`, and the deny patterns of a scope give `PathFault.InvalidPattern` (a `PathException`)
-for a pattern that holds an unpaired surrogate or U+FFFE, where they threw the runtime's `ArgumentException`; in a scope
-that has deny patterns a name that cannot be normalized is `Denied` (it cannot be proved free of the patterns), and
-plain matching treats such a name as matching nothing; and on Windows a listing now reports the exact UTF-16 code units
-of a name (a lone surrogate used to be listed as U+FFFD). No `PathFault` and no public member is added (see
-`CHANGELOG.md`). **Decision C14 (2026-12-29)** also fixes which refusal is reported when several apply, for every
-operation (the gates, then the first fault of the walk, then the final name, then the rules of the name's entry, then
-the operation's own check; one order, rule G7, in effect in this release), and a name that a deny pattern refuses is
-`Denied` before it is refused as a link, at the walk and at the name, for every operation. Its rules for `Move` (G2, G3,
-and G6) are in effect in this release: a move never follows a link, a moved link is not checked again, and a hard-linked
+`GlobPattern.Parse` and `PatternList` give `PathFault.InvalidPattern` (a `PathException`) for a pattern that holds an
+unpaired surrogate or U+FFFE, where they threw the runtime's `ArgumentException`; a name that cannot be normalized
+matches nothing, and a glob walk silently skips a listed entry with such a name; and on Windows a listing now reports
+the exact UTF-16 code units of a name (a lone surrogate used to be listed as U+FFFD). No `PathFault` and no public
+member is added (see `CHANGELOG.md`). **Decision C14 (2026-12-29)** also fixes which refusal is reported when several
+apply, for every operation (the gates, then the walk, then the final name, then the rules of the name's entry, then the
+operation's own check; one order, rule G7, in effect in this release). Its rules for `Move` (G2, G3, and G6) are in
+effect in this release: a move never follows a link, a moved link is not checked again, and a hard-linked
 name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
 
+**Name integrity in 0.4.0 (unreleased; decision A1).** No public member changes (`PublicAPI.*.txt` and `PathFault` are
+untouched). Every name component of a path, of a link target, and of a listing is validated before the scope decides on
+it, and again before it is sent to the operating system: a component that is empty, holds NUL or a separator (on Windows
+also `:` or one of `* ? " < > |`), cannot be encoded (an unpaired surrogate on Linux and macOS), or is longer than 255
+UTF-16 code units (Windows) or 255 UTF-8 bytes (Linux and macOS) is refused with `InvalidName` or `TooLong`, at every
+link level including `follow`, by the throwing and the non-throwing forms alike. A tool that passed such a name now gets
+the refusal before any access (before, it got an operating-system error, or on Windows acted on another name: a name of
+32,779 code units wrapped to the file named by its first 11). A proposed Windows name that ends with a dot or space is
+refused at every contained level as before, and no longer reaches a primitive. On Linux and macOS a name of bytes that
+are not valid UTF-8 is listed with unpaired surrogates (not U+FFFD) and is refused when it is sent back to the kernel.
+
 **Planned (not in the API, not frozen):** `Scope.ReplaceInPlace`, `ConfigLocator`, `VariableExpander`, and
-`ConfigSearchStop`. (`ScopeOptions.DenyPatterns` was planned and is now an unreleased 0.4.0 addition, see above.) The
+`ConfigSearchStop`. The
 `PathFault` values`UndefinedVariable` and `InvalidOption` already exist (`InvalidOption` is raised by `Scope.Create`);
 `UndefinedVariable` is reserved for the planned `VariableExpander`. The `PathFault` and `PathDiagnosticKind`
 enumerations may gain values in a later release, so a `switch` over them needs a default case; `PathFault` gained
@@ -312,18 +318,18 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   change: a root that used to fail with `NotFound` because it was a file now behaves as a folder root that contains only
   that file, read-only. The release moves the 0.2.1 declarations to the shipped files.
 - **0.4.0 (unreleased)**: additive public API and behavior changes. New public members `Scope.CreateFolder` and
-  `Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), `ScopeOptions.DenyPatterns` and
-  `ScopedListing.Diagnostics` (issue 58, decision C17), and the command-line helper `FileAccessCommandLine` (issue 60),
-  in `PublicAPI.Unshipped.txt` of every target framework (no existing member changes and no `PathFault` value is added).
+  `Scope.TryCreateFolder` (issue 56), `Scope.Move` and `Scope.TryMove` (issue 57), and the command-line helper
+  `FileAccessCommandLine` (issue 60), in `PublicAPI.Unshipped.txt` of every target framework (no existing member changes
+  and no `PathFault` value is added).
   Behavior changes: nested roots are reached through their outer root under the link mode and never opened by their own
   path (issue 54; a link planted below an outer root is never opened or followed before the scope decides it), a write
   follows the scope's link mode at its final name in `within` and `block` (issue 55), `Delete` decides a link and a
   hard-linked name (decision C14, rules G1 and G2), `DeleteTree` at `block` refuses a tree that holds a link (decision
   C18) and decides its top name as `Delete` does (a hard-linked file named at the top is refused unless
   `AllowHardLinks`; one inside the tree is removed as a name), a scope never deletes, replaces, or moves a root
-  (decision C16), a name that a deny pattern refuses is `Denied` before it is refused as a link, one fault order serves
-  every operation (rule G7), and a pattern or a name that cannot be normalized is `InvalidPattern` or `Denied` and no
-  longer throws (issue 44); `Delete` and `Move` also verify the entry they decided on as they act, and the legacy
+  (decision C16), one fault order serves every operation (rule G7), and a pattern or a name that cannot be normalized is
+  `InvalidPattern` or matches nothing and no longer throws (issue 44); `Delete` and `Move` also verify the entry they
+  decided on as they act, and the legacy
   `--file-access` values (`any`, `roots`, `no-symlinks`) are refused by `FileAccessCommandLine` with a message that
   points to the command-line contract (*Command-Line Contract*); the follow level is unchanged. See *Behavior changes in
   0.4.0* above and `CHANGELOG.md`.

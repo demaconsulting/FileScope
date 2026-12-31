@@ -321,84 +321,35 @@ public class TreeWalkerTests
         }
     }
 
-    /// <summary>
-    ///     Validates that a walk under deny patterns does not list below a denied folder, does not match a denied file,
-    ///     and reports each as a Refused diagnostic with Denied, in both contained modes; entries that are not denied are
-    ///     matched.
-    /// </summary>
-    [Fact]
-    public void TreeWalker_Walk_DeniedFolderAndFile_NotListedReportedRefused()
-    {
-        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
-        {
-            // Arrange
-            using var tree = new TestTree();
-            tree.Write("secrets/a.txt");
-            tree.Write("secrets/sub/b.txt");
-            tree.Write("pub/c.txt");
-            tree.Write("pub/key.pem");
-            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-            using var scope = tree.Open(mode, primitives, denyPatterns: ["secrets", "**/*.pem"]);
-
-            // Act
-            var report = scope.WalkTree(PatternList.Of("**/*"));
-
-            // Assert
-            var label = mode.ToString();
-            Assert.Equal(["pub/c.txt"], report.Matched(tree));
-            Assert.Contains(report.Diagnostics, d => d.Path == "secrets" && d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
-            Assert.Contains(report.Diagnostics, d => d.Path == "pub/key.pem" && d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
-            Assert.DoesNotContain(primitives.ListedRealPaths, path => path.Contains("secrets", StringComparison.OrdinalIgnoreCase));
-            Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).ToArray()));
-            Assert.NotEmpty(report.Matches);
-            Assert.True(report.Diagnostics.Count >= 2, label);
-        }
-    }
-
     /// <summary>Names with a code point that has no normalized form, built in code (an attribute cannot hold an unpaired surrogate).</summary>
     public static readonly TheoryData<string> InvalidNames = ["bad\uD800", "bad\uDC00.txt", "bad\uFFFE"];
 
     /// <summary>
     ///     Validates that a walk passes over an entry whose name has no normalized form (an unpaired surrogate or U+FFFE,
-    ///     injected into the listing) without throwing and without opening it: it is not matched, and is silently passed
-    ///     over without deny patterns; with deny patterns it is reported as a Refused diagnostic with Denied (fail closed);
-    ///     the entries with valid names are matched either way.
+    ///     injected into the listing) without throwing and without opening it: it is not matched and is silently passed
+    ///     over with no diagnostic; the entries with valid names are matched.
     /// </summary>
     /// <param name="name">A name with an invalid code point.</param>
     [Theory]
     [MemberData(nameof(InvalidNames))]
-    public void TreeWalker_Walk_InvalidCodePointInEntryName_PassedOverOrRefusedWhenDenyPatternsSet(string name)
+    public void TreeWalker_Walk_InvalidCodePointInEntryName_SilentlyPassedOver(string name)
     {
-        foreach (var patterns in new[] { Array.Empty<string>(), ["**/*.pem"] })
+        // Arrange: the listing of the root holds one more entry that no file system could hold
+        using var tree = new TestTree();
+        tree.Write("pub/c.txt");
+        tree.Write("a.txt");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
         {
-            // Arrange: the listing of the root holds one more entry that no file system could hold
-            using var tree = new TestTree();
-            tree.Write("pub/c.txt");
-            tree.Write("a.txt");
-            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
-            {
-                MapEntries = entries => entries.Any(entry => entry.Name == "a.txt") ? [.. entries, new DirectoryEntry(name, EntryKind.File)] : entries,
-            };
-            using var scope = tree.Open(LinkMode.Within, primitives, denyPatterns: patterns);
+            MapEntries = entries => entries.Any(entry => entry.Name == "a.txt") ? [.. entries, new DirectoryEntry(name, EntryKind.File)] : entries,
+        };
+        using var scope = tree.Open(LinkMode.Within, primitives);
 
-            // Act
-            var report = scope.WalkTree(PatternList.Of("**/*"));
+        // Act
+        var report = scope.WalkTree(PatternList.Of("**/*"));
 
-            // Assert
-            var label = patterns.Length == 0 ? "plain" : "deny";
-            Assert.Equal(["a.txt", "pub/c.txt"], report.Matched(tree));
-            if (patterns.Length == 0)
-            {
-                Assert.Empty(report.Diagnostics);
-            }
-            else
-            {
-                var refused = Assert.Single(report.Diagnostics);
-                Assert.Equal((name, PathDiagnosticKind.Refused, PathFault.Denied), (refused.Path, refused.Kind, refused.Fault));
-            }
-
-            Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).ToArray()));
-            Assert.True(report.Matches.Count == 2, label);
-        }
+        // Assert
+        Assert.Equal(["a.txt", "pub/c.txt"], report.Matched(tree));
+        Assert.Empty(report.Diagnostics);
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).ToArray()));
     }
 }

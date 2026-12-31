@@ -53,7 +53,8 @@ Converts text to form C without throwing: true with the normalized text, or fals
 holds an unpaired surrogate or U+FFFE (`IndexOfInvalidCodePoint` finds the first, so the rule is the same on every
 platform) or a code point that the runtime's normalization refuses with `ArgumentException` (the backstop). ASCII is
 returned without a scan of the normalization tables. `PathKey.TryPrepare` and `PatternSplitter.Split` use it, so a
-caller decides what an unnormalizable name means (a pattern is refused, a match is false, a deny decision refuses).
+caller decides what an unnormalizable name means (a pattern is refused, a match is false, a decision on a name
+refuses it).
 
 #### Error Handling
 

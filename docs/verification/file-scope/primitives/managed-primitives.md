@@ -105,3 +105,8 @@ removed during a move or removal is not found).
 - `FileScope-Primitives-ManagedPrimitives-Flush`:
   - `ManagedPrimitives_FlushFileAndFolder_CreatedFile_FlushedFolderUnchanged` - a file created by path is flushed
     through its handle and keeps its content, and the folder flush returns without changing the folder.
+- `FileScope-Primitives-ManagedPrimitives-NameContract`:
+  - `ManagedPrimitives_NameCalls_InvalidNames_RefusedAndNothingChanged` - an empty name, `.`, `..`, a separator, a NUL,
+    and a name of 256 code units are refused with a `PathException` by every call that takes a name, and on Windows a
+    trailing dot or space, a backslash, and a colon too; nothing is created, opened, or removed.
+  - `ManagedPrimitives_OpenRoot_NulInPath_InvalidName` - a full path with a NUL is refused before it is opened.

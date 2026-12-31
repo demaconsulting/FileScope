@@ -1152,6 +1152,293 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a name that is not valid UTF-8 is decoded without substitution: valid text as it is, and every
+    ///     byte of an invalid sequence (a lone continuation byte, a truncated or overlong sequence, an encoded surrogate)
+    ///     as the unpaired surrogate U+DC00 plus the byte, never U+FFFD. Pure, so it runs on every platform.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_DecodeName_ValidAndInvalidUtf8_EachInvalidByteEscapedNeverReplaced()
+    {
+        // Act / Assert: valid text is decoded as it is
+        Assert.Equal(string.Empty, PosixPrimitives.DecodeName([]));
+        Assert.Equal("abc", PosixPrimitives.DecodeName("abc"u8));
+        Assert.Equal("\u00E9\u20AC\U0001F600", PosixPrimitives.DecodeName("\u00E9\u20AC\U0001F600"u8));
+
+        // Act / Assert: each byte of an invalid sequence is escaped
+        Assert.Equal(Escaped(0x80), PosixPrimitives.DecodeName([0x80]));
+        Assert.Equal("a" + Escaped(0xFF) + "b", PosixPrimitives.DecodeName([(byte)'a', 0xFF, (byte)'b']));
+        Assert.Equal(Escaped(0xE2, 0x82), PosixPrimitives.DecodeName([0xE2, 0x82]));
+        Assert.Equal(Escaped(0xC0, 0xAF), PosixPrimitives.DecodeName([0xC0, 0xAF]));
+        Assert.Equal(Escaped(0xED, 0xA0, 0x80), PosixPrimitives.DecodeName([0xED, 0xA0, 0x80]));
+        Assert.Equal("x" + Escaped(0xF0, 0x9F) + "\u00E9", PosixPrimitives.DecodeName([(byte)'x', 0xF0, 0x9F, 0xC3, 0xA9]));
+        Assert.DoesNotContain((char)65533, PosixPrimitives.DecodeName([0xFF, 0xFE, 0x80, 0xC0]));
+    }
+
+    /// <summary>
+    ///     Validates that a name read from native memory never reads past the capacity of its field: a name that ends at
+    ///     the last byte of the field is read, and a field without a terminator is refused as an I/O error even when a
+    ///     terminator happens to follow the field (a read of the byte after the last one would have found it and
+    ///     returned a name one byte longer than the field).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadNativeName_FieldWithoutTerminator_RefusedWithoutReadingPastTheField()
+    {
+        // Arrange: a field of 8 bytes, and the byte after it holds a terminator
+        const int capacity = 8;
+        var memory = Marshal.AllocHGlobal(capacity + 1);
+        try
+        {
+            // Act / Assert: seven characters and the terminator in the last byte are read
+            Marshal.Copy("abcdefg\0\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Equal("abcdefg", PosixPrimitives.ReadNativeName(memory, capacity));
+
+            // Act / Assert: eight characters fill the field, so there is no terminator in it, though one follows it
+            Marshal.Copy("abcdefgh\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Throws<IOException>(() => PosixPrimitives.ReadNativeName(memory, capacity));
+
+            // Act / Assert: an empty name and a name with a supplementary character
+            Marshal.Copy("\01234567\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Equal(string.Empty, PosixPrimitives.ReadNativeName(memory, capacity));
+            Marshal.Copy("\u00E9\U0001F600\0\0\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Equal("\u00E9\U0001F600", PosixPrimitives.ReadNativeName(memory, capacity));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(memory);
+        }
+    }
+
+    /// <summary>
+    ///     Builds the text that the strict decoder gives for bytes that are not valid UTF-8: each byte as the unpaired
+    ///     surrogate U+DC00 plus the byte.
+    /// </summary>
+    /// <param name="bytes">The invalid bytes.</param>
+    /// <returns>The escaped text.</returns>
+    private static string Escaped(params int[] bytes) => string.Concat(bytes.Select(value => (char)(0xDC00 + value)));
+
+    /// <summary>
+    ///     Validates that a name that is not one component is refused by every call that takes a name, before any system
+    ///     call: empty, '.', '..', a separator, NUL, an unpaired surrogate (InvalidName), and 256 bytes (TooLong); and that
+    ///     nothing is created, opened, or removed.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_NameCalls_InvalidNames_RefusedAndNothingChanged()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("keep.txt", "KEEP");
+        tree.Write("sub/inner.txt", "INNER");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        var expected = primitives.StatChild(root, "keep.txt")!;
+        using var source = primitives.CreateFile(root, "source.txt", CreatePermissions.Default).Handle!;
+        var names = new (string Name, PathFault Fault)[]
+        {
+            (string.Empty, PathFault.InvalidName),
+            (".", PathFault.InvalidName),
+            ("..", PathFault.InvalidName),
+            ("sub/inner.txt", PathFault.InvalidName),
+            ("keep.txt\0.x", PathFault.InvalidName),
+            ("keep\uD800.txt", PathFault.InvalidName),
+            (new string('a', 256), PathFault.TooLong),
+            (new string('\u00E9', 128), PathFault.TooLong),
+        };
+
+        // Act / Assert
+        Assert.Multiple(names.Select(entry => (Action)(() =>
+        {
+            var (name, fault) = entry;
+            var calls = new Action[]
+            {
+                () => primitives.OpenChild(root, name, OpenIntent.ReadFile),
+                () => primitives.OpenChild(root, name, OpenIntent.ReadFolder),
+                () => primitives.OpenFolderToSearch(root, name),
+                () => primitives.ReadLink(root, name),
+                () => primitives.StatChild(root, name),
+                () => primitives.CreateFile(root, name, CreatePermissions.Default),
+                () => primitives.CreateFolder(root, name),
+                () => primitives.DeleteChild(root, name),
+                () => primitives.DeleteName(root, name, expected),
+                () => primitives.DeleteTreeEntry(root, name),
+                () => primitives.DeleteEmptyFolder(root, name),
+                () => primitives.ReplaceName(root, source, "source.txt", name),
+                () => primitives.ReplaceName(root, source, name, "other.txt"),
+                () => primitives.MoveName(root, "keep.txt", root, name, expected, null),
+                () => primitives.MoveName(root, name, root, "moved.txt", expected, null),
+            };
+            Assert.All(calls, call => Assert.Equal(fault, Assert.Throws<PathException>(call).Fault));
+        })).ToArray());
+
+        // Assert: nothing changed
+        Assert.Equal("KEEP", File.ReadAllText(tree.R("keep.txt")));
+        Assert.Equal("INNER", File.ReadAllText(tree.R("sub/inner.txt")));
+        Assert.Equal(
+            ["keep.txt", "source.txt", "sub"],
+            Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that a name of exactly 255 bytes and a name with supplementary characters are created, listed,
+    ///     found, and removed as they are: the contract refuses what cannot be sent, and nothing else.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_Name255BytesAndSupplementary_RoundTrip()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: 255 ASCII bytes; 63 four-byte characters and a dot (253 bytes)
+        using var tree = new TestTree();
+        var longName = new string('n', 255);
+        var emoji = string.Concat(Enumerable.Repeat("\U0001F600", 63)) + ".x";
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        foreach (var name in new[] { longName, emoji })
+        {
+            try
+            {
+                primitives.CreateFile(root, name, CreatePermissions.Default).Handle!.Dispose();
+            }
+            catch (IOException ex)
+            {
+                Assert.Skip("this file system cannot hold the name: " + ex.Message);
+            }
+        }
+
+        var listed = primitives.ListNames(root).Select(e => e.Name).Order(StringComparer.Ordinal).ToList();
+        var found = new[] { longName, emoji }.Select(name => primitives.StatChild(root, name) is not null).ToList();
+        var deleted = new[] { longName, emoji }.Select(name => primitives.DeleteChild(root, name)).ToList();
+
+        // Assert
+        Assert.Equal(new[] { longName, emoji }.Order(StringComparer.Ordinal).ToList(), listed);
+        Assert.All(found, isFound => Assert.True(isFound));
+        Assert.All(deleted, status => Assert.Equal(ChangeStatus.Done, status));
+    }
+
+    /// <summary>
+    ///     Validates that a name made of bytes that are not valid UTF-8 is listed as an unpaired surrogate (never as
+    ///     U+FFFD, which is another name), that it has no normalized form to match a pattern against, and
+    ///     that it is never sent back to the kernel under a substituted spelling: opening it is refused with InvalidName.
+    ///     A listing that does not record entry types (every entry looked up by name) does not look it up either.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ListNames_InvalidUtf8Name_ListedAsUnpairedSurrogateAndNeverSentBack()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: a folder named 'bad' followed by the byte 0xFF, which no UTF-8 text can spell
+        using var tree = new TestTree();
+        if (!LinkFactory.TryCreateFolderWithRawName(tree.Root, [(byte)'b', (byte)'a', (byte)'d', 0xFF]))
+        {
+            Assert.Skip("this file system refuses a name that is not valid UTF-8");
+        }
+
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        IFileSystemPrimitives untyped = OperatingSystem.IsLinux()
+            ? new LinuxPrimitives { IgnoreEntryTypes = true }
+            : new MacPrimitives { IgnoreEntryTypes = true };
+        using var untypedRoot = untyped.OpenRoot(tree.Root);
+
+        // Act
+        var entries = primitives.ListNames(root);
+        var untypedEntries = untyped.ListNames(untypedRoot);
+        var name = entries.Single().Name;
+
+        // Assert: the name is the escaped spelling, which has no normalized form and is refused when sent back
+        Assert.Equal("bad" + Escaped(0xFF), name);
+        Assert.False(PathKey.TryPrepare(name, out _));
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.OpenChild(root, name, OpenIntent.ReadFolder)).Fault);
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.DeleteEmptyFolder(root, name)).Fault);
+        Assert.Equal("bad" + Escaped(0xFF), untypedEntries.Single().Name);
+        Assert.Equal(EntryKind.Other, untypedEntries.Single().Kind);
+    }
+
+    /// <summary>
+    ///     Validates that a link target of the longest length the platform holds is read whole: 4,095 bytes on Linux
+    ///     (the path limit less the terminator) and 1,023 bytes on macOS (the path limit there, 1,024, less the terminator). The read buffer is
+    ///     one byte larger than the limit of the reader (4,096 bytes), so a target is never silently cut at the limit.
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadLink_LongestTargetOfPlatform_ReadWhole()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange: an absolute target of exactly the longest length of this platform (a symbolic link target is limited
+        // to 1,023 bytes on macOS, which is below the 4,095 of Linux, so one size cannot serve both)
+        var longest = OperatingSystem.IsMacOS() ? 1023 : 4095;
+        var target = LongTarget(longest);
+        Assert.Equal(longest, target.Length);
+        using var tree = new TestTree();
+        tree.SymbolicLink("long-link", target);
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        var read = primitives.ReadLink(root, "long-link");
+
+        // Assert
+        Assert.Equal(target, read);
+    }
+
+    /// <summary>
+    ///     Builds an absolute path of exactly the given length from components of 99 characters (at most 255, as a name
+    ///     can be), with a shorter last component for the remainder.
+    /// </summary>
+    /// <param name="length">The length of the path in characters, at least two.</param>
+    /// <returns>The path.</returns>
+    private static string LongTarget(int length)
+    {
+        var builder = new System.Text.StringBuilder();
+        while (length - builder.Length >= 101)
+        {
+            builder.Append('/').Append('t', 99);
+        }
+
+        var rest = length - builder.Length;
+        if (rest == 100)
+        {
+            builder.Append('/').Append('t', 99);
+        }
+        else if (rest > 1)
+        {
+            builder.Append('/').Append('t', rest - 1);
+        }
+
+        return builder.ToString();
+    }
+    /// <summary>
+    ///     Validates that the kernel's whole-path resolve is never given a path with an invalid component: the platform
+    ///     implementations defer to the component walk, which refuses it (Linux and macOS only).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_TryKernelResolve_InvalidComponent_Defers()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a/b.txt");
+        var primitives = FileSystemPrimitives.ForCurrentPlatform();
+        using var root = primitives.OpenRoot(tree.Root);
+        Assert.SkipUnless(primitives.Capabilities.HasFlag(PrimitiveCapabilities.KernelResolve), "the kernel resolve is not available");
+
+        // Act
+        var results = new[] { "", "/a/b.txt", "a//b.txt", "a/./b.txt", "a/../a/b.txt", "a/b\0.txt", "a/\uD800", "a/" + new string('x', 256) }
+            .Select(path => primitives.TryKernelResolve(root, path, LinkMode.Block, OpenIntent.ReadFile))
+            .ToList();
+        var valid = primitives.TryKernelResolve(root, "a/b.txt", LinkMode.Block, OpenIntent.ReadFile);
+        valid.Handle?.Dispose();
+
+        // Assert: every invalid path defers, and the valid one is opened
+        Assert.All(results, result => Assert.Equal(KernelStatus.Defer, result.Status));
+        Assert.Equal(KernelStatus.Opened, valid.Status);
+    }
+
+    /// <summary>
     ///     POSIX primitives whose readdir always fails with errno 5 (EIO), injected through the readdir seam so that
     ///     <c>ListNames</c> and <c>SynchronizeFolder</c> themselves are exercised on a real folder descriptor.
     /// </summary>

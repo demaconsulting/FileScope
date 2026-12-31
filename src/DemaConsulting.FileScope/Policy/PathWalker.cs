@@ -243,9 +243,7 @@ internal sealed class PathWalker
     ///     with the link named, is returned. When the walk does not end in a named link refusal (the link was removed or
     ///     replaced in between, or it lies above the written path), any handle it opened is closed and the fast path's
     ///     refusal is returned without a link path, as before; so is it when the walk fails with an operating-system
-    ///     denial or error because the files changed in between, so the caller always gets the link refusal. A link whose
-    ///     own name the deny patterns refuse is <see cref="PathFault.Denied"/> instead (decision C14, G7), which the walk
-    ///     decides before it refuses the link.
+    ///     denial or error because the files changed in between, so the caller always gets the link refusal.
     /// </remarks>
     /// <param name="root">The held root.</param>
     /// <param name="relative">The collapsed segments below the root.</param>
@@ -267,12 +265,6 @@ internal sealed class PathWalker
         }
 
         if (walk.Handle is null && walk.Decision.Fault == PathFault.LinkRefused && walk.Decision.LinkPath is not null)
-        {
-            return WalkResult.Refused(walk.Decision);
-        }
-
-        // A link whose own name the deny patterns refuse is Denied before it is a link (decision C14, G7)
-        if (walk.Handle is null && walk.Decision.Fault == PathFault.Denied)
         {
             return WalkResult.Refused(walk.Decision);
         }
@@ -436,6 +428,15 @@ internal sealed class PathWalker
         ArgumentNullException.ThrowIfNull(requested);
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(input);
+
+        // The name decided is the name acted on: a name that does not satisfy the native name contract (a listed name
+        // of bytes that are not valid UTF-8, for one) is refused before anything is opened; the status is Opened with a
+        // refused decision, as for any other refusal of a decided entry, so no caller reads it as a vanished name
+        var nameDecision = Evaluator.CheckName(name, input);
+        if (!nameDecision.IsAllowed)
+        {
+            return (ChildStatus.Opened, WalkResult.Refused(nameDecision));
+        }
 
         var child = Primitives.OpenChild(folder, name, intent);
         if (child.Status == ChildStatus.Opened)
@@ -716,6 +717,17 @@ internal sealed class PathWalker
         }
 
         var between = segments.Skip(root.RealSegments.Count).Take(segments.Count - root.RealSegments.Count - 1).ToList();
+
+        // A component of the real path that cannot be sent as it is (bytes that are not valid UTF-8 are reported as an
+        // unpaired surrogate) is never looked up under another spelling: the entry's name is refused
+        var refusedComponent = segments.Skip(root.RealSegments.Count)
+            .Select(component => Evaluator.CheckName(component, input))
+            .FirstOrDefault(decision => !decision.IsAllowed);
+        if (!refusedComponent.IsAllowed && refusedComponent.Fault != PathFault.None)
+        {
+            return refusedComponent;
+        }
+
         var held = new List<FsHandle>();
         var reduced = false;
         try
@@ -871,6 +883,14 @@ internal sealed class PathWalker
                     continue;
                 }
 
+                // The name decided is the name acted on: a name that does not satisfy the native name contract (it comes
+                // from a link target, which the written path never showed to the policy) is refused before it is looked up
+                var nameDecision = Evaluator.CheckName(name, input);
+                if (!nameDecision.IsAllowed)
+                {
+                    return (null, null, nameDecision, false);
+                }
+
                 // A file root's folder holds one name that can be looked at: a relative link target at that name must not
                 // reach a sibling (and what the name opens must be the file, which the decision on the entry confirms)
                 if (stack.Count == 0 && !root.Selects([name]))
@@ -969,12 +989,7 @@ internal sealed class PathWalker
                 var linkDecision = Evaluator.CheckLink(input, linkPath);
                 if (!linkDecision.IsAllowed)
                 {
-                    // The deny patterns come first (decision C14, G7): a link's own name that the scope denies is Denied,
-                    // never LinkRefused, as for a change, whose final name is decided before its metadata is read. The
-                    // check runs only when a link is about to be refused (the within and follow modes follow it, and
-                    // decide the real path of what it opens)
-                    var denied = Evaluator.CheckDeniedName(folder, [name], input);
-                    return (null, null, denied.IsAllowed ? linkDecision : denied, false);
+                    return (null, null, linkDecision, false);
                 }
 
                 var target = Primitives.ReadLink(folder, name);

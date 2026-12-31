@@ -23,4 +23,7 @@ package FileScope_ManagedPrimitives {
     // The lexical rules of the current platform and the identity rule that derives an identity from the real path.
     dependency ManagedPrimitives to FileScope_PathSyntax::PathSyntax;
     dependency ManagedPrimitives to FileScope_PathIdentity::PathIdentity;
+
+    // The native name contract it enforces before it joins a name to a folder path.
+    dependency ManagedPrimitives to FileScope_NativeComponent::NativeComponent;
 }

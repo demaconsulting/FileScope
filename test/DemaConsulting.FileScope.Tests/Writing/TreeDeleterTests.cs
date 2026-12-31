@@ -199,8 +199,7 @@ public class TreeDeleterTests
     /// <summary>
     ///     Validates that a tree with a link and a folder that cannot be listed, in the block mode, is refused with
     ///     LinkRefused (a link found anywhere is reported first), that the same tree without the link fails closed with
-    ///     an access denial before anything is removed, and that a scope with deny patterns refuses it with Denied as it
-    ///     always did (skipped where the process can list a folder it was denied).
+    ///     an access denial before anything is removed (skipped where the process can list a folder it was denied).
     /// </summary>
     [Fact]
     public void TreeDeleter_DeleteTree_LinkAndUnreadableFolder_BlockFailsClosedNothingRemoved()
@@ -214,9 +213,7 @@ public class TreeDeleterTests
         tree.Write("plain/locked/g.txt");
         var outsideBefore = tree.OutsideSnapshot();
         using var block = tree.Open(LinkMode.Block);
-        using var denying = tree.Open(LinkMode.Block, denyPatterns: ["**/.git"]);
         PathDecision linked;
-        PathDecision denied;
         using (tree.MakeUnreadable("deep/locked"))
         using (tree.MakeUnreadable("plain/locked"))
         {
@@ -224,13 +221,11 @@ public class TreeDeleterTests
 
             // Act
             linked = block.Deleter.DeleteTree("deep", refuseReduced: false);
-            denied = denying.Deleter.DeleteTree("deep", refuseReduced: false);
             Assert.Throws<UnauthorizedAccessException>(() => block.Deleter.DeleteTree("plain", refuseReduced: false));
         }
 
         // Assert
         Assert.Equal(PathFault.LinkRefused, linked.Fault);
-        Assert.Equal(PathFault.Denied, denied.Fault);
         Assert.True(File.Exists(tree.R("deep/a/f.txt")));
         Assert.True(File.Exists(tree.R("deep/locked/g.txt")));
         Assert.True(File.Exists(tree.R("plain/a/f.txt")));
@@ -535,93 +530,5 @@ public class TreeDeleterTests
             Assert.Equal("LEAF", File.ReadAllText(tree.R("f/leaf.txt")));
             Assert.False(File.Exists(tree.R("f/other.txt")), label);
         }
-    }
-
-    /// <summary>
-    ///     Validates that a tree deletion is refused up front when the subtree holds a denied entry at any depth, so
-    ///     nothing is deleted (not even the entries that are not denied), that a denied top folder or name is refused by
-    ///     the reach, and that a tree that holds nothing denied is deleted whole.
-    /// </summary>
-    [Fact]
-    public void TreeDeleter_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted()
-    {
-        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
-        {
-            // Arrange
-            using var tree = new TestTree();
-            tree.Write("work/a.txt");
-            tree.Write("work/deep/er/.git/HEAD");
-            tree.Write("work/deep/er/b.txt");
-            tree.Write("secrets/s.txt");
-            tree.Write("clean/c.txt");
-            using var scope = tree.Open(mode, denyPatterns: ["**/.git", "secrets"]);
-            var label = mode.ToString();
-
-            // Act
-            var holder = scope.Deleter.DeleteTree("work", refuseReduced: false);
-            var denied = scope.Deleter.DeleteTree("secrets", refuseReduced: false);
-            var below = scope.Deleter.DeleteTree("work/deep/er/.git", refuseReduced: false);
-            var clean = scope.Deleter.DeleteTree("clean", refuseReduced: false);
-
-            // Assert
-            Assert.Equal(PathFault.Denied, holder.Fault);
-            Assert.Equal(PathFault.Denied, denied.Fault);
-            Assert.Equal(PathFault.Denied, below.Fault);
-            Assert.True(File.Exists(tree.R("work/a.txt")), label);
-            Assert.True(File.Exists(tree.R("work/deep/er/b.txt")), label);
-            Assert.True(File.Exists(tree.R("work/deep/er/.git/HEAD")), label);
-            Assert.True(File.Exists(tree.R("secrets/s.txt")), label);
-            Assert.True(clean.IsAllowed, label);
-            Assert.False(Directory.Exists(tree.R("clean")), label);
-        }
-    }
-
-    /// <summary>
-    ///     Validates that a scope without deny patterns deletes a tree whose names a pattern would have refused.
-    /// </summary>
-    [Fact]
-    public void TreeDeleter_DeleteTree_NoPatterns_Unchanged()
-    {
-        // Arrange
-        using var tree = new TestTree();
-        tree.Write("work/deep/.git/HEAD");
-        tree.Write("work/a.txt");
-        using var scope = tree.Open(LinkMode.Within);
-
-        // Act
-        var decision = scope.Deleter.DeleteTree("work", refuseReduced: false);
-
-        // Assert
-        Assert.True(decision.IsAllowed);
-        Assert.False(Directory.Exists(tree.R("work")));
-    }
-
-    /// <summary>
-    ///     Validates that a denied entry that appears after the scan is never deleted: the deletion stops with Denied
-    ///     when it meets the entry, the entry and its content are kept, and only that race can leave a partial deletion.
-    /// </summary>
-    [Fact]
-    public void TreeDeleter_DeleteTree_DeniedAppearsDuringDeletion_NotRemoved()
-    {
-        // Arrange: after the scan has listed 'work' (the first listing), a denied folder is created in it
-        using var tree = new TestTree();
-        tree.Write("work/a.txt");
-        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
-        using var scope = tree.Open(LinkMode.Within, primitives, denyPatterns: ["**/.git"]);
-        var listings = 0;
-        primitives.After = (operation, argument) =>
-        {
-            if (operation == PrimitiveOperation.ListNames && argument == tree.R("work") && ++listings == 1)
-            {
-                tree.Write("work/.git/HEAD", "HEAD");
-            }
-        };
-
-        // Act
-        var decision = scope.Deleter.DeleteTree("work", refuseReduced: false);
-
-        // Assert
-        Assert.Equal(PathFault.Denied, decision.Fault);
-        Assert.Equal("HEAD", File.ReadAllText(tree.R("work/.git/HEAD")));
     }
 }

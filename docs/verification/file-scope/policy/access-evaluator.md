@@ -8,11 +8,7 @@ passes scripted `EntryFacts` (kind, link count, identity, network flag) and real
 isolates each decision rule and its order from the file system: devices, pipes, network shares, hard-link counts, and
 the ambiguous hard-link real paths of macOS are all exercised on any operating system, and Windows path forms are
 exercised under `PathRules.Windows` on Linux and macOS too. The file-root tests are the exception: a file root holds a
-real folder handle, so they open the platform primitives over a temporary tree (`Support/TestTree.cs`). So do the tests
-of the deny patterns that need a held folder (the decisions on the names below a folder, the creation of a folder, the
-two ends of a move, and the subtree scan): they read the real path of a real folder, and the scan and the move tests
-wrap the platform primitives in `Support/FaultInjectingPrimitives.cs` to place a folder on another mount and to prove
-that a folder the scan prunes is never listed. Written paths
+real folder handle, so they open the platform primitives over a temporary tree (`Support/TestTree.cs`). Written paths
 are parsed and resolved exactly as `PathWalker` does
 before they are checked. The evaluator's behavior over real links and races is verified through `PathWalker` (see
 *PathWalker Unit Verification Design*).
@@ -21,8 +17,8 @@ before they are checked. The evaluator's behavior over real links and races is v
 
 The standard test runner (xUnit v3 on Microsoft.Testing.Platform) on Windows, Linux, and macOS. The decisions on real
 paths need no files, links, or privileges; the scripted roots (for example `C:\root`, `/root`, and `\\server\share`)
-exist only in the fake. The file-root tests and the deny tests that hold a folder use a temporary tree from
-`Support/TestTree.cs`, which needs no privilege; the mount test is skipped where the platform reports no mounts.
+exist only in the fake. The file-root tests use a temporary tree from
+`Support/TestTree.cs`, which needs no privilege.
 
 #### Acceptance Criteria
 
@@ -210,110 +206,6 @@ that is deleted is removed as a name and not decided):
   that the block mode never touches a link; the within and follow modes allow it; only the block mode reports
   `RefusesLinkInTree`; a null argument throws `ArgumentNullException`.
 
-**FileScope-Policy-AccessEvaluator-FolderCreation** - the place where the creation of a folder is decided, immediately
-before it is created (issue 56, issue 58):
-
-- `AccessEvaluator_CheckFolderCreation_DeniedName_RefusedBeforeCreate` - the real path of the held folder is read again
-  at the call, and a name that the deny patterns match there (or below a denied folder) is refused with `Denied`; a name
-  that is not denied and every name in a scope without deny patterns are allowed, and a null argument throws
-  `ArgumentNullException`. Before the deny patterns the scenario was
-  `AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName`, which pinned the seam.
-
-**FileScope-Policy-AccessEvaluator-MoveEnds** - the place where both ends of a move are decided together (issue 57,
-decision C15; issue 58, decision C17): the source, the destination as it will be after the move (including the folders
-still to be created), and, for a folder, its subtree before and after the move; the name rules of a move are not here
-but in *NameEntry*, which a move shares with the other operations:
-
-- `AccessEvaluator_CheckMoveEnds_SourceAndDestinationEnds_Denied` - a denied source name is never moved out (moving is
-  how a denied entry would be un-denied), and the destination end as it will be after the move, including folders that
-  do not exist yet, is `Denied` when a pattern matches it or a folder above it.
-- `AccessEvaluator_CheckMoveEnds_FolderAnchorShift_RefusedWhenSubtreeHoldsDenied` - a root-anchored pattern stops
-  matching when an ancestor moves (`docs` to `pub` would un-deny `docs/secrets`) and starts matching when a folder moves
-  under a name (`tmp/vault` to `vault`), so both are `Denied` when the subtree holds an entry that a pattern matches at
-  either place; a name-anchored pattern survives a move, and a folder that no pattern could match below is not even
-  listed.
-- `AccessEvaluator_CheckMoveEnds_SubtreeCannotBeScanned_Denied` - (skipped where the platform reports no mounts) a
-  subtree that cannot be proved free of denied names is refused (fail closed): a folder below the source that is
-  reported on another mount.
-- `AccessEvaluator_CheckMoveEnds_NoPatterns_AllowsEveryPairOfEnds` - a scope without deny patterns allows every pair of
-  ends in every link mode (with and without an existing destination, overwriting or not), carries the ends it was given,
-  and a null argument throws `ArgumentNullException`. Before the deny patterns the scenario was
-  `AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds`.
-
-**FileScope-Policy-AccessEvaluator-DenyOpened** - the deny patterns decide the real path of an opened entry (issue 58,
-decision C17; deny is not a gate: it is decided at the end of the walk, on the real path read from the handle):
-
-- `AccessEvaluator_CheckOpened_DenyPattern_RealPathBelowRoot_Denied` - the entry, and everything below a folder that
-  matches, is `Denied`; a sibling and the root itself are allowed.
-- `AccessEvaluator_CheckOpened_CaseVariantRealPath_Denied` - a real path that differs from the pattern only by case, as
-  a case-insensitive Linux or macOS volume reports the spelling looked up, and a decomposed Unicode spelling are
-  `Denied`.
-- `AccessEvaluator_CheckOpened_NestedRoot_AnchoredToDeepestRoot` - the pattern is anchored to the deepest root that
-  contains the real path: the outer-anchored spelling does not match below the inner root and the inner-anchored one
-  does.
-- `AccessEvaluator_CheckOpened_FileRoot_LeafNameDenied` - the key of an entry reached through a file root is its leaf
-  name, which a pattern can deny.
-- `AccessEvaluator_CheckOpened_AmbiguousHardLinkPathWithDenyPatterns_FailsClosed` - where the real path of a hard-linked
-  file may name another link (macOS), the deny rules cannot be decided and the hard-linked file is `Denied` (fail
-  closed), while without deny patterns the walk alone decides.
-- `AccessEvaluator_CheckOpened_NoPatterns_IdenticalToToday` - the control: a scope without deny patterns decides the
-  same real paths exactly as before (allowed), and the evaluator reports no deny rules.
-
-**FileScope-Policy-AccessEvaluator-DenyOrder** - where the deny step sits among the other faults (decision C17; decision
-C14, rule G7: an opened entry is decided in the order kind, locality, a removed name, the real path under a root, deny
-on the real path, the hard-link rule of a read, the spelling at Block; the deny decision of a link's own name is asked
-by the walk before it refuses the link, see *PathWalker-DenyLinks*):
-
-- `AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst` - the deny step follows the check that the
-  real path is under a root and precedes the hard-link refusal and the block-mode spelling check, so a denied entry that
-  is also hard-linked or renamed is `Denied`, not `HardLinkRefused` or `Changed`, and an entry outside every root is
-  still `OutsideRoots`.
-
-**FileScope-Policy-AccessEvaluator-DenyName** - the names an operation will use below a held folder, which may not exist
-yet (issue 58, decision C17):
-
-- `AccessEvaluator_CheckDeniedName_NewNameAndChain_DecidedOnRealPathOfFolder` - the real path of the held folder plus
-  the names is matched, a name is `Denied` whether or not it exists, a chain of names (folders still to be created and
-  the final name) is decided together, and a scope without deny patterns decides nothing.
-
-**FileScope-Policy-AccessEvaluator-DenyAliases** - a name that could be a short (8.3) alias of a denied entry is refused
-where the real path cannot settle it:
-
-- `AccessEvaluator_CheckOpened_AliasShapeOnNonLocalFileSystem_ShortName` - for a real path read from a handle on a file
-  system that is not local (accepted only with reduced guarantees), where the path may be echoed as looked up, a segment
-  shaped like a short (8.3) alias is `ShortName` on any operating system; the same name on a local file system is an
-  ordinary name, and under Windows rules, whose handles report the long name, no segment is judged by its shape.
-- `AccessEvaluator_CheckDeniedName_AliasShapedText_ShortNameUnderWindowsRulesAndNonLocal` - a name is text and is never
-  resolved to a real path, so under Windows rules and on a file system that is not local a name shaped like a short
-  (8.3) alias is `ShortName` because it could name a denied entry; on a local POSIX file system it is an ordinary name.
-- `AccessEvaluator_CheckDeniedName_FatFileSystemUnderPosixRules_AliasShapedNameShortName` - issue 38: the localities
-  that the Linux and macOS classifiers report for the FAT family (`f_type` 0x4D44, which is vfat and msdos, and the
-  type name `msdos`) are not `Local` (asserted), and with those localities on the held folder the alias `LONGFI~1.TXT`
-  of a denied long name is `ShortName` under POSIX rules, as under Windows rules, while on the localities of ext4 and
-  APFS it is an ordinary name; the decision comes from the detected type and never from the path text.
-
-**FileScope-Policy-AccessEvaluator-DenyUnnormalizable** - a name with no normalized form (issue 44):
-
-- `AccessEvaluator_CheckDeniedName_InvalidCodePointInName_DeniedFailClosed` - a lone high surrogate, a lone low
-  surrogate, and U+FFFE, as a final name, in a chain of names, as a listed name, and in the real path of a listed
-  folder, are `Denied` with the unnormalizable hint (a listed name is returned with that hint), never an exception; an
-  ordinary name beside them is allowed, and a scope without deny patterns lists nothing as denied.
-- `AccessEvaluator_CheckOpened_InvalidCodePointInRealPath_DeniedUnnormalizableHint` - the real path of an opened entry
-  with such a segment is `Denied` with the unnormalizable hint, not the unprovable one; an ordinary path is allowed.
-
-**FileScope-Policy-AccessEvaluator-DenyListing** - the names a listing returns (issue 58, decision C17):
-
-- `AccessEvaluator_DeniedListedNames_RealPathPlusName_UnknownPathFailsClosed` - listed names are decided on the folder's
-  real path plus the name (no alias test, because a listed name is the stored one), and an unknown real path fails
-  closed with every name denied.
-
-**FileScope-Policy-AccessEvaluator-DenySubtree** - the contents of a folder that a tree deletion removes (issue 58,
-decision C17):
-
-- `AccessEvaluator_CheckSubtree_HoldsDeniedEntry_RefusedWithKey` - the subtree scan of a tree deletion refuses a folder
-  that holds a denied entry at any depth with `Denied`, allows one that holds none (and one that no pattern could match
-  below, which is never listed), and returns the folder's key.
-
 **FileScope-Policy-AccessEvaluator-RootEntry** - the one decision of the owner rule that no operation destroys or
 moves a root (decision C16), by identity (the entries are read from a real tree, with a nested folder root and a file
 root):
@@ -324,3 +216,12 @@ root):
   allowed otherwise); the hint says a root and a holder are never moved, replaced, or deleted; a folder that holds no
   root, another file, and a free name (`null`) are allowed; a null path throws `ArgumentNullException`; and the follow
   mode, which has no roots, allows every entry.
+- `FileScope-Policy-AccessEvaluator-NameContract`:
+  - `AccessEvaluator_CheckWritten_ComponentContract_RefusedInEveryMode` - under both rule sets and in every link mode, a
+    component of 256 bytes or 32,779 units is `TooLong`, a wildcard character on Windows and an unpaired surrogate on
+    Linux and macOS are `InvalidName`, a component of exactly 255 is allowed, and `.` and `..` components are not
+    names.
+  - `AccessEvaluator_CheckName_NameWithoutTextForm_PlainContractFault` - a name with no valid text form is refused with
+    the plain contract fault in every mode: under POSIX rules an unpaired surrogate is `InvalidName`, an over-long name
+    is `TooLong`, and a NUL is `InvalidName`; under Windows rules an unpaired surrogate satisfies the contract (it is
+    legal there); an ordinary name is allowed, and a null argument throws `ArgumentNullException`.

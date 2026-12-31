@@ -21,4 +21,7 @@ package FileScope_MacPrimitives {
     // The interface this implementation provides, and the shared POSIX base it derives from.
     dependency MacPrimitives to FileSystemPrimitives;
     dependency MacPrimitives to PosixPrimitives;
+
+    // The native name contract it checks a relative path against before the kernel's whole-path resolve.
+    dependency MacPrimitives to FileScope_NativeComponent::NativeComponent;
 }

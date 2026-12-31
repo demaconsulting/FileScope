@@ -52,11 +52,11 @@ refusal carries the expected `PathFault`.
 - `FileScope-Writing-FaultPrecedence` (decision C14, rule G7, the one order for every operation): the order is 1. the
   gates (no folder is opened; a move decides both paths' gates before it walks either: a file root, and the
   file-system class of the root when the caller cannot report a reduction); 2. the walk, the first fault winning, a link
-  whose own name the deny patterns refuse being `Denied` before the level refuses the link; 3. the final name of a
-  change (the Windows name rules, the deny patterns on the final name, a link at the name); 4. the rules of the name's
+  refused by the level first; 3. the final name of a
+  change (the native name contract and the Windows name rules, then a link at the name); 4. the rules of the name's
   entry (a missing name and a kind that does not fit, a link the operation acts on as a name, a hard-linked name, then
   the roots by identity); 5. the operation's own checks (`Exists`, `NotEmpty`, a move's mounts, roots, folder moved into
-  itself, existing destination and deny patterns, a tree deletion's scan for a denied entry and then for a link); the
+  itself, and existing destination, a tree deletion's scan for a link); the
   one exception is that a move reads both names before it decides on either, so the name rules of both ends come before
   a missing source (see `docs/design/introduction.md`, *Fault Precedence*). The system scenarios of every operation are
   under *FaultPrecedence* in `docs/verification/file-scope.md`.
@@ -160,10 +160,3 @@ refusal carries the expected `PathFault`.
     `NetworkRefused` when the refusal is asked for, and `root/mnt` still holds only its file and its old temporary file;
     without the request the
     same write proceeds and is marked reduced.
-- `FileScope-Writing-DenyPatterns` (issue 58, decision C17):
-  - `WritingSubsystem_DenyPatterns_EveryChangeRefusedBeforeAnyEffect` - every change of a denied name (a replacing
-    write, a creation, a folder creation, a deletion, a tree deletion, and a move at either end) is `Denied` before any
-    effect, so the tree is byte-for-byte what it was, in both contained modes, while the same changes of a name that is
-    not denied are made; the unit scenarios of *ParentWalker*, *OutputWriter*, and *TreeDeleter* cover the order of the
-    name check, the chain of folders still to be created, the subtree scan, and the race that adds a denied entry during
-    a deletion.

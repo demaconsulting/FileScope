@@ -89,15 +89,13 @@ Each requirement is followed by the tests that verify it.
   handle pins the folder
   against the swap and both modes read the original file.
 
-**FileScope-Policy-PathWalker-Block** - block mode refuses every link, and a link whose own name the deny patterns
-refuse is `Denied` first (decision C14, rule G7):
+**FileScope-Policy-PathWalker-Block** - block mode refuses every link (decision C14, rule G7):
 
 - `PathWalker_TryOpen_FolderLinkInside_WithinFollowsBlockRefuses` - a folder link to an inside folder is refused with
   `LinkRefused` in block mode.
 - `PathWalker_TryOpen_FolderLinkToOutside_RefusedWhenContained` - also listed above.
-- `FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation` - at the one place where
-  the walk refuses a link, the deny patterns are asked about the link's own name first, so the same link is `Denied`
-  instead (see *DenyLinks* below).
+- `PathWalker_TryOpen_BlockLinkToFolder_LinkRefusedBeforeEntryOpened` - at Block a link to a folder is `LinkRefused`
+  before the entry behind it is opened, so the content behind it is never read and the refusal names the link.
 
 **FileScope-Policy-PathWalker-Within** - links are followed only by walking their targets:
 
@@ -408,31 +406,6 @@ requested segment is short-name-shaped and written by the caller, and `Changed` 
 - `PathWalkerRace_ParentSwappedAfterOpen_ReadsOriginalFolder` - also listed above: the real rename of a parent folder
   is refused with `Changed` in the block mode.
 
-**FileScope-Policy-PathWalker-DenyReal** (issue 58, decision C17) - the walk applies the deny patterns to the real path
-of every entry it opens, through the evaluator it holds (the deny rules themselves are verified in *DenyRules Unit
-Verification Design*); the roots are opened without them, so nested roots are never subject to a pattern:
-
-- `PathWalker_TryOpen_DeniedRealPath_RefusedAtEveryIntent` - an entry whose real path a pattern matches is refused with
-  `Denied` for every intent that opens an entry (a read, a folder, a query of the facts), as is everything below a
-  denied folder, while an entry that is not denied is opened; the refused handle is closed.
-- `PathWalker_OpenChild_DeniedChild_Refused` - a child opened from a held folder, as a recursive walk, a conditional
-  deletion, or the proof of a folder creation opens it, is decided on the real path of the opened child: a denied child
-  is `Denied` and a sibling is opened.
-
-**FileScope-Policy-PathWalker-DenyLinks** (issue 58, decision C17; decision C14, rule G7) - a link is decided on its
-target's real path at Within and refused as a link at Block, unless its own name is denied, which is `Denied` first:
-
-- `PathWalker_TryOpen_WithinLinkIntoDenied_Refused` - at Within a link whose target is a denied folder is decided on
-  the target's real path, for a read of a file below it, of the folder, and of the link itself, and nothing behind the
-  link is opened.
-- `PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst` - at Block a link into a denied folder (its own name
-  allowed) is `LinkRefused` before the entry behind it is opened, so the denied content is never read and the refusal
-  names the link, not the denied path.
-- `FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation` (a system scenario that
-  drives the walker for every operation) - a link whose own name the deny patterns refuse (`other/.git`, to an allowed
-  folder) is `Denied`, not `LinkRefused`, for a read and a listing at Block; at Within a read and a listing follow the
-  link and decide on the target's real path, which is allowed.
-
 **FileScope-Policy-PathWalker-Errors** - decisions from `TryOpen`, exceptions from `Open`:
 
 - `PathWalker_Open_RefusalAndSuccess_ThrowOrReturn` - `Open` returns a readable handle when allowed and throws
@@ -537,3 +510,10 @@ link, hard-link, and reduced-guarantee rules:
   forms, and absolute and relative prefixes, run in both modes on the native rows: content is read only when the path
   resolves lexically to the file itself, a refusal is the only other outcome, and a canary file in the folder is never
   read.
+- `FileScope-Policy-PathWalker-NameContract`:
+  - `PathWalker_Resolve_LinkTargetWithOverlongSegment_RefusedTooLong` - a link target with a component of 300
+    characters, which the written path never showed to the policy, is refused with `TooLong` in the within mode before
+    it is looked up.
+  - `PathWalker_OpenChild_NameViolatingContract_RefusedWithFaultAndStatusOpened` - a listed child with an over-long name
+    or a separator is refused with `TooLong` or `InvalidName`, with the status `Opened` (a decided entry, not a vanished
+    name) and no handle, and an ordinary child is decided as before.
