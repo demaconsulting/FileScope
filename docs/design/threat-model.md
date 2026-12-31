@@ -169,11 +169,11 @@ opened from, so a contained walk never crosses onto another mount unless that mo
 
 ## Mitigations
 
-The table shows, for each capability, what FileScope 0.4.0 does in each mode. "Refused" means the operation fails with a
-fault and nothing outside the roots is touched. Only controls that exist in the released API appear as mitigations.
-One control of the approved design is **planned and not provided**: the in-place rewrite with change detection
-(`Scope.ReplaceInPlace`); the member does not exist in the API. The row for T13 therefore says "not mitigated" where the
-design relies on it, and R22 states what remains.
+The table shows, for each capability, what FileScope 0.4.0 (released 2026-12-31) does in each mode. "Refused" means the
+operation fails with a fault and nothing outside the roots is touched. Only controls that exist in the released API
+appear as mitigations. One control of the approved design is **planned and not provided**: the in-place rewrite with
+change detection (`Scope.ReplaceInPlace`); the member does not exist in the API. The row for T13 therefore says "not
+mitigated" where the design relies on it, and R22 states what remains.
 
 | Id | Follow | Within | Block |
 | --- | --- | --- | --- |

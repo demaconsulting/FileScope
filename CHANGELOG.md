@@ -4,15 +4,21 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-31)
 
 A release that adds the shared file-access command-line helper `FileAccessCommandLine` (issue 60), changes how a
 contained scope opens its roots (issue 54), where an absolute link target lands, what a write does at a name that is a
-link (issue 55), and what `Delete` does with a link or a hard-linked name, and `DeleteTree` with a tree that contains a
-link, at the block level (rules G1 and G2 of decision C14, and decision C18), and that adds `Scope.CreateFolder` and
-`Scope.TryCreateFolder` (issue 56) and `Scope.Move` and `Scope.TryMove` (issue 57). The public API gains those four
-members and the type `FileAccessCommandLine` (in `PublicAPI.Unshipped.txt` of every target framework until the release
-moves them into `PublicAPI.Shipped.txt`) and no `PathFault` value is added; what changes besides is which scopes are
+link (issue 55, the link-aware writes, L7), and what `Delete` does with a link or a hard-linked name, and `DeleteTree`
+with a tree that contains a link, at the block level (rules G1 and G2 of decision C14, and decision C18), and that adds
+`Scope.CreateFolder` and `Scope.TryCreateFolder` (issue 56) and `Scope.Move` and `Scope.TryMove` (issue 57). It also
+validates every name component before it is acted on (decision A1), never opens a nested root by its path, refuses a
+multi-root scope whose roots cannot be placed by names, fixes the unnormalizable-name exceptions (issue 44), settles the
+FAT short-name coverage (issue 38), and states the canonical order of faults (G7). It closes issues 38, 44, 54, 55, 56,
+57, 58, and 60 (see *Issues closed by 0.4.0*). The public API gains those four members and the type
+`FileAccessCommandLine`, and no `PathFault` value is added. At the release the 0.4.0 declarations moved from
+`PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt` for every target framework, so they join the shipped baseline in
+0.4.0: the frozen public API is now the 0.4.0 API (the 0.3.0 surface plus the 0.4.0 additions), under the same policy.
+What changes besides is which scopes are
 created, and what a write or a deletion in a contained scope does at a symbolic link, a junction, or a hard-linked name.
 **The write, `Delete`, root, and link rules leave the follow level (`Scope.Trusted()` and
 `LinkMode.Follow`) unchanged in this release**: a link at a written name is replaced as a name, exactly as
@@ -25,8 +31,12 @@ G3 and G6, are in effect (see below). Two further rules are in this release: **n
 replaces, or moves a root** (decision C16, below), and `Delete` and `Move` verify the entry they decided on as they act
 (*Race re-checks*, below).
 
-Deny patterns are not a FileScope feature. FileScope does one thing, safe file access. Name-level policy such as
-excluding `.git` belongs to the consumer, for example AgentKit.
+**Deny patterns are removed from FileScope (owner decision of 2026-12-31).** FileScope does one thing, safe file access.
+Name-level policy such as excluding `.git` belongs to the consumer, for example AgentKit, where the deny patterns moved
+(issue 58 is closed on that basis). They were built during the 0.4.0 work and never released:
+`ScopeOptions.DenyPatterns` and the `ScopedListing.Diagnostics` they needed are in no release and in no API baseline, so
+no consumer loses anything. The name-safety rules (reserved and invalid names, short names, alternate data streams) stay
+with FileScope.
 
 ### Additions in 0.4.0
 
@@ -80,6 +90,10 @@ excluding `.git` belongs to the consumer, for example AgentKit.
 
 ### Behavior Changes in 0.4.0
 
+Everything below changes what the library does compared with 0.3.0; the public API only grows. Each bullet states its
+consumer impact. The follow level (`Scope.Trusted()` and `LinkMode.Follow`) keeps its write, `Delete`, root, and link
+behavior, and name validation and pattern handling apply at every level.
+
 - **Fixed (security): the name that a decision is made on is now the name that is acted on (decision A1; release gate
   finding C1).** On Windows a name component was sent to the operating system with a 16-bit length that an unchecked
   cast wrapped, so a name of 32,779 UTF-16 code units that started with the name of an existing file named that file
@@ -127,6 +141,11 @@ excluding `.git` belongs to the consumer, for example AgentKit.
 - **Tested: every write form follows the link mode at the final name (issue 55, decision C13).** The behavior is
   unchanged; `WriteFile`, `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace` (the non-throwing forms) are
   now each verified at all three levels through the public API.
+- **Tested and documented: FAT 8.3 short-name aliases on Linux and macOS (issue 38, threat model R21).** No behavior
+  change. The aliases that a FAT volume resolves, and what each level does with them, are covered by tests and by the
+  threat model (`ShortName` at the contained levels where the real path spells the long name; the residual where the
+  Linux FAT driver reports the alias itself). With the deny patterns gone, the issue is closed by that coverage and by
+  the name rules, which need no pattern.
 
 - **A scope never destroys or moves a root (decision C16, owner rule of 2026-12-29; threat model R33).** No operation
   of a scope deletes, replaces, or moves **a root, the file of a file root, or a folder that holds a root** (a nested
@@ -497,6 +516,22 @@ excluding `.git` belongs to the consumer, for example AgentKit.
     where they cite R23, R30, and R32; `AllowHardLinks` and `AcceptReducedGuarantees` are documented as ignored at
     `Follow`; the SysML2 model states the roots rule (C16) for `Delete`, `DeleteIf`, and replacing writes; and
     `stability.md` lists issue 44 and the complete 0.4.0 summary.
+
+### Issues closed by 0.4.0
+
+- Issue 38: FAT 8.3 short-name aliases resolve on Linux and macOS (coverage and documentation).
+- Issue 44: `GlobPattern.Parse` and `IsMatch` threw undocumented `ArgumentException` for lone surrogates and U+FFFE.
+- Issue 54: a root nested inside another root was opened through links in the outer root.
+- Issue 55: writes follow the scope's link mode at the final name (link-aware writes).
+- Issue 56: public create-folder operation (`Scope.CreateFolder`).
+- Issue 57: public move and rename within a scope (`Scope.Move`).
+- Issue 58: deny patterns, closed on the owner decision of 2026-12-31 that they are not a FileScope feature (moved to
+  AgentKit); nothing is released.
+- Issue 60: `FileAccessCommandLine` and one file-access command-line contract.
+
+Issues 35 (a faster trusted-scope `Scope.Glob`) and 42 (`Changed` on WSL DrvFs) stay open.
+
+### Effect on consumers in 0.4.0
 
 Effect on the consumers of FileScope (the write, `Delete`, root, and link rules leave the follow level unchanged, so a
 consumer that uses only `Scope.Trusted()` is unaffected by the write and `Delete` changes, though name validation
