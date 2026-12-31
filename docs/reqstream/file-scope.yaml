@@ -2045,11 +2045,12 @@ sections:
 
       - id: FileScope-System-SecurityMatrixSpellings
         title: >-
-          Every spelling of an entry that the security matrix lists (case, dot segments, doubled separators, the
-          absolute path, the extended-length prefix, a trailing dot or space, an alternate stream, a written 8.3
-          alias, and a name over the length limit) shall get the decision of the plain spelling of the same entry,
-          never a looser one, where the platform maps the spelling to the entry, and the refusal of the name rule
-          (InvalidName, TooLong, AlternateStream, or ShortName) where the form itself is refused first.
+          Every spelling of an entry that the security matrix lists (another case, dot segments, an absolute path, the
+          extended-length prefix, and a name over the length limit) shall get the decision of the plain spelling of the
+          same entry, never a looser one, where the platform maps the spelling to the entry, and the refusal of the name
+          rule (TooLong) where the form itself is refused first. A trailing dot or space, an alternate stream, and a
+          written 8.3 alias are name rules decided before anything is looked up, covered by the unit tests of the name
+          rules and not by matrix rows.
         tags: [system, security]
         justification: |
           A security decision that compares path text can be avoided by another spelling of the same entry (threat

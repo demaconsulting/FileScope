@@ -527,15 +527,17 @@ subsystem designs; `sysml2tools query dependencies --element FileScope::FileScop
 The security model of the library is data: the matrix `docs/security_model/security-matrix.yaml` lists scenarios (an
 operation on an entry, or the creation of a scope) as rows and the three levels (Follow, Within, Block) as columns.
 Every cell states what the library does: an allowance with its observable effect, a refusal with its fault, a
-configuration error (a level that takes no roots), or not applicable (Follow has no roots). Rows belong
-to a tier, which the owner defined by what the entry is and not by which rule refuses it (0 ordinary, 1 links that stay
-inside, 2 links that escape, 3 hard links, 4 environment, 5 structure and state, 6 opted in) and to an operation band
-for the lookup picture. Spelling rows (case, dot segments, doubled separators, the absolute path, the extended-length
-prefix, a trailing dot or space, an alternate stream, a written 8.3 alias) restate a base row with another path text and
-inherit its cells; a security decision never compares path text, so a spelling is never looser than the plain one, and
-the only differences are the declared name rules. The matrix is verification infrastructure, not a software item: it has
-no unit of its own. The requirements `FileScope-System-SecurityMatrixDecision` (with its family: no roots at Follow, a
-refusal changes nothing, the write forms agree, the skip rules), `FileScope-System-SecurityMatrixSpellings`,
+configuration error (a level that takes no roots), or not applicable (Follow has no roots). Rows belong to a tier, which
+the owner defined by what the entry is and not by which rule refuses it (0 ordinary, 1 links that stay inside, 2 links
+that escape, 3 hard links, 4 environment, 5 structure and state, 6 opted in) and to an operation band for the lookup
+picture. Spelling rows (ten rows: case, dot segments, an absolute path, the extended-length prefix, and an over-long
+name) restate a base row with another path text and inherit its cells; a security decision never compares path text, so
+a spelling is never looser than the plain one, and the only differences are the declared name rules (the over-long name
+is `TooLong` at every level). A trailing dot or space, an alternate stream, and a written 8.3 alias are name rules
+decided before anything is looked up; unit tests cover them, and the matrix has no row for them. The matrix is
+verification infrastructure, not a software item: it has no unit of its own. The requirements
+`FileScope-System-SecurityMatrixDecision` (with its family: no roots at Follow, a refusal changes nothing, the write
+forms agree, the skip rules), `FileScope-System-SecurityMatrixSpellings`,
 `FileScope-System-LevelsMonotonicStricterLevel`, `FileScope-System-LevelsMonotonicTiers`, and the
 `FileScope-System-SecurityMatrixCheck...`, `FileScope-System-SecurityMatrixHeatmap...`, and
 `FileScope-System-SecurityMatrixLoad...` requirements describe what it guarantees.

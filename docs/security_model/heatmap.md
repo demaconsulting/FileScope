@@ -36,12 +36,12 @@ defined by *what the entry is*, not by which rule happens to refuse it:
 
 | Tier | What the entry is | First level that refuses |
 | --- | --- | --- |
-| 0 | Ordinary: plain files and folders, a read-only scope, names that exist or do not | None |
+| 0 | Ordinary: plain entries, a read-only scope, names that exist or do not, names with no normalized form | None |
 | 1 | Links that stay inside the roots | `Block` |
 | 2 | Links that escape the roots, and paths that leave them | `Within` |
 | 3 | Hard links | `Within` |
 | 4 | The environment: other mounts, network and FAT file systems | `Within` |
-| 5 | Structure and state: roots, file roots, missing targets, names with no normalized form | `Within` |
+| 5 | Structure and state: roots, file roots, missing targets | `Within` |
 | 6 | Opted in: `AllowHardLinks` and `AcceptReducedGuarantees` | Compared for equal options only |
 
 Within a tier the rows are in the order of the operation: the walk of a path, then reads, listings, writes, operations
@@ -60,7 +60,11 @@ red. One row of this tier is about hard links: `DeleteTree` of a tree that holds
 the tree at every level, because the file is removed as a name and nothing of its other names is read, changed, or
 destroyed (threat model R33 (3), R35 (2)); only the name at the top of a `DeleteTree` follows `Delete` (tier 3). Two
 rows are controls: a tree with no root and no link, and a write beside the file of a file root, are allowed, so a rule
-cannot pass by refusing everything.
+cannot pass by refusing everything. A listing of a plain folder, and of a folder that holds links (the links are listed
+and never followed), are in this tier too. So is one row about a name: a read of a real entry whose name has no Unicode
+normalization form (an unpaired surrogate or U+FFFE in a name, which NTFS can store). It is tier 0, drawn in this
+figure: an ordinary read, allowed at every level, because FileScope decides on the entry and never on a pattern of its
+name. The row runs only where the volume keeps such a name (NTFS) and is skipped elsewhere.
 
 ![The staircase, part 2 of 4: tiers 1 to 3, links that stay inside, links that escape, and hard links. Strong red
 appears first in the Block column for links that stay inside, then in the Within and Block columns for links that escape
@@ -72,7 +76,9 @@ refuses as well. The red region has grown to the left, and in no row does it hav
 
 Look at the last column of the tier 1 rows in this part: `Delete` of a link, a move of a link, and `DeleteTree` of a
 tree that holds a link, at any depth, are all `LinkRefused` at `Block`. That is the rule "`Block` never touches a link",
-seen as one column of red.
+seen as one column of red. A listing has the same shape: a link to a folder inside the roots is listed at `Follow` and
+`Within` and refused at `Block`, and a link to a folder outside, or a `..` that leaves the roots, is refused from
+`Within` on (the entries that a folder holds are listed and never followed, tier 0).
 
 The third block is tier 3, the hard links. A hard link is refused from `Within` on, and that includes the name at the
 top of a `DeleteTree`, which is decided as `Delete` decides it.
@@ -86,10 +92,7 @@ are refused from `Within` on (tier 4).
 
 Tier 5 holds the structure and state rows, which are about roots and file roots: a root is never moved or deleted by any
 operation, and the file of a file root is never changed. Most of them are `n/a` at `Follow` (lilac), and refused at
-`Within` and at `Block`. One row of the tier is a read of a real entry whose name has no Unicode normalization form (an
-unpaired surrogate or U+FFFE in a name, which NTFS can store): it is an ordinary read, allowed at every level, because
-FileScope decides on the entry and never on a pattern of its name. The row runs only where the volume keeps such a name
-(NTFS) and is skipped elsewhere.
+`Within` and at `Block`.
 
 Tier 6 holds the opted-in rows. An opt-in is a second axis next to the level, so the rows of tier 6 are compared only
 with equal options: `Block` with `AllowHardLinks` allows a hard link that `Within` without it refuses, and that is not a

@@ -825,18 +825,21 @@ fact skips as a whole only when no cell of its group could run and only after ev
   folder, and any second volume byte for byte unchanged), every form of a write gives one observation, a skip is only
   for a condition the data names and is counted in the output, and with `FILESCOPE_REQUIRE_LINKS=1` a cell that needs a
   link and cannot get one fails.
-- **SecurityMatrixSpellings**: the portable cells above include the dot-segment, doubled-separator, and absolute
-  spellings; `FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision` (Windows) the extended-length prefix,
-  the trailing dot and space (`InvalidName`), the alternate stream (`AlternateStream`), and the written 8.3 alias
-  (`ShortName`, skipped where 8.3 names are disabled); and
+- **SecurityMatrixSpellings**: the ten spelling rows of the matrix are another case, dot segments, an absolute path, the
+  extended-length prefix, and an over-long name. The portable cells above include the dot-segment, absolute-path, and
+  over-long-name (`TooLong`) spellings; `FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision` (Windows)
+  the extended-length prefix; and
   `FileScope_SecurityMatrix_CaseInsensitiveCells_GiveTheRecordedDecision` (Windows and macOS, skipped where the volume
-  tells names apart by case) the case variants.
-- **SecurityMatrixUnnormalizableNames** (issue 44): the row `read-name-without-normalized-form` (tier 5), about a name
-  with no Unicode normalization form, in `docs/security_model/security-matrix.yaml`. It needs a volume that keeps an
-  unpaired surrogate in a name (NTFS), so `FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision`
-  runs it and skips where the volume does not keep one: a read of a real file and of a file in a real folder whose names
-  have an unpaired surrogate is allowed at every level, because such a name is no reason to refuse an entry that the
-  file system holds (it only matches no glob pattern).
+  tells names apart by case) the case variants. A trailing dot or space (`InvalidName`), an alternate stream
+  (`AlternateStream`), and a written 8.3 alias (`ShortName`) are name rules decided before anything is looked up; the
+  unit tests of the path and policy units cover them, and the matrix has no row for them.
+- **SecurityMatrixUnnormalizableNames** (issue 44): the row `read-name-without-normalized-form` (tier 0, drawn in Figure
+  1 of the Security Model), about a name with no Unicode normalization form, in
+  `docs/security_model/security-matrix.yaml`. It needs a volume that keeps an unpaired surrogate in a name (NTFS), so
+  `FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision` runs it and skips where the volume does not
+  keep one: a read of a real file and of a file in a real folder whose names have an unpaired surrogate is allowed at
+  every level, because such a name is no reason to refuse an entry that the file system holds (it only matches no glob
+  pattern).
 - **SecurityMatrixOverlongName** (decision A1): the spelling `spell-write-overlong-name`, run by
   `FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision` - 32,768 characters appended to the name of the
   existing file of the base row `write-plain-replaced` is refused with `TooLong` at every level and by every form of a

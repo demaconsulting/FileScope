@@ -22,39 +22,37 @@ their tests one consistent, safe way to work with the file system.
 > `Changed`. The stable `0.1.0` was released on 2026-12-15 and freezes the public API in `PublicAPI.Shipped.txt` (see
 > the User Guide chapter *Release Status and the Path to a Stable Version*). The 0.2.0 release (2026-12-19) adds the
 > safe deletion of an empty folder (`Scope.DeleteEmptyFolder`, issue 30), the deletion of a file bound to the caller's
-> inspection of it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, the stable temporary-name contract
-> with its cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
+> inspection of it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, the stable temporary-name contract with
+> its cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
 > (`ScopeOptions.Durability`, issue 33, with the folder flush of a durable write on Linux and macOS), the naming of a
 > refused link in the caller's text (`PathDecision.LinkPath`, issue 34), and a fix that keeps the `Scope.OpenRead`
-> stream seekable on .NET 11 on Linux and macOS; its additions join the shipped baseline
-> (`PublicAPI.Shipped.txt`) in 0.2.0, so the frozen public API is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0
-> additions). The 0.2.1 release adds, additively, the resource resolver of the new Resources subsystem (issue 47):
-> `IResourceResolver`, implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the
-> decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
-> appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release adds,
-> additively, the public `FileAccessCommandLine` (issue 60): the one parser, help text, message set, and content-scope
-> factory of the shared `--file-access` and `--allow-root` options, whose scopes never accept reduced guarantees or hard
-> links, and `Scope.CreateFolder` and `Scope.Move`; its additions join the shipped baseline when 0.4.0 is released. The
-> 0.4.0 release also changes behavior: a root inside another root is opened through it under the
-> link mode (issue 54; which root is inside which is decided by the identity of the folders a root's path passes, never
-> by spelling; and where an absolute link target lands is decided the same way),
-> a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder` and
+> stream seekable on .NET 11 on Linux and macOS; its additions join the shipped baseline (`PublicAPI.Shipped.txt`) in
+> 0.2.0, so the frozen public API is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0 additions). The 0.2.1 release
+> (2026-12-23) added, additively, the resource resolver of the new Resources subsystem (issue 47): `IResourceResolver`,
+> implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of
+> `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden` appended to
+> `PathFault`; its additions are in the shipped baseline. The 0.3.0 release (2026-12-27) let a root be a single file
+> (issue 51) with no API change. The 0.4.0 release adds, additively, the public `FileAccessCommandLine` (issue 60): the
+> one parser, help text, message set, and content-scope factory of the shared `--file-access` and `--allow-root`
+> options, whose scopes never accept reduced guarantees or hard links, and `Scope.CreateFolder` and `Scope.Move`; its
+> additions join the shipped baseline when 0.4.0 is released. The 0.4.0 release also changes behavior: a root inside
+> another root is opened through it under the link mode (issue 54; which root is inside which is decided by the identity
+> of the folders a root's path passes, never by spelling; and where an absolute link target lands is decided the same
+> way), a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder` and
 > `Scope.TryCreateFolder` create a folder and its missing parents relative to verified folder handles (issue 56,
 > decision C15), `Scope.Move` and `Scope.TryMove` move or rename a file, a folder, or a link as a name relative to
-> verified folder handles at both ends, never following a link and never copying (issue 57, decision C15), and
-> `Delete` acts on the name under the owner's rules G1 and G2 of decision C14: at `Block` a link is
-> refused and never removed, and a hard-linked name is removed only with `AllowHardLinks`. Decision C14 records the
-> owner's rules for the cases that were still undecided (what a link or hard link means to `Delete` and `Move`, which
-> roots a write may reach, `CreateNew` over any entry, the order in which several faults are reported, and what level 1
-> promises); all of its rules, G1 to G9, are now in effect, those of `Move` (G2, G3, and G6) with `Scope.Move`. Decision
-> C16 adds the rule that no operation of a scope deletes, replaces, or moves a root, the file of a file root, or a
-> folder that holds a root (decided by file identity), and the 0.4.0 `Delete` and `Move` verify, as they act, that the
-> name still holds the entry they decided on. Decision C17 (deny patterns, issue 58) is superseded: deny patterns are
-> not a FileScope feature, and no deny option or listing report is in any release. Every
-> API in this document
-> that is not listed above is planned (see *Implementation Plan*), and a
-> planned API, including `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
-> in the threat model.
+> verified folder handles at both ends, never following a link and never copying (issue 57, decision C15), and `Delete`
+> acts on the name under the owner's rules G1 and G2 of decision C14: at `Block` a link is refused and never removed,
+> and a hard-linked name is removed only with `AllowHardLinks`. Decision C14 records the owner's rules for the cases
+> that were still undecided (what a link or hard link means to `Delete` and `Move`, which roots a write may reach,
+> `CreateNew` over any entry, the order in which several faults are reported, and what level 1 promises); all of its
+> rules, G1 to G9, are now in effect, those of `Move` (G2, G3, and G6) with `Scope.Move`. Decision C16 adds the rule
+> that no operation of a scope deletes, replaces, or moves a root, the file of a file root, or a folder that holds a
+> root (decided by file identity), and the 0.4.0 `Delete` and `Move` verify, as they act, that the name still holds the
+> entry they decided on. Decision C17 (deny patterns, issue 58) is superseded: deny patterns are not a FileScope
+> feature, and no deny option or listing report is in any release. Every API in this document that is not listed above
+> is planned (see *Implementation Plan*), and a planned API, including `Scope.ReplaceInPlace`, is not part of any
+> release and is not a mitigation in the threat model.
 
 ## Purpose
 

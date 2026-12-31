@@ -624,7 +624,7 @@ hard links), so a tool can check that another output, such as `--results`, does 
 after it was read. The sketch below is the planned design only; do not write code against it:
 
 ```csharp
-// PLANNED - does not compile against FileScope 0.2.1
+// PLANNED - does not compile against any FileScope release
 var original = scope.ReadAllBytes("docs/guide.md");
 var fixedText = Formatter.Fix(original);
 scope.ReplaceInPlace("docs/guide.md", expectedOriginal: original, content: fixedText);
@@ -1029,6 +1029,5 @@ A tool that adopts FileScope routes every file and path access through it. The p
 - **Referenced content**: a library that reads what a document references (an image, an include) takes an
   `IResourceResolver` instead of a folder or its own policy type, so a host passes a `Scope`, a `MemoryResources`, or
   an overlay of both (see *Reading Referenced Content*).
-- **Release status**: FileScope is stable (`0.1.0` and later; the current release is `0.2.0`, and `0.2.1` adds the
-  resolver), so a package that depends
+- **Release status**: FileScope is stable (`0.1.0` and later), so a package that depends
   on it can ship stable versions (see *Release Status*).
