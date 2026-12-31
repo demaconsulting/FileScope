@@ -70,6 +70,15 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     /// </summary>
     public static EntryFacts Folder { get; } = new(EntryKind.Folder, 1, new FileIdentity(1, 1), FileSystemLocality.Local);
 
+    /// <summary>
+    ///     Gets or sets a value indicating whether the fake can be walked by names: <see cref="OpenChild"/> opens an entry
+    ///     whose path is scripted (in <see cref="Facts"/> or <see cref="Existing"/>), reports a file as not a folder, and
+    ///     a path that is not scripted as missing; and a folder or file that has the shared default identity reports an
+    ///     identity of its own, derived from its path, so that two paths are two file-system objects. Off by default, where
+    ///     every name is missing and every scripted folder is the one object.
+    /// </summary>
+    public bool Walkable { get; set; }
+
     /// <inheritdoc/>
     public FsHandle OpenRoot(string fullyQualifiedPath)
     {
@@ -85,7 +94,24 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public FsHandle ReopenDirectory(FsHandle folder) => new(folder.Path!, null);
 
     /// <inheritdoc/>
-    public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent) => new(null, ChildStatus.NotFound);
+    public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
+    {
+        if (!Walkable)
+        {
+            return new ChildResult(null, ChildStatus.NotFound);
+        }
+
+        var separator = Rules.IsWindows ? '\\' : '/';
+        var path = folder.Path!.EndsWith(separator) ? folder.Path + name : folder.Path + separator + name;
+        if (!Existing.Contains(path) && !Facts.ContainsKey(path))
+        {
+            return new ChildResult(null, ChildStatus.NotFound);
+        }
+
+        return GetInfo(new FsHandle(path, null)).Kind == EntryKind.Folder || intent != OpenIntent.ReadFolder
+            ? new ChildResult(new FsHandle(path, null), ChildStatus.Opened)
+            : new ChildResult(null, ChildStatus.NotDirectory);
+    }
 
     /// <inheritdoc/>
     public string? ReadLink(FsHandle folder, string name) => null;
@@ -94,7 +120,13 @@ internal sealed class ScriptedPrimitives : IFileSystemPrimitives
     public KernelResult TryKernelResolve(FsHandle root, string relative, LinkMode mode, OpenIntent intent) => KernelResult.Defer;
 
     /// <inheritdoc/>
-    public EntryFacts GetInfo(FsHandle handle) => Facts.TryGetValue(handle.Path!, out var facts) ? facts : Folder;
+    public EntryFacts GetInfo(FsHandle handle)
+    {
+        var facts = Facts.TryGetValue(handle.Path!, out var scripted) ? scripted : Folder;
+        return Walkable && facts.Identity == Folder.Identity
+            ? facts with { Identity = new FileIdentity(unchecked((ulong)StringComparer.Ordinal.GetHashCode(handle.Path!)), 7) }
+            : facts;
+    }
 
     /// <inheritdoc/>
     public FileSystemLocality GetLocality(FsHandle handle) => GetInfo(handle).Locality;

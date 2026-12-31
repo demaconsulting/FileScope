@@ -68,8 +68,8 @@ public class AccessEvaluatorTests
     public void AccessEvaluator_CheckWritten_NetworkPath_NeedsRootAcceptedWithReducedGuarantees()
     {
         // Arrange: a local root, and a network root accepted with reduced guarantees
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Windows };
-        primitives.Existing.UnionWith([@"C:\root", @"\\server\share", @"\\server\share\"]);
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Windows, Walkable = true };
+        primitives.Existing.UnionWith([@"C:\", @"C:\root", @"\\server\share", @"\\server\share\"]);
         using var roots = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, acceptReducedGuarantees: true);
         var evaluator = new AccessEvaluator(roots);
         using var local = Open(LinkMode.Within, PathRules.Windows, @"C:\root");

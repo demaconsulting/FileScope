@@ -180,6 +180,167 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that DeleteTree follows Delete at its top name (decision C14, G2): a hard-linked file at the top name
+    ///     is refused with HardLinkRefused at Within and Block, with the same fault and message as Delete and nothing
+    ///     removed, is removed as a name at Follow, and is removed at every level when the scope allows hard links.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_HardLinkedNameAtTop_RefusedLikeDeleteUnlessAllowed()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/hl.txt and root/second.txt are two names of one file
+            using var tree = new TestTree();
+            tree.Write("hl.txt", "H");
+            tree.HardLink("second.txt", tree.R("hl.txt"));
+            using var strict = tree.OpenScope(mode);
+
+            // Act
+            var removed = strict.TryDeleteTree("hl.txt", out var decision);
+            var asDelete = strict.TryDelete("second.txt", out var deleteDecision);
+
+            // Assert
+            var label = mode.ToString();
+            if (mode == LinkMode.Follow)
+            {
+                Assert.True(removed, label);
+                Assert.True(asDelete, label);
+                Assert.False(File.Exists(tree.R("hl.txt")), label);
+                continue;
+            }
+
+            Assert.False(removed, label);
+            Assert.False(asDelete, label);
+            Assert.Equal(PathFault.HardLinkRefused, decision.Fault);
+            Assert.Equal(deleteDecision.Fault, decision.Fault);
+            Assert.Throws<PathAccessException>(() => strict.DeleteTree("hl.txt"));
+            Assert.True(File.Exists(tree.R("hl.txt")), label);
+            Assert.True(File.Exists(tree.R("second.txt")), label);
+
+            // Arrange: the same names, with the opt-in
+            using var allowed = tree.OpenScope(mode, allowHardLinks: true);
+
+            // Act
+            var allowedRemoved = allowed.TryDeleteTree("hl.txt", out var allowedDecision);
+
+            // Assert: the name is removed and the other name keeps the data
+            Assert.True(allowedRemoved, label + ": " + allowedDecision.Message);
+            Assert.False(File.Exists(tree.R("hl.txt")), label);
+            Assert.Equal("H", File.ReadAllText(tree.R("second.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates the order of the rules of the top name of DeleteTree (decision C14, G7): the name rules come before the
+    ///     rule of the roots, so the hard link of the file of a file root is HardLinkRefused without the opt-in and
+    ///     Denied (the file of a file root is never changed, decision C16) with it, as for Delete.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_HardLinkOfFileRootLeaf_NameRulesBeforeRootRule()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: root/sub/shared.txt is the file of a file root (nested in the folder root) and root/sub/alias.txt is
+            // another name of it
+            using var tree = new TestTree();
+            tree.Write("sub/shared.txt", "S");
+            tree.HardLink("sub/alias.txt", tree.R("sub/shared.txt"));
+            using var strict = tree.OpenScopeRoots(mode, [tree.Root, tree.R("sub/shared.txt")]);
+            using var allowed = tree.OpenScopeRoots(mode, [tree.Root, tree.R("sub/shared.txt")], allowHardLinks: true);
+
+            // Act
+            var strictRemoved = strict.TryDeleteTree("sub/alias.txt", out var strictDecision);
+            var strictDelete = strict.TryDelete("sub/alias.txt", out var deleteDecision);
+            var allowedRemoved = allowed.TryDeleteTree("sub/alias.txt", out var allowedDecision);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.False(strictRemoved || strictDelete || allowedRemoved, label);
+            Assert.Equal(PathFault.HardLinkRefused, strictDecision.Fault);
+            Assert.Equal(deleteDecision.Fault, strictDecision.Fault);
+            Assert.Equal(PathFault.Denied, allowedDecision.Fault);
+            Assert.True(File.Exists(tree.R("sub/alias.txt")), label);
+            Assert.True(File.Exists(tree.R("sub/shared.txt")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a hard-linked file inside a tree is removed as a name at every level, by design (threat model R33
+    ///     (3) and R35 (2)), without the opt-in: the tree goes, and the other name of the file, outside the tree, keeps the
+    ///     data.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_HardLinkedFileInsideTree_RemovedAsNameOtherNameKeepsData()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/work/inner.txt is a second name of root/keep.txt
+            using var tree = new TestTree();
+            tree.Write("keep.txt", "KEEP");
+            tree.Write("work/a.txt", "A");
+            tree.HardLink("work/deep/inner.txt", tree.R("keep.txt"));
+            using var scope = tree.OpenScope(mode);
+
+            // Act
+            var removed = scope.TryDeleteTree("work", out var decision);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.True(removed, label + ": " + decision.Message);
+            Assert.False(Directory.Exists(tree.R("work")), label);
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("keep.txt")));
+        }
+    }
+
+    /// <summary>
+    ///     Validates the order of the faults of DeleteTree (decision C14, G7, the same order as every other operation): a
+    ///     read-only scope is Denied before anything is walked, a link on the way is the walk's fault, a missing name is
+    ///     NotFound, the name rules of the top name (a link at Block, a hard-linked file) come before the rule of the roots,
+    ///     the rule of the roots (NotRegularFile) before the scans of the tree, and the deny scan before the scan for a link
+    ///     (a tree that holds both a denied entry and a link is Denied, the link is not named). A refusal removes nothing.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("real/f.txt");
+        tree.FolderLink("way", tree.R("real"));
+        tree.FolderLink("lnk", tree.Outside);
+        tree.Write("hl.txt", "H");
+        tree.HardLink("second.txt", tree.R("hl.txt"));
+        tree.Write("holder/inner/x.txt");
+        tree.Write("mixed/secrets/k.txt", "K");
+        tree.FolderLink("mixed/link", tree.Outside);
+        using var readOnly = tree.OpenScope(LinkMode.Block, readOnly: true);
+        using var block = tree.OpenScopeRoots(LinkMode.Block, [tree.Root, tree.R("holder/inner")], denyPatterns: ["mixed/secrets/**"]);
+
+        // Act
+        var gate = readOnly.TryDeleteTree("lnk", out var gateDecision);
+        var walk = block.TryDeleteTree("way/f.txt", out var walkDecision);
+        var missing = block.TryDeleteTree("real/missing", out var missingDecision);
+        var linkName = block.TryDeleteTree("lnk", out var linkDecision);
+        var hardName = block.TryDeleteTree("hl.txt", out var hardDecision);
+        var holder = block.TryDeleteTree("holder", out var holderDecision);
+        var deniedBeforeLink = block.TryDeleteTree("mixed", out var mixedDecision);
+
+        // Assert
+        Assert.False(gate || walk || missing || linkName || hardName || holder || deniedBeforeLink);
+        Assert.Equal(PathFault.Denied, gateDecision.Fault);
+        Assert.Equal(PathFault.LinkRefused, walkDecision.Fault);
+        Assert.Equal("way", walkDecision.LinkPath);
+        Assert.Equal(PathFault.NotFound, missingDecision.Fault);
+        Assert.Equal(PathFault.LinkRefused, linkDecision.Fault);
+        Assert.Equal(PathFault.HardLinkRefused, hardDecision.Fault);
+        Assert.Equal(PathFault.NotRegularFile, holderDecision.Fault);
+        Assert.Equal(PathFault.Denied, mixedDecision.Fault);
+        Assert.True(File.Exists(tree.R("mixed/secrets/k.txt")));
+        Assert.True(Directory.Exists(tree.R("mixed/link")));
+        Assert.True(File.Exists(tree.R("hl.txt")));
+        Assert.True(File.Exists(tree.R("holder/inner/x.txt")));
+    }
+
+    /// <summary>
     ///     Validates the link rule of decision C18 for a path that is itself a link: DeleteTree at Block refuses it exactly
     ///     as Delete does (G1: the same fault, the same message, naming the written path) and keeps the link and its
     ///     target, and Within and Follow remove the link as a name, never entering it.

@@ -961,7 +961,12 @@ internal sealed class PathWalker
                 var linkDecision = Evaluator.CheckLink(input, linkPath);
                 if (!linkDecision.IsAllowed)
                 {
-                    return (null, null, linkDecision, false);
+                    // The deny patterns come first (decision C14, G7): a link's own name that the scope denies is Denied,
+                    // never LinkRefused, as for a change, whose final name is decided before its metadata is read. The
+                    // check runs only when a link is about to be refused (the within and follow modes follow it, and
+                    // decide the real path of what it opens)
+                    var denied = Evaluator.CheckDeniedName(folder, [name], input);
+                    return (null, null, denied.IsAllowed ? linkDecision : denied, false);
                 }
 
                 var target = Primitives.ReadLink(folder, name);

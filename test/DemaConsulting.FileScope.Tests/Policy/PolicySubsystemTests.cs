@@ -139,8 +139,8 @@ public class PolicySubsystemTests
     public void PolicySubsystem_LocalFileSystems_NonLocalRootsAndEntriesRefusedUnlessAccepted()
     {
         // Arrange: scripted Windows primitives with a local root holding a mounted share
-        var primitives = new ScriptedPrimitives { Rules = PathRules.Windows };
-        primitives.Existing.UnionWith([@"C:\root", @"\\server\share", @"\\server\share\"]);
+        var primitives = new ScriptedPrimitives { Rules = PathRules.Windows, Walkable = true };
+        primitives.Existing.UnionWith([@"C:\", @"C:\root", @"\\server\share", @"\\server\share\"]);
         using var local = RootSet.Open(primitives, @"C:\root", [@"C:\root"], LinkMode.Within, false);
         using var both = RootSet.Open(primitives, @"C:\root", [@"C:\root", @"\\server\share"], LinkMode.Within, acceptReducedGuarantees: true);
         var localEvaluator = new AccessEvaluator(local);

@@ -57,8 +57,17 @@ internal sealed class TreeDeleter
     ///         too on Windows.
     ///     </para>
     ///     <para>
+    ///         The rules of the top name as a name come first, as for <see cref="OutputWriter.Delete"/> (decision C14, G7):
+    ///         a top name that is a hard-linked file is refused with <see cref="PathFault.HardLinkRefused"/> in the
+    ///         contained modes unless the scope allows hard links, and in the block mode a top name that is a link is
+    ///         refused with <see cref="PathFault.LinkRefused"/> (decision C18). Files inside the tree are removed as names,
+    ///         whatever their link count, and are not looked at one by one (threat model R33 (3) and R35 (2)): removing a
+    ///         name reads, changes, and destroys nothing of any other name of the file.
+    ///     </para>
+    ///     <para>
     ///         No operation of a scope destroys a root (decision C16). Before anything is removed the top name is read
-    ///         without following it and decided by identity (<see cref="AccessEvaluator.CheckRootEntry"/>): a folder that
+    ///         without following it and decided by identity (<see cref="AccessEvaluator.CheckRootEntry"/>), after the
+    ///         name rules: a folder that
     ///         is a root, or that holds a root anywhere below it (a nested folder root, or the folder that holds the file of
     ///         a file root), is refused with <see cref="PathFault.NotRegularFile"/>, and the file of a file root with
     ///         <see cref="PathFault.Denied"/>; nothing is deleted first. The one call covers every nested root, because a
@@ -74,7 +83,7 @@ internal sealed class TreeDeleter
     ///         deleted. While removing, each entry is matched against the deny patterns again before it is removed, so a
     ///         denied entry that appeared after the scan is never deleted and the deletion stops with
     ///         <see cref="PathFault.Denied"/> (only that race can leave a partial deletion). A top name that is a file or
-    ///         a link is decided by the reach alone.
+    ///         a link is decided by the reach, then by its name rules and the root rule.
     ///     </para>
     ///     <para>
     ///         The block mode never touches a link (decision C18, the counterpart of G1 for a tree). Before anything is
@@ -96,7 +105,8 @@ internal sealed class TreeDeleter
     ///     reduced guarantees); or the refusal: <see cref="PathFault.NotFound"/> for a missing entry or folder,
     ///     <see cref="PathFault.NotRegularFile"/> for a root or a folder that holds one,
     ///     <see cref="PathFault.LinkRefused"/> in the block mode for a top name that is a link or a tree that holds one
-    ///     (nothing is deleted),
+    ///     (nothing is deleted), <see cref="PathFault.HardLinkRefused"/> for a hard-linked file at the top name in the
+    ///     contained modes without <c>AllowHardLinks</c>,
     ///     <see cref="PathFault.Denied"/> for the file of a file root, for a path the deny patterns refuse, and for a subtree
     ///     that holds a denied entry or cannot be proved free of one (nothing is deleted),
     ///     <see cref="PathFault.MountCrossing"/> for a folder on another mounted file system (entries before it may
@@ -118,26 +128,24 @@ internal sealed class TreeDeleter
         var folder = parent.Folder!;
 
         // A root, a folder that holds one (a nested folder root anywhere below it), and the file of a file root are never
-        // deleted, decided by identity before anything is removed, so no content is deleted first (decision C16)
+        // deleted, decided by identity before anything is removed, so no content is deleted first (decision C16). The rules
+        // of the top name as a name come first, as for Delete (decision C14, G7): a link at it in the block mode, and a
+        // hard-linked file in the contained modes unless the scope allows them; the link of any other mode is removed as a
+        // name (decision C18)
         var top = StatTopEntry(folder, parent.Name, path);
         IReadOnlyList<string>? key = null;
         if (top is not null)
         {
+            var named = Parents.Walker.Evaluator.CheckNameEntry(top, path);
+            if (!named.IsAllowed)
+            {
+                return named;
+            }
+
             var rooted = Parents.Walker.Evaluator.CheckRootEntry(top, path, holdsRoot: true);
             if (!rooted.IsAllowed)
             {
                 return rooted;
-            }
-
-            // The block mode never touches a link: a top name that is a link is refused as Delete refuses it, before the
-            // first removal (decision C18); the link of any other mode is removed as a name
-            if (top.Kind == EntryKind.Link)
-            {
-                var named = Parents.Walker.Evaluator.CheckNameEntry(top, path);
-                if (!named.IsAllowed)
-                {
-                    return named;
-                }
             }
 
             // A folder whose subtree holds a denied entry is refused up front and nothing is deleted: the scan comes after
