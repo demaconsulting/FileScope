@@ -22,39 +22,37 @@ their tests one consistent, safe way to work with the file system.
 > `Changed`. The stable `0.1.0` was released on 2026-12-15 and freezes the public API in `PublicAPI.Shipped.txt` (see
 > the User Guide chapter *Release Status and the Path to a Stable Version*). The 0.2.0 release (2026-12-19) adds the
 > safe deletion of an empty folder (`Scope.DeleteEmptyFolder`, issue 30), the deletion of a file bound to the caller's
-> inspection of it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, the stable temporary-name contract
-> with its cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
+> inspection of it (`Scope.DeleteIf`, issue 31), the `PathFault.NotEmpty` fault, the stable temporary-name contract with
+> its cleanup (`Scope.IsTemporaryName` and `Scope.DeleteStaleTemporaries`, issue 32), the durability option
 > (`ScopeOptions.Durability`, issue 33, with the folder flush of a durable write on Linux and macOS), the naming of a
 > refused link in the caller's text (`PathDecision.LinkPath`, issue 34), and a fix that keeps the `Scope.OpenRead`
-> stream seekable on .NET 11 on Linux and macOS; its additions join the shipped baseline
-> (`PublicAPI.Shipped.txt`) in 0.2.0, so the frozen public API is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0
-> additions). The 0.2.1 release adds, additively, the resource resolver of the new Resources subsystem (issue 47):
-> `IResourceResolver`, implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the
-> decorators of `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden`
-> appended to `PathFault`; its additions join the shipped baseline when 0.2.1 is released. The 0.4.0 release adds,
-> additively, the public `FileAccessCommandLine` (issue 60): the one parser, help text, message set, and content-scope
-> factory of the shared `--file-access` and `--allow-root` options, whose scopes never accept reduced guarantees or hard
-> links, and `Scope.CreateFolder` and `Scope.Move`; its additions join the shipped baseline when 0.4.0 is released. The
-> 0.4.0 release also changes behavior: a root inside another root is opened through it under the
-> link mode (issue 54; which root is inside which is decided by the identity of the folders a root's path passes, never
-> by spelling; and where an absolute link target lands is decided the same way),
-> a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder` and
+> stream seekable on .NET 11 on Linux and macOS; its additions join the shipped baseline (`PublicAPI.Shipped.txt`) in
+> 0.2.0, so the frozen public API is now the 0.2.0 API (the 0.1.0 surface plus the 0.2.0 additions). The 0.2.1 release
+> (2026-12-23) added, additively, the resource resolver of the new Resources subsystem (issue 47): `IResourceResolver`,
+> implemented by `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of
+> `ResourceResolverExtensions`, with the faults `RemoteRefused`, `TooLarge`, `TooMany`, and `Hidden` appended to
+> `PathFault`; its additions are in the shipped baseline. The 0.3.0 release (2026-12-27) let a root be a single file
+> (issue 51) with no API change. The 0.4.0 release adds, additively, the public `FileAccessCommandLine` (issue 60): the
+> one parser, help text, message set, and content-scope factory of the shared `--file-access` and `--allow-root`
+> options, whose scopes never accept reduced guarantees or hard links, and `Scope.CreateFolder` and `Scope.Move`; its
+> additions join the shipped baseline when 0.4.0 is released. The 0.4.0 release also changes behavior: a root inside
+> another root is opened through it under the link mode (issue 54; which root is inside which is decided by the identity
+> of the folders a root's path passes, never by spelling; and where an absolute link target lands is decided the same
+> way), a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder` and
 > `Scope.TryCreateFolder` create a folder and its missing parents relative to verified folder handles (issue 56,
 > decision C15), `Scope.Move` and `Scope.TryMove` move or rename a file, a folder, or a link as a name relative to
-> verified folder handles at both ends, never following a link and never copying (issue 57, decision C15), and
-> `Delete` acts on the name under the owner's rules G1 and G2 of decision C14: at `Block` a link is
-> refused and never removed, and a hard-linked name is removed only with `AllowHardLinks`. Decision C14 records the
-> owner's rules for the cases that were still undecided (what a link or hard link means to `Delete` and `Move`, which
-> roots a write may reach, `CreateNew` over any entry, the order in which several faults are reported, and what level 1
-> promises); all of its rules, G1 to G9, are now in effect, those of `Move` (G2, G3, and G6) with `Scope.Move`. Decision
-> C16 adds the rule that no operation of a scope deletes, replaces, or moves a root, the file of a file root, or a
-> folder that holds a root (decided by file identity), and the 0.4.0 `Delete` and `Move` verify, as they act, that the
-> name still holds the entry they decided on. Decision C17 (deny patterns, issue 58) is superseded: deny patterns are
-> not a FileScope feature, and no deny option or listing report is in any release. Every
-> API in this document
-> that is not listed above is planned (see *Implementation Plan*), and a
-> planned API, including `Scope.ReplaceInPlace`, is not part of any release and is not a mitigation
-> in the threat model.
+> verified folder handles at both ends, never following a link and never copying (issue 57, decision C15), and `Delete`
+> acts on the name under the owner's rules G1 and G2 of decision C14: at `Block` a link is refused and never removed,
+> and a hard-linked name is removed only with `AllowHardLinks`. Decision C14 records the owner's rules for the cases
+> that were still undecided (what a link or hard link means to `Delete` and `Move`, which roots a write may reach,
+> `CreateNew` over any entry, the order in which several faults are reported, and what level 1 promises); all of its
+> rules, G1 to G9, are now in effect, those of `Move` (G2, G3, and G6) with `Scope.Move`. Decision C16 adds the rule
+> that no operation of a scope deletes, replaces, or moves a root, the file of a file root, or a folder that holds a
+> root (decided by file identity), and the 0.4.0 `Delete` and `Move` verify, as they act, that the name still holds the
+> entry they decided on. Decision C17 (deny patterns, issue 58) is superseded: deny patterns are not a FileScope
+> feature, and no deny option or listing report is in any release. Every API in this document that is not listed above
+> is planned (see *Implementation Plan*), and a planned API, including `Scope.ReplaceInPlace`, is not part of any
+> release and is not a mitigation in the threat model.
 
 ## Purpose
 
@@ -192,8 +190,10 @@ agent:
   tells whether a nested root is a file or a folder. Only when no root can be placed without it is the link of one root
   read and its target walked by names, so only the ancestors above an outer root, which the host wrote, stay trusted. A
   root whose own path cannot be walked by names (a link to a share, device, or volume target, an empty target, a loop,
-  or a folder the process cannot search) is not refused: it is an outermost root, opened as written, and it contains no
-  other root (threat model R27). No decision about nesting compares the text of two roots.
+  or a folder the process cannot search) cannot be placed, so a scope with more than one root is refused with
+  `InvalidOption` naming that root, before any root is opened, and the host names a path that can be traced; a single
+  root is opened as written, and a link above or at an outer root that can be traced keeps working (threat model R27).
+  No decision about nesting compares the text of two roots.
 - **Where a link target lands is decided by the file system, never by the spelling of the target:** an absolute target
   is walked name by name from its file-system root by the same walk, and lands under the open root whose folder it first
   stands in, by file identity, with the walk continued from that root's held handle; a case variant, a short name, an
@@ -484,33 +484,42 @@ operation is allowed.**
 
 1. **Gates** (no folder is opened; `Move` decides the gates of both paths before it walks either):
    1. the text of the path: an unsupported form (device, drive-relative, root-relative, and so on) and an alternate
-      data stream (`AlternateStream`); at the contained levels a short (8.3) name (`ShortName`), a trailing dot or
-      space under Windows rules (`InvalidName`), a network form (`NetworkRefused`) and a path outside every root
+      data stream (`AlternateStream`); a component that breaks the native name contract, in every mode
+      (`InvalidName`, `TooLong`); at the contained levels a short (8.3) name (`ShortName`), a trailing dot or space
+      under Windows rules (`InvalidName`), a network form (`NetworkRefused`) and a path outside every root
       (`OutsideRoots`);
    2. the scope for a change: a read-only scope and a file root (`Denied`);
    3. the file-system class of the root, when the caller cannot report a reduction (`NetworkRefused`).
-2. **The walk**, one folder at a time; the first fault wins. At each name: a link refused by the level (`LinkRefused`
-   at `Block`, `OutsideRoots` at `Within` for a target outside the roots, the link limit); a mount crossing
-   (`MountCrossing`); a missing folder (`NotFound`). On every opened entry, in this order (`CheckOpened`): kind, and a
-   file root's file by identity (`NotRegularFile`, `OutsideRoots`); locality (`NetworkRefused`); a removed name or no
-   real path (`Changed`); the real path under a root (`OutsideRoots`); the hard-link rule for entries that are read
-   (`HardLinkRefused`); at `Block` the spelling of the real path (`ShortName`, `Changed`). When the caller cannot
-   report a reduction, a reduced walk is refused (`NetworkRefused`) once the walk ends.
+2. **The walk**, one folder at a time; the first fault wins. Every name that the walk opens or looks up first meets the
+   native name contract (`InvalidName`, `TooLong`), whether it was written, was listed, or came from a link target.
+   Opening it then reports a link refused by the level (`LinkRefused` at `Block`; at `Within` the target is walked,
+   with `OutsideRoots` for a target outside the roots, and the link limit) or a missing folder (`NotFound`). On every
+   entry that was opened, in this order: at the contained levels, locality (`NetworkRefused`), a mount crossing
+   (`MountCrossing`) and the confirmation of the entry (`Changed`; where the decision relies on a link count of one,
+   the confirmation also reads the entry's real path, whose components meet the native name contract, and a folder on
+   that path can be `NetworkRefused` or `MountCrossing`); then kind, and a file root's file by identity
+   (`NotRegularFile`, `OutsideRoots`); at the contained levels a removed name or no real path (`Changed`), the real
+   path under a root (`OutsideRoots`) and the hard-link rule for entries that are read (`HardLinkRefused`); at `Block`
+   the spelling of the real path (`ShortName`, `Changed`). When the caller cannot report a reduction, a reduced walk
+   is refused (`NetworkRefused`) once the walk ends.
 3. **The final name of a change** (the name is not opened, so it is decided from the held folder):
-   1. the name rules on the name's text, also a name that came from a link target: the native name contract
-      (`InvalidName`, `TooLong`), and under Windows rules trailing dot or space (`InvalidName`) and a reserved device
-      name (`ReservedName`);
+   1. the name rules on the name's text, also a name that came from a link target, in this order: for a name that the
+      change creates (a created or replaced file, a created folder, the destination of a move) the native name
+      contract (`InvalidName`, `TooLong`); under Windows rules a trailing dot or space (`InvalidName`); under Windows
+      rules a reserved device name (`ReservedName`); then the native name contract for each folder that the change
+      still has to create on the way, from the first;
    2. a link at the name: `LinkRefused` at `Block`; at `Within` the target is walked (steps 2 and 3 again for the
       target's folder and name); at `Follow` the name is replaced.
 4. **The rules of the name's entry**, from its metadata, in this order: a missing name (`NotFound`) and a folder or
    other kind where a file is meant (`NotRegularFile`); a link at the name that the operation acts on as a name
-   (`LinkRefused` at `Block`: `Delete`, `DeleteIf`, `Move`, the top name of `DeleteTree`); a hard-linked file
-   (`HardLinkRefused`, in the contained modes unless `AllowHardLinks`: a write, `Delete`, `DeleteIf`, `Move` source
-   and existing destination, the top name of `DeleteTree`); then **roots, decision C16, by identity**: the file of a
-   file root is `Denied`, a root or a folder that holds one is `NotRegularFile`.
-5. **The operation's own checks**: `Exists` (`CreateNew`, `CreateFolder` over a file); `NotEmpty`; for `Move`, in
-   this order, two folders on different mounts (`MountCrossing`), the roots of the source and of the destination
-   (C16), a folder that is another mount point, a folder moved into itself (`Unsupported`), an existing destination
+   (`LinkRefused`: at `Block` for `Delete`, `Move` and the top name of `DeleteTree`; at every level for `DeleteIf` and
+   `DeleteEmptyFolder`, which never remove a link); a hard-linked file (`HardLinkRefused`, in the contained modes
+   unless `AllowHardLinks`: a write, `Delete`, `DeleteIf`, `Move` source and existing destination, the top name of
+   `DeleteTree`); then **roots, decision C16, by identity**: the file of a file root is `Denied`, a root or a folder
+   that holds one is `NotRegularFile`.
+5. **The operation's own checks**: `Exists` (`CreateNew`, `CreateFolder` over a file); `NotEmpty`; for `Move`, in this
+   order, two folders on different mounts (`MountCrossing`), the roots of the source and of the destination (C16), a
+   folder that is another mount point, a folder moved into itself (`Unsupported`), an existing destination
    (`Exists`); `DeleteTree` scans after the root rule and before the first removal, at `Block`, for a link (decision
    C18, `LinkRefused`; a folder that cannot be entered is `MountCrossing` or `Changed`).
 
@@ -525,12 +534,14 @@ beyond it is the walk's link fault; a link whose target is hard-linked is `LinkR
 not `Exists`; the hard-linked file at the top name of `DeleteTree` is `HardLinkRefused` before it is `Denied` as the
 file of a file root.
 
-Where the order is implemented: the gates and the walk are `PathWalker` (`CheckPath`, `CheckWritten`) and
-`AccessEvaluator.CheckOpened`; the final name is decided by `ParentWalker` (`ReachGated`, `ReachWriteTarget`); the
-name's entry is decided by `AccessEvaluator.CheckNameEntry` and then `CheckRootEntry`, in this order for every
-operation including the top name of `DeleteTree`; the operation's own checks are in `OutputWriter` and `TreeDeleter`.
-The text of the path is decided before the read-only gate, as it always was: a read-only scope reports a path outside
-the roots as `OutsideRoots`.
+Where the order is implemented: the gates are `PathWalker.CheckPath` with `AccessEvaluator.CheckWritten`, which decides
+the native name contract of every component before any contained rule; the walk is `PathWalker`, which meets every name
+with `AccessEvaluator.CheckName` before it is opened, decides locality, mount, and confirmation of an opened entry, and
+then calls `AccessEvaluator.CheckOpened`; the final name is decided by `ParentWalker` (`ReachGated`, `ReachWriteTarget`,
+`FinalNameFault`); the name's entry is decided by `AccessEvaluator.CheckNameEntry` and then `CheckRootEntry`, in this
+order for every operation including the top name of `DeleteTree`; the operation's own checks are in `OutputWriter` and
+`TreeDeleter`. The text of the path is decided before the read-only gate, as it always was: a read-only scope reports a
+path outside the roots as `OutsideRoots`.
 
 ### C15 - Creating a Folder and Moving a Name
 

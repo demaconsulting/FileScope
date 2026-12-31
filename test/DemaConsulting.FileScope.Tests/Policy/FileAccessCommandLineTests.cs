@@ -910,6 +910,39 @@ public class FileAccessCommandLineTests
     }
 
     /// <summary>
+    ///     Validates that a default root (a source file's folder) whose path cannot be traced is skipped, not an error,
+    ///     in both modes, like any other nesting refusal: the working directory and a plain source folder still work,
+    ///     while the same folder named as an explicit root alongside another root is refused with <c>InvalidOption</c>.
+    /// </summary>
+    [Fact]
+    public void FileAccessCommandLine_CreateContentScope_UntraceableSourceFolder_SkippedWhileExplicitRootRefused()
+    {
+        foreach (var mode in new[] { "within", "block" })
+        {
+            // Arrange: base/hop links to outside, which holds doc.md, and the primitives cannot follow hop by names
+            using var tree = new TestTree();
+            var hop = Path.Join(tree.Base, "hop");
+            TestTree.CreateFolderLink(hop, tree.Outside);
+            File.WriteAllText(tree.O("doc.md"), "OUT");
+            tree.Write("plain/p.md", "P");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                MapReadLink = (name, target) => name == "hop" ? string.Empty : target,
+            };
+
+            // Act
+            using var scope = CreateUsing(With(mode), tree.Root, [Path.Join(hop, "doc.md"), tree.R("plain/p.md")], primitives);
+            var explicitRoot = Assert.Throws<PathException>(() => CreateUsing(With(mode, "root", hop), tree.Base, NoSources, primitives));
+
+            // Assert
+            Assert.Equal([tree.Root, tree.R("plain")], scope.Roots);
+            Assert.Equal("P", scope.ReadAllText(tree.R("plain/p.md")));
+            Assert.Equal(PathFault.InvalidOption, explicitRoot.Fault);
+            Assert.Equal(hop, explicitRoot.Input);
+        }
+    }
+
+    /// <summary>
     ///     Validates that without source files the working directory is the only default root.
     /// </summary>
     [Fact]

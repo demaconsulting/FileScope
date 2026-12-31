@@ -42,6 +42,44 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a scope with more than one root refuses a root whose path cannot be traced: with 'base/hop' a
+    ///     link whose target cannot be followed by names (an empty one, as the primitives report a network, device, or
+    ///     volume target), creation fails in both contained modes with <c>InvalidOption</c>, naming the root as given and
+    ///     telling the host to name a path that can be traced, and no handle is left open; the same root alone, a scope
+    ///     of one root, is created and opened as written (its root is captured as the real path of the folder it opened).
+    /// </summary>
+    [Fact]
+    public void FileScope_Contained_RootsBehindUntraceableLink_CreationRefusedWithInvalidOption()
+    {
+        foreach (var mode in new[] { LinkMode.Block, LinkMode.Within })
+        {
+            // Arrange: base/hop links to outside, which holds a; the primitives cannot follow hop by names
+            using var tree = new TestTree();
+            var hop = Path.Join(tree.Base, "hop");
+            TestTree.CreateFolderLink(hop, tree.Outside);
+            Directory.CreateDirectory(tree.O("a"));
+            var root = Path.Join(hop, "a");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+            {
+                MapReadLink = (name, target) => name == "hop" ? string.Empty : target,
+            };
+            var several = new ScopeOptions { BaseDirectory = tree.Base, LinkMode = mode, Roots = [root, tree.Root] };
+
+            // Act
+            var error = Record.Exception(() => Scope.Create(several, primitives));
+            using var single = Scope.Create(several with { Roots = [root] }, primitives);
+
+            // Assert: refused, naming the root and the fix; the single root is created as written
+            var refused = Assert.IsType<PathException>(error);
+            Assert.Equal(PathFault.InvalidOption, refused.Fault);
+            Assert.Equal(root, refused.Input);
+            Assert.Contains(root, refused.Message);
+            Assert.Contains("path that can be traced", refused.Message);
+            Assert.Equal([tree.O("a")], single.Roots);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a nested root reached without any link is opened through the outer root and works as before: its
     ///     files are read, listed, and globbed in both contained modes and both root orders, and the scope reports the
     ///     roots in the order given.

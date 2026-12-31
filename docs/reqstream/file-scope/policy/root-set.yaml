@@ -38,11 +38,10 @@ sections:
                   container not known yet), it shall repeat the placement as candidates are found, and only when no root
                   can be placed without it read one root's link and walk its target by names, the root whose first link
                   comes after the fewest names, then the shortest path, then the first given; it shall never follow a link
-                  whose target is a network, device, or volume target, and a root whose path cannot be walked by names
-                  shall not be refused for that: it shall be an outermost root, opened by path as written, which is not a
-                  container of another root; and it shall open by path only the outermost roots, requiring that the
-                  open reach the folder that the placement found (except for a root whose path cannot be walked by
-                  names, which has none), and refuse with the Changed fault a root where it does not.
+                  whose target is a network, device, or volume target; it shall refuse the scope when the path of a root
+                  cannot be walked by names (FileScope-Policy-RootSet-UntraceableRefused); and it shall open by path only the
+                  outermost roots, requiring that the open reach the folder that the placement found, and refuse with the
+                  Changed fault a root where it does not.
                 justification: |
                   The placement is what lets the set open a root by path only when no root can contain it (decision C13,
                   threat model R27). A walk that never follows a link opens no link of an attacker below an outer root, and
@@ -50,9 +49,9 @@ sections:
                   only when it is the host's own path, which is followed by names and never by a path open. A target that
                   names another machine, a device, or a volume is not a folder of this file system and is not followed.
                   The strict walk runs for every scope with more than one root, also when the other roots are file roots
-                  or duplicates; a root whose path cannot be walked by names is the host's own path (a link on or above
-                  an outer root must keep working, and 0.3.0 opened every root as written), so it is opened as written
-                  and cannot contain another root (threat model R27).
+                  or duplicates; a root whose path cannot be walked by names cannot be placed, and opening it by path
+                  could contact another machine or follow a link of an attacker, so the scope is refused before any root
+                  is opened (threat model R27).
                 tests:
                   - RootSet_Open_NestedRootBelowALink_NeverOpenedByPath
                   - RootSet_Open_NestedRootBelowALinkAndOuterAlias_OnlyTheOuterIsOpenedByPath
@@ -139,26 +138,32 @@ sections:
                   - RootSet_Open_RootsContainedInEachOther_FirstGivenIsTheHostsOwnPath
                   - RootSet_Open_RootInsideFileRoot_RefusedNotFound
 
-              - id: FileScope-Policy-RootSet-NestedUntraceable
+              - id: FileScope-Policy-RootSet-UntraceableRefused
                 title: >-
-                  The RootSet unit shall treat a root of a scope with more than one root whose path cannot be walked name
-                  by name (a folder on it that cannot be searched, or a link on or above it whose target cannot be
-                  followed by names, is empty, loops, or is a network, device, or volume target) as an outermost root that
-                  is opened by path as the host wrote it, never as a container of another root, also when the other roots
-                  are file roots or duplicates, and not refuse it with the InvalidOption fault; it shall keep a link below
-                  an outer root on the path to a nested root refused, refuse with the Changed fault a root that the open
-                  by path does not reach in the folder that the placement found, and close every handle it opened on a
-                  failure.
+                  The RootSet unit shall refuse, with the InvalidOption fault naming that root as the host wrote it and
+                  saying to name a path that can be traced, a scope with more than one root when the path of any root
+                  cannot be walked name by name (a folder on it that cannot be searched, or a link on or above it whose
+                  target cannot be followed by names, is empty, loops, or is a network, device, or volume target), also
+                  when the other roots are file roots or duplicates, and before any root is opened by path; it shall open
+                  a scope with a single root as the host wrote it whatever its path crosses, keep working a link above or
+                  at an outer root that can be traced, keep a link below an outer root on the path to a nested root
+                  refused, refuse with the Changed fault a root that the open by path does not reach in the folder that
+                  the placement found, and close every handle it opened on a failure.
                 justification: |
-                  Links above or at an outer root are the host's own input and must keep working (0.3.0 opened every root
-                  as written and refused none of these), so a path that cannot be walked is not refused; it cannot be
-                  shown to contain another root, because its identity is not known before it is opened (decision C13,
-                  threat model R27, a residual). Only a link below an outer root is untrusted, and the outer root's walk
-                  stops in front of it. A path whose two observations disagree cannot be placed, so the set fails closed
-                  with Changed instead of trusting either. A target that names another machine, a device, or a volume is
+                  FileScope is a security library and never relaxes policy. A root whose path cannot be walked cannot be
+                  placed: its identity is not known before it is opened, so it cannot be told whether another root lies
+                  inside it or it lies inside another root, and opening it by path could contact another machine or follow
+                  a link planted below an outer root (decision C13, threat model R27). The scope is refused as a whole, as
+                  for any bad root, and the host names a path that can be traced. A single root has nothing to place and
+                  is the host's own input, so it is opened as written, and so is a link above or at an outer root that can
+                  be traced. A path whose two observations disagree cannot be placed, so the set fails closed with
+                  Changed instead of trusting either. A target that names another machine, a device, or a volume is
                   never followed by names.
                 tests:
-                  - RootSet_Open_RootPathThatCannotBeWalked_OutermostOpenedAsWritten
+                  - RootSet_Open_UntraceableSharedAncestorTwoRoots_RefusedBeforeAnyPathBelowIsOpened
+                  - RootSet_Open_UntraceableRootAmongTraceableOnes_RefusedNamingThatRoot
+                  - RootSet_Open_MissingRootBehindUntraceableLink_RefusedAsUntraceable
+                  - RootSet_Open_SingleRootThroughUntraceablePath_OpenedAsWritten
                   - RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk
                   - RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused
                   - RootSet_Open_RootPathRetargetedAfterPlacing_RefusedChanged
@@ -299,7 +304,8 @@ sections:
                   The RootSet unit shall pass a folder that the process may search but not read when it walks the path of
                   a root, or of an absolute link target, by names (on Linux, and on macOS 13 and later), so that the roots
                   below such a folder are opened and a target through it lands under a root; where the platform has no
-                  search-only open, a root below such a folder is unwalkable (opened as written, not refused) and a target
+                  search-only open, a root below such a folder is untraceable (the scope is refused when it has more than
+                  one root) and a target
                   through it lands nowhere.
                 justification: |
                   The walk only looks names up, reads links, and reads identities in the folders above a root, which needs

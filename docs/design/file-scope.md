@@ -527,15 +527,17 @@ subsystem designs; `sysml2tools query dependencies --element FileScope::FileScop
 The security model of the library is data: the matrix `docs/security_model/security-matrix.yaml` lists scenarios (an
 operation on an entry, or the creation of a scope) as rows and the three levels (Follow, Within, Block) as columns.
 Every cell states what the library does: an allowance with its observable effect, a refusal with its fault, a
-configuration error (a level that takes no roots), or not applicable (Follow has no roots). Rows belong
-to a tier, which the owner defined by what the entry is and not by which rule refuses it (0 ordinary, 1 links that stay
-inside, 2 links that escape, 3 hard links, 4 environment, 5 structure and state, 6 opted in) and to an operation band
-for the lookup picture. Spelling rows (case, dot segments, doubled separators, the absolute path, the extended-length
-prefix, a trailing dot or space, an alternate stream, a written 8.3 alias) restate a base row with another path text and
-inherit its cells; a security decision never compares path text, so a spelling is never looser than the plain one, and
-the only differences are the declared name rules. The matrix is verification infrastructure, not a software item: it has
-no unit of its own. The requirements `FileScope-System-SecurityMatrixDecision` (with its family: no roots at Follow, a
-refusal changes nothing, the write forms agree, the skip rules), `FileScope-System-SecurityMatrixSpellings`,
+configuration error (a level that takes no roots), or not applicable (Follow has no roots). Rows belong to a tier, which
+the owner defined by what the entry is and not by which rule refuses it (0 ordinary, 1 links that stay inside, 2 links
+that escape, 3 hard links, 4 environment, 5 structure and state, 6 opted in) and to an operation band for the lookup
+picture. Spelling rows (ten rows: case, dot segments, an absolute path, the extended-length prefix, and an over-long
+name) restate a base row with another path text and inherit its cells; a security decision never compares path text, so
+a spelling is never looser than the plain one, and the only differences are the declared name rules (the over-long name
+is `TooLong` at every level). A trailing dot or space, an alternate stream, and a written 8.3 alias are name rules
+decided before anything is looked up; unit tests cover them, and the matrix has no row for them. The matrix is
+verification infrastructure, not a software item: it has no unit of its own. The requirements
+`FileScope-System-SecurityMatrixDecision` (with its family: no roots at Follow, a refusal changes nothing, the write
+forms agree, the skip rules), `FileScope-System-SecurityMatrixSpellings`,
 `FileScope-System-LevelsMonotonicStricterLevel`, `FileScope-System-LevelsMonotonicTiers`, and the
 `FileScope-System-SecurityMatrixCheck...`, `FileScope-System-SecurityMatrixHeatmap...`, and
 `FileScope-System-SecurityMatrixLoad...` requirements describe what it guarantees.
@@ -557,7 +559,13 @@ to exit code 2 for `check` and for `generate`, so that no null reference or argu
   (`Vocabulary.cs`) to a fresh `TestTree`, one call through the public API of a real `Scope` (every write form, both
   read forms), and an observation read back from the tree: allowed or refused, the fault, and the effect (created,
   replaced, written at the link target, name replaced, lands outside, and so on), so the hue of a cell is a tested
-  claim; a refusal must leave the tree and the outside folder unchanged. `SecurityMatrixRun` runs each cell once and the
+  claim; a refusal must leave the tree and the outside folder unchanged. The effect of a move, of a write at a name, and
+  of a listing is read by an oracle over the snapshots of the tree before and after the call (`MatrixEffects`, pure
+  functions): the effect is named only when the tree after is exactly the tree that the effect predicts from the tree
+  before (the source gone, the destination with the type and content of the source, a moved link a link with the same
+  target, a write at a link changed the target and kept the link, the other entries as they were, a listing with the
+  names and kinds of the real folder), never from what the fixture was meant to do, so a tree that did not change is
+  no effect. `SecurityMatrixRun` runs each cell once and the
   facts report them by group. Facts are few and named, because ReqStream links a test by name and never splits a theory.
 - **The checks** over the data (`MatrixCheck.cs`, shared with the tests) are: C0 the shape (known tiers, bands, effects,
   faults of `PathFault`, conditions, and a scenario vocabulary that is closed); C1 the monotone rule of every row (once
@@ -584,7 +592,7 @@ explains the model to callers, tool authors, and reviewers: the concepts, the th
 heatmap and why monotonicity matters, the principles, the pitfalls, the operating-system gotchas, how the model is kept
 true, the prior art, and the command-line contract. It contains no scenario of its own: its two pictures are the
 generated heatmaps, so the document cannot disagree with the data. The documentation build runs
-`generate --split 30` of the tool into `docs/security_model/generated/` (four parts of the staircase and three of the
+`generate --split 32` of the tool into `docs/security_model/generated/` (four parts of the staircase and three of the
 lookup, split at a tier boundary or an operation band so that each fits a page), compiles the project with `--strict`,
 and FileAssert validates
 the PDF (`PrintMark_SecurityModelPdf`). The matrix, the tool, and the document are one review set.

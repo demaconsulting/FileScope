@@ -187,10 +187,13 @@ Each requirement is followed by the tests that verify it.
   read, so the file is kept and no destination folder is created.
 
 **FileScope-Policy-Scope-FaultPrecedence** (decision C14, rule G7, the one order for every operation; needs no
-privilege). The Scope unit decides the first two stages itself: 1. the gates (the text of the path and its position
+privilege). The Scope unit decides the first two stages itself: 1. the gates (the text of the path, including the native
+name contract in every mode, and its position
 under the roots, then for a change the read-only gate with `Denied`, before anything is walked; a move decides the gates
-of both paths before it walks either), and hands the rest to the walk: 2. the walk (the first fault wins, a link refused
-by the level first); 3. the final name of a change (the native name contract and the Windows name rules, then a link at
+of both paths before it walks either), and hands the rest to the walk: 2. the walk (the first fault wins, every name
+meeting the native name contract and then a link refused
+by the level first); 3. the final name of a change (for a name that the change creates the native name contract, then
+under Windows rules a trailing dot or space and a reserved device name, then a link at
 the name); 4. the rules of the name's entry (a missing name or a kind that does
 not fit, a link, a hard-linked name, then the roots by identity); 5. the operation's own checks; a move reads both names
 before it decides on either, so the name rules of both ends come before a missing source (see

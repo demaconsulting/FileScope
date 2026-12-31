@@ -174,10 +174,10 @@ the path to the roots by names (see *Concepts*, *Nested Roots*). A folder on tha
 not read (mode 711 for another user, `--x`) is passed: the walk opens it only to look names up in it, read links in it,
 and read its identity, so after the read is denied it retries with a search-only open (`O_PATH` on Linux; `O_SEARCH` on
 macOS 13 and later) and never lists or reads through that handle. **macOS before 13 has no search-only open, so there
-such a folder makes the root unwalkable: the scope is not refused, the root is opened as you wrote it, like any
-outermost root, and it is never treated as containing another root** (see *Concepts*, *Nested Roots*; a scope with a
-single root is not walked and is not affected). Covered by tests that skip as root and before macOS 13: run on Ubuntu;
-the macOS open follows the headers of XNU (macOS 13 and later) and has not been run on a Mac by its author, so the same
+such a folder makes the root untraceable: a scope with more than one root is refused with `InvalidOption`, naming that
+root (name a path that can be traced, or use one root), and a scope with a single root is not walked and is not
+affected** (see *Concepts*, *Nested Roots*). Covered by tests that skip as root and before macOS 13: run on Ubuntu; the
+macOS open follows the headers of XNU (macOS 13 and later) and has not been run on a Mac by its author, so the same
 tests run on macOS in CI.
 
 **macOS hard links.** The real path of a file with more than one hard link can name any of its links on macOS, so two

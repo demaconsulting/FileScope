@@ -93,7 +93,11 @@ public sealed record ScopeOptions
     ///     (every write, creation, and deletion through it is refused with <see cref="PathFault.Denied"/>, so add a
     ///     folder root to write; a folder root of the same scope that contains the file wins, so a file root never narrows a
     ///     folder root). A path that does not exist or is neither a regular file nor a folder (a device, pipe,
-    ///     or socket) is refused with <see cref="PathFault.NotFound"/>. Each root is captured as the real path of its
+    ///     or socket) is refused with <see cref="PathFault.NotFound"/>. With more than one root, the path of every root
+    ///     must be traceable: a root whose path crosses a link to a network, device, or volume target, an empty or
+    ///     looping link, or a folder that cannot be searched is refused with <see cref="PathFault.InvalidOption"/>,
+    ///     naming that root (name a path that can be traced, such as the real path); a single root is opened as written.
+    ///     Each root is captured as the real path of its
     ///     open handle when the scope is created. The options keep a copy of the given collection, made when it is
     ///     set (also through <c>with</c>), so changing that collection later does not change the options; the copy is
     ///     read-only, compares by value (in order, ordinal), and cannot be cast back to a mutable list.

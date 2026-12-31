@@ -50,10 +50,12 @@ refusal carries the expected `PathFault`.
   - `WritingSubsystem_CreateNew_ExistingNameOrLink_Exists` - an existing file and a folder link at the name are refused
     with `Exists`; a new name is created.
 - `FileScope-Writing-FaultPrecedence` (decision C14, rule G7, the one order for every operation): the order is 1. the
-  gates (no folder is opened; a move decides both paths' gates before it walks either: a file root, and the
-  file-system class of the root when the caller cannot report a reduction); 2. the walk, the first fault winning, a link
-  refused by the level first; 3. the final name of a
-  change (the native name contract and the Windows name rules, then a link at the name); 4. the rules of the name's
+  gates (no folder is opened; a move decides both paths' gates before it walks either: the text of the path with the
+  native name contract in every mode, a file root, and the
+  file-system class of the root when the caller cannot report a reduction); 2. the walk, the first fault winning, every
+  name meeting the native name contract and then a link refused by the level first; 3. the final name of a
+  change (for a name that the change creates the native name contract, then under Windows rules a trailing dot or
+  space and a reserved device name, then a link at the name); 4. the rules of the name's
   entry (a missing name and a kind that does not fit, a link the operation acts on as a name, a hard-linked name, then
   the roots by identity); 5. the operation's own checks (`Exists`, `NotEmpty`, a move's mounts, roots, folder moved into
   itself, and existing destination, a tree deletion's scan for a link); the

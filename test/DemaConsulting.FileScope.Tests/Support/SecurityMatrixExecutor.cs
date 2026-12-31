@@ -123,7 +123,14 @@ internal static class SecurityMatrixExecutor
     /// <param name="Created">The created flag of a folder creation.</param>
     /// <param name="Deleted">The deleted flag of a conditional deletion.</param>
     /// <param name="PredicateRan">True when the predicate of a conditional deletion ran.</param>
-    private sealed record Outcome(PathDecision Decision, string? Text, bool Created, bool Deleted, bool PredicateRan);
+    /// <param name="Listed">The names and kinds a listing returned, or null.</param>
+    private sealed record Outcome(
+        PathDecision Decision,
+        string? Text,
+        bool Created,
+        bool Deleted,
+        bool PredicateRan,
+        IReadOnlyList<(string Name, EntryKind Kind)>? Listed = null);
 
     /// <summary>
     ///     Runs the operation of a scenario once.
@@ -141,6 +148,7 @@ internal static class SecurityMatrixExecutor
         var created = false;
         var deleted = false;
         var ran = false;
+        IReadOnlyList<(string Name, EntryKind Kind)>? names = null;
         switch (s.Op)
         {
             case "read" when form == 0:
@@ -189,7 +197,11 @@ internal static class SecurityMatrixExecutor
                 scope.TryMove(path, s.To!, s.Overwrite ?? false, out decision);
                 break;
             case "list":
-                scope.TryList(path, out _, out decision);
+                if (scope.TryList(path, out var listing, out decision))
+                {
+                    names = [.. listing.Select(entry => (entry.Name, entry.Kind))];
+                }
+
                 break;
             case "info":
                 scope.TryGetInfo(path, out _, out decision);
@@ -204,7 +216,7 @@ internal static class SecurityMatrixExecutor
                 throw new InvalidOperationException($"the executor has no operation '{s.Op}'");
         }
 
-        return new Outcome(decision, text, created, deleted, ran);
+        return new Outcome(decision, text, created, deleted, ran, names);
     }
 
     /// <summary>
@@ -283,32 +295,46 @@ internal static class SecurityMatrixExecutor
             case "info" or "real-path":
                 return "allowed";
             case "list":
-                return "listed";
+                return ClassifyListing(f, s, o, before);
             case "create-scope":
                 return "scope-created";
             case "create-folder":
                 return ClassifyFolder(o, added, modified);
         }
 
-        if (outside)
+        if (outside && s.Op is not ("write" or "move"))
         {
             return "landed-outside";
         }
 
+        // The effect of a write or a move is read from the tree itself: the source, the destination, the target of a link
         switch (s.Op)
         {
             case "write":
-                return ClassifyWrite(f, final, added, modified, after);
+                return MatrixEffects.ClassifyWrite(before, after, f.FinalKey ?? f.KeyOf(s.Path!), f.Tree.Base, f.PlantedHardLinks, Replacement);
             case "create-new":
                 return added.Count > 0 ? "created" : "unchanged";
             case "delete" or "delete-tree" or "delete-empty" or "delete-if":
-                return ClassifyDelete(s, o, final, removed, NameWasLink(f, s, before));
+                return ClassifyDelete(f, s, o, before, after);
             case "move":
-                return ClassifyMove(s, before, after, modified);
+                return MatrixEffects.ClassifyMove(before, after, f.FinalKey ?? f.KeyOf(s.Path!), f.KeyOf(s.To!), f.PlantedHardLinks);
             default:
                 return "unclassified";
         }
     }
+
+    /// <summary>
+    ///     Reads the effect of an allowed listing: the names and kinds listed are the entries of the real folder.
+    /// </summary>
+    /// <param name="f">The fixture.</param>
+    /// <param name="s">The scenario.</param>
+    /// <param name="o">What the call did.</param>
+    /// <param name="before">The tree before.</param>
+    /// <returns>The effect identifier, or the disagreement.</returns>
+    private static string ClassifyListing(Fixture f, ScenarioSpec s, Outcome o, SortedDictionary<string, string> before) =>
+        o.Listed is null
+            ? MatrixEffects.WrongListingPrefix + "an allowed listing returned no entries"
+            : MatrixEffects.ClassifyList(o.Listed, before, f.FinalKey ?? f.KeyOf(s.Path!), f.Tree.Base);
 
     /// <summary>
     ///     Reads the effect of an allowed read: the text must be the content of the entry the path leads to.
@@ -347,102 +373,19 @@ internal static class SecurityMatrixExecutor
     /// <summary>
     ///     Reads the effect of an allowed deletion.
     /// </summary>
+    /// <param name="f">The fixture.</param>
     /// <param name="s">The scenario.</param>
     /// <param name="o">What the call did.</param>
-    /// <param name="final">The entry at the final name.</param>
-    /// <param name="removed">The entries that disappeared.</param>
-    /// <param name="nameWasLink">True when a tree deletion was asked to delete a path that is itself a link.</param>
-    /// <returns>The effect identifier of the matrix.</returns>
-    private static string ClassifyDelete(ScenarioSpec s, Outcome o, string? final, List<string> removed, bool nameWasLink)
-    {
-        if (removed.Count == 0 || (s.Op == "delete-if" && !o.Deleted))
-        {
-            return "unchanged";
-        }
-
-        return Fixture.IsLink(final) || nameWasLink ? "link-removed" : "deleted";
-    }
-
-    /// <summary>
-    ///     Tells whether the path of a tree deletion named a link before the call (the link is then removed as a name).
-    /// </summary>
-    /// <param name="f">The fixture.</param>
-    /// <param name="s">The scenario.</param>
-    /// <param name="before">The tree before.</param>
-    /// <returns>True when the root-relative path of the scenario was a link.</returns>
-    private static bool NameWasLink(Fixture f, ScenarioSpec s, SortedDictionary<string, string> before)
-    {
-        if (s.Op != "delete-tree" || s.Path is null || Path.IsPathRooted(s.Path))
-        {
-            return false;
-        }
-
-        var key = Path.GetRelativePath(f.Tree.Base, f.Tree.R(s.Path)).Replace('\\', '/');
-        return before.TryGetValue(key, out var description) && description.StartsWith("L:", StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    ///     Reads the effect of an allowed move.
-    /// </summary>
-    /// <param name="s">The scenario.</param>
     /// <param name="before">The tree before.</param>
     /// <param name="after">The tree after.</param>
-    /// <param name="modified">The entries that changed.</param>
-    /// <returns>The effect identifier.</returns>
-    private static string ClassifyMove(ScenarioSpec s, SortedDictionary<string, string> before, SortedDictionary<string, string> after, List<string> modified)
+    /// <returns>The effect identifier of the matrix, or the disagreement.</returns>
+    private static string ClassifyDelete(Fixture f, ScenarioSpec s, Outcome o, SortedDictionary<string, string> before, SortedDictionary<string, string> after)
     {
-        if (Fixture.IsLink(s.Final))
-        {
-            return "link-moved";
-        }
-
-        if (Fixture.IsLink(s.Dst))
-        {
-            return "link-replaced";
-        }
-
-        if (s.Dst == "hard")
-        {
-            return "name-replaced";
-        }
-
-        var replaced = modified.Any(k => before[k].StartsWith("F:", StringComparison.Ordinal) && after[k].StartsWith("F:", StringComparison.Ordinal));
-        return replaced ? "replaced" : "moved";
-    }
-
-    /// <summary>
-    ///     Reads the effect of an allowed write back from the tree.
-    /// </summary>
-    /// <param name="f">The fixture.</param>
-    /// <param name="final">The entry at the final name.</param>
-    /// <param name="added">The entries that appeared.</param>
-    /// <param name="modified">The entries that changed.</param>
-    /// <param name="after">The tree after.</param>
-    /// <returns>The effect identifier.</returns>
-    private static string ClassifyWrite(Fixture f, string? final, List<string> added, List<string> modified, SortedDictionary<string, string> after)
-    {
-        if (Fixture.IsLink(final))
-        {
-            var stillLink = f.FinalKey is not null && after.TryGetValue(f.FinalKey, out var description) && description.StartsWith("L:", StringComparison.Ordinal);
-            if (!stillLink)
-            {
-                return "link-replaced";
-            }
-
-            return final == "dangling-parent" ? "target-created" : "written-at-target";
-        }
-
-        if (final == "hard")
-        {
-            return modified.Count > 0 ? "name-replaced" : "unchanged";
-        }
-
-        if (added.Count > 0)
-        {
-            return "created";
-        }
-
-        return modified.Count > 0 ? "replaced" : "unchanged";
+        // Read from the tree itself: what the entry was (a link or not) comes from the tree before, never from the fixture
+        var effect = MatrixEffects.ClassifyDelete(before, after, f.FinalKey ?? f.KeyOf(s.Path!));
+        return s.Op == "delete-if" && !o.Deleted && effect != MatrixEffects.Unchanged
+            ? MatrixEffects.WrongEffectPrefix + "the call reported nothing deleted but the tree changed"
+            : effect;
     }
 
     /// <summary>
@@ -464,6 +407,17 @@ internal static class SecurityMatrixExecutor
 
         /// <summary>Gets or sets the key of the final name in a snapshot, or null.</summary>
         public string? FinalKey { get; set; }
+
+        /// <summary>Gets the keys of the entries the fixture made hard links, a fact of the tree before the call.</summary>
+        public HashSet<string> PlantedHardLinks { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        ///     Gives the key in a snapshot of a path of the scenario, as written (a root-relative or an absolute path).
+        /// </summary>
+        /// <param name="path">The path.</param>
+        /// <returns>The key.</returns>
+        public string KeyOf(string path) =>
+            MatrixEffects.KeyOf(Tree.Base, Path.IsPathRooted(path) ? path : Path.Join(Tree.Root, path));
 
         /// <summary>Gets or sets the text a read of the final name returns, or null when it is not known.</summary>
         public string? ExpectedText { get; set; }
@@ -709,6 +663,13 @@ internal static class SecurityMatrixExecutor
                 if (s.Final is not null)
                 {
                     PlaceEntry(s.Final, full, Original);
+                    if (s.Op == "list" && s.Final == "folder")
+                    {
+                        // A listing needs something to list: a file and a folder
+                        File.WriteAllText(Path.Join(full, "item.txt"), "ITEM");
+                        Directory.CreateDirectory(Path.Join(full, "sub"));
+                    }
+
                     FinalKey = Path.GetRelativePath(t.Base, full).Replace('\\', '/');
                     ExpectedText = TextOf(s.Final);
                 }
@@ -781,6 +742,7 @@ internal static class SecurityMatrixExecutor
                     break;
                 case "link-hard":
                     t.HardLink("hl.txt", t.O("h.txt"));
+                    PlantedHardLinks.Add(MatrixEffects.KeyOf(t.Base, t.R("hl.txt")));
                     t.SymbolicLink(Relative(), t.R("hl.txt"));
                     break;
                 case "dangling-parent":
@@ -791,6 +753,7 @@ internal static class SecurityMatrixExecutor
                     break;
                 case "hard":
                     t.HardLink(Relative(), t.O("h.txt"));
+                    PlantedHardLinks.Add(MatrixEffects.KeyOf(t.Base, full));
                     break;
                 case "folder-link-in":
                     TestTree.CreateFolderLink(full, t.R("real"));

@@ -29,9 +29,10 @@ not an access decision). There are three kinds of root:
 
 - **A folder root** grants everything below the folder. The folders above a root are trusted, because the host wrote
   them: a repository checked out below a link still works as a root. Naming a root authorizes opening it as written, so
-  a root that is itself a link to a share contacts the share (a contained scope then refuses it with `NetworkRefused`
-  unless it accepts reduced guarantees, but the open has happened); write the real path, or the UNC form, if that is
-  not wanted.
+  a root that is itself a link to a share contacts the share when it is the only root (a contained scope then refuses it
+  with `NetworkRefused` unless it accepts reduced guarantees, but the open has happened; with more than one root the
+  scope is refused with `InvalidOption` before any root is opened); write the real path, or the UNC form, if that is not
+  wanted.
 - **A file root** is one existing regular file. It behaves exactly like a folder root that contains only that file,
   except that it is always read-only. What it grants is the file *itself*, found by its file identity when the scope was
   created, never whatever has its name now: a different file that was renamed over it is outside the roots.

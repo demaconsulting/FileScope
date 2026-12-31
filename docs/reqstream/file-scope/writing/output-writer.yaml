@@ -64,7 +64,8 @@ sections:
                   fault in the order is the one reported: the refusal of the ParentWalker unit (its gates, then the first
                   fault of the walk, then the rules of the final name, a link at the name included);
                   then the rules of the name's entry, from its metadata (a missing name and a folder or special file; a
-                  link at a name the operation acts on; a hard-linked name unless hard links are allowed), and then the
+                  link at a name the operation acts on, at every level for a conditional deletion and the deletion of an
+                  empty folder; a hard-linked name unless hard links are allowed), and then the
                   roots by identity (the file of a file root is Denied, a root or a folder that holds one is
                   NotRegularFile), for a deletion, a conditional deletion and a replacing write alike; and, for an
                   exclusive creation, the existing entry (Exists) only after the walk was clean. A move reads both of its

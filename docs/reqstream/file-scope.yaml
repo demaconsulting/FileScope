@@ -235,23 +235,27 @@ sections:
           walk from the held folder of the outer root under the scope's link mode, so that no link below an outer root
           is opened or followed, and no name it leads to is contacted, before the policy decides: a link at the block
           level is refused before it is read, and a link at the within level is followed only to a target under an open
-          root; a link on the path of an outermost root that leads to a network, device, or volume target is the host's
-          own path and shall not be refused: the root is opened as written, as any outermost root is.
+          root; a scope with more than one root where the path of any root leads through a link to a network, device, or
+          volume target, an empty or looping link, or a folder that cannot be searched is refused with the InvalidOption
+          fault naming that root, before any root is opened, and a scope with a single root is opened as written.
         tags: [system, security]
         justification: |
           Opening a root by its path follows every link on the path and contacts what the last link names: a link
           planted below an outer root, to \\attacker\share, made Windows authenticate to the share (a credential leak), and
           on Linux and macOS the open of a link's target can run the open handler of a device, a FIFO, a userspace file
           system, or an automount, before the scope has decided anything (decision C13, threat model R27). The path to
-          an outermost root is the host's own and trusted, so a root that is itself a link to a share is followed;
-          naming a root authorizes opening it as written. What remains is stated as a residual of R27: a root named
-          only through an alias of the host's own can have a link on another root's path read and walked by names, never
-          opened by path, before the outer root is known.
+          an outermost root that can be traced is the host's own and trusted; a root whose path cannot be traced cannot
+          be told from content of another root, so a scope with more than one root refuses it instead of opening it
+          (FileScope is a security library and never relaxes policy), and the host names a path that can be traced. A
+          single root has nothing to place, so naming it authorizes opening it as written. What remains is stated as a
+          residual of R27: a root named only through an alias of the host's own can have a link on another root's path
+          read and walked by names, never opened by path, before the outer root is known.
         children:
           - FileScope-Policy-NestedRootsNeverOpenedByPath
         tests:
           - FileScope_Contained_NestedRootThroughLink_CreationRefused
           - FileScope_Contained_NestedRootWithoutLinks_ReadsListsAndGlobs
+          - FileScope_Contained_RootsBehindUntraceableLink_CreationRefusedWithInvalidOption
           - RootSet_Open_NestedRootBelowALink_NeverOpenedByPath
           - RootSet_Open_NestedRootBelowALinkAndOuterAlias_OnlyTheOuterIsOpenedByPath
           - RootSet_Open_NestedRootWithoutLink_ReachedByAWalkNotByPath
@@ -273,7 +277,7 @@ sections:
           2026-12-29). The file system tells which folder a path stands in, so aliases, junctions, short names, case,
           forms, and order cannot hide a root from the rule. A scope with several folder roots must be able to walk each
           root's path by names to decide it, and a root whose path cannot be walked (a link on or above it to a share,
-          device, or volume, or an unsearchable folder) is the host's own path and is opened as written.
+          device, or volume, an empty or looping link, or an unsearchable folder) refuses the scope with InvalidOption.
         children:
           - FileScope-Policy-NestedRootsIdentity
         tests:
@@ -396,8 +400,8 @@ sections:
           Deciding nesting by identity walks the path of each root by names, which first required every folder on it to
           be readable and refused such a scope with InvalidOption. A walk by names needs only the permission to look a
           name up, so the folder is passed with a search-only open where the platform has one (FileScope issue 54,
-          review of 2026-12-29). macOS before 13 has none: such a folder makes the root unwalkable, which is opened as
-          written and contains no other root (threat model R27), so the scope is not refused for it.
+          review of 2026-12-29). macOS before 13 has none: such a folder makes the root untraceable, so a scope with
+          more than one root that has a root below it is refused with InvalidOption (threat model R27).
         children:
           - FileScope-Policy-SearchOnlyAncestors
         tests:
@@ -1087,17 +1091,22 @@ sections:
         title: >-
           When an operation of any kind (a read, a listing, a write, an exclusive creation, a folder creation, a
           deletion of any kind, or a move) meets more than one fault, the library shall report the first in one fixed
-          order, which decides only which reason is given and never whether the operation is allowed: (1) the gates,
-          decided before any folder is opened (the text of the path, with an alternate data stream, and at the
-          contained levels a short name, a name that ends in a dot or a space, a network form, and a path outside every
-          root; then a read-only scope and a file root for a change, both Denied; then the file-system class of the root
-          when the caller cannot report a reduction), for both paths of a move before either is walked; (2) the walk
-          from the root, one folder at a time, the first fault winning, where each opened entry is decided in the
-          order kind, locality, a removed name, the real path under a root, the hard-link rule of a read, and the
-          spelling of the real path; (3) the final name of a change, which is not opened: the native name contract and
-          the Windows name rules, then a link at the name; (4) the
-          rules of the name's entry, from its metadata: a missing name and a kind that does not fit, a link the
-          operation acts on as a name, a hard-linked name, and then the roots by identity (decision C16); and (5) the
+          order (rule G7), which decides only which reason is given and never whether the operation is allowed: (1) the
+          gates, decided before any folder is opened (the text of the path, with an alternate data stream and, in every
+          mode, the native name contract, and at the contained levels a short name, a name that ends in a dot or a
+          space, a network form, and a path outside every root; then a read-only scope and a file root for a change,
+          both Denied; then the file-system class of the root when the caller cannot report a reduction), for both paths
+          of a move before either is walked; (2) the walk from the root, one folder at a time, the first fault winning,
+          where every name it opens or looks up first meets the native name contract (a written name, a listed name, or
+          a name from a link target), then the open reports a link the level refuses or a missing folder, and each
+          opened entry is decided in the order locality, mount crossing, confirmation, kind, a removed name, the real
+          path under a root, the hard-link rule of a read, and the spelling of the real path; (3) the final name of a
+          change, which is not opened: the native name contract for a name that the change creates, then under the
+          Windows rules a trailing dot or space and a reserved device name, then the native name contract of each folder
+          still to be created, and then a link at the name; (4) the rules of the name's entry, from its metadata: a
+          missing name and a kind that does not fit, a link the operation acts on as a name (at the block level for a
+          deletion, a move, and the top name of a tree deletion; at every level for a conditional deletion and for the
+          deletion of an empty folder), a hard-linked name, and then the roots by identity (decision C16); and (5) the
           operation's own checks (Exists, NotEmpty, for a move the mounts, the roots, a folder moved into itself, and
           the existing destination, and for a tree deletion, at the block level, the scan for a link). A move reads
           both names before it decides on either, so it is the one exception: the name rules of its two ends come
@@ -1940,6 +1949,36 @@ sections:
           - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
           - "ubuntu@FileScope_SecurityMatrix_SecondVolumeCells_GiveTheRecordedDecision"
 
+      - id: FileScope-System-SecurityMatrixEffectsRead
+        title: >-
+          The test executor of the security matrix shall classify the effect of a move, of a write at a name, of a
+          deletion, and of a listing from the tree read back, and a tree that did not change shall never classify as an
+          effect: after a move the source is gone and the destination exists with the type and content of the source (a
+          moved link is a link with the same target), after a write at a link the target changed and the link is
+          unchanged (a link that was replaced left its target alone), after a deletion the name and what is under it are
+          gone, a link is removed as a name (the tree before shows it was a link) and its target is untouched, a listing
+          has the names and kinds of the real folder, and every unrelated entry is as it was.
+        tags: [system, security]
+        justification: |
+          An effect derived from the descriptors of the fixture (the kind of entry it built) passes for an operation
+          that did nothing, so the hue of a cell would be a claim again. The effect is predicted from the tree before
+          the call and compared with the tree after it, and negative tests show that an unchanged tree, a copy instead
+          of a move, a moved link with another target, a destination with other content, a write at the wrong entry,
+          a deletion that also removed the target of a link, and a changed unrelated entry are no effect.
+        tests:
+          - FileScope_SecurityMatrixEffects_UnchangedTree_FailsEveryMoveAndWriteClassification
+          - FileScope_SecurityMatrixEffects_MoveThatDidWhatItSays_IsNamedByItsEffect
+          - FileScope_SecurityMatrixEffects_MoveThatLeftAWrongTree_IsNoEffect
+          - FileScope_SecurityMatrixEffects_WriteThatDidWhatItSays_IsNamedByItsEffect
+          - FileScope_SecurityMatrixEffects_WriteThatLeftAWrongTree_IsNoEffect
+          - FileScope_SecurityMatrixEffects_TargetUnchangedButLinkReplaced_NotWrittenAtTarget
+          - FileScope_SecurityMatrixEffects_DeleteThatDidWhatItSays_IsNamedByItsEffect
+          - FileScope_SecurityMatrixEffects_DeleteThatLeftAWrongTree_IsNoEffect
+          - FileScope_SecurityMatrixEffects_ListingThatOmitsAnEntryOrFollowsALink_IsNoEffect
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision
+          - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
+
       - id: FileScope-System-SecurityMatrixNoRootsAtFollow
         title: >-
           A scope that is given a root at the follow level shall be refused as a configuration error, which is the
@@ -2009,11 +2048,12 @@ sections:
 
       - id: FileScope-System-SecurityMatrixSpellings
         title: >-
-          Every spelling of an entry that the security matrix lists (case, dot segments, doubled separators, the
-          absolute path, the extended-length prefix, a trailing dot or space, an alternate stream, a written 8.3
-          alias, and a name over the length limit) shall get the decision of the plain spelling of the same entry,
-          never a looser one, where the platform maps the spelling to the entry, and the refusal of the name rule
-          (InvalidName, TooLong, AlternateStream, or ShortName) where the form itself is refused first.
+          Every spelling of an entry that the security matrix lists (another case, dot segments, an absolute path, the
+          extended-length prefix, and a name over the length limit) shall get the decision of the plain spelling of the
+          same entry, never a looser one, where the platform maps the spelling to the entry, and the refusal of the name
+          rule (TooLong) where the form itself is refused first. A trailing dot or space, an alternate stream, and a
+          written 8.3 alias are name rules decided before anything is looked up, covered by the unit tests of the name
+          rules and not by matrix rows.
         tags: [system, security]
         justification: |
           A security decision that compares path text can be avoided by another spelling of the same entry (threat

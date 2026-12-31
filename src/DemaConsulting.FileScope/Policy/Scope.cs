@@ -211,7 +211,8 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     on a platform without race-safe operations unless reduced guarantees are accepted; with
     ///     <see cref="PathFault.InvalidOption"/> for an undefined link mode or durability, roots in the follow
     ///     mode, or no roots in a contained mode; and with <see cref="PathFault.NotFound"/> for a root that does not exist
-    ///     or is neither a regular file nor a folder.
+    ///     or is neither a regular file nor a folder; with <see cref="PathFault.InvalidOption"/> also, naming the root, for
+    ///     a scope with more than one root when the path of a root cannot be traced (see <see cref="ScopeOptions.Roots"/>).
     /// </exception>
     /// <exception cref="PathAccessException">
     ///     Thrown with <see cref="PathFault.NetworkRefused"/> in a contained mode for a root that is not on a known local

@@ -322,7 +322,8 @@ public sealed class FileAccessCommandLine
     ///         accepts nested roots and decides, on file identity and never on path text, which candidate lies inside which.
     ///         A folder that the nesting rules refuse (reached through a link the mode refuses, so that creation fails with
     ///         <see cref="PathFault.LinkRefused"/>, <see cref="PathFault.OutsideRoots"/>, <see cref="PathFault.MountCrossing"/>,
-    ///         or <see cref="PathFault.InvalidOption"/>) is skipped, which only narrows what the run may read: a file there
+    ///         or <see cref="PathFault.InvalidOption"/>, which is also the refusal of a root whose path cannot be traced) is
+    ///         skipped, which only narrows what the run may read: a file there
     ///         is then refused when it is used. Every other failure, for a folder that does not exist
     ///         (<see cref="PathFault.NotFound"/>) or is on a network share (<see cref="PathFault.NetworkRefused"/>, for
     ///         example), is raised.
@@ -738,7 +739,7 @@ public sealed class FileAccessCommandLine
     /// </summary>
     /// <remarks>
     ///     These are the only faults that opening a root inside another raises (a link the mode refuses, a link that leaves
-    ///     every root, a mount boundary, a container that cannot be walked); everything else is a real fault of the root.
+    ///     every root, a mount boundary, a root that cannot be traced); everything else is a real fault of the root.
     /// </remarks>
     /// <param name="ex">The failure.</param>
     /// <returns>True for a nesting refusal.</returns>

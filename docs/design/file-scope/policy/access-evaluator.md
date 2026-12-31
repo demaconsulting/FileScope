@@ -67,7 +67,9 @@ boundary: a hard link added after it only gets its name replaced, in a folder al
 
 **`CheckNameEntry(ChildMetadata? existing, string input)`** (requirement `FileScope-Policy-AccessEvaluator-NameEntry`,
 decision C14, rules G1 and G2) - the decision on the entry at a name that an operation acts on as a name and never
-follows (`Delete`, `DeleteIf`, `Move`, and the top name of `DeleteTree`), from the name's metadata (a `StatChild`, no
+follows (`Delete`, `Move`, and the top name of `DeleteTree`; `DeleteIf` and `DeleteEmptyFolder` never remove a link and
+refuse it at every level where the name is opened or removed, and `DeleteIf` decides a hard link on its opened entry),
+from the name's metadata (a `StatChild`, no
 open): a missing name is allowed (the operation's own `NotFound`); a link at the block level is refused with
 `LinkRefused`, naming `input` as the link
 (`PathDecision.RefuseLink(input, input, ...)`), because `Block` never touches a link; a link at `Within` and `Follow` is

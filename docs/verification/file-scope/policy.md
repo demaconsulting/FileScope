@@ -207,10 +207,13 @@ Each requirement is followed by the test that verifies it.
   `Denied` before anything is walked.
 - **FileScope-Policy-FaultPrecedence** - `PolicySubsystem_FaultPrecedence_GateThenWalkThenFinalName_FirstFaultWins`
   (decision C14, rule G7, the one order for every operation; needs no privilege): the order is 1. the gates (the text of
-  the path, then for a change a read-only scope and a file root, `Denied`, then the file-system class of the root); 2.
-  the walk, one folder at a time, a link refused by the level first, and on each opened entry the kind, locality, a
+  the path, including the native name contract in every mode, then for a change a read-only scope and a file root,
+  `Denied`, then the file-system class of the root); 2.
+  the walk, one folder at a time, every name meeting the native name contract and then a link refused by the level
+  first, and on each opened entry locality, a mount crossing, the confirmation, the kind, a
   removed name, the real path under a root, the hard-link rule of a read, and the spelling; 3. the final name of a
-  change (the native name contract and the Windows name rules, then a link at the name); 4. the rules of the name's
+  change (for a name that the change creates the native name contract, then under Windows rules a trailing dot or
+  space and a reserved device name, then a link at the name); 4. the rules of the name's
   entry (a missing name or a kind that does not fit, a link, a hard-linked name, then the roots by identity); 5. the
   operation's own checks; a move reads both names before it decides on either, so the name rules of both ends come
   before a missing source (see `docs/design/introduction.md`, *Fault Precedence*). The scenario: through the evaluator

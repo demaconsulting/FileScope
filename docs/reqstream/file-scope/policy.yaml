@@ -84,18 +84,20 @@ sections:
               In the within and block modes the Policy subsystem shall open by their paths only the outermost roots of a
               scope that has more than one root, as the host wrote them, and reach every root that lies inside another
               by a contained walk from the held handle of the outer root, so that no link below an outer root is opened
-              or followed before the mode decides it; a root whose own path cannot be walked by names (a link on or above
-              it to a network, device, or volume target, or a folder the process cannot search) is the host's own path and
-              is opened as written, and no root below an outer root is opened by its path.
+              or followed before the mode decides it; a scope with more than one root whose root has a path that cannot
+              be walked by names (a link on or above it to a network, device, or volume target, an empty or looping
+              link, or a folder the process cannot search) is refused with the InvalidOption fault naming that root,
+              before any root is opened by path; and no root below an outer root is opened by its path.
             justification: |
               Decomposes FileScope-System-NestedRootsNeverOpenedByPath (decision C13, threat model R27). The root set
               places each root with a walk that follows no link, opens the outermost ones, and reaches a nested one
               through its outer root, so the walker and the evaluator decide every link below an outer root before
-              anything behind it is contacted.
+              anything behind it is contacted. A root that cannot be placed is refused, because opening it by path
+              could contact another machine or follow a link planted below an outer root.
             children:
               - FileScope-Policy-RootSet-Place
               - FileScope-Policy-RootSet-Nested
-              - FileScope-Policy-RootSet-NestedUntraceable
+              - FileScope-Policy-RootSet-UntraceableRefused
             tests:
               - PolicySubsystem_NestedRoots_LinkOnTheWay_RefusedAtCreation
               - RootSet_Open_NestedRootBelowALink_NeverOpenedByPath
@@ -104,16 +106,16 @@ sections:
             title: >-
               In the within and block modes the Policy subsystem shall decide which root of a scope lies inside which by
               the file-system identity of the folders the path of each root passes, never by how the roots are spelled;
-              a root whose path cannot be walked by names to decide it is opened as written and is not a container of
-              another root.
+              a scope with more than one root whose root has a path that cannot be walked by names to decide it is
+              refused with the InvalidOption fault.
             justification: |
               Decomposes FileScope-System-NestedRootsIdentity. A decision by spelling is escaped by any other spelling of
               the outer root; the root set asks the file system, and the walker and the evaluator then decide every step
               below the outer root, so one grant results whatever the roots are written as. A path that cannot be walked
-              is the host's own and keeps working (threat model R27).
+              cannot be placed, so the scope is refused and the host names a path that can be traced (threat model R27).
             children:
               - FileScope-Policy-RootSet-NestedIdentity
-              - FileScope-Policy-RootSet-NestedUntraceable
+              - FileScope-Policy-RootSet-UntraceableRefused
             tests:
               - PolicySubsystem_NestedRoots_AliasOfOuter_NestedByIdentity
 
@@ -523,14 +525,15 @@ sections:
           - id: FileScope-Policy-FaultPrecedence
             title: >-
               The Policy subsystem shall decide the gates of any operation before it walks anything (the text of the
-              path, which includes an alternate data stream, and at the contained levels a short name, a trailing dot
-              or space, a network form and a path outside the roots; then, for a change, a read-only scope and a file
-              root with the Denied fault), report the first fault met on the walk, where each opened entry is decided
-              in a fixed order that ends with the hard-link rule, then decide the final name of a change (the native
-              name contract, the Windows name rules, a link at the name), then the rules of the
-              name's entry (a missing name or a kind that does not fit, a link, a hard-linked name, and the roots by
-              identity), and keep Check, which walks nothing, to the gates; a move decides the name rules of both of its
-              ends before a missing source.
+              path, which includes an alternate data stream and, in every mode, the native name contract, and at the
+              contained levels a short name, a trailing dot or space, a network form and a path outside the roots; then,
+              for a change, a read-only scope and a file root with the Denied fault), report the first fault met on the
+              walk, where every name it opens first meets the native name contract and each opened entry is decided in a
+              fixed order that ends with the hard-link rule, then decide the final name of a change (the native name
+              contract for a name that the change creates, the Windows name rules, a link at the name), then the rules
+              of the name's entry (a missing name or a kind that does not fit, a link, a hard-linked name, and the roots
+              by identity), and keep Check, which walks nothing, to the gates; a move decides the name rules of both of
+              its ends before a missing source.
             justification: |
               Decomposes FileScope-System-FaultPrecedence (FileScope issue 55; decision C14, rule G7). A gate needs no
               file system, so a refused scope or root is reported whatever the path holds, and the rules of a name are

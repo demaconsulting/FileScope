@@ -11,12 +11,14 @@ contained scope opens its roots (issue 54), where an absolute link target lands,
 link (issue 55), and what `Delete` does with a link or a hard-linked name, and `DeleteTree` with a tree that contains a
 link, at the block level (rules G1 and G2 of decision C14, and decision C18), and that adds `Scope.CreateFolder` and
 `Scope.TryCreateFolder` (issue 56) and `Scope.Move` and `Scope.TryMove` (issue 57). The public API gains those four
-members and the type `FileAccessCommandLine` (`PublicAPI.Unshipped.txt` of every target framework;
-`PublicAPI.Shipped.txt` is untouched) and no `PathFault` value is added; what changes besides is which scopes are
+members and the type `FileAccessCommandLine` (in `PublicAPI.Unshipped.txt` of every target framework until the release
+moves them into `PublicAPI.Shipped.txt`) and no `PathFault` value is added; what changes besides is which scopes are
 created, and what a write or a deletion in a contained scope does at a symbolic link, a junction, or a hard-linked name.
-**The follow level (`Scope.Trusted()` and
-`LinkMode.Follow`) keeps its behavior in this release**: a link at a written name is replaced as a name, exactly as
-before, and `Delete` still removes a link or a hard-linked name there. The owner decided on 2026-12-29 (comment on
+**The write, `Delete`, root, and link rules leave the follow level (`Scope.Trusted()` and
+`LinkMode.Follow`) unchanged in this release**: a link at a written name is replaced as a name, exactly as
+before, and `Delete` still removes a link or a hard-linked name there. Name validation (`TooLong`, `InvalidName`) and
+the handling of glob patterns and of names that cannot be normalized apply at every level, `Follow` included (see
+below). The owner decided on 2026-12-29 (comment on
 issue 55) that Follow keeps "replace the name, never write through" at the final name; a link to a folder on the way is
 followed like any path there (rule G9 below). `Move` is new, so it changes no existing behavior; its rules, the owner's
 G3 and G6, are in effect (see below). Two further rules are in this release: **no operation of a scope deletes,
@@ -68,8 +70,13 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   one row per situation and one column per level, ordered so that the shape shows that a stricter level never allows
   what a looser level refuses. The picture is generated from `docs/security_model/security-matrix.yaml`, whose every
   cell the system tests run against the real library, and a lint step (`lint.ps1`, check `security-matrix`) and a test
-  on the observed decisions check the staircase. The document is built and validated by the documentation build like the
-  User Guide, and is linked from the README.
+  on the observed decisions check the staircase. The test executor reads the effect of a move, of a write at a link, of
+  a deletion, and of a listing from the tree itself (the source gone, the destination with the type and content of the
+  source, a moved
+  link with the same target, the target of a link changed and the link kept, a deleted link gone and its target kept,
+  the names and kinds of the listed folder),
+  so a tree that did not change is never an effect, and the matrix has five `list` rows. The document is built and
+  validated by the documentation build like the User Guide, and is linked from the README.
 
 ### Behavior Changes in 0.4.0
 
@@ -295,9 +302,8 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   each root is walked by names to tell which roots lie inside another**; a folder that the process may search but not
   read, such as mode 711 for another user, is passed with a search-only open on Linux and on macOS 13 and later. A root
   whose path cannot be walked by names (a link on or above it to a network, device, or volume target, an empty target or
-  a loop, or a folder the process cannot search, such as a search-only folder on macOS before 13) is **not refused**: it
-  is the host's own path, so it is opened as written, like any outermost root, and it is never a container of another
-  root (see the next but one bullet); a
+  a loop, or a folder the process cannot search, such as a search-only folder on macOS before 13) **refuses a scope with
+  more than one root** with `InvalidOption`, naming that root (see the bullet on untraceable roots below); a
   scope with a single folder root is not walked and is unchanged.
 - **A nested root on another mounted file system is refused with `MountCrossing`.** A folder that is itself a root used
   to be allowed to be on another mount than the folder that contains it; a nested root is no longer such an exception
@@ -309,8 +315,7 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   is used).
 - **Roots that are each other's container are refused at the link of the second:** the one given first is the host's own
   path and the other is refused with `LinkRefused` at `Block` or `OutsideRoots` at `Within`; name each root by its real
-  path. A root whose path cannot be walked by names is not refused (see above): it is opened as written, as 0.3.0 did,
-  and it is not a container of another root. A root named inside a
+  path. A root whose path cannot be traced refuses a scope with more than one root (see above). A root named inside a
   file root does not exist and is refused with `NotFound`. A root that changes while the scope is being created is
   refused with `Changed`.
 - **An absolute link target lands under a root by file identity, not by text (follow-up to issue 54).** In 0.3.0, at
@@ -364,8 +369,9 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   names up in these folders, reads links in them, and reads their identity, so when reading is denied it now opens them
   for search only (`O_PATH` on Linux, `O_SEARCH` on macOS 13 and later) and passes. The handle is used only for those
   steps, never to list or read, and no identity, mount, or link rule changes. **macOS before 13 has no search-only open:
-  a root below such a folder is not refused but opened as written, and it cannot contain another root** (an absolute
-  link target through the folder still lands nowhere and is refused with `OutsideRoots`); Windows is unaffected.
+  a root below such a folder is untraceable, and a scope with more than one root is refused with `InvalidOption`** (an
+  absolute link target through the folder still lands nowhere and is refused with `OutsideRoots`); Windows is
+  unaffected.
 - **A write follows the scope's link mode at the final name (issue 55, decision C13).** A write (`WriteFile`,
   `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace`) at a name that is a symbolic link or junction used
   to replace the name at every level. In the contained modes:
@@ -411,11 +417,13 @@ excluding `.git` belongs to the consumer, for example AgentKit.
     - **G5 - `CreateNew` over any entry gives `Exists`, at every level.** A link of any kind (to a file or a folder,
       dangling or not) and a hard-linked file included, with or without `AllowHardLinks`; `CreateNew` never follows
       anything. Behavior unchanged; now tested for each kind.
-    - **G7 - the order of faults is fixed:** the gates (the path's own text and position, a read-only scope or a file
-      root with `Denied`, a root that is not on a known local file system when the call cannot report it), then the
-      first fault met on the walk from the root, then the rule of the final name (a link at the name, a hard-linked
-      name, a reserved device name under Windows rules), then the operation's own check (`Exists`, `NotRegularFile`).
-      Two code changes follow from it, and neither can allow anything that was refused: a throwing form on a root that
+    - **G7 - the order of faults is fixed:** one order for every operation, whose canonical text is in the Security
+      Model chapter *The Order of Decisions* and in the design (*Fault Precedence*; the User Guide repeats it in *Which
+      Refusal You Get*): the gates (the text of the path with the native name contract in every mode, a read-only scope
+      or a file root, a root that is not on a known local file system when the call cannot report it), the walk from the
+      root (every name it opens first meets the native name contract), the final name of a change, the rules of the
+      name's entry, and the operation's own checks. Two code changes follow from it, and neither can allow anything that
+      was refused: a throwing form on a root that
       runs with reduced guarantees now reports `NetworkRefused` before a link fault on the way (it came after before),
       and, under Windows rules, a reserved device name at a final name (and, at `Follow`, a trailing dot or space) is
       now judged after the walk (`LinkRefused` or `NotFound` for the folders on the way now come first, where
@@ -437,31 +445,44 @@ excluding `.git` belongs to the consumer, for example AgentKit.
     final component) happened too. Now every root of a scope with more than one root is **placed** by a walk from the
     file-system root that follows no link (the identities of the folders it stands in are read from handles), only the
     **outermost roots are opened by path**, exactly as the host wrote them (a root that is itself a link, to a share for
-    instance, is trusted host input and followed, as before: naming a root authorizes opening it as written), and a
-    nested root is reached by a contained walk from the held handle of its outer root under the link mode, which also
-    tells whether it is a file or a folder: a link below an outer root is refused (`Block`, before it is read) or
-    followed only to a target under an open root (`Within`) before anything behind it is touched. A link on a root's
-    path that leads to a network, device, or volume target is never followed by the walk that places roots; such a root
-    (like one whose path cannot be walked by names for another reason) is the host's own input and is **not refused**:
-    it is an outermost root, opened as written, as in 0.3.0, and it is never a container of another root. **Behavior
-    changes (all fail closed, none public):** two roots that are each other's container no longer fail with
+    instance, is trusted host input and followed, as before: naming a root authorizes opening it as written, for a
+    single root; see the next bullet for a root that cannot be traced), and a nested root is reached by a contained walk
+    from the held handle of its outer root under the link mode, which also tells whether it is a file or a folder: a
+    link below an outer root is refused (`Block`, before it is read) or followed only to a target under an open root
+    (`Within`) before anything behind it is touched. A link on a root's path that leads to a network, device, or volume
+    target is never followed by the walk that places roots (see the next bullet for the refusal of such a root).
+    **Behavior changes (all fail closed, none public):** two roots that are each other's container no longer fail with
     `InvalidOption`: the one given first is the host's own path and the other is refused at its link (`LinkRefused` at
     `Block`, `OutsideRoots` at `Within`); and the walk by names now runs for every scope with more than one root, also
-    when the others are file roots or duplicates (a root whose path cannot be walked by names is opened as written in
-    those scopes too). The only `InvalidOption` left in placement is the safety bound when the folders on the paths of
-    the roots keep changing. **Residual (R27):** an outer root named only through an alias or link of the host's own,
-    with a planted link on another root's path that has fewer names before it than the alias, has that link's target
-    read and walked by names (never opened by path) before the outer root is known; on POSIX that walk could trigger an
-    automount on an intermediate component (not tested on a running automount setup, unverified); the strict walk also
-    opens plain folders below an outer root before it is known when that root is itself reached through a link. Also, a
-    root whose own path cannot be walked by names cannot be recognized as a container, so a second root inside it that
-    is reached through the same untraceable link above it is also opened as written, and a link planted between the two
-    is followed.
+    when the others are file roots or duplicates. The only `InvalidOption` left in placement, besides the refusal of an
+    untraceable root, is the safety bound when the folders on the paths of the roots keep changing. **Residual (R27):**
+    an outer root named only through an alias or link of the host's own, with a planted link on another root's path that
+    has fewer names before it than the alias, has that link's target read and walked by names (never opened by path)
+    before the outer root is known; on POSIX that walk could trigger an automount on an intermediate component (not
+    tested on a running automount setup, unverified); the strict walk also opens plain folders below an outer root
+    before it is known when that root is itself reached through a link.
+  - **A scope with more than one root refuses a root whose placement cannot be traced (threat model R27).** FileScope is
+    a security library and never relaxes policy: when any root of a scope with more than one root has a path that cannot
+    be walked name by name (it crosses a link to a network, device, or volume target, an empty or looping link, or a
+    folder that cannot be searched; on macOS before 13, a search-only folder), the scope is refused with
+    `PathException` `InvalidOption`, before any root is opened by path, and the message names that root as the host
+    wrote it and tells the host to name a path that can be traced. The root cannot be placed, so it cannot be told
+    whether another root lies inside it, and opening it by path could contact another machine or follow a link planted
+    below an outer root. **Behavior change (consumer impact):** `Scope.Create`, `Scope.Contained`, and the
+    `FileAccessCommandLine` helper with explicit roots throw where 0.3.0 opened every root as written, only for such a
+    scope. **The fix is to name a path that can be traced**, for example the real path of the root, or to use a single
+    root. A scope with a single root is not placed and is opened as written, and a link above or at an outer root that
+    can be traced keeps working (for example `/tmp` on macOS). The command-line helper skips an untraceable *default*
+    root (the folder of a source file) like any other nesting refusal.
   - **One canonical fault order (G7) for every operation.** The order of faults is now one text, in the design, the
-    requirements, the verification, and the user guide: the gates, the walk, the final name, the rules of the name's
-    entry (link, hard link, then the roots by identity), and the operation's own checks (including the link scan of
-    `DeleteTree`), with the one stated exception that `Move` reads both names before it decides on either, so
-    the name rules of both ends come before a missing source. `FileScope-System-FaultPrecedence` is widened from a
+    requirements, the verification, the Security Model, and the user guide: the gates (including the native name
+    contract of every component, in every mode), the walk (every name it opens meeting the same contract), the final
+    name (the contract for a name that a change creates, then the Windows name rules, then a link at the name), the
+    rules of the name's entry (link, hard link, then the roots by identity), and the operation's own checks (including
+    the link scan of `DeleteTree`), with the one stated exception that `Move` reads both names before it decides on
+    either, so the name rules of both ends come before a missing source. `DeleteIf` and `DeleteEmptyFolder` refuse a
+    link at the name at every level, as they always did (`Delete`, `Move`, and the top name of `DeleteTree` refuse it
+    at `Block` only). `FileScope-System-FaultPrecedence` is widened from a
     write, an exclusive creation, and a move to every operation. `DeleteTree` now follows the order: the name rules of
     its top name come before the rule of the roots.
   - **`DeleteTree` follows `Delete` for a hard-linked name at its top (decision C14, rule G2).** A file with more than
@@ -477,8 +498,9 @@ excluding `.git` belongs to the consumer, for example AgentKit.
     `Follow`; the SysML2 model states the roots rule (C16) for `Delete`, `DeleteIf`, and replacing writes; and
     `stability.md` lists issue 44 and the complete 0.4.0 summary.
 
-Effect on the consumers of FileScope (the follow level keeps its behavior in this release, so a consumer that uses only
-`Scope.Trusted()` is unaffected by the write and `Delete` changes; `Move` is new and affects none):
+Effect on the consumers of FileScope (the write, `Delete`, root, and link rules leave the follow level unchanged, so a
+consumer that uses only `Scope.Trusted()` is unaffected by the write and `Delete` changes, though name validation
+and pattern handling apply to it too; `Move` is new and affects none):
 
 - **ApiMark 0.3.0**: its pages are written through a `Block` scope without `AllowHardLinks`: a symbolic link or junction
   at a page path is now refused with `LinkRefused` (its `CreateMarkdown` message "is on its way" is wrong when
@@ -503,15 +525,54 @@ Effect on the consumers of FileScope (the follow level keeps its behavior in thi
 - **SbomMark 0.2.1, Ste100Mark, DocDown**: a read-only single-root `Within` scope, trusted reads only, or no FileScope
   source use: unaffected.
 
-## 0.2.1 (unreleased)
+## 0.3.0 (2026-12-27)
 
-A patch release that adds two capabilities: a resource resolver, one abstraction for reading the content that a
+A release that lets a root be a single file (issue 51). It needs no API change: `PublicAPI.Shipped.txt` and
+`PublicAPI.Unshipped.txt` are not touched by it, and the signatures of `ScopeOptions.Roots` and `Scope.Contained` are
+the same. The only behavior that changes is that a file path as a root, which used to fail, now works.
+
+### 0.3.0 compatibility note
+
+- **A file as a root.** A root that names an existing regular file used to fail when the scope was created, with
+  `PathFault.NotFound`; it now creates a scope confined to that one file. The change is narrower than any folder grant,
+  so it fails closed: no path that was refused before is allowed, except that file itself.
+
+### 0.3.0 additions
+
+- A file as a root of a contained scope (issue 51): a root in `ScopeOptions.Roots` or `Scope.Contained` may be an
+  existing regular file as well as a folder. A file root behaves exactly like a folder root that contains only that
+  file, under every setting (the link mode, `AllowHardLinks`, and reduced guarantees): its siblings, a name that only
+  starts with its name (`README.md.bak`), the folder that holds it, and a path below it (`README.md/child`) are
+  `OutsideRoots`, a symbolic link at its name is refused in the `block` mode and followed in the `within` mode only
+  through a target under an allowed root, and a hard-linked file is refused unless `AllowHardLinks` is set. The folder
+  that holds the file cannot be listed or globbed through it: `List(".")` is `OutsideRoots`, a literal glob
+  (`Glob("README.md")`) selects the file, and a wildcard glob that needs the folder (`*.md`) selects nothing and reports
+  an `OutsideRoots` refusal diagnostic.
+- A file root is read-only: every write, create, replace, delete, and cleanup through it is refused with
+  `PathFault.Denied` (hint: *a file root is read-only; add a folder root to write*), whether or not
+  `ScopeOptions.ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Writes under the folder roots of the
+  same scope still work, and a folder root that contains the file wins, so a file root never narrows a folder root.
+  Every write here is an atomic replace or an exclusive create in the folder that holds the
+  target, which would put the other files of that folder into the grant. A root that does not exist, or that is neither
+  a regular file nor a folder (a device, pipe, or socket), is refused when the scope is created with `NotFound` and the
+  hint *pass an existing regular file or folder as a root*. A folder that replaces the file after the scope was created
+  is `NotRegularFile` and never opened through the file root; a file root on a file system that is not known to be local
+  needs `AcceptReducedGuarantees` as a folder root does; and, on Windows, a file root written with an 8.3 short name is
+  refused with `ShortName` when the scope is created. The rules for case and Windows names are in *Platform
+  Notes*.
+
+### 0.3.0 known limitations
+
+- A file root is read-only; use a folder root when the content is written while the scope lives.
+
+## 0.2.1 (2026-12-23)
+
+A patch release that adds a resource resolver, one abstraction for reading the content that a
 document references (an image, an include, a data file), from files, from memory, or from anything a host supplies
-(issue 47), and single files as roots of a contained scope (issue 51), which needs no API change. Every addition is
-additive to the 0.2.0 API; the only behavior that changes is that a file path as a root, which used to fail, now
-works (see the compatibility note). The 0.2.1 declarations are recorded in `PublicAPI.Unshipped.txt` for every target
-framework (nothing in `PublicAPI.Shipped.txt` changes); the release moves them into the shipped baseline, which then is
-the 0.2.0 API plus the 0.2.1 additions, with 39 public types, under the same policy.
+(issue 47). Every addition is additive to the 0.2.0 API. The 0.2.1 declarations were recorded in
+`PublicAPI.Unshipped.txt` for every target framework; the 0.2.1 and 0.3.0 releases were tagged before they were moved,
+and they were moved into `PublicAPI.Shipped.txt` while 0.4.0 was prepared, so the shipped baseline is the 0.2.0 API
+plus the 0.2.1 additions, with 39 public types, under the same policy.
 
 ### 0.2.1 compatibility note
 
@@ -521,11 +582,6 @@ the 0.2.0 API plus the 0.2.1 additions, with 39 public types, under the same pol
   CS8509 after updating, and under warnings as errors (`TreatWarningsAsErrors`) that warning breaks its build. Add a
   default arm (treat an unknown fault like any other refusal). A consumer that has a default arm, or that does not
   switch over `PathFault`, is not affected.
-- **A file as a root.** A root that names an existing regular file used to fail when the scope was created, with
-  `PathFault.NotFound`; it now creates a scope confined to that one file. The change is narrower than any folder grant,
-  so it fails closed: no path that was refused before is allowed, except that file itself. No API changes
-  (`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` are unchanged); the signatures of `ScopeOptions.Roots` and
-  `Scope.Contained` are the same.
 
 ### 0.2.1 additions
 
@@ -559,27 +615,6 @@ the 0.2.0 API plus the 0.2.1 additions, with 39 public types, under the same pol
 - Documentation: the user guide has the new section *Reading Referenced Content* (from a scope, from memory, and an
   overlay of memory over a scope), the concepts of a resolver, the features FS-FEAT-038 to FS-FEAT-041, and the
   compatibility note above.
-- A file as a root of a contained scope (issue 51): a root in `ScopeOptions.Roots` or `Scope.Contained` may be an
-  existing regular file as well as a folder. A file root behaves exactly like a folder root that contains only that
-  file, under every setting (the link mode, `AllowHardLinks`, and reduced guarantees): its siblings, a name that only
-  starts with its name (`README.md.bak`), the folder that holds it, and a path below it (`README.md/child`) are
-  `OutsideRoots`, a symbolic link at its name is refused in the `block` mode and followed in the `within` mode only
-  through a target under an allowed root, and a hard-linked file is refused unless `AllowHardLinks` is set. The folder
-  that holds the file cannot be listed or globbed through it: `List(".")` is `OutsideRoots`, a literal glob
-  (`Glob("README.md")`) selects the file, and a wildcard glob that needs the folder (`*.md`) selects nothing and reports
-  an `OutsideRoots` refusal diagnostic.
-- A file root is read-only: every write, create, replace, delete, and cleanup through it is refused with
-  `PathFault.Denied` (hint: *a file root is read-only; add a folder root to write*), whether or not
-  `ScopeOptions.ReadOnly` is set, and `Check(path, ScopeAccess.Write)` agrees. Writes under the folder roots of the
-  same scope still work, and a folder root that contains the file wins, so a file root never narrows a folder root.
-  Every write here is an atomic replace or an exclusive create in the folder that holds the
-  target, which would put the other files of that folder into the grant. A root that does not exist, or that is neither
-  a regular file nor a folder (a device, pipe, or socket), is refused when the scope is created with `NotFound` and the
-  hint *pass an existing regular file or folder as a root*. A folder that replaces the file after the scope was created
-  is `NotRegularFile` and never opened through the file root; a file root on a file system that is not known to be local
-  needs `AcceptReducedGuarantees` as a folder root does; and, on Windows, a file root written with an 8.3 short name is
-  refused with `ShortName` when the scope is created. The rules for case and Windows names are in *Platform
-  Notes*.
 
 ### 0.2.1 superseded workarounds
 
@@ -591,7 +626,6 @@ workaround: pass a `Scope` (or a `MemoryResources`, or an overlay of both) inste
 
 - FileScope does not enumerate content through a resolver (there is no `IResourceLister`; the owner decided not to
   ship one in 0.2.1) and the resolver has no asynchronous form.
-- A file root is read-only; use a folder root when the content is written while the scope lives.
 - Fragments (`#page=2`), queries, and percent escapes in a reference are not decoded or stripped; they belong to the
   consumer, which knows its own link syntax.
 - The threat model's residual risks are unchanged: FileScope still cannot exclude a subtree inside a root (R21) and
@@ -716,8 +750,9 @@ files.
   scopes refuse the FAT family as an unknown file system, so an alias reaches an entry only in the `follow` mode
   (including `Scope.Trusted()`) or with `AcceptReducedGuarantees`, reported as reduced. The `block`-mode spelling check
   refuses an alias only when the real path spells the long name, and the Linux FAT driver can report the alias spelling
-  instead. No current rule refuses an entry by matching its name against a pattern, so the alias has no effect today;
-  the planned deny patterns must account for it (see the User Guide's platform notes).
+  instead. No current rule refuses an entry by matching its name against a pattern, so the alias has no effect today.
+  (This note said that the planned deny patterns must account for it. Deny patterns were planned then; they are not a
+  FileScope feature, see 0.4.0, and name-level policy belongs to the consumer.)
 
 ## 0.1.0 (2026-12-15)
 
@@ -750,7 +785,9 @@ criteria in the stability chapter were met, including the adopter evidence below
 
 - **Planned, not provided.** Deny patterns (`ScopeOptions.DenyPatterns`), in-place rewriting with change detection
   (`Scope.ReplaceInPlace`), the shared command-line options (`FileAccessCommandLine`), `ConfigLocator`, and
-  `VariableExpander` do not exist in the API. They are additive and arrive in later releases.
+  `VariableExpander` do not exist in the API. They are additive and arrive in later releases. (Of these, the shared
+  command-line options arrive in 0.4.0. Deny patterns were planned then and were removed from the plan in 0.4.0: they
+  are not a FileScope feature, and name-level policy belongs to the consumer.)
 - **No subtree exclusion inside a root (threat model R21).** FileScope keeps a caller inside the roots but cannot keep
   it out of part of a root. A host grants narrower roots and keeps secrets outside every root.
 - **No content-change detection between a read and a write (threat model R22).** A fixer that reads a file and writes

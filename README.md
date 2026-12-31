@@ -203,13 +203,12 @@ Requires .NET 8 or later.
 dotnet add package DemaConsulting.FileScope
 ```
 
-FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, and the current
-release is `0.2.0` (2026-12-19), whose additions joined the shipped baseline, so the frozen API is the 0.2.0 API
-(the 0.1.0 surface plus the 0.2.0 additions). The next release, `0.2.1`, is a patch release that adds the resource
-resolver and lets a root be a single file (see the [Changelog](CHANGELOG.md)). Because FileScope is stable, a tool or
-library that depends on it can ship stable versions too (NuGet refuses to pack a stable package that depends on a
-prerelease package, `NU5104`). See [Release Status][link-guide-stability] for the stability criteria and the
-[Changelog](CHANGELOG.md) for what each release contains.
+FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, a release
+adds to the frozen baseline in `PublicAPI.Shipped.txt` only when it introduces public members (a release that changes
+only behavior, such as 0.3.0, adds none), and the [Changelog](CHANGELOG.md) lists what each release, and the unreleased
+one, contains. Because FileScope is stable, a tool or library that depends on it can ship
+stable versions too (NuGet refuses to pack a stable package that depends on a prerelease package, `NU5104`). See
+[Release Status][link-guide-stability] for the stability criteria.
 
 To keep new code from bypassing FileScope, enable the opt-in banned-API list: set
 `<FileScopeBannedApis>true</FileScopeBannedApis>` in your project and reference the

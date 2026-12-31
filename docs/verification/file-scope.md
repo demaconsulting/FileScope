@@ -116,16 +116,21 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `RootSet_Open_NestedRootWithoutLink_ReachedByAWalkNotByPath` - a nested folder root and a nested file root without a
   link are held, in the order given, and still opened by a walk and not by path;
   `RootSet_Open_LinkToANetworkShare_NeverOpenedByPath` (Windows only: no other platform stores such a target; linked
-  with a `windows@` prefix) - a root that is itself a link read as a link to `\\attacker\share` is the host's own input
-  and is opened as written, while a root below another root is refused with nothing opened by its path, in both
-  contained modes; `RootSet_Open_RootPathThatCannotBeWalked_OutermostOpenedAsWritten`,
-  `RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk`, and
-  `RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused` - a root whose path cannot be walked
-  by names, or that is reached through a link above the outer root, is opened as written and held, and a root inside
-  it is reached by a walk, while a link planted below an outer root is still refused;
-  `RootSet_Open_RootsContainedInEachOther_FirstGivenIsTheHostsOwnPath` - of two roots
-  each written through the other's link, the first given is the host's own path and the other is reached by a contained
-  walk and refused at its link (`LinkRefused`, tested at Block), in both orders;
+  with a `windows@` prefix) - a scope whose second root is itself a link read as a link to `\\attacker\share` is refused
+  with `InvalidOption` naming it and nothing but the file-system root is opened by path, the same link as the only root
+  is the host's own input and is opened as written, and a root below another root is refused with nothing opened by its
+  path, in both contained modes; `RootSet_Open_UntraceableSharedAncestorTwoRoots_RefusedBeforeAnyPathBelowIsOpened`,
+  `RootSet_Open_UntraceableRootAmongTraceableOnes_RefusedNamingThatRoot`, and
+  `RootSet_Open_SingleRootThroughUntraceablePath_OpenedAsWritten` - with a link read as empty or as a loop, or a folder
+  that cannot be searched, a scope with more than one root is refused with `InvalidOption` naming the first untraceable
+  root, in both modes, and no path below the outer root is opened by path (only the file-system root); a single root is
+  opened as written; `FileScope_Contained_RootsBehindUntraceableLink_CreationRefusedWithInvalidOption` - the same
+  through `Scope.Create`; `RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk` (the macOS `/tmp` case), and
+  `RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused` - a link above the outer root that can
+  be traced keeps working: the roots are held and a root inside the outer root is reached by a walk, while a link
+  planted below an outer root is still refused; `RootSet_Open_RootsContainedInEachOther_FirstGivenIsTheHostsOwnPath` -
+  of two roots each written through the other's link, the first given is the host's own path and the other is reached by
+  a contained walk and refused at its link (`LinkRefused`, tested at Block), in both orders;
   `RootSet_Open_RootPathRetargetedAfterPlacing_RefusedChanged`
   - a link on a root's path retargeted between the placement and the open is refused `Changed` and no handle is left
   open.
@@ -466,27 +471,30 @@ safety only, and report their outcome counts.
   is unchanged.
 - **FaultPrecedence** (decision C14, rule G7, the one order for every operation; needs no privilege). The order that the
   scenarios below pin, from `docs/design/introduction.md` (C14, *Fault Precedence*), is: **1. Gates** (no folder is
-  opened; a move decides the gates of both paths before it walks either): the text of the path, a read-only scope and a
-  file root for a change (`Denied`), then the file-system class of the root when the caller cannot report a reduction;
-  **2. the walk**, one folder at a time, the first fault winning: at each name a link refused by the level, a mount
-  crossing, a missing folder, and on each opened entry the kind, locality, a removed name, the real path under a root,
-  the hard-link rule of a read, and the spelling at Block; **3. the final name of a change**: the native name contract
-  (`InvalidName`, `TooLong`) and the Windows name rules, then a link at the name; **4. the rules of the name's entry**,
-  from its metadata: a missing name and a kind that does not fit, a link the operation acts on as a name, a hard-linked
-  name, and then the roots by identity (C16); **5. the operation's own checks** (`Exists`, `NotEmpty`, for a move the
-  mounts, the roots, a folder moved into itself, and an existing destination, and for `DeleteTree` at Block the scan
-  for a link). The one exception: `Move` reads both names before it decides on either, so the name rules of both ends
-  come before a missing source. The order decides only which reason is given, never whether an operation is allowed.
-  `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder link to the outside and a hard-linked
-  name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for a path outside the roots, from the
-  text of the path), a link on the way is the link's fault (`OutsideRoots` at Within, `LinkRefused` at Block) before the
-  hard-linked name beyond it, the hard-linked name is `HardLinkRefused` when the walk is clean, an exclusive creation
-  reports the walk's fault before `Exists` and `Exists` otherwise; on Windows a reserved device name behind a link on
-  the way is the link's fault and `ReservedName` alone. Without the change (the reserved-name part) the test fails on
-  Windows. For a move, `FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks` pins the same order for two paths (see
-  *MoveFaultOrder*); `FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules` pins it for `Delete` (see
-  *DeleteEntry*); `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` pins it for `DeleteTree` (see
-  *DeleteTree*).
+  opened; a move decides the gates of both paths before it walks either): the text of the path, including the native
+  name contract in every mode, a read-only scope and a file root for a change (`Denied`), then the file-system class of
+  the root when the caller cannot report a reduction; **2. the walk**, one folder at a time, the first fault winning:
+  every name it opens or looks up first meets the native name contract (written, listed, or from a link target), then a
+  link refused by the level or a missing folder, and on each opened entry locality, a mount crossing, the confirmation
+  of the entry, the kind, a removed name, the real path under a root, the hard-link rule of a read, and the spelling at
+  Block; **3. the final name of a change**: for a name that the change creates the native name contract (`InvalidName`,
+  `TooLong`), then under Windows rules a trailing dot or space and a reserved device name, then a link at the name; **4.
+  the rules of the name's entry**, from its metadata: a missing name and a kind that does not fit, a link the operation
+  acts on as a name (at Block for `Delete`, `Move`, and the top name of `DeleteTree`; at every level for `DeleteIf` and
+  `DeleteEmptyFolder`), a hard-linked name, and then the roots by identity (C16); **5. the operation's own checks**
+  (`Exists`, `NotEmpty`, for a move the mounts, the roots, a folder moved into itself, and an existing destination, and
+  for `DeleteTree` at Block the scan for a link). The one exception: `Move` reads both names before it decides on
+  either, so the name rules of both ends come before a missing source. The order decides only which reason is given,
+  never whether an operation is allowed. `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder
+  link to the outside and a hard-linked name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for
+  a path outside the roots, from the text of the path), a link on the way is the link's fault (`OutsideRoots` at Within,
+  `LinkRefused` at Block) before the hard-linked name beyond it, the hard-linked name is `HardLinkRefused` when the walk
+  is clean, an exclusive creation reports the walk's fault before `Exists` and `Exists` otherwise; on Windows a reserved
+  device name behind a link on the way is the link's fault and `ReservedName` alone. Without the change (the
+  reserved-name part) the test fails on Windows. For a move, `FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks`
+  pins the same order for two paths (see *MoveFaultOrder*);
+  `FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules` pins it for `Delete` (see *DeleteEntry*);
+  `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` pins it for `DeleteTree` (see *DeleteTree*).
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry** and **DeleteNameRules** (decision C14, rules G1 and G2; the symbolic-link test is skipped without the
@@ -789,6 +797,33 @@ fact skips as a whole only when no cell of its group could run and only after ev
   systems, which need the native primitives), and `FileScope_SecurityMatrix_SecondVolumeCells_GiveTheRecordedDecision`
   (Ubuntu; a move across a real second volume at Follow, skipped where no writable folder on another mount exists).
   Each cell compares the decision, the fault, and the effect read back from the tree with the matrix.
+- **SecurityMatrixEffectsRead**: the effect of a move, of a write at a name, of a deletion, and of a listing is not
+  taken from the descriptors of the fixture but read from the tree: `MatrixEffects` (pure functions over the snapshots
+  before and after
+  the call) predicts the tree from the tree before and names the effect only when the tree after is exactly that tree,
+  so the source of a move is gone, the destination holds the type and content of the source, a moved link is a link with
+  the same target text, the destination that was replaced is gone while the target of a link and the other name of a
+  hard link are untouched, a write at a link changed the target and left the link (or created the target of a dangling
+  link), a write that replaced the link left the target alone, a deletion removed the name and what is under it (a link
+  is removed as a name, which the tree before shows, and its target stays), a listing has the names and the kinds of the
+  real folder
+  (a link listed as a link, a hard-linked file as a file), and every other entry is as it was.
+  `FileScope_SecurityMatrixEffects_UnchangedTree_FailsEveryMoveAndWriteClassification` is the negative proof: every move
+  and write classification of a tree equal to the tree before the call is `unchanged` or a `wrong-effect`, never an
+  effect. `..._MoveThatLeftAWrongTree_IsNoEffect` (a copy that kept the source, a moved link with another target, a
+  destination with other content, the target written instead of the replaced link, an unrelated entry changed),
+  `..._WriteThatLeftAWrongTree_IsNoEffect` (the target written and the link replaced too, another entry written, the
+  other name of a hard link changed, an unrelated entry changed, other content),
+  `..._DeleteThatLeftAWrongTree_IsNoEffect` (the target of a deleted link removed too, an unrelated entry removed,
+  something added, a tree only partly removed),
+  `..._TargetUnchangedButLinkReplaced_NotWrittenAtTarget`, and `..._ListingThatOmitsAnEntryOrFollowsALink_IsNoEffect` (a
+  listing that omits or adds an entry, reports a link as a folder, or lists a name that is no folder) are the other
+  negatives, and `..._MoveThatDidWhatItSays_IsNamedByItsEffect`, `..._WriteThatDidWhatItSays_IsNamedByItsEffect`, and
+  `..._DeleteThatDidWhatItSays_IsNamedByItsEffect` are
+  the controls that each right tree is named by its effect. The real cells (the three cell facts above) are the positive
+  evidence. The five `list` rows (a plain folder and a folder that holds links, both tier 0; a link to a folder inside,
+  tier 1; a link to a folder outside and a `..` escape, tier 2) run a listing at every level and compare it with the
+  real folder.
 - **SecurityMatrixNoRootsAtFollow**: `FileScope_SecurityMatrix_NotApplicableCells_NoRootsAtFollow` - the reason of the
   cells that are not applicable: a scope given a root at Follow is refused with `InvalidOption`.
 - **SecurityMatrixRefusalChangesNothing**, **SecurityMatrixWriteFormsAgree**, **SecurityMatrixSkipOnlyUnmet**, and
@@ -796,18 +831,21 @@ fact skips as a whole only when no cell of its group could run and only after ev
   folder, and any second volume byte for byte unchanged), every form of a write gives one observation, a skip is only
   for a condition the data names and is counted in the output, and with `FILESCOPE_REQUIRE_LINKS=1` a cell that needs a
   link and cannot get one fails.
-- **SecurityMatrixSpellings**: the portable cells above include the dot-segment, doubled-separator, and absolute
-  spellings; `FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision` (Windows) the extended-length prefix,
-  the trailing dot and space (`InvalidName`), the alternate stream (`AlternateStream`), and the written 8.3 alias
-  (`ShortName`, skipped where 8.3 names are disabled); and
+- **SecurityMatrixSpellings**: the ten spelling rows of the matrix are another case, dot segments, an absolute path, the
+  extended-length prefix, and an over-long name. The portable cells above include the dot-segment, absolute-path, and
+  over-long-name (`TooLong`) spellings; `FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision` (Windows)
+  the extended-length prefix; and
   `FileScope_SecurityMatrix_CaseInsensitiveCells_GiveTheRecordedDecision` (Windows and macOS, skipped where the volume
-  tells names apart by case) the case variants.
-- **SecurityMatrixUnnormalizableNames** (issue 44): the row `read-name-without-normalized-form` (tier 5), about a name
-  with no Unicode normalization form, in `docs/security_model/security-matrix.yaml`. It needs a volume that keeps an
-  unpaired surrogate in a name (NTFS), so `FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision`
-  runs it and skips where the volume does not keep one: a read of a real file and of a file in a real folder whose names
-  have an unpaired surrogate is allowed at every level, because such a name is no reason to refuse an entry that the
-  file system holds (it only matches no glob pattern).
+  tells names apart by case) the case variants. A trailing dot or space (`InvalidName`), an alternate stream
+  (`AlternateStream`), and a written 8.3 alias (`ShortName`) are name rules decided before anything is looked up; the
+  unit tests of the path and policy units cover them, and the matrix has no row for them.
+- **SecurityMatrixUnnormalizableNames** (issue 44): the row `read-name-without-normalized-form` (tier 0, drawn in Figure
+  1 of the Security Model), about a name with no Unicode normalization form, in
+  `docs/security_model/security-matrix.yaml`. It needs a volume that keeps an unpaired surrogate in a name (NTFS), so
+  `FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision` runs it and skips where the volume does not
+  keep one: a read of a real file and of a file in a real folder whose names have an unpaired surrogate is allowed at
+  every level, because such a name is no reason to refuse an entry that the file system holds (it only matches no glob
+  pattern).
 - **SecurityMatrixOverlongName** (decision A1): the spelling `spell-write-overlong-name`, run by
   `FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision` - 32,768 characters appended to the name of the
   existing file of the base row `write-plain-replaced` is refused with `TooLong` at every level and by every form of a

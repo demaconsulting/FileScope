@@ -161,6 +161,7 @@ sections:
                   - FileAccessCommandLine_CreateContentScope_SourceFolderAboveWorkingDirectory_Succeeds
                   - FileAccessCommandLine_CreateContentScope_SameSourceFolderTwice_Succeeds
                   - FileAccessCommandLine_CreateContentScope_SourceFolderReachedThroughLink_SkippedNotFailed
+                  - FileAccessCommandLine_CreateContentScope_UntraceableSourceFolder_SkippedWhileExplicitRootRefused
                   - FileAccessCommandLine_CreateContentScope_NoSourceFiles_WorkingDirectoryOnly
                   - FileAccessCommandLine_CreateContentScope_InvalidSourceFile_Throws
                   - FileAccessCommandLine_CreateContentScope_SourceFolderMissing_RefusedNotFound
