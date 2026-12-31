@@ -557,7 +557,13 @@ to exit code 2 for `check` and for `generate`, so that no null reference or argu
   (`Vocabulary.cs`) to a fresh `TestTree`, one call through the public API of a real `Scope` (every write form, both
   read forms), and an observation read back from the tree: allowed or refused, the fault, and the effect (created,
   replaced, written at the link target, name replaced, lands outside, and so on), so the hue of a cell is a tested
-  claim; a refusal must leave the tree and the outside folder unchanged. `SecurityMatrixRun` runs each cell once and the
+  claim; a refusal must leave the tree and the outside folder unchanged. The effect of a move, of a write at a name, and
+  of a listing is read by an oracle over the snapshots of the tree before and after the call (`MatrixEffects`, pure
+  functions): the effect is named only when the tree after is exactly the tree that the effect predicts from the tree
+  before (the source gone, the destination with the type and content of the source, a moved link a link with the same
+  target, a write at a link changed the target and kept the link, the other entries as they were, a listing with the
+  names and kinds of the real folder), never from what the fixture was meant to do, so a tree that did not change is
+  no effect. `SecurityMatrixRun` runs each cell once and the
   facts report them by group. Facts are few and named, because ReqStream links a test by name and never splits a theory.
 - **The checks** over the data (`MatrixCheck.cs`, shared with the tests) are: C0 the shape (known tiers, bands, effects,
   faults of `PathFault`, conditions, and a scenario vocabulary that is closed); C1 the monotone rule of every row (once
@@ -584,7 +590,7 @@ explains the model to callers, tool authors, and reviewers: the concepts, the th
 heatmap and why monotonicity matters, the principles, the pitfalls, the operating-system gotchas, how the model is kept
 true, the prior art, and the command-line contract. It contains no scenario of its own: its two pictures are the
 generated heatmaps, so the document cannot disagree with the data. The documentation build runs
-`generate --split 30` of the tool into `docs/security_model/generated/` (four parts of the staircase and three of the
+`generate --split 32` of the tool into `docs/security_model/generated/` (four parts of the staircase and three of the
 lookup, split at a tier boundary or an operation band so that each fits a page), compiles the project with `--strict`,
 and FileAssert validates
 the PDF (`PrintMark_SecurityModelPdf`). The matrix, the tool, and the document are one review set.

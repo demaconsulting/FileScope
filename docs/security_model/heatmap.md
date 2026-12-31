@@ -44,12 +44,12 @@ defined by *what the entry is*, not by which rule happens to refuse it:
 | 5 | Structure and state: roots, file roots, missing targets, names with no normalized form | `Within` |
 | 6 | Opted in: `AllowHardLinks` and `AcceptReducedGuarantees` | Compared for equal options only |
 
-Within a tier the rows are in the order of the operation: the walk of a path, then reads, writes, operations on names,
-and gates and structure. A row is a *scenario*, for example "write at a link to inside a root", and its cells are what
-the library does in that scenario at each level. The figures that follow show the tiers in four parts, always split at a
-tier boundary. Each row begins with its operation group (`Walk`, `Read`, `Write`, `Name`, `Gate`), and the spelling rows
-at the end carry the spelling first. In the opted-in rows, AHL stands for `AllowHardLinks` and ARG for
-`AcceptReducedGuarantees`.
+Within a tier the rows are in the order of the operation: the walk of a path, then reads, listings, writes, operations
+on names, and gates and structure. A row is a *scenario*, for example "write at a link to inside a root", and its cells
+are what the library does in that scenario at each level. The figures that follow show the tiers in four parts, always
+split at a tier boundary. Each row begins with its operation group (`Walk`, `Read`, `List`, `Write`, `Name`, `Gate`),
+and the spelling rows at the end carry the spelling first. In the opted-in rows, AHL stands for `AllowHardLinks` and ARG
+for `AcceptReducedGuarantees`.
 
 ![The staircase, part 1 of 4: tier 0, the ordinary entries. No cell is strong red, because nothing here depends on the
 level.](heatmap-global-1.vl.json){#fig:staircase-1}

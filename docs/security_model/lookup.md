@@ -5,10 +5,10 @@ know what `Write`, `Move`, or a gate does can find it in one place. Each row is 
 which tells where it falls on the staircase. The proof is in section 4; this is the reference. Both pictures are
 generated from the same data in one run, so they cannot disagree. The colors and the exceptions are those of section 4.
 
-![Lookup, part 1 of 3: the walk of a path, reads, and writes, each row prefixed with its tier. Within and Block are red
-where the level decides.](heatmap-bands-1.vl.json){#fig:lookup-1}
+![Lookup, part 1 of 3: the walk of a path, reads, listings, and writes, each row prefixed with its tier. Within and
+Block are red where the level decides.](heatmap-bands-1.vl.json){#fig:lookup-1}
 
-@fig:lookup-1 lists what a path does by itself, what a read does, and what a write does.
+@fig:lookup-1 lists what a path does by itself, what a read does, what a listing does, and what a write does.
 
 ![Lookup, part 2 of 3: the operations on names, which are `CreateNew`, `Delete`, `DeleteTree`, `Move`, and
 `CreateFolder`. Block is red wherever a link is touched.](heatmap-bands-2.vl.json){#fig:lookup-2}

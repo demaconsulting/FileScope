@@ -832,7 +832,7 @@ jobs:
           generate
           --matrix docs/security_model/security-matrix.yaml
           --output docs/security_model/generated
-          --split 30
+          --split 32
 
       - name: Generate Security Model PDF with PrintMark
         env:

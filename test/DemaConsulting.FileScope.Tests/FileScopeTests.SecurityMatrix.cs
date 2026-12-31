@@ -136,6 +136,253 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a tree that did not change is never read as an effect: every move and write classification of the
+    ///     matrix executor fails for a tree equal to the tree before the call, so a cell cannot pass for an operation that
+    ///     did nothing.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_UnchangedTree_FailsEveryMoveAndWriteClassification()
+    {
+        // Arrange
+        var before = EffectsBefore();
+        var after = EffectsBefore();
+        var hard = new HashSet<string> { "root/docs/hard.txt" };
+        var results = new List<string>
+        {
+            MatrixEffects.ClassifyMove(before, after, "root/docs/s.txt", "root/docs/n.txt", hard),
+            MatrixEffects.ClassifyMove(before, after, "root/docs/lnk.txt", "root/docs/n.txt", hard),
+            MatrixEffects.ClassifyMove(before, after, "root/docs/s.txt", "root/docs/d.txt", hard),
+            MatrixEffects.ClassifyMove(before, after, "root/docs/s.txt", "root/docs/lnk.txt", hard),
+            MatrixEffects.ClassifyMove(before, after, "root/docs/s.txt", "root/docs/hard.txt", hard),
+            MatrixEffects.ClassifyMove(before, after, "root/dir", "root/moved/dir2", hard),
+            MatrixEffects.ClassifyWrite(before, after, "root/docs/s.txt", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(before, after, "root/docs/new.txt", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(before, after, "root/docs/lnk.txt", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(before, after, "root/docs/dangling", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(before, after, "root/docs/hard.txt", EffectsBase, hard, "NEW"),
+        };
+
+        // Act
+        var effects = results.Where(r => r != MatrixEffects.Unchanged
+            && !r.StartsWith(MatrixEffects.WrongEffectPrefix, StringComparison.Ordinal)).ToList();
+
+        // Assert
+        Assert.Empty(effects);
+    }
+
+    /// <summary>
+    ///     Validates that the effect of a move is read from the tree: the source is gone and the destination holds the
+    ///     type and content of the source (a moved link is a link with the same target), the replaced destination is gone
+    ///     without touching a link's target or a hard link's other name, and the control cases are named by what they did.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_MoveThatDidWhatItSays_IsNamedByItsEffect()
+    {
+        // Arrange
+        var hard = new HashSet<string> { "root/docs/hard.txt" };
+
+        // Act
+        var moved = MatrixEffects.ClassifyMove(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/docs/n.txt=F:ORIG"), "root/docs/s.txt", "root/docs/n.txt", hard);
+        var linkMoved = MatrixEffects.ClassifyMove(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/lnk.txt", "root/docs/n.txt=L:" + EffectsRealText), "root/docs/lnk.txt", "root/docs/n.txt", hard);
+        var replaced = MatrixEffects.ClassifyMove(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/docs/d.txt=F:ORIG"), "root/docs/s.txt", "root/docs/d.txt", hard);
+        var linkReplaced = MatrixEffects.ClassifyMove(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/docs/lnk.txt=F:ORIG"), "root/docs/s.txt", "root/docs/lnk.txt", hard);
+        var nameReplaced = MatrixEffects.ClassifyMove(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/docs/hard.txt=F:ORIG"), "root/docs/s.txt", "root/docs/hard.txt", hard);
+        var folderMoved = MatrixEffects.ClassifyMove(
+            EffectsBefore(),
+            EffectsApply(EffectsBefore(), "-root/dir", "-root/dir/inner.txt", "root/moved=D", "root/moved/dir2=D", "root/moved/dir2/inner.txt=F:I"),
+            "root/dir",
+            "root/moved/dir2",
+            hard);
+
+        // Assert
+        Assert.Equal(["moved", "link-moved", "replaced", "link-replaced", "name-replaced", "moved"], [moved, linkMoved, replaced, linkReplaced, nameReplaced, folderMoved]);
+    }
+
+    /// <summary>
+    ///     Validates that a move that left a wrong tree is no effect: the source kept (a copy), a moved link with another
+    ///     target, a destination with other content, the target of the replaced link written instead of the link, and an
+    ///     unrelated entry changed.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_MoveThatLeftAWrongTree_IsNoEffect()
+    {
+        // Arrange
+        var hard = new HashSet<string>();
+        var copy = EffectsApply(EffectsBefore(), "root/docs/n.txt=F:ORIG");
+        var otherTarget = EffectsApply(EffectsBefore(), "-root/docs/lnk.txt", "root/docs/n.txt=L:" + EffectsOutsideText);
+        var otherContent = EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/docs/n.txt=F:CHANGED");
+        var targetWritten = EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/real.txt=F:ORIG");
+        var unrelated = EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/docs/n.txt=F:ORIG", "outside/f.txt=F:TOUCHED");
+
+        // Act
+        var results = new[]
+        {
+            MatrixEffects.ClassifyMove(EffectsBefore(), copy, "root/docs/s.txt", "root/docs/n.txt", hard),
+            MatrixEffects.ClassifyMove(EffectsBefore(), otherTarget, "root/docs/lnk.txt", "root/docs/n.txt", hard),
+            MatrixEffects.ClassifyMove(EffectsBefore(), otherContent, "root/docs/s.txt", "root/docs/n.txt", hard),
+            MatrixEffects.ClassifyMove(EffectsBefore(), targetWritten, "root/docs/s.txt", "root/docs/lnk.txt", hard),
+            MatrixEffects.ClassifyMove(EffectsBefore(), unrelated, "root/docs/s.txt", "root/docs/n.txt", hard),
+        };
+
+        // Assert
+        Assert.All(results, r => Assert.StartsWith(MatrixEffects.WrongEffectPrefix, r, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Validates that the effect of a write is read from the tree: a write at a link that kept the link changed the
+    ///     target (or created it when the link dangled), a write that replaced the link left the target alone, and a write
+    ///     at a hard-linked name replaced that name only.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_WriteThatDidWhatItSays_IsNamedByItsEffect()
+    {
+        // Arrange
+        var hard = new HashSet<string> { "root/docs/hard.txt" };
+
+        // Act
+        var atTarget = MatrixEffects.ClassifyWrite(EffectsBefore(), EffectsApply(EffectsBefore(), "root/real.txt=F:NEW"), "root/docs/lnk.txt", EffectsBase, hard, "NEW");
+        var targetCreated = MatrixEffects.ClassifyWrite(EffectsBefore(), EffectsApply(EffectsBefore(), "root/gone.txt=F:NEW"), "root/docs/dangling", EffectsBase, hard, "NEW");
+        var linkReplaced = MatrixEffects.ClassifyWrite(EffectsBefore(), EffectsApply(EffectsBefore(), "root/docs/lnk.txt=F:NEW"), "root/docs/lnk.txt", EffectsBase, hard, "NEW");
+        var nameReplaced = MatrixEffects.ClassifyWrite(EffectsBefore(), EffectsApply(EffectsBefore(), "root/docs/hard.txt=F:NEW"), "root/docs/hard.txt", EffectsBase, hard, "NEW");
+        var replaced = MatrixEffects.ClassifyWrite(EffectsBefore(), EffectsApply(EffectsBefore(), "root/docs/s.txt=F:NEW"), "root/docs/s.txt", EffectsBase, hard, "NEW");
+        var created = MatrixEffects.ClassifyWrite(EffectsBefore(), EffectsApply(EffectsBefore(), "root/new=D", "root/new/dir=D", "root/new/dir/t.txt=F:NEW"), "root/new/dir/t.txt", EffectsBase, hard, "NEW");
+        var landed = MatrixEffects.ClassifyWrite(EffectsBefore(), EffectsApply(EffectsBefore(), "outside/t.txt=F:NEW"), "outside/t.txt", EffectsBase, hard, "NEW");
+
+        // Assert
+        Assert.Equal(
+            ["written-at-target", "target-created", "link-replaced", "name-replaced", "replaced", "created", "landed-outside"],
+            [atTarget, targetCreated, linkReplaced, nameReplaced, replaced, created, landed]);
+    }
+
+    /// <summary>
+    ///     Validates that a write that left a wrong tree is no effect: the target written and the link replaced too, the
+    ///     link kept but another entry written, the other name of a hard link changed, and an unrelated entry changed.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_WriteThatLeftAWrongTree_IsNoEffect()
+    {
+        // Arrange
+        var hard = new HashSet<string> { "root/docs/hard.txt" };
+        var both = EffectsApply(EffectsBefore(), "root/real.txt=F:NEW", "root/docs/lnk.txt=F:NEW");
+        var elsewhere = EffectsApply(EffectsBefore(), "root/docs/s.txt=F:NEW");
+        var sibling = EffectsApply(EffectsBefore(), "root/docs/hard.txt=F:NEW", "outside/h.txt=F:NEW");
+        var unrelated = EffectsApply(EffectsBefore(), "root/real.txt=F:NEW", "outside/f.txt=F:TOUCHED");
+        var otherContent = EffectsApply(EffectsBefore(), "root/real.txt=F:OTHER");
+
+        // Act
+        var results = new[]
+        {
+            MatrixEffects.ClassifyWrite(EffectsBefore(), both, "root/docs/lnk.txt", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(EffectsBefore(), elsewhere, "root/docs/lnk.txt", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(EffectsBefore(), sibling, "root/docs/hard.txt", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(EffectsBefore(), unrelated, "root/docs/lnk.txt", EffectsBase, hard, "NEW"),
+            MatrixEffects.ClassifyWrite(EffectsBefore(), otherContent, "root/docs/lnk.txt", EffectsBase, hard, "NEW"),
+        };
+
+        // Assert
+        Assert.All(results, r => Assert.StartsWith(MatrixEffects.WrongEffectPrefix, r, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Validates that a write that replaced the link and left its target unchanged is named a link replaced and never a
+    ///     write at the target, so the two effects cannot be mistaken for each other.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_TargetUnchangedButLinkReplaced_NotWrittenAtTarget()
+    {
+        // Arrange
+        var after = EffectsApply(EffectsBefore(), "root/docs/lnk.txt=F:NEW");
+
+        // Act
+        var effect = MatrixEffects.ClassifyWrite(EffectsBefore(), after, "root/docs/lnk.txt", EffectsBase, new HashSet<string>(), "NEW");
+
+        // Assert
+        Assert.Equal("link-replaced", effect);
+    }
+
+    /// <summary>
+    ///     Validates that a listing is read against the real folder: the names and kinds match (a link listed as a link, a
+    ///     hard-linked file as a file, a link to a folder resolved to its folder), and a listing that omits an entry, adds
+    ///     one, or reports a link as a folder (followed) is no effect.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_ListingThatOmitsAnEntryOrFollowsALink_IsNoEffect()
+    {
+        // Arrange
+        var before = EffectsBefore();
+        (string, EntryKind)[] docs =
+        [
+            ("d.txt", EntryKind.File), ("dangling", EntryKind.Link), ("folder-link", EntryKind.Link), ("hard.txt", EntryKind.File), ("lnk.txt", EntryKind.Link), ("s.txt", EntryKind.File),
+        ];
+
+        // Act
+        var right = MatrixEffects.ClassifyList(docs, before, "root/docs", EffectsBase);
+        var throughLink = MatrixEffects.ClassifyList([("f.txt", EntryKind.File), ("h.txt", EntryKind.File)], before, "root/docs/folder-link", EffectsBase);
+        var omits = MatrixEffects.ClassifyList(docs[1..], before, "root/docs", EffectsBase);
+        var adds = MatrixEffects.ClassifyList([.. docs, ("extra.txt", EntryKind.File)], before, "root/docs", EffectsBase);
+        var followed = MatrixEffects.ClassifyList(docs.Select(e => e.Item1 == "folder-link" ? (e.Item1, EntryKind.Folder) : e).ToList(), before, "root/docs", EffectsBase);
+        var notAFolder = MatrixEffects.ClassifyList([], before, "root/docs/s.txt", EffectsBase);
+
+        // Assert
+        Assert.Equal(["listed", "listed"], [right, throughLink]);
+        Assert.All([omits, adds, followed, notAFolder], r => Assert.StartsWith(MatrixEffects.WrongListingPrefix, r, StringComparison.Ordinal));
+    }
+
+    /// <summary>The base folder of the trees of the effect tests (nothing is created there).</summary>
+    private static readonly string EffectsBase = Path.GetFullPath(Path.Join(Path.GetTempPath(), "fs-effects-base"));
+
+    /// <summary>The target text of the link to a file inside the root.</summary>
+    private static readonly string EffectsRealText = Path.Join(EffectsBase, "root", "real.txt");
+
+    /// <summary>The target text of a link to a file outside the root.</summary>
+    private static readonly string EffectsOutsideText = Path.Join(EffectsBase, "outside", "f.txt");
+
+    /// <summary>
+    ///     Builds the tree the effect tests start from: a file, a link to a file inside, a link to a folder outside, a
+    ///     dangling link, a hard-linked name, a destination file and a folder.
+    /// </summary>
+    /// <returns>A new snapshot.</returns>
+    private static SortedDictionary<string, string> EffectsBefore() => EffectsApply(
+        new SortedDictionary<string, string>(StringComparer.Ordinal),
+        "outside=D",
+        "outside/f.txt=F:SECRET",
+        "outside/h.txt=F:HARD",
+        "root=D",
+        "root/real.txt=F:REAL",
+        "root/docs=D",
+        "root/docs/s.txt=F:ORIG",
+        "root/docs/d.txt=F:DST",
+        "root/docs/hard.txt=F:HARD",
+        "root/docs/lnk.txt=L:" + EffectsRealText,
+        "root/docs/folder-link=L:" + Path.Join(EffectsBase, "outside"),
+        "root/docs/dangling=L:" + Path.Join(EffectsBase, "root", "gone.txt"),
+        "root/dir=D",
+        "root/dir/inner.txt=F:I");
+
+    /// <summary>
+    ///     Applies edits to a snapshot: <c>key=description</c> sets an entry and <c>-key</c> removes one.
+    /// </summary>
+    /// <param name="tree">The snapshot, changed in place.</param>
+    /// <param name="edits">The edits.</param>
+    /// <returns>The same snapshot.</returns>
+    private static SortedDictionary<string, string> EffectsApply(SortedDictionary<string, string> tree, params string[] edits)
+    {
+        foreach (var edit in edits)
+        {
+            if (edit.StartsWith('-'))
+            {
+                tree.Remove(edit[1..]);
+                continue;
+            }
+
+            var parts = edit.Split('=', 2);
+            tree[parts[0]] = parts[1];
+        }
+
+        return tree;
+    }
+
+    /// <summary>
     ///     Reports the cells of one group: fails with every disagreement, passes with the counts of executed and skipped
     ///     cells in the test output, and skips the fact only when no cell of the group could run on this machine.
     /// </summary>

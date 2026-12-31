@@ -794,6 +794,27 @@ fact skips as a whole only when no cell of its group could run and only after ev
   systems, which need the native primitives), and `FileScope_SecurityMatrix_SecondVolumeCells_GiveTheRecordedDecision`
   (Ubuntu; a move across a real second volume at Follow, skipped where no writable folder on another mount exists).
   Each cell compares the decision, the fault, and the effect read back from the tree with the matrix.
+- **SecurityMatrixEffectsRead**: the effect of a move, of a write at a name, and of a listing is not taken from the
+  descriptors of the fixture but read from the tree: `MatrixEffects` (pure functions over the snapshots before and after
+  the call) predicts the tree from the tree before and names the effect only when the tree after is exactly that tree,
+  so the source of a move is gone, the destination holds the type and content of the source, a moved link is a link with
+  the same target text, the destination that was replaced is gone while the target of a link and the other name of a
+  hard link are untouched, a write at a link changed the target and left the link (or created the target of a dangling
+  link), a write that replaced the link left the target alone, a listing has the names and the kinds of the real folder
+  (a link listed as a link, a hard-linked file as a file), and every other entry is as it was.
+  `FileScope_SecurityMatrixEffects_UnchangedTree_FailsEveryMoveAndWriteClassification` is the negative proof: every move
+  and write classification of a tree equal to the tree before the call is `unchanged` or a `wrong-effect`, never an
+  effect. `..._MoveThatLeftAWrongTree_IsNoEffect` (a copy that kept the source, a moved link with another target, a
+  destination with other content, the target written instead of the replaced link, an unrelated entry changed),
+  `..._WriteThatLeftAWrongTree_IsNoEffect` (the target written and the link replaced too, another entry written, the
+  other name of a hard link changed, an unrelated entry changed, other content),
+  `..._TargetUnchangedButLinkReplaced_NotWrittenAtTarget`, and `..._ListingThatOmitsAnEntryOrFollowsALink_IsNoEffect` (a
+  listing that omits or adds an entry, reports a link as a folder, or lists a name that is no folder) are the other
+  negatives, and `..._MoveThatDidWhatItSays_IsNamedByItsEffect` and `..._WriteThatDidWhatItSays_IsNamedByItsEffect` are
+  the controls that each right tree is named by its effect. The real cells (the three cell facts above) are the positive
+  evidence. The five `list` rows (a plain folder and a folder that holds links, both tier 0; a link to a folder inside,
+  tier 1; a link to a folder outside and a `..` escape, tier 2) run a listing at every level and compare it with the
+  real folder.
 - **SecurityMatrixNoRootsAtFollow**: `FileScope_SecurityMatrix_NotApplicableCells_NoRootsAtFollow` - the reason of the
   cells that are not applicable: a scope given a root at Follow is refused with `InvalidOption`.
 - **SecurityMatrixRefusalChangesNothing**, **SecurityMatrixWriteFormsAgree**, **SecurityMatrixSkipOnlyUnmet**, and

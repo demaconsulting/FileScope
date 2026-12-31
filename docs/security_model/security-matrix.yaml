@@ -47,6 +47,7 @@ tiers:
 groups:
   - {id: walk, title: Walk (any operation)}
   - {id: read, title: Read}
+  - {id: list, title: List}
   - {id: write, title: Write}
   - {id: name, title: Name operations}
   - {id: gate, title: Gates and structure}
@@ -140,6 +141,26 @@ rows:
       follow: {allow: allowed}
       within: {allow: allowed}
       block: {allow: allowed}
+
+  - id: list-plain-folder
+    tier: 0
+    group: list
+    title: list a plain folder
+    scenario: {op: list, final: folder}
+    cells:
+      follow: {allow: listed}
+      within: {allow: listed}
+      block: {allow: listed}
+
+  - id: list-entries-not-followed
+    tier: 0
+    group: list
+    title: list a folder that holds links (listed, never followed)
+    scenario: {tree: names, op: list, path: .}
+    cells:
+      follow: {allow: listed}
+      within: {allow: listed}
+      block: {allow: listed}
 
   - id: write-plain-replaced
     tier: 0
@@ -366,6 +387,18 @@ rows:
       within: {allow: followed}
       block: {refuse: LinkRefused}
 
+  - id: list-folder-link-inside
+    tier: 1
+    group: list
+    title: list a link to a folder inside
+    scenario: {op: list, final: folder-link-in}
+    variants:
+      - {way: link-in, final: folder}
+    cells:
+      follow: {allow: listed}
+      within: {allow: listed}
+      block: {refuse: LinkRefused}
+
   - id: write-link-inside
     tier: 1
     group: write
@@ -581,6 +614,30 @@ rows:
       follow: {allow: followed}
       within: {refuse: OutsideRoots}
       block: {refuse: LinkRefused}
+
+  # A listing reads the real folder (the executor compares the names and kinds with the tree); a link inside the folder is
+  # listed as a link and never followed, so the folder that holds links is a tier 0 listing.
+  - id: list-folder-link-outside
+    tier: 2
+    group: list
+    title: list a link to a folder outside
+    scenario: {op: list, final: folder-link-out}
+    variants:
+      - {way: link-out, final: folder}
+    cells:
+      follow: {allow: listed}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  - id: list-escape
+    tier: 2
+    group: list
+    title: list a folder named by .. leaving the roots
+    scenario: {op: list, way: escape, final: folder}
+    cells:
+      follow: {allow: listed}
+      within: {refuse: OutsideRoots}
+      block: {refuse: OutsideRoots}
 
   - id: write-link-outside
     tier: 2
